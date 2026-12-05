@@ -1,0 +1,8 @@
+2.235 before foreground
+12.736 before background
+23.236 before minimized
+32.481 before end
+34.583 after foreground
+45.083 after background
+55.583 after minimized
+66.083 after end

@@ -1,0 +1,812 @@
+Isolated WebContent PID 33674; measured from 1185705.594
+Processes: 812 total, 3 running, 809 sleeping, 7583 threads 
+2026/12/03 16:22:03
+Load Avg: 8.86, 6.31, 4.85 
+CPU usage: 21.62% user, 20.56% sys, 57.80% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 1210712 total, 10G resident, 313M private, 1834M shared.
+PhysMem: 31G used (4376M wired, 11G compressor), 217M unused.
+VM: 428T vsize, 57G framework vsize, 11908829(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371533464/624G in, 162879281/304G out.
+Disks: 198394774/5355G read, 115568776/2748G written.
+
+PID    COMMAND          %CPU MEM
+33674  com.apple.WebKit 0.0  15M
+Processes: 817 total, 6 running, 811 sleeping, 7627 threads 
+2026/12/03 16:22:04
+Load Avg: 8.86, 6.31, 4.85 
+CPU usage: 18.91% user, 10.95% sys, 70.13% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 281 total, 13M resident, 313M private, 1835M shared.
+PhysMem: 31G used (4428M wired, 11G compressor), 246M unused.
+VM: 431T vsize, 57G framework vsize, 11908829(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371533490/624G in, 162879299/304G out.
+Disks: 198397427/5355G read, 115568784/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.4  24M+
+Processes: 818 total, 3 running, 815 sleeping, 7632 threads 
+2026/12/03 16:22:05
+Load Avg: 8.86, 6.31, 4.85 
+CPU usage: 20.18% user, 7.61% sys, 72.20% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 523 total, 3936K resident, 313M private, 1835M shared.
+PhysMem: 31G used (4464M wired, 11G compressor), 252M unused.
+VM: 431T vsize, 57G framework vsize, 11908829(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371533504/624G in, 162879312/304G out.
+Disks: 198397445/5355G read, 115569096/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 1.6  23M-
+Processes: 818 total, 4 running, 814 sleeping, 7609 threads 
+2026/12/03 16:22:07
+Load Avg: 8.86, 6.31, 4.85 
+CPU usage: 17.75% user, 6.94% sys, 75.29% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 0 total, 0B resident, 313M private, 1835M shared.
+PhysMem: 31G used (4530M wired, 11G compressor), 247M unused.
+VM: 431T vsize, 57G framework vsize, 11908829(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371533520/624G in, 162879318/304G out.
+Disks: 198397450/5355G read, 115569333/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  22M-
+Processes: 818 total, 3 running, 815 sleeping, 7487 threads 
+2026/12/03 16:22:08
+Load Avg: 8.55, 6.28, 4.85 
+CPU usage: 17.61% user, 6.62% sys, 75.75% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 0 total, 0B resident, 313M private, 1835M shared.
+PhysMem: 31G used (4529M wired, 11G compressor), 247M unused.
+VM: 431T vsize, 57G framework vsize, 11908829(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371533689/624G in, 162879492/304G out.
+Disks: 198397457/5355G read, 115569464/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  22M 
+Processes: 818 total, 4 running, 814 sleeping, 7479 threads 
+2026/12/03 16:22:09
+Load Avg: 8.55, 6.28, 4.85 
+CPU usage: 21.25% user, 6.61% sys, 72.13% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 0 total, 0B resident, 313M private, 1835M shared.
+PhysMem: 31G used (4546M wired, 11G compressor), 245M unused.
+VM: 431T vsize, 57G framework vsize, 11908829(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371533777/624G in, 162879619/304G out.
+Disks: 198397466/5355G read, 115569466/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  22M 
+Processes: 818 total, 4 running, 1 stuck, 813 sleeping, 7455 threads 
+2026/12/03 16:22:10
+Load Avg: 8.55, 6.28, 4.85 
+CPU usage: 18.9% user, 6.12% sys, 75.78% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 0 total, 0B resident, 313M private, 1835M shared.
+PhysMem: 31G used (4549M wired, 11G compressor), 175M unused.
+VM: 431T vsize, 57G framework vsize, 11908829(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371533793/624G in, 162879629/304G out.
+Disks: 198397479/5355G read, 115569470/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  22M-
+Processes: 818 total, 4 running, 814 sleeping, 7455 threads 
+2026/12/03 16:22:11
+Load Avg: 8.55, 6.28, 4.85 
+CPU usage: 17.82% user, 6.73% sys, 75.43% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 0 total, 0B resident, 313M private, 1835M shared.
+PhysMem: 31G used (4499M wired, 11G compressor), 173M unused.
+VM: 431T vsize, 57G framework vsize, 11908829(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371533843/624G in, 162879646/304G out.
+Disks: 198397486/5355G read, 115569911/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  22M 
+Processes: 818 total, 4 running, 814 sleeping, 7436 threads 
+2026/12/03 16:22:12
+Load Avg: 8.42, 6.30, 4.87 
+CPU usage: 17.70% user, 6.98% sys, 75.31% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 0 total, 0B resident, 313M private, 1835M shared.
+PhysMem: 31G used (4266M wired, 11G compressor), 173M unused.
+VM: 431T vsize, 57G framework vsize, 11908849(20) swapins, 39310352(0) swapouts.
+Networks: packets: 371534019/624G in, 162879797/304G out.
+Disks: 198397501/5355G read, 115570027/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  22M 
+Processes: 818 total, 6 running, 812 sleeping, 7421 threads 
+2026/12/03 16:22:14
+Load Avg: 8.42, 6.30, 4.87 
+CPU usage: 16.42% user, 6.63% sys, 76.93% idle 
+SharedLibs: 632M resident, 137M data, 112M linkedit.
+MemRegions: 0 total, 0B resident, 313M private, 1835M shared.
+PhysMem: 31G used (4429M wired, 11G compressor), 179M unused.
+VM: 431T vsize, 57G framework vsize, 11908849(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534123/624G in, 162879883/304G out.
+Disks: 198397510/5355G read, 115570035/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  22M 
+Processes: 818 total, 5 running, 813 sleeping, 7418 threads 
+2026/12/03 16:22:15
+Load Avg: 8.42, 6.30, 4.87 
+CPU usage: 18.23% user, 5.75% sys, 76.1% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1835M shared.
+PhysMem: 31G used (4407M wired, 11G compressor), 164M unused.
+VM: 431T vsize, 57G framework vsize, 11908849(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534143/624G in, 162879897/304G out.
+Disks: 198397538/5355G read, 115570039/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.7  23M+
+Processes: 818 total, 4 running, 814 sleeping, 7426 threads 
+2026/12/03 16:22:16
+Load Avg: 8.42, 6.30, 4.87 
+CPU usage: 22.25% user, 6.30% sys, 71.43% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1835M shared.
+PhysMem: 31G used (4545M wired, 11G compressor), 163M unused.
+VM: 431T vsize, 57G framework vsize, 11908849(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534157/624G in, 162879905/304G out.
+Disks: 198397544/5355G read, 115570049/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  23M-
+Processes: 818 total, 2 running, 816 sleeping, 7434 threads 
+2026/12/03 16:22:17
+Load Avg: 8.31, 6.31, 4.88 
+CPU usage: 18.18% user, 8.32% sys, 73.49% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1835M shared.
+PhysMem: 31G used (4383M wired, 11G compressor), 127M unused.
+VM: 431T vsize, 57G framework vsize, 11908849(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534281/624G in, 162880081/304G out.
+Disks: 198397617/5355G read, 115570354/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  23M 
+Processes: 818 total, 6 running, 812 sleeping, 7452 threads 
+2026/12/03 16:22:18
+Load Avg: 8.31, 6.31, 4.88 
+CPU usage: 20.4% user, 8.31% sys, 71.64% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1835M shared.
+PhysMem: 31G used (4564M wired, 11G compressor), 99M unused.
+VM: 431T vsize, 57G framework vsize, 11908849(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534485/624G in, 162880288/304G out.
+Disks: 198397767/5355G read, 115570397/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  23M 
+Processes: 818 total, 4 running, 814 sleeping, 7465 threads 
+2026/12/03 16:22:20
+Load Avg: 8.31, 6.31, 4.88 
+CPU usage: 23.74% user, 10.99% sys, 65.25% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1835M shared.
+PhysMem: 31G used (4541M wired, 11G compressor), 95M unused.
+VM: 431T vsize, 57G framework vsize, 11908849(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534527/624G in, 162880301/304G out.
+Disks: 198397799/5355G read, 115570412/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  22M-
+Processes: 818 total, 5 running, 813 sleeping, 7471 threads 
+2026/12/03 16:22:21
+Load Avg: 8.31, 6.31, 4.88 
+CPU usage: 20.62% user, 9.95% sys, 69.41% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1835M shared.
+PhysMem: 31G used (4461M wired, 11G compressor), 95M unused.
+VM: 431T vsize, 57G framework vsize, 11908849(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534542/624G in, 162880314/304G out.
+Disks: 198397805/5355G read, 115570420/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  23M+
+Processes: 816 total, 4 running, 812 sleeping, 7468 threads 
+2026/12/03 16:22:22
+Load Avg: 8.31, 6.31, 4.88 
+CPU usage: 17.74% user, 7.11% sys, 75.14% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 45 total, 1584K resident, 0B private, 1835M shared.
+PhysMem: 31G used (4430M wired, 11G compressor), 90M unused.
+VM: 430T vsize, 57G framework vsize, 11908849(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534559/624G in, 162880320/304G out.
+Disks: 198397815/5355G read, 115570430/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  23M-
+Processes: 818 total, 3 running, 815 sleeping, 7599 threads 
+2026/12/03 16:22:23
+Load Avg: 8.20, 6.32, 4.89 
+CPU usage: 26.89% user, 9.79% sys, 63.30% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 405 total, 14M resident, 0B private, 1836M shared.
+PhysMem: 31G used (4484M wired, 11G compressor), 96M unused.
+VM: 431T vsize, 57G framework vsize, 11908853(4) swapins, 39310352(0) swapouts.
+Networks: packets: 371534733/624G in, 162880521/304G out.
+Disks: 198399334/5356G read, 115570465/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  23M 
+Processes: 818 total, 5 running, 813 sleeping, 7584 threads 
+2026/12/03 16:22:24
+Load Avg: 8.20, 6.32, 4.89 
+CPU usage: 17.53% user, 7.32% sys, 75.14% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1836M shared.
+PhysMem: 31G used (4520M wired, 11G compressor), 92M unused.
+VM: 431T vsize, 57G framework vsize, 11908853(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534739/624G in, 162880526/304G out.
+Disks: 198399572/5356G read, 115570469/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  23M 
+Processes: 817 total, 8 running, 809 sleeping, 7588 threads 
+2026/12/03 16:22:26
+Load Avg: 8.20, 6.32, 4.89 
+CPU usage: 24.78% user, 11.1% sys, 64.19% idle 
+SharedLibs: 629M resident, 138M data, 111M linkedit.
+MemRegions: 45 total, 1632K resident, 0B private, 1836M shared.
+PhysMem: 31G used (4570M wired, 11G compressor), 111M unused.
+VM: 431T vsize, 57G framework vsize, 11908853(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534964/624G in, 162880678/304G out.
+Disks: 198399815/5356G read, 115570477/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  23M+
+Processes: 820 total, 6 running, 814 sleeping, 7598 threads 
+2026/12/03 16:22:27
+Load Avg: 8.20, 6.32, 4.89 
+CPU usage: 24.82% user, 10.79% sys, 64.37% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 210 total, 6960K resident, 4864K private, 1836M shared.
+PhysMem: 31G used (4505M wired, 11G compressor), 114M unused.
+VM: 432T vsize, 57G framework vsize, 11908853(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371534988/624G in, 162880701/304G out.
+Disks: 198402812/5356G read, 115570719/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  23M-
+Processes: 821 total, 11 running, 810 sleeping, 7597 threads 
+2026/12/03 16:22:28
+Load Avg: 7.95, 6.30, 4.89 
+CPU usage: 29.57% user, 12.2% sys, 58.40% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 98 total, 3424K resident, 4864K private, 1836M shared.
+PhysMem: 31G used (4576M wired, 11G compressor), 127M unused.
+VM: 432T vsize, 57G framework vsize, 11908853(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371535206/624G in, 162880904/304G out.
+Disks: 198405050/5356G read, 115570740/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  23M-
+Processes: 833 total, 17 running, 1 stuck, 815 sleeping, 7803 threads 
+2026/12/03 16:22:29
+Load Avg: 7.95, 6.30, 4.89 
+CPU usage: 37.65% user, 21.21% sys, 41.13% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 27308 total, 169M resident, 4864K private, 1925M shared.
+PhysMem: 31G used (4512M wired, 11G compressor), 131M unused.
+VM: 441T vsize, 57G framework vsize, 11908853(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371535355/624G in, 162880981/304G out.
+Disks: 198410923/5356G read, 115572131/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  25M+
+Processes: 840 total, 7 running, 833 sleeping, 7982 threads 
+2026/12/03 16:22:30
+Load Avg: 7.95, 6.30, 4.89 
+CPU usage: 40.39% user, 18.65% sys, 40.95% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 37318 total, 141M resident, 4864K private, 1928M shared.
+PhysMem: 31G used (4753M wired, 12G compressor), 135M unused.
+VM: 448T vsize, 57G framework vsize, 11908853(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371535645/624G in, 162881257/304G out.
+Disks: 198414491/5356G read, 115572783/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  26M+
+Processes: 840 total, 7 running, 1 stuck, 832 sleeping, 7994 threads 
+2026/12/03 16:22:32
+Load Avg: 7.95, 6.30, 4.89 
+CPU usage: 29.8% user, 10.19% sys, 60.72% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 4864K private, 1928M shared.
+PhysMem: 31G used (4758M wired, 12G compressor), 134M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(4) swapins, 39310352(0) swapouts.
+Networks: packets: 371535677/624G in, 162881284/304G out.
+Disks: 198415242/5356G read, 115573024/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.8  30M+
+Processes: 840 total, 6 running, 834 sleeping, 7946 threads 
+2026/12/03 16:22:33
+Load Avg: 7.71, 6.27, 4.89 
+CPU usage: 26.87% user, 11.93% sys, 61.18% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 4864K private, 1928M shared.
+PhysMem: 31G used (4859M wired, 12G compressor), 162M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371535751/624G in, 162881427/304G out.
+Disks: 198415471/5356G read, 115573125/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.9  32M+
+Processes: 840 total, 4 running, 836 sleeping, 7951 threads 
+2026/12/03 16:22:34
+Load Avg: 7.71, 6.27, 4.89 
+CPU usage: 26.20% user, 9.51% sys, 64.27% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 4864K private, 1928M shared.
+PhysMem: 31G used (4632M wired, 12G compressor), 116M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371535784/624G in, 162881448/304G out.
+Disks: 198415527/5356G read, 115573157/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 4.2  49M+
+Processes: 840 total, 4 running, 836 sleeping, 7878 threads 
+2026/12/03 16:22:35
+Load Avg: 7.71, 6.27, 4.89 
+CPU usage: 22.67% user, 8.36% sys, 68.95% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 4864K private, 1928M shared.
+PhysMem: 31G used (4674M wired, 12G compressor), 120M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371535853/624G in, 162881524/304G out.
+Disks: 198415572/5356G read, 115573174/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.7  37M-
+Processes: 840 total, 5 running, 835 sleeping, 7874 threads 
+2026/12/03 16:22:36
+Load Avg: 7.71, 6.27, 4.89 
+CPU usage: 20.55% user, 7.55% sys, 71.89% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 4864K private, 1928M shared.
+PhysMem: 31G used (4590M wired, 12G compressor), 89M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371535918/624G in, 162881582/304G out.
+Disks: 198415615/5356G read, 115573184/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 6.5  52M+
+Processes: 840 total, 5 running, 835 sleeping, 7785 threads 
+2026/12/03 16:22:38
+Load Avg: 7.65, 6.29, 4.90 
+CPU usage: 22.90% user, 9.44% sys, 67.64% idle 
+SharedLibs: 625M resident, 136M data, 111M linkedit.
+MemRegions: 0 total, 0B resident, 4864K private, 1928M shared.
+PhysMem: 31G used (4585M wired, 12G compressor), 91M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371535943/624G in, 162881597/304G out.
+Disks: 198416232/5356G read, 115573195/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 7.8  51M-
+Processes: 840 total, 6 running, 834 sleeping, 7759 threads 
+2026/12/03 16:22:39
+Load Avg: 7.65, 6.29, 4.90 
+CPU usage: 22.82% user, 7.56% sys, 69.61% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1928M shared.
+PhysMem: 31G used (4640M wired, 12G compressor), 85M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371536018/624G in, 162881634/304G out.
+Disks: 198416239/5356G read, 115573530/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.3  27M-
+Processes: 840 total, 4 running, 836 sleeping, 7772 threads 
+2026/12/03 16:22:40
+Load Avg: 7.65, 6.29, 4.90 
+CPU usage: 23.98% user, 9.79% sys, 66.21% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 36942 total, 123M resident, 0B private, 1930M shared.
+PhysMem: 31G used (4724M wired, 12G compressor), 86M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371536142/624G in, 162881756/304G out.
+Disks: 198416541/5356G read, 115573801/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  27M 
+Processes: 840 total, 7 running, 833 sleeping, 7763 threads 
+2026/12/03 16:22:41
+Load Avg: 7.65, 6.29, 4.90 
+CPU usage: 23.7% user, 11.14% sys, 65.78% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 1930M shared.
+PhysMem: 31G used (4703M wired, 12G compressor), 123M unused.
+VM: 448T vsize, 57G framework vsize, 11908857(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371536218/624G in, 162881883/304G out.
+Disks: 198416780/5356G read, 115576023/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  27M 
+Processes: 842 total, 5 running, 837 sleeping, 7834 threads 
+2026/12/03 16:22:42
+Load Avg: 8.00, 6.38, 4.95 
+CPU usage: 25.91% user, 12.6% sys, 62.2% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 91 total, 2864K resident, 0B private, 1931M shared.
+PhysMem: 31G used (4826M wired, 12G compressor), 98M unused.
+VM: 449T vsize, 57G framework vsize, 11908861(4) swapins, 39310352(0) swapouts.
+Networks: packets: 371536384/624G in, 162881983/304G out.
+Disks: 198418040/5356G read, 115576430/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  27M 
+Processes: 863 total, 5 running, 858 sleeping, 8264 threads 
+2026/12/03 16:22:44
+Load Avg: 8.00, 6.38, 4.95 
+CPU usage: 56.46% user, 29.80% sys, 13.73% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 74650 total, 636M resident, 0B private, 2049M shared.
+PhysMem: 31G used (4911M wired, 13G compressor), 207M unused.
+VM: 466T vsize, 57G framework vsize, 11908861(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371538278/624G in, 162883905/305G out.
+Disks: 198419351/5356G read, 115580431/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  27M+
+Processes: 853 total, 5 running, 848 sleeping, 8072 threads 
+2026/12/03 16:22:45
+Load Avg: 8.00, 6.38, 4.95 
+CPU usage: 52.6% user, 15.26% sys, 32.66% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2049M shared.
+PhysMem: 30G used (4811M wired, 13G compressor), 733M unused.
+VM: 459T vsize, 57G framework vsize, 11908861(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371539917/624G in, 162885530/305G out.
+Disks: 198420015/5356G read, 115580905/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  27M-
+Processes: 853 total, 6 running, 847 sleeping, 8071 threads 
+2026/12/03 16:22:46
+Load Avg: 8.00, 6.38, 4.95 
+CPU usage: 21.57% user, 9.8% sys, 69.33% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2049M shared.
+PhysMem: 31G used (4764M wired, 13G compressor), 561M unused.
+VM: 459T vsize, 57G framework vsize, 11908861(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371539977/624G in, 162885578/305G out.
+Disks: 198420104/5356G read, 115581107/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  27M 
+Processes: 853 total, 7 running, 846 sleeping, 8057 threads 
+2026/12/03 16:22:47
+Load Avg: 8.00, 6.38, 4.95 
+CPU usage: 23.11% user, 8.81% sys, 68.6% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2049M shared.
+PhysMem: 31G used (4485M wired, 13G compressor), 432M unused.
+VM: 459T vsize, 57G framework vsize, 11908861(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540021/624G in, 162885628/305G out.
+Disks: 198420485/5356G read, 115581374/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.6  28M+
+Processes: 853 total, 10 running, 843 sleeping, 7989 threads 
+2026/12/03 16:22:48
+Load Avg: 8.24, 6.46, 4.98 
+CPU usage: 27.39% user, 11.54% sys, 61.5% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 13499 total, 63M resident, 0B private, 2055M shared.
+PhysMem: 31G used (4637M wired, 12G compressor), 220M unused.
+VM: 456T vsize, 57G framework vsize, 11908861(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540220/624G in, 162885809/305G out.
+Disks: 198420911/5356G read, 115581616/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 1.5  28M+
+Processes: 842 total, 5 running, 837 sleeping, 7742 threads 
+2026/12/03 16:22:50
+Load Avg: 8.24, 6.46, 4.98 
+CPU usage: 25.97% user, 10.96% sys, 63.6% idle 
+SharedLibs: 636M resident, 138M data, 114M linkedit.
+MemRegions: 3010 total, 13M resident, 0B private, 2056M shared.
+PhysMem: 30G used (4436M wired, 12G compressor), 1297M unused.
+VM: 445T vsize, 57G framework vsize, 11908865(4) swapins, 39310352(0) swapouts.
+Networks: packets: 371540349/624G in, 162885995/305G out.
+Disks: 198420953/5356G read, 115582390/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.3  34M+
+Processes: 842 total, 6 running, 836 sleeping, 7735 threads 
+2026/12/03 16:22:51
+Load Avg: 8.24, 6.46, 4.98 
+CPU usage: 17.91% user, 5.89% sys, 76.19% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2056M shared.
+PhysMem: 30G used (4269M wired, 12G compressor), 1279M unused.
+VM: 445T vsize, 57G framework vsize, 11908865(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540374/624G in, 162886011/305G out.
+Disks: 198420961/5356G read, 115582396/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  28M-
+Processes: 842 total, 7 running, 835 sleeping, 7733 threads 
+2026/12/03 16:22:52
+Load Avg: 8.24, 6.46, 4.98 
+CPU usage: 23.25% user, 7.64% sys, 69.10% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2056M shared.
+PhysMem: 30G used (4314M wired, 12G compressor), 1082M unused.
+VM: 445T vsize, 57G framework vsize, 11908865(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540387/624G in, 162886026/305G out.
+Disks: 198421005/5356G read, 115582453/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  28M 
+Processes: 842 total, 6 running, 836 sleeping, 7769 threads 
+2026/12/03 16:22:53
+Load Avg: 7.74, 6.38, 4.96 
+CPU usage: 22.2% user, 10.12% sys, 67.85% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2056M shared.
+PhysMem: 30G used (4520M wired, 12G compressor), 680M unused.
+VM: 445T vsize, 57G framework vsize, 11908873(8) swapins, 39310352(0) swapouts.
+Networks: packets: 371540565/624G in, 162886077/305G out.
+Disks: 198421027/5356G read, 115582455/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  28M 
+Processes: 842 total, 4 running, 838 sleeping, 7727 threads 
+2026/12/03 16:22:54
+Load Avg: 7.74, 6.38, 4.96 
+CPU usage: 20.31% user, 8.15% sys, 71.53% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2056M shared.
+PhysMem: 31G used (4391M wired, 12G compressor), 661M unused.
+VM: 445T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540575/624G in, 162886081/305G out.
+Disks: 198421054/5356G read, 115582467/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  39M+
+Processes: 842 total, 3 running, 839 sleeping, 7689 threads 
+2026/12/03 16:22:55
+Load Avg: 7.74, 6.38, 4.96 
+CPU usage: 18.92% user, 6.42% sys, 74.64% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 47 total, 1632K resident, 0B private, 2056M shared.
+PhysMem: 31G used (4573M wired, 12G compressor), 632M unused.
+VM: 445T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540650/624G in, 162886123/305G out.
+Disks: 198421192/5356G read, 115582488/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  34M-
+Processes: 842 total, 5 running, 837 sleeping, 7701 threads 
+2026/12/03 16:22:57
+Load Avg: 7.74, 6.38, 4.96 
+CPU usage: 22.11% user, 7.4% sys, 70.84% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2056M shared.
+PhysMem: 31G used (4519M wired, 12G compressor), 621M unused.
+VM: 445T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540675/624G in, 162886136/305G out.
+Disks: 198421251/5356G read, 115582814/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  34M 
+Processes: 842 total, 4 running, 838 sleeping, 7733 threads 
+2026/12/03 16:22:58
+Load Avg: 7.60, 6.38, 4.97 
+CPU usage: 21.42% user, 7.82% sys, 70.74% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2056M shared.
+PhysMem: 31G used (4548M wired, 12G compressor), 605M unused.
+VM: 445T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540855/624G in, 162886378/305G out.
+Disks: 198421255/5356G read, 115582902/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  34M 
+Processes: 838 total, 6 running, 832 sleeping, 7656 threads 
+2026/12/03 16:22:59
+Load Avg: 7.60, 6.38, 4.97 
+CPU usage: 19.92% user, 6.71% sys, 73.35% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2056M shared.
+PhysMem: 31G used (4555M wired, 12G compressor), 633M unused.
+VM: 440T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540951/624G in, 162886443/305G out.
+Disks: 198421273/5356G read, 115583091/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.1  33M-
+Processes: 838 total, 4 running, 834 sleeping, 7648 threads 
+2026/12/03 16:23:00
+Load Avg: 7.60, 6.38, 4.97 
+CPU usage: 22.82% user, 7.51% sys, 69.66% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2056M shared.
+PhysMem: 31G used (4533M wired, 12G compressor), 538M unused.
+VM: 440T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371540962/624G in, 162886446/305G out.
+Disks: 198421326/5356G read, 115583301/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  33M-
+Processes: 840 total, 3 running, 837 sleeping, 7651 threads 
+2026/12/03 16:23:01
+Load Avg: 7.60, 6.38, 4.97 
+CPU usage: 20.60% user, 6.72% sys, 72.67% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 1011 total, 4752K resident, 0B private, 2057M shared.
+PhysMem: 31G used (4557M wired, 12G compressor), 503M unused.
+VM: 441T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371541026/624G in, 162886485/305G out.
+Disks: 198421334/5356G read, 115583307/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  33M 
+Processes: 840 total, 5 running, 835 sleeping, 7592 threads 
+2026/12/03 16:23:03
+Load Avg: 7.31, 6.34, 4.96 
+CPU usage: 18.56% user, 6.30% sys, 75.12% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2057M shared.
+PhysMem: 31G used (4534M wired, 12G compressor), 475M unused.
+VM: 441T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371541054/624G in, 162886506/305G out.
+Disks: 198421412/5356G read, 115583553/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  33M 
+Processes: 840 total, 5 running, 835 sleeping, 7586 threads 
+2026/12/03 16:23:04
+Load Avg: 7.31, 6.34, 4.96 
+CPU usage: 20.26% user, 8.2% sys, 71.71% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2057M shared.
+PhysMem: 31G used (4378M wired, 12G compressor), 407M unused.
+VM: 441T vsize, 57G framework vsize, 11908873(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371542355/624G in, 162886667/305G out.
+Disks: 198424766/5356G read, 115583710/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  33M 
+Processes: 840 total, 3 running, 837 sleeping, 7582 threads 
+2026/12/03 16:23:05
+Load Avg: 7.31, 6.34, 4.96 
+CPU usage: 25.32% user, 10.58% sys, 64.9% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2057M shared.
+PhysMem: 31G used (4556M wired, 12G compressor), 365M unused.
+VM: 441T vsize, 57G framework vsize, 11908881(8) swapins, 39310352(0) swapouts.
+Networks: packets: 371550996/624G in, 162887126/305G out.
+Disks: 198428655/5356G read, 115583725/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  33M 
+Processes: 839 total, 4 running, 835 sleeping, 7550 threads 
+2026/12/03 16:23:06
+Load Avg: 7.31, 6.34, 4.96 
+CPU usage: 20.80% user, 8.0% sys, 71.19% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2057M shared.
+PhysMem: 31G used (4539M wired, 12G compressor), 358M unused.
+VM: 440T vsize, 57G framework vsize, 11908881(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371559638/624G in, 162887479/305G out.
+Disks: 198428679/5356G read, 115583754/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  33M 
+Processes: 839 total, 4 running, 835 sleeping, 7542 threads 
+2026/12/03 16:23:07
+Load Avg: 7.13, 6.31, 4.96 
+CPU usage: 19.43% user, 7.12% sys, 73.43% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2057M shared.
+PhysMem: 31G used (4518M wired, 12G compressor), 346M unused.
+VM: 440T vsize, 57G framework vsize, 11908881(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371566943/624G in, 162887789/305G out.
+Disks: 198428685/5356G read, 115583782/2748G written.
+
+PID    COMMAND          %CPU MEM 
+33674  com.apple.WebKit 0.0  33M 
+Processes: 837 total, 5 running, 832 sleeping, 7742 threads 
+2026/12/03 16:23:08
+Load Avg: 7.13, 6.31, 4.96 
+CPU usage: 31.77% user, 14.20% sys, 54.1% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 857 total, 12M resident, 0B private, 2065M shared.
+PhysMem: 31G used (4648M wired, 11G compressor), 98M unused.
+VM: 439T vsize, 57G framework vsize, 11908901(20) swapins, 39310352(0) swapouts.
+Networks: packets: 371574965/624G in, 162888413/305G out.
+Disks: 198429966/5356G read, 115584204/2748G written.
+
+PID    COMMAND          %CPU MEM 
+Processes: 838 total, 5 running, 833 sleeping, 7761 threads 
+2026/12/03 16:23:10
+Load Avg: 7.13, 6.31, 4.96 
+CPU usage: 27.67% user, 14.1% sys, 58.30% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 1083 total, 247M resident, 0B private, 2087M shared.
+PhysMem: 31G used (4574M wired, 11G compressor), 83M unused.
+VM: 439T vsize, 57G framework vsize, 11908901(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371582996/624G in, 162888841/305G out.
+Disks: 198430382/5356G read, 115584467/2748G written.
+
+PID    COMMAND          %CPU MEM 
+Processes: 837 total, 5 running, 832 sleeping, 7765 threads 
+2026/12/03 16:23:11
+Load Avg: 7.13, 6.31, 4.96 
+CPU usage: 36.52% user, 12.3% sys, 51.43% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2087M shared.
+PhysMem: 31G used (4669M wired, 11G compressor), 84M unused.
+VM: 439T vsize, 57G framework vsize, 11908901(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371588732/624G in, 162889579/305G out.
+Disks: 198430780/5356G read, 115585390/2748G written.
+
+PID    COMMAND          %CPU MEM 
+Processes: 832 total, 7 running, 825 sleeping, 7747 threads 
+2026/12/03 16:23:12
+Load Avg: 7.13, 6.31, 4.96 
+CPU usage: 25.66% user, 9.38% sys, 64.95% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2087M shared.
+PhysMem: 31G used (4574M wired, 11G compressor), 83M unused.
+VM: 436T vsize, 57G framework vsize, 11908901(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371595396/624G in, 162890064/305G out.
+Disks: 198430802/5356G read, 115585414/2748G written.
+
+PID    COMMAND          %CPU MEM 
+Processes: 829 total, 5 running, 824 sleeping, 7639 threads 
+2026/12/03 16:23:13
+Load Avg: 7.04, 6.31, 4.97 
+CPU usage: 31.72% user, 11.58% sys, 56.69% idle 
+SharedLibs: 638M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2087M shared.
+PhysMem: 31G used (4649M wired, 12G compressor), 137M unused.
+VM: 435T vsize, 57G framework vsize, 11908901(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371603150/624G in, 162890882/305G out.
+Disks: 198431052/5356G read, 115585681/2748G written.
+
+PID    COMMAND          %CPU MEM 
+Processes: 827 total, 4 running, 823 sleeping, 7532 threads 
+2026/12/03 16:23:14
+Load Avg: 7.04, 6.31, 4.97 
+CPU usage: 28.28% user, 8.3% sys, 63.68% idle 
+SharedLibs: 654M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2087M shared.
+PhysMem: 31G used (4644M wired, 12G compressor), 74M unused.
+VM: 434T vsize, 57G framework vsize, 11908905(4) swapins, 39310352(0) swapouts.
+Networks: packets: 371611669/624G in, 162891341/305G out.
+Disks: 198431064/5356G read, 115585951/2748G written.
+
+PID    COMMAND          %CPU MEM 
+Processes: 827 total, 5 running, 822 sleeping, 7512 threads 
+2026/12/03 16:23:16
+Load Avg: 7.04, 6.31, 4.97 
+CPU usage: 23.24% user, 7.81% sys, 68.93% idle 
+SharedLibs: 654M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2087M shared.
+PhysMem: 31G used (4519M wired, 12G compressor), 66M unused.
+VM: 434T vsize, 57G framework vsize, 11908905(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371620270/624G in, 162891755/305G out.
+Disks: 198431080/5356G read, 115586138/2748G written.
+
+PID    COMMAND          %CPU MEM 
+Processes: 827 total, 6 running, 821 sleeping, 7507 threads 
+2026/12/03 16:23:17
+Load Avg: 7.04, 6.31, 4.97 
+CPU usage: 29.82% user, 8.91% sys, 61.26% idle 
+SharedLibs: 654M resident, 139M data, 114M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2087M shared.
+PhysMem: 31G used (4705M wired, 12G compressor), 78M unused.
+VM: 434T vsize, 57G framework vsize, 11908905(0) swapins, 39310352(0) swapouts.
+Networks: packets: 371627288/624G in, 162892336/305G out.
+Disks: 198431419/5356G read, 115586464/2748G written.
+
+PID    COMMAND          %CPU MEM 

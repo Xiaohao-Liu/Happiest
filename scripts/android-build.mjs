@@ -1,0 +1,96 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+process.chdir(fileURLToPath(new URL("..", import.meta.url)));
+const layout = process.argv[2] ?? "phone";
+if (layout !== "phone" && layout !== "hd") throw new Error("Expected phone or hd.");
+const env = {
+  ...process.env,
+  VITE_HAPPIEST_MOBILE_LAYOUT: layout,
+  HAPPIEST_ANDROID_VARIANT: layout,
+  CARGO_PROFILE_DEV_DEBUG: "0",
+  CARGO_PROFILE_DEV_STRIP: "symbols",
+};
+const tauri = join(process.cwd(), "node_modules/.bin/tauri");
+function run(args) {
+  const result = spawnSync(tauri, args, { env, stdio: "inherit" });
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+const android = "src-tauri/gen/android";
+if (!existsSync(join(android, "app/build.gradle.kts"))) run(["android", "init"]);
+const gradle = join(android, "app/build.gradle.kts");
+const manifest = join(android, "app/src/main/AndroidManifest.xml");
+const name = "happiestAppName";
+const resources = join(android, "app/src/main/res");
+
+function prepareLauncherIcons() {
+  const generated = mkdtempSync(join(tmpdir(), "happiest-icons-"));
+  try {
+    run(["icon", "src-tauri/icons/icon.png", "--output", generated]);
+    for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
+      const folder = "mipmap-" + density;
+      mkdirSync(join(resources, folder), { recursive: true });
+      for (const launcher of ["ic_launcher", "ic_launcher_round"]) {
+        copyFileSync(join(generated, "android", folder, "ic_launcher.png"), join(resources, folder, launcher + ".png"));
+      }
+      rmSync(join(resources, folder, "ic_launcher_foreground.png"), { force: true });
+    }
+    for (const version of [26, 33]) {
+      for (const launcher of ["ic_launcher", "ic_launcher_round"]) {
+        rmSync(join(resources, "mipmap-anydpi-v" + version, launcher + ".xml"), { force: true });
+      }
+    }
+    for (const file of ["happiest_launcher_background.xml", "happiest_launcher_foreground.xml", "ic_launcher_background.xml"]) {
+      rmSync(join(resources, "drawable", file), { force: true });
+    }
+    rmSync(join(resources, "drawable-v24", "ic_launcher_foreground.xml"), { force: true });
+  } finally {
+    rmSync(generated, { recursive: true, force: true });
+  }
+}
+
+prepareLauncherIcons();
+const java = join(android, "app/src/main/java/dev/happiest/prototype");
+copyFileSync("src-tauri/android/PhoneUpdatePlugin.kt", join(java, "PhoneUpdatePlugin.kt"));
+copyFileSync("src-tauri/android/SshCredentialsPlugin.kt", join(java, "SshCredentialsPlugin.kt"));
+copyFileSync("src-tauri/android/BackNavigationPlugin.kt", join(java, "BackNavigationPlugin.kt"));
+
+let settings = readFileSync(gradle, "utf8");
+// API 37 requires a separate runtime permission for private IPv4 connections.
+settings = settings.replace(/targetSdk = \d+/, "targetSdk = 36");
+settings = settings.replace(/^\s*jniLibs\.keepDebugSymbols\.add\([^\n]+\n/gm, "\n");
+if (!settings.includes(name)) {
+  settings = settings.replace(/(applicationId = "[^"]+")/, `$1
+        val isHd = providers.environmentVariable("HAPPIEST_ANDROID_VARIANT").orNull == "hd"
+        if (isHd) applicationIdSuffix = ".hd"
+        manifestPlaceholders["${name}"] = if (isHd) "Happiest HD" else "Happiest"`);
+}
+writeFileSync(gradle, settings);
+let xml = readFileSync(manifest, "utf8");
+xml = xml.replace(/android:label="@string\/(?:app_name|main_activity_title)"/g, 'android:label="${' + name + '}"');
+if (!xml.includes("android.permission.REQUEST_INSTALL_PACKAGES")) {
+  xml = xml.replace('<uses-permission android:name="android.permission.INTERNET" />',
+    '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />');
+}
+if (!xml.includes("android:windowSoftInputMode")) {
+  xml = xml.replace('android:launchMode="singleTask"', 'android:launchMode="singleTask"\n            android:windowSoftInputMode="adjustResize"');
+}
+if (!xml.includes("android:allowBackup")) {
+  xml = xml.replace("<application", '<application\n        android:allowBackup="false"');
+}
+if (!xml.includes("android:roundIcon")) {
+  xml = xml.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"');
+}
+writeFileSync(manifest, xml);
+
+const artifacts = join("dist-mobile", layout === "hd" ? "Happiest-HD-Android-arm64.apk" : "Happiest-Android-arm64.apk");
+const apk = join(android, "app/build/outputs/apk/universal/debug/app-universal-debug.apk");
+rmSync(apk, { force: true });
+run(["android", "build", "--debug", "--apk", "--target", "aarch64"]);
+mkdirSync(dirname(artifacts), { recursive: true });
+copyFileSync(apk, artifacts);
+console.log(artifacts);

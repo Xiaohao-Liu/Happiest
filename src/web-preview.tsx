@@ -1,0 +1,281 @@
+import { ChevronRight, Compass, Minus, PanelRightOpen, Pin, RefreshCw, SquareArrowOutUpRight, X } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useEffect, useRef, useState } from "react";
+import { invoke, mobileClient } from "./native";
+import { getUiLanguage, uiText } from "./ui-language";
+
+export type WebDestination = "preview" | "window";
+export const previewRefreshShortcut = !mobileClient && isTauri() && navigator.platform.startsWith("Mac") ? "Meta+R" : undefined;
+export type WebPreviewSource = {
+  machineId: string;
+  machineName: string;
+  forward?: { id: string; name: string | null; remotePort: number };
+};
+export type OpenWebLink = (url: string, destination: WebDestination, source: WebPreviewSource) => Promise<void>;
+export type WebWindow = { label: string; url: string };
+type WebWindowEvent = ({ kind: "navigated" | "minimized" | "docked" } & WebWindow) | { kind: "closed"; label: string };
+
+export function openWebPreviewWindow(url: string, id?: string) {
+  return invoke<WebWindow>("open_web_preview_window", { url, id, language: getUiLanguage() });
+}
+
+function usePreviewEvents<T>(event: string, callback: (payload: T) => void, enabled = true) {
+  const latest = useRef(callback);
+  latest.current = callback;
+  useEffect(() => {
+    if (!enabled) return;
+    let disposed = false;
+    const stop = listen<T>(event, ({ payload }) => { if (!disposed) latest.current(payload); },
+      { target: getCurrentWebview().label });
+    void stop.catch(() => {});
+    return () => { disposed = true; void stop.then((remove) => remove()).catch(() => {}); };
+  }, [event, enabled]);
+}
+
+export function useWebWindowEvents(enabled: boolean, receive: (event: WebWindowEvent) => void) {
+  usePreviewEvents("web-preview-window", receive, enabled);
+}
+
+export function usePreviewRefreshShortcut(enabled: boolean) {
+  usePreviewEvents("refresh-preview", () => {
+    const modal = document.activeElement?.closest("dialog:modal") ?? Array.from(document.querySelectorAll("dialog:modal")).at(-1);
+    const buttons = (modal ?? document).querySelectorAll<HTMLButtonElement>("button[data-preview-refresh]:enabled");
+    Array.from(buttons).find((button) => button.getClientRects().length > 0)?.click();
+  }, enabled && !!previewRefreshShortcut);
+}
+
+function failure(error: unknown) {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && "message" in error) return String(error.message);
+  return uiText("无法打开网页预览。", "Could not open the web preview.");
+}
+
+export type WebPreviewEntry = {
+  key: string;
+  url: string;
+  address?: string;
+  source: WebPreviewSource;
+  window?: { label: string; minimized: boolean };
+  // Restored from the previous launch; the page loads only when the user reopens it.
+  dormant?: boolean;
+};
+
+export function readSavedWebPreviews(value: unknown): WebPreviewEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): WebPreviewEntry[] => {
+    const source = item?.source;
+    if (typeof item?.key !== "string" || typeof item.url !== "string" || !/^https?:\/\//i.test(item.url) ||
+      typeof source?.machineId !== "string" || typeof source.machineName !== "string") return [];
+    const forward = source.forward;
+    const validForward = forward && typeof forward.id === "string" && Number.isInteger(forward.remotePort)
+      ? { id: forward.id, name: typeof forward.name === "string" ? forward.name : null, remotePort: forward.remotePort }
+      : undefined;
+    return [{ key: item.key, url: item.url, dormant: true,
+      source: { machineId: source.machineId, machineName: source.machineName, forward: validForward } }];
+  }).slice(0, 40);
+}
+
+export function savedWebPreviews(items: WebPreviewEntry[]) {
+  return items.map(({ key, url, address, source }) => ({ key, url: address ?? url, source }));
+}
+
+export type ListedWebPreview = Omit<WebPreviewEntry, "window"> & { status: "window" | "right" | "minimized" };
+
+export function WebPreviewShelf({ items, onRestore, onClose }: {
+  items: ListedWebPreview[];
+  onRestore: (key: string) => void | Promise<void>;
+  onClose: (key: string) => void | Promise<void>;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState("");
+  if (!items.length) return null;
+
+  async function manage(key: string, action: typeof onRestore) {
+    setBusy(key);
+    setError("");
+    try {
+      await action(key);
+    } catch (error) {
+      setError(failure(error));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return <section className="web-preview-shelf">
+    <button type="button" className="web-preview-shelf-toggle" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
+      <ChevronRight aria-hidden="true" />
+      <span>{uiText("打开的网页", "Open pages")}</span>
+      <span className="web-preview-shelf-count">{items.length}</span>
+    </button>
+    {expanded && <ul>
+      {items.map((item) => {
+        const address = item.address ?? item.url;
+        const label = address.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+        const Icon = item.status === "window" ? SquareArrowOutUpRight : item.status === "right" ? PanelRightOpen : Minus;
+        const status = item.status === "window" ? uiText("独立窗口", "Separate window")
+          : item.status === "right" ? uiText("右侧窗口", "Right panel") : uiText("最小化", "Minimized");
+        const { machineName, forward } = item.source;
+        const forwardLabel = forward ? forward.name || uiText("端口转发", "Port forward") + " " + forward.remotePort : null;
+        const context = [machineName, forwardLabel].filter(Boolean).join(" · ");
+        return <li key={item.key} data-status={item.status}>
+          <button type="button" className="web-preview-shelf-restore" disabled={busy !== undefined}
+            aria-current={item.status === "right" || undefined} aria-label={[label, context, status].join(", ")}
+            title={address + "\n" + context + " · " + status} onClick={() => void manage(item.key, onRestore)}>
+            <Icon aria-hidden="true" />
+            <span className="web-preview-shelf-address">{label}</span>
+            <span className="web-preview-shelf-context">
+              {forward?.name && <span className="web-preview-shelf-forward">{forward.name}</span>}
+              <span>{machineName}</span>
+            </span>
+          </button>
+          <button type="button" className="icon-button" disabled={busy !== undefined}
+            aria-label={uiText("关闭网页预览", "Close web preview") + " " + label}
+            title={uiText("关闭网页预览", "Close web preview")} onClick={() => void manage(item.key, onClose)}><X /></button>
+        </li>;
+      })}
+    </ul>}
+    {error && <p className="web-preview-error" role="alert">{error}</p>}
+  </section>;
+}
+
+export function WebPreview({ url, standalone = false, close, minimize, onNavigate, onPopOut }: {
+  url: string;
+  standalone?: boolean;
+  close?: () => void;
+  minimize?: () => void;
+  onNavigate?: (address: string) => void;
+  onPopOut?: (window: WebWindow) => void;
+}) {
+  const [id, setId] = useState(() => crypto.randomUUID());
+  const area = useRef<HTMLDivElement>(null);
+  const [address, setAddress] = useState(url);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  usePreviewRefreshShortcut(standalone);
+  usePreviewEvents<[string, string]>("web-preview-page", ([source, current]) => {
+    if (source !== id) return;
+    setAddress(current);
+    onNavigate?.(current);
+  });
+
+  useEffect(() => {
+    const surface = area.current;
+    if (!surface) return;
+    let disposed = false;
+    let frame = 0;
+    let lastLayout = "";
+    let pending: Promise<void> | undefined;
+    function schedule() {
+      if (disposed || frame) return;
+      frame = requestAnimationFrame(update);
+    }
+    function update() {
+      frame = 0;
+      if (disposed || pending || !surface) return;
+      const rect = surface.getBoundingClientRect();
+      const x = Math.max(0, Math.round(rect.left));
+      const y = Math.max(0, Math.round(rect.top));
+      const width = Math.min(window.innerWidth, Math.round(rect.right)) - x;
+      const height = Math.min(window.innerHeight, Math.round(rect.bottom)) - y;
+      const bounds = width > 0 && height > 0 && !document.hidden && !document.querySelector("dialog:modal")
+        ? { x, y, width, height } : null;
+      const layout = JSON.stringify(bounds);
+      if (layout === lastLayout) return;
+      lastLayout = layout;
+      pending = invoke<void>("web_preview_layout", { id, url, bounds }).then(() => {
+        if (!disposed && bounds) setReady(true);
+      }).catch((error) => {
+        if (!disposed) setError(failure(error));
+      }).finally(() => {
+        pending = undefined;
+        schedule();
+      });
+    }
+    const resize = new ResizeObserver(schedule);
+    resize.observe(surface);
+    const dialogs = new MutationObserver((changes) => {
+      // Terminal output and sidebar renders do not affect the native preview's stacking.
+      const dialogChanged = changes.some((change) => {
+        if (change.type === "attributes") {
+          return change.target instanceof HTMLElement &&
+            (change.attributeName === "open" ? change.target instanceof HTMLDialogElement : change.target.contains(surface));
+        }
+        return [...change.addedNodes, ...change.removedNodes].some((node) =>
+          node instanceof Element && (node.matches("dialog[open]") || node.querySelector("dialog[open]")));
+      });
+      if (dialogChanged) schedule();
+    });
+    dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden"] });
+    window.addEventListener("resize", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      dialogs.disconnect();
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("visibilitychange", schedule);
+      void Promise.resolve(pending).then(() => invoke("web_preview_action", { id, action: "dispose" })).catch(() => {});
+    };
+  }, [id, url]);
+
+  async function act(action: "refresh" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
+    if (busy) return;
+    if (action === "close" && !standalone) {
+      close?.();
+      return;
+    }
+    if (action === "minimize" && !standalone) {
+      minimize?.();
+      return;
+    }
+    if (action === "refresh" && !ready) {
+      setError("");
+      setId(crypto.randomUUID());
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      if (action === "window") {
+        onPopOut?.(await openWebPreviewWindow(address, id));
+      } else {
+        await invoke("web_preview_action", { id, action, url: address });
+        if (action === "pin" || action === "unpin") setPinned(action === "pin");
+      }
+    } catch (error) {
+      setError(failure(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function tool(name: string, action: Parameters<typeof act>[0], Icon: typeof X, pressed?: boolean) {
+    const shortcut = action === "refresh" ? previewRefreshShortcut : undefined;
+    return <button type="button" className="icon-button" aria-label={name} title={shortcut ? name + " · ⌘R" : name} disabled={busy}
+      data-preview-refresh={action === "refresh" ? "" : undefined} aria-keyshortcuts={shortcut}
+      aria-pressed={pressed} onClick={() => void act(action)}><Icon aria-hidden="true" /></button>;
+  }
+
+  return <section className="web-preview" aria-label={uiText("网页预览", "Web preview")}>
+    <header className="web-preview-controls" data-tauri-drag-region={standalone ? "" : undefined}>
+      <span className="web-preview-address" title={address} data-tauri-drag-region={standalone ? "" : undefined}>{address}</span>
+      {tool(uiText("刷新网页", "Refresh page"), "refresh", RefreshCw)}
+      {standalone ? tool(uiText("移到右侧预览", "Move to right preview"), "dock", PanelRightOpen)
+        : tool(uiText("在独立窗口打开", "Open in separate window"), "window", SquareArrowOutUpRight)}
+      {standalone && tool(uiText("固定在 Happiest 上方", "Keep above Happiest"), pinned ? "unpin" : "pin", Pin, pinned)}
+      {tool(uiText("在外部浏览器打开", "Open in external browser"), "browser", Compass)}
+      {tool(uiText("收起到侧栏", "Minimize to sidebar"), "minimize", Minus)}
+      {tool(uiText("关闭网页预览", "Close web preview"), "close", X)}
+    </header>
+    {error && <p className="web-preview-error" role="alert">{error}</p>}
+    <div ref={area} className="web-preview-surface" />
+  </section>;
+}

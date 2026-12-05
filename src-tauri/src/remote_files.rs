@@ -1,0 +1,503 @@
+mod mutations;
+pub use mutations::{change, read_text, save_text, upload_dropped_files, upload_file, FileChange, FileDropResult, TextFile};
+
+use std::{collections::VecDeque, path::Path, time::Duration};
+
+use russh_sftp::client::SftpSession;
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use tokio::{
+    fs::File,
+    io::{self, AsyncRead, AsyncReadExt},
+    sync::oneshot,
+    time::{timeout_at, Instant},
+};
+
+use crate::ssh::{Machine, SshError};
+
+const DIRECTORY_LIMIT: usize = 1_000;
+const SCAN_DIRECTORY_LIMIT: usize = 100;
+const SCAN_ENTRY_LIMIT: usize = 8_000;
+const RECENT_LIMIT: usize = 160;
+pub(crate) const PREVIEW_LIMIT: u64 = 24 * 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum FileKind {
+    Directory,
+    File,
+    Symlink,
+    Other,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteEntry {
+    name: String,
+    path: String,
+    kind: FileKind,
+    size: Option<u64>,
+    modified_at: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct Directory {
+    path: String,
+    root: Option<String>,
+    entries: Vec<RemoteEntry>,
+    partial: bool,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub enum BrowsePath {
+    Directory(Directory),
+    File(RemoteEntry),
+}
+
+fn permitted_path(path: &str) -> Result<&str, SshError> {
+    if path.len() > 4096 || path.contains('\0') {
+        return Err("远端路径无效。".into());
+    }
+    Ok(if path.is_empty() { "." } else { path })
+}
+
+fn within(path: &str, root: &str) -> bool {
+    path == root
+        || root == "/"
+        || path
+            .strip_prefix(root)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
+async fn resolve(
+    sftp: &SftpSession,
+    path: &str,
+    root: Option<&str>,
+) -> Result<(String, Option<String>), SshError> {
+    let root = match root {
+        Some(root) => Some(
+            sftp.canonicalize(permitted_path(root)?)
+                .await
+                .map_err(|error| format!("无法定位会话目录：{error}"))?,
+        ),
+        None => None,
+    };
+    let requested = if path.is_empty() {
+        root.as_deref().unwrap_or(".")
+    } else {
+        path
+    };
+    let path = sftp
+        .canonicalize(permitted_path(requested)?)
+        .await
+        .map_err(|error| format!("无法定位远端路径：{error}"))?;
+    if root.as_ref().is_some_and(|root| !within(&path, root)) {
+        return Err("该路径位于会话目录之外。".into());
+    }
+    Ok((path, root))
+}
+
+async fn entries(sftp: &SftpSession, path: &str) -> Result<Vec<RemoteEntry>, SshError> {
+    let entries = sftp
+        .read_dir(path)
+        .await
+        .map_err(|error| format!("无法读取目录：{error}"))?;
+    Ok(entries
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+                return None;
+            }
+            let attrs = entry.metadata();
+            let kind = if attrs.is_symlink() {
+                FileKind::Symlink
+            } else if attrs.is_dir() {
+                FileKind::Directory
+            } else if attrs.is_regular() {
+                FileKind::File
+            } else {
+                FileKind::Other
+            };
+            Some(RemoteEntry {
+                path: format!("{}/{name}", path.trim_end_matches('/')),
+                name,
+                kind,
+                size: attrs.size.filter(|_| kind == FileKind::File),
+                modified_at: attrs.mtime,
+            })
+        })
+        .collect())
+}
+
+pub async fn list(
+    machine: &Machine,
+    path: &str,
+    root: Option<&str>,
+) -> Result<Directory, SshError> {
+    let connection = machine.sftp().await?;
+    let (path, root) = resolve(&connection.sftp, path, root).await?;
+    directory(&connection.sftp, path, root).await
+}
+
+async fn directory(sftp: &SftpSession, path: String, root: Option<String>) -> Result<Directory, SshError> {
+    let mut entries = entries(sftp, &path).await?;
+    entries
+        .sort_by_cached_key(|entry| (entry.kind != FileKind::Directory, entry.name.to_lowercase()));
+    let partial = entries.len() > DIRECTORY_LIMIT;
+    entries.truncate(DIRECTORY_LIMIT);
+    Ok(Directory {
+        path,
+        root,
+        entries,
+        partial,
+    })
+}
+
+pub async fn browse_path(
+    machine: &Machine,
+    path: &str,
+    base: &str,
+    root: Option<&str>,
+) -> Result<BrowsePath, SshError> {
+    let connection = machine.sftp().await?;
+    let sftp = &connection.sftp;
+    let path = permitted_path(path)?;
+    let requested = if path == "~" || path.starts_with("~/") {
+        let home = sftp.canonicalize(".").await.map_err(|error| format!("无法定位主目录：{error}"))?;
+        format!("{}/{}", home.trim_end_matches('/'), path.strip_prefix("~/").unwrap_or(""))
+    } else if path.starts_with('/') || base.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{}/{}", permitted_path(base)?.trim_end_matches('/'), path)
+    };
+    let (path, root) = resolve(sftp, &requested, root).await?;
+    let attrs = sftp.metadata(&path).await.map_err(|error| format!("无法读取路径：{error}"))?;
+    if attrs.is_dir() {
+        return Ok(BrowsePath::Directory(directory(sftp, path, root).await?));
+    }
+    if !attrs.is_regular() {
+        return Err("只能打开目录或普通文件。".into());
+    }
+    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    Ok(BrowsePath::File(RemoteEntry {
+        name, path, kind: FileKind::File, size: attrs.size, modified_at: attrs.mtime,
+    }))
+}
+
+pub async fn recent(machine: &Machine, root: &str, since: u64) -> Result<Directory, SshError> {
+    let connection = machine.sftp().await?;
+    let (path, _) = resolve(&connection.sftp, root, None).await?;
+    let mut pending = VecDeque::from([path.clone()]);
+    let mut scanned = 0;
+    let mut matches = Vec::new();
+    let mut partial = false;
+    let deadline = Instant::now() + Duration::from_secs(14);
+    for _ in 0..SCAN_DIRECTORY_LIMIT {
+        let Some(next) = pending.pop_front() else {
+            break;
+        };
+        let listed = match timeout_at(deadline, entries(&connection.sftp, &next)).await {
+            Ok(Ok(listed)) => listed,
+            Ok(Err(error)) if next == path => return Err(error),
+            Ok(Err(_)) => {
+                partial = true;
+                continue;
+            }
+            Err(_) => {
+                partial = true;
+                break;
+            }
+        };
+        for entry in listed {
+            scanned += 1;
+            if scanned > SCAN_ENTRY_LIMIT {
+                break;
+            }
+            if entry.name.starts_with('.') {
+                continue;
+            }
+            match entry.kind {
+                FileKind::Directory
+                    if !matches!(
+                        entry.name.as_str(),
+                        "node_modules" | "target" | "__pycache__" | "venv"
+                    ) =>
+                {
+                    pending.push_back(entry.path);
+                }
+                FileKind::File
+                    if entry
+                        .modified_at
+                        .is_some_and(|time| u64::from(time) >= since) =>
+                {
+                    matches.push(entry);
+                }
+                _ => {}
+            }
+        }
+        if scanned > SCAN_ENTRY_LIMIT {
+            partial = true;
+            break;
+        }
+    }
+    matches.sort_by(|a, b| {
+        b.modified_at
+            .cmp(&a.modified_at)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    partial |= !pending.is_empty() || matches.len() > RECENT_LIMIT;
+    matches.truncate(RECENT_LIMIT);
+    Ok(Directory {
+        root: Some(path.clone()),
+        path,
+        entries: matches,
+        partial,
+    })
+}
+
+async fn open_file(
+    sftp: &SftpSession,
+    path: &str,
+    root: Option<&str>,
+) -> Result<russh_sftp::client::fs::File, SshError> {
+    let (path, _) = resolve(sftp, path, root).await?;
+    let attrs = sftp
+        .metadata(&path)
+        .await
+        .map_err(|error| format!("无法读取文件信息：{error}"))?;
+    if !attrs.is_regular() {
+        return Err("只能打开普通文件。".into());
+    }
+    sftp.open(path)
+        .await
+        .map_err(|error| format!("无法打开文件：{error}").into())
+}
+
+pub async fn preview(
+    machine: &Machine,
+    path: &str,
+    root: Option<&str>,
+) -> Result<Vec<u8>, SshError> {
+    let connection = machine.sftp().await?;
+    let file = open_file(&connection.sftp, path, root).await?;
+    if file
+        .metadata()
+        .await
+        .ok()
+        .and_then(|attrs| attrs.size)
+        .is_some_and(|size| size > PREVIEW_LIMIT)
+    {
+        return Err("文件超过 24 MiB，建议下载查看。".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(PREVIEW_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|error| format!("读取文件失败：{error}"))?;
+    if bytes.len() as u64 > PREVIEW_LIMIT {
+        return Err("文件超过 24 MiB，建议下载查看。".into());
+    }
+    Ok(bytes)
+}
+
+pub async fn download(
+    app: AppHandle,
+    machine: &Machine,
+    path: &str,
+    root: Option<&str>,
+) -> Result<bool, SshError> {
+    let connection = machine.sftp().await?;
+    let remote = open_file(&connection.sftp, path, root).await?;
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("download");
+    let (send, recv) = oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("保存远端文件")
+        .set_file_name(name)
+        .save_file(move |choice| {
+            let _ = send.send(choice);
+        });
+    let Some(local) = recv.await.map_err(|_| "保存对话框已关闭。")? else {
+        return Ok(false);
+    };
+    let local = local
+        .into_path()
+        .map_err(|error| format!("无法使用保存位置：{error}"))?;
+    save_download(remote, &local).await?;
+    Ok(true)
+}
+
+pub async fn open_local_directory(
+    app: &AppHandle,
+    path: &str,
+    root: Option<&str>,
+) -> Result<(), SshError> {
+    if !cfg!(target_os = "macos") {
+        return Err("此设备不支持在 Finder 中打开目录。".into());
+    }
+    let connection = Machine::local().sftp().await?;
+    let (path, _) = resolve(&connection.sftp, path, root).await?;
+    let metadata = connection.sftp.metadata(&path).await
+        .map_err(|error| format!("无法读取目录：{error}"))?;
+    if !metadata.is_dir() {
+        return Err("请选择一个文件夹。".into());
+    }
+    app.opener().open_path(path, None::<&str>)
+        .map_err(|error| format!("无法在 Finder 中打开目录：{error}"))?;
+    Ok(())
+}
+
+pub async fn open_external(
+    app: &AppHandle,
+    machine: &Machine,
+    path: &str,
+    root: Option<&str>,
+) -> Result<(), SshError> {
+    let connection = machine.sftp().await?;
+    let mut remote = open_file(&connection.sftp, path, root).await?;
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| format!("无法定位应用缓存目录：{error}"))?
+        .join("external-files");
+    tokio::fs::create_dir_all(&cache)
+        .await
+        .map_err(|error| format!("无法创建外部打开缓存：{error}"))?;
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty() && *name != "." && *name != "..")
+        .unwrap_or("file");
+    let local = cache.join(format!("{}-{name}", uuid::Uuid::new_v4()));
+    let mut file = File::create(&local)
+        .await
+        .map_err(|error| format!("无法创建本地临时文件：{error}"))?;
+    io::copy(&mut remote, &mut file)
+        .await
+        .map_err(|error| format!("文件下载失败：{error}"))?;
+    file.sync_all()
+        .await
+        .map_err(|error| format!("无法写入本地临时文件：{error}"))?;
+    drop(file);
+    let local_path = local.to_string_lossy();
+    app.opener()
+        .open_path(local_path.as_ref(), None::<&str>)
+        .map_err(|error| format!("无法使用外部应用打开文件：{error}"))?;
+    Ok(())
+}
+
+async fn save_download(mut remote: impl AsyncRead + Unpin, local: &Path) -> Result<(), SshError> {
+    let parent = local.parent().ok_or("保存位置无效。")?;
+    let temp = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("无法创建临时文件：{error}"))?;
+    let mut writer = File::from_std(
+        temp.reopen()
+            .map_err(|error| format!("无法打开临时文件：{error}"))?,
+    );
+    io::copy(&mut remote, &mut writer)
+        .await
+        .map_err(|error| format!("文件下载失败：{error}"))?;
+    writer
+        .sync_all()
+        .await
+        .map_err(|error| format!("无法写入下载文件：{error}"))?;
+    drop(writer);
+    temp.persist(local)
+        .map_err(|error| format!("无法保存下载文件：{error}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn directory_scope_requires_a_path_component_boundary() {
+        assert!(within("/work/app", "/work/app"));
+        assert!(within("/work/app/data", "/work/app"));
+        assert!(within("/work", "/"));
+        assert!(!within("/work/app-backup/data", "/work/app"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a local SFTP server executable"]
+    async fn browse_path_resolves_files_and_folders_within_the_root() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("project");
+        let folder = root.join("sub folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("note.md");
+        std::fs::write(&file, b"sample").unwrap();
+        let root = root.to_str().unwrap();
+        let folder = folder.to_str().unwrap();
+        let machine = Machine::local();
+        let entry = browse_path(&machine, "sub folder", root, Some(root)).await.unwrap();
+        assert!(matches!(entry, BrowsePath::Directory(value) if value.entries.len() == 1));
+        let entry = browse_path(&machine, "note.md", folder, Some(root)).await.unwrap();
+        assert!(matches!(entry, BrowsePath::File(value) if value.name == "note.md" && value.size == Some(6)));
+        assert!(browse_path(&machine, "../..", folder, Some(root)).await.is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a local or dedicated SSH/SFTP fixture"]
+    async fn sftp_project_listing_preview_and_download() {
+        use crate::ssh::Login;
+        let variable = |key| std::env::var(key).unwrap();
+        let root = variable("HAPPIEST_FILES_ROOT");
+        let machine = Machine::new(
+            "127.0.0.1".to_owned(),
+            variable("HAPPIEST_FILES_PORT").parse().unwrap(),
+            variable("HAPPIEST_FILES_USER"),
+            Login::Key {
+                private_key: std::fs::read_to_string(variable("HAPPIEST_FILES_SSH_KEY")).unwrap(),
+                passphrase: "".to_owned(),
+            },
+            Some(variable("HAPPIEST_FILES_FINGERPRINT")),
+        )
+        .unwrap();
+
+        let snapshot = crate::remote_status::status(&machine).await.unwrap();
+        let snapshot = serde_json::to_value(snapshot).unwrap();
+        assert!(snapshot["os"].as_str().is_some_and(|os| !os.is_empty()));
+        assert!(snapshot["gpus"].is_array());
+
+        let directory = list(&machine, "", Some(&root)).await.unwrap();
+        assert!(directory
+            .entries
+            .iter()
+            .any(|entry| entry.name == "reports" && entry.kind == FileKind::Directory));
+        let recent = recent(&machine, &root, 1_700_000_000).await.unwrap();
+        let report = recent
+            .entries
+            .iter()
+            .find(|entry| entry.name == "report.md")
+            .unwrap();
+        assert!(recent.entries.iter().all(|entry| entry.name != "old.md"));
+        let expected = "# SFTP test\n例：数据产出\n".as_bytes();
+        assert_eq!(
+            preview(&machine, &report.path, Some(&root)).await.unwrap(),
+            expected
+        );
+        assert!(
+            preview(&machine, &format!("{root}/outside-link"), Some(&root))
+                .await
+                .is_err()
+        );
+
+        let connection = machine.sftp().await.unwrap();
+        let remote = open_file(&connection.sftp, &report.path, Some(&root))
+            .await
+            .unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let saved = downloads.path().join("report.md");
+        save_download(remote, &saved).await.unwrap();
+        assert_eq!(std::fs::read(saved).unwrap(), expected);
+
+        mutations::check_mutations(&connection.sftp, &directory.path).await;
+    }
+}

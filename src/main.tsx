@@ -1,0 +1,4079 @@
+import { getUiLanguage, setUiLanguage, uiText, type UiLanguage } from "./ui-language";
+import { Channel, isTauri } from "@tauri-apps/api/core";
+import { FitAddon } from "@xterm/addon-fit";
+import { SerializeAddon } from "@xterm/addon-serialize";
+import { Terminal } from "@xterm/xterm";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  ArrowDownToLine, ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Download, Folder, Info,
+  Keyboard, KeyRound, Link2, LayoutGrid, LoaderCircle, LogOut, PanelRightClose, PanelRightOpen, PanelTopClose, Pin, Plus, QrCode, RefreshCw, Server,
+  Settings, Tag, Terminal as TerminalIcon, X,
+} from "lucide-react";
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import type { FleetMachine, SessionFileBrowsing, SessionStats } from "./remote-details";
+import { machineStateLabels } from "./machine-state";
+import { AddContextFile, ContextFileList, fileReference, type ContextFiles } from "./terminal-tools";
+import { MacTerminalResume } from "./mac-terminal-shortcuts";
+import { SessionHistory, type HistoryItem } from "./session-history";
+import { getActivity, pollWhileVisible, subscribeActivity } from "./activity-state";
+import { keepUnchanged } from "./polling-value";
+import { SessionCloudBackground } from "./session-cloud-background";
+import { SessionActions } from "./session-actions";
+import { SessionIdCopy } from "./session-id-copy";
+import { useTrackpadSpaces } from "./trackpad-scroll";
+import { SessionManagement } from "./session-management";
+import { SpaceSwitcher, useSpaceSwipe } from "./space-switcher";
+import { defaultSpace, defaultSpaceView, mergeWorkspaceTies, pruneRemovedSessions, noteTieEdits, readSpaces, sessionSpace, spacesKey, type Spaces } from "./spaces";
+import { mergeTiedTags, readTiedGroups, type TiedGroup } from "./tied-sessions";
+import { TiedBranches, TiedMemberStrip, TiedMonitorSummary, TiedMonitorTime, useTiedBoardClock, type TiedBoardSession } from "./tied-board";
+import { initialMonitor, MonitorFields, type MonitorConfig, type ProjectMemory, type ProjectMemoryState } from "./tied-monitor";
+import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
+import { readTiedInbox, tiedExchange, type HostOperation, type MemoryOperation, type TiedHost, type TiedHostCandidate, type TiedInbox, type TiedMessage, type TiedObservation, type TiedRegistration } from "./tied-exchange";
+import { SpaceSettings } from "./space-settings";
+import { SpaceQuotas, type SpaceQuotaTarget } from "./space-quotas";
+import { useSpaceActivity } from "./space-activity";
+import { SidebarActivity } from "./sidebar-activity";
+import { AgentLogo } from "./agent-logo";
+import { agentAvailable, agentNames, agents, type Agent, type AgentAvailability } from "./agents";
+import { compactDirectory } from "./directory-label";
+import { DirectoryLabel } from "./directory-label-view";
+import { PanelResize, type SidebarWidths } from "./panel-resize";
+import { bindTerminalGestures } from "./terminal-gestures";
+import { bindTerminalBrowsing } from "./terminal-browsing";
+import { bindMacTerminalIme } from "./terminal-ime";
+import { bindTerminalLinks, terminalFilePath } from "./terminal-links";
+import { useSessionFileDrop } from "./session-file-drop";
+import { SelectField } from "./select-field";
+import { PortLinkPrompt, loopbackLink, type LoopbackLink } from "./port-links";
+import {
+  openWebPreviewWindow, readSavedWebPreviews, savedWebPreviews, usePreviewRefreshShortcut, useWebWindowEvents, WebPreview, WebPreviewShelf,
+  type ListedWebPreview, type WebDestination, type WebPreviewEntry, type WebPreviewSource, type WebWindow,
+} from "./web-preview";
+import { useAgentCompletions, type AgentNotice } from "./agent-completions";
+import { WorkbenchSettings, type WorkbenchDefaults } from "./workbench-settings";
+import { androidClient, invoke, macTerminal, mobileClient } from "./native";
+import { useAndroidBackNavigation } from "./back-navigation";
+import { MacSync, PhoneSync, syncUnavailable, useAndroidUpdate, type SyncConnection } from "./lan-sync";
+import { parseTags, readPreference, terminalThemes, type SessionDetails, type Theme } from "./preferences";
+import {
+  emptyEndpoint, endpointId, endpointKey, hostId, machineAddress, machineName, profilesKey, readEndpoint, readLegacyPins, readProfiles,
+  type Endpoint, type MachineStoreSnapshot, type Profile, type Session, type SessionListing, type TmuxInstall,
+} from "./machines";
+import { agentStatusRefreshInterval, useSessionPolling } from "./session-polling";
+import { useNearbyMacs } from "./nearby-macs";
+import "@xterm/xterm/css/xterm.css";
+import "./style.css";
+
+const RemoteDetails = lazy(() => import("./remote-details"));
+const MachineFleet = lazy(() => import("./remote-details").then((module) => ({ default: module.MachineFleet })));
+const nativeChrome = !mobileClient && isTauri() && navigator.platform.startsWith("Mac");
+const windowDrag = nativeChrome ? "deep" : undefined;
+const wideWorkbench = matchMedia("(min-width: 721px)");
+
+type WorkspaceSession = Session & { machine: Profile; machineId: string; needsConnection?: boolean };
+function canResumeSession(session: WorkspaceSession) {
+  return session.exited && (Boolean(session.agentSessionId) || session.agent === "codex" || session.agent === "claude");
+}
+
+type PinnedSession = Session & { machineId: string };
+type SessionRecord = Pick<PinnedSession, "machineId" | "id" | "agentSessionId" | "title" | "cwd" | "agent" | "createdAt">;
+type PinRecord = SessionRecord & { pinned: boolean; updatedAt: number };
+type RecentSession = SessionRecord & { lastOpenedAt: number };
+type SharedSpaces = Spaces<SessionRecord> & { collapsedGroups: string[]; pinnedGroups: string[] };
+type LocalMachine = { host: string; username: string; listing: SessionListing };
+type ProvisionResult = { agents: AgentAvailability; issues: string[] };
+type Connection = SessionListing & { remembered: boolean; warning: string | null };
+type WorkspaceMetadata = { profiles: Omit<Profile, "remembered">[]; recent: RecentSession[]; pins?: PinRecord[]; spaces?: SharedSpaces; sessionRemovals?: string[];
+  machineRemovals?: Record<string, number> };
+/** Machine id -> removal time. A profile stays only if it was saved after its removal. */
+type MachineRemovals = Record<string, number>;
+const machineRemovalsKey = "happiest.machineRemovals";
+const removedMachine = (removals: MachineRemovals, profile: Pick<Profile, "updatedAt">, id: string) =>
+  removals[id] !== undefined && (profile.updatedAt ?? 0) <= removals[id]!;
+type PhonePair = { paired: boolean; address?: string; sameMac?: boolean };
+type WorkspaceSync = WorkspaceMetadata & {
+  details: Record<string, SessionDetails>;
+  sessionCatalog?: Record<string, SessionRecord[]>;
+  mac?: { name: string; username: string; address?: string; terminalAccess?: boolean; sessions: RecentSession[] };
+};
+type SyncedSessionData = Partial<Pick<WorkspaceSync, "details" | "sessionCatalog">> & { pendingLegacyRemovalKeys?: string[] };
+type MobileLayout = "phone" | "hd";
+const mobileLayoutKey = "happiest.mobileLayout";
+const defaultMobileLayout = import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT === "hd" ? "hd" : "phone";
+type TerminalEvent = { kind: "data"; data: string } | { kind: "closed" };
+type TemporaryShell = { id: string; machine: Profile; space: string; screen: string; pending: string[]; pendingSize: number };
+type HostKey = { kind: "hostKey"; fingerprint: string; changed: boolean };
+type Login = { method: "password"; password: string } | { method: "key"; privateKey: string; passphrase: string };
+
+const recentSessionsKey = "happiest.recentSessions";
+const webPreviewsKey = "happiest.webPreviews";
+const sidebarWidthsKey = "happiest.sidebarWidths";
+const terminalFontKey = mobileClient ? "happiest.mobileTerminalFontSize" : "happiest.terminalFontSize";
+const themeKey = "happiest.theme";
+const defaultsKey = "happiest.workbenchDefaults";
+const sessionDetailsKey = "happiest.sessionDetails";
+const pinnedSessionsKey = "happiest.pinnedSessions";
+const pinRecordsKey = "happiest.pinRecords";
+const sessionRefreshInterval = 8_000;
+const knownSessionActivity = new Set(["idle", "running", "background", "waiting", "unknown"]);
+const collapsedGroupsKey = "happiest.collapsedGroups";
+const pinnedGroupsKey = "happiest.pinnedGroups";
+const defaultTerminalFont = 12;
+const syncAddressKey = "happiest.syncMacAddress";
+const syncMacProfileKey = "happiest.syncMacProfile";
+const sharedMacSessionsKey = "happiest.syncMacSessions";
+const syncedSessionDataKey = "happiest.syncedSessionData";
+const minTerminalFont = 11;
+const maxTerminalFont = 26;
+const emptyContextFiles: ContextFiles = { paths: [], uploading: false, error: "" };
+const keys = [
+  ["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"],
+  ["←", "\x1b[D"], ["→", "\x1b[C"], ["Ctrl+C", "\x03"], ["Ctrl+D", "\x04"],
+];
+
+function readTerminalFont() {
+  try {
+    const size = Number(localStorage.getItem(terminalFontKey));
+    const oldDefault = mobileClient ? 13 : 15;
+    if (Number.isInteger(size) && size >= minTerminalFont && size <= maxTerminalFont &&
+      (size !== oldDefault || localStorage.getItem(terminalFontKey + ".migrated"))) return size;
+  } catch {
+    // Use the default when local storage is unavailable.
+  }
+  return defaultTerminalFont;
+}
+
+function sessionKey(session: Pick<WorkspaceSession, "machineId" | "id">) {
+  return JSON.stringify([session.machineId, session.id]);
+}
+
+function remapSessionKey(key: string, from: string, to: string) {
+  if (!from || from === to) return key;
+  const [machineId, id] = JSON.parse(key) as [string, string];
+  return machineId === from ? sessionKey({ machineId: to, id }) : key;
+}
+
+const tiedCollapseKey = (id: string) => "tied:" + id;
+
+function withoutRemovedKeys<T>(values: Record<string, T>, removed: ReadonlySet<string>) {
+  return Object.keys(values).some((key) => removed.has(key))
+    ? Object.fromEntries(Object.entries(values).filter(([key]) => !removed.has(key)))
+    : values;
+}
+
+function withoutRemovedSessions<T extends { machineId: string; id: string }>(values: T[], removed: ReadonlySet<string>) {
+  return values.some((item) => removed.has(sessionKey(item))) ? values.filter((item) => !removed.has(sessionKey(item))) : values;
+}
+
+function cleanSyncedSessions(data: SyncedSessionData, removed: ReadonlySet<string>): SyncedSessionData {
+  return {
+    pendingLegacyRemovalKeys: data.pendingLegacyRemovalKeys,
+    details: data.details && withoutRemovedKeys(data.details, removed),
+    sessionCatalog: data.sessionCatalog && Object.fromEntries(Object.entries(data.sessionCatalog)
+      .map(([machine, sessions]) => [machine, withoutRemovedSessions(sessions, removed)])),
+  };
+}
+
+function sharedSpacesEqual(a: SharedSpaces, b: SharedSpaces) {
+  const sortedEntries = <T,>(value: Record<string, T>) => Object.entries(value).sort(([left], [right]) => left.localeCompare(right));
+  return a.updatedAt === b.updatedAt && a.active === b.active &&
+    JSON.stringify(a.sessionRemovals ?? []) === JSON.stringify(b.sessionRemovals ?? []) &&
+    JSON.stringify(a.items) === JSON.stringify(b.items) &&
+    JSON.stringify(sortedEntries(a.assignments)) === JSON.stringify(sortedEntries(b.assignments)) &&
+    JSON.stringify(readTiedGroups(a.ties).sort((left, right) => left.id.localeCompare(right.id))) ===
+      JSON.stringify(readTiedGroups(b.ties).sort((left, right) => left.id.localeCompare(right.id))) &&
+    JSON.stringify(sortedEntries(a.tieEdits ?? {})) === JSON.stringify(sortedEntries(b.tieEdits ?? {})) &&
+    JSON.stringify(sortedEntries(a.tieRemovals ?? {})) === JSON.stringify(sortedEntries(b.tieRemovals ?? {})) &&
+    JSON.stringify(sortedEntries(a.views)) === JSON.stringify(sortedEntries(b.views)) &&
+    JSON.stringify(a.collapsedGroups) === JSON.stringify(b.collapsedGroups) &&
+    JSON.stringify(a.pinnedGroups) === JSON.stringify(b.pinnedGroups);
+}
+
+function remapSharedSpaceMachine(spaces: SharedSpaces, from: string, to: string): SharedSpaces {
+  if (!from || from === to) return spaces;
+  const assignments: SharedSpaces["assignments"] = {};
+  const remappedKeys = new Map<string, string>();
+  for (const [key, assignment] of Object.entries(spaces.assignments)) {
+    const session = assignment.session.machineId === from
+      ? { ...assignment.session, machineId: to }
+      : assignment.session;
+    const remapped = sessionKey(session);
+    remappedKeys.set(key, remapped);
+    assignments[remapped] = { ...assignment, session };
+  }
+  const remapGroup = (key: string) => {
+    const separator = key.indexOf(":");
+    const offset = key.startsWith("folder:") ? 0 : separator + 1;
+    if (offset && !spaces.items.some(({ id }) => id === key.slice(0, separator))) return key;
+    if (!key.startsWith("folder:", offset)) return key;
+    try {
+      const [machine, path] = JSON.parse(key.slice(offset + "folder:".length));
+      if (machine === from && typeof path === "string") {
+        return key.slice(0, offset) + "folder:" + JSON.stringify([to, path]);
+      }
+    } catch { /* Leave legacy group keys intact. */ }
+    return key;
+  };
+  return {
+    ...spaces, assignments,
+    sessionRemovals: [...new Set((spaces.sessionRemovals ?? []).map((key) => remapSessionKey(key, from, to)))].sort(),
+    ties: readTiedGroups(spaces.ties).map((group) => ({ ...group,
+      members: group.members.map((member) => ({ ...member, key: remappedKeys.get(member.key) ?? member.key })),
+      routes: group.routes?.map((route) => ({ ...route, from: remappedKeys.get(route.from) ?? route.from,
+        to: remappedKeys.get(route.to) ?? route.to })),
+    })),
+    collapsedGroups: [...new Set(spaces.collapsedGroups.map(remapGroup))],
+    pinnedGroups: [...new Set(spaces.pinnedGroups.map(remapGroup))],
+  };
+}
+
+function newerPin(next: PinRecord, current: PinRecord | undefined) {
+  return !current || next.updatedAt > current.updatedAt ||
+    (next.updatedAt === current.updatedAt && !next.pinned && current.pinned);
+}
+
+function readPinRecords(): Record<string, PinRecord> {
+  const records = readPreference<Record<string, PinRecord> | null>(pinRecordsKey, null);
+  if (records) return records;
+  const aliases = new Set(readProfiles().filter((profile) => profile.syncMac).map(endpointId));
+  const legacy = readPreference<PinnedSession[]>(pinnedSessionsKey, []);
+  if (!Array.isArray(legacy)) return {};
+  return Object.fromEntries(legacy.flatMap((entry) => {
+    if (!entry || typeof entry.id !== "string" || typeof entry.machineId !== "string") return [];
+    const { machineId, id, title, cwd, agent, createdAt } = entry;
+    const pin = { machineId: aliases.has(machineId) ? "local" : machineId, id, title, cwd, agent, createdAt, pinned: true, updatedAt: 1 };
+    return [[sessionKey(pin), pin]];
+  }));
+}
+
+function automaticTitle(session: Session) {
+  const project = session.cwd.split("/").filter(Boolean).at(-1);
+  return session.title || (project ? agentNames[session.agent] + " · " + project : agentNames[session.agent]);
+}
+
+function describe(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && "message" in error) return String(error.message);
+  return uiText("操作失败。", "The operation failed.");
+}
+
+function isHostKey(error: unknown): error is HostKey {
+  return Boolean(error && typeof error === "object" && "kind" in error && error.kind === "hostKey");
+}
+
+function Dialog({ title, busy, wide, docked = false, drawer = false, sessionPopup = false, terminalOverlay = false, headerAction, elementRef, close, children }: {
+  title: string; busy: boolean; wide?: boolean; docked?: boolean; drawer?: boolean; sessionPopup?: boolean; terminalOverlay?: boolean; headerAction?: ReactNode; elementRef?: React.RefObject<HTMLDialogElement | null>;
+  close: () => void; children: ReactNode;
+}) {
+  const internalRef = useRef<HTMLDialogElement>(null);
+  const dialog = elementRef ?? internalRef;
+  const titleId = useId();
+  useEffect(() => {
+    const element = dialog.current;
+    if (docked || terminalOverlay) element?.show();
+    else element?.showModal();
+    return () => element?.close();
+  }, [docked, terminalOverlay]);
+  const classes = "dialog" + (wide ? " detail-dialog" : "") + (docked ? " detail-docked" : terminalOverlay ? " detail-terminal-overlay" : drawer ? " detail-drawer" : sessionPopup ? " android-detail-page" : "");
+  return (
+    <dialog ref={dialog} className={classes} aria-labelledby={titleId} onCancel={(event) => {
+      event.preventDefault();
+      if (!busy) close();
+    }}>
+      <header className="dialog-header" data-tauri-drag-region={docked ? windowDrag : undefined}>
+        {(sessionPopup || terminalOverlay) && <button type="button" className="icon-button" aria-label={uiText("返回", "Back")}
+          onClick={close} disabled={busy}><ArrowLeft aria-hidden="true" /></button>}
+        <h2 id={titleId} title={title}>{title}</h2>
+        <div className="dialog-header-actions">
+          {headerAction}
+          {!sessionPopup && !terminalOverlay && <button type="button" className="icon-button" aria-label={uiText("关闭", "Close")} onClick={close} disabled={busy}><X /></button>}
+        </div>
+      </header>
+      {children}
+    </dialog>
+  );
+}
+
+function App() {
+  const [language, setLanguage] = useState(getUiLanguage);
+  function changeLanguage(next: UiLanguage) {
+    setUiLanguage(next);
+    setLanguage(next);
+  }
+  const [sidebarWidths, setSidebarWidths] = useState(() => readPreference<SidebarWidths>(sidebarWidthsKey, {}));
+  const [fullscreen, setFullscreen] = useState(false);
+  const sidebarPanel = useRef<HTMLElement>(null);
+  const revealTiedKey = useRef<string | null>(null);
+  const pendingSpaceFocus = useRef<string>(null);
+  const inspectorPanel = useRef<HTMLDialogElement>(null);
+  const previewPanel = useRef<HTMLElement>(null);
+  const [webPreviews, setWebPreviews] = useState<WebPreviewEntry[]>(() =>
+    nativeChrome ? readSavedWebPreviews(readPreference(webPreviewsKey, [])) : []);
+  const [activeWebPreview, setActiveWebPreview] = useState<string | null>(null);
+  const webPreview = webPreviews.find(({ key, window, dormant }) => key === activeWebPreview && !window && !dormant);
+  usePreviewRefreshShortcut(nativeChrome);
+  useWebWindowEvents(nativeChrome, (event) => {
+    if (event.kind === "closed") {
+      // Quitting destroys preview windows too; deferring the removal keeps them in the saved list
+      // because the app exits before the timer runs.
+      window.setTimeout(() => setWebPreviews((current) =>
+        current.filter((item) => item.window?.label !== event.label)), 600);
+      return;
+    }
+    if (event.kind === "docked") {
+      const preview = webPreviews.find(({ window }) => window?.label === event.label);
+      if (!preview) return;
+      setWebPreviews((current) => current.map((item) => item.key === preview.key
+        ? { ...item, window: undefined, url: event.url, address: undefined } : item));
+      setActiveWebPreview(preview.key);
+      return;
+    }
+    setWebPreviews((current) => current.map((item) => item.window?.label === event.label
+      ? { ...item, address: event.url, window: { ...item.window, minimized: event.kind === "minimized" || item.window.minimized } }
+      : item));
+  });
+  const touchControls = useRef<ReturnType<typeof bindTerminalGestures> | null>(null);
+  const [terminalBrowsing, setTerminalBrowsing] = useState(false);
+  const browsingTerminal = useRef(false);
+  const terminalInputWait = useRef<Promise<void> | null>(null);
+
+  const [mobileLayout, setMobileLayout] = useState<MobileLayout>(() => readPreference(mobileLayoutKey, defaultMobileLayout) === "hd" ? "hd" : "phone");
+  const [settingsTab, setSettingsTab] = useState<"general" | "sessions" | "machines" | "sync" | null>(null);
+  const [spaces, setSpaces] = useState(() => readSpaces<SessionRecord>());
+  const [keyboardSpacePreview, setSpacePreview] = useState<string | null>(null);
+  const [trackpadSpacePreview, setTrackpadSpacePreview] = useState<string | null>(null);
+  const spacePreview = keyboardSpacePreview ?? trackpadSpacePreview;
+  const spaceSwipePanel = useSpaceSwipe(mobileClient, spaces.items, spaces.active, focusSpace);
+  useTrackpadSpaces(nativeChrome, spaces.items, spaces.active, keyboardSpacePreview, setTrackpadSpacePreview, focusSpace);
+  const [moving, setMoving] = useState<{ session: WorkspaceSession; destination: string } | null>(null);
+  const lastSpaceSession = useRef(new Map<string, string>());
+  const [defaults, setDefaults] = useState<WorkbenchDefaults>(() => ({
+    defaultAgent: "claude", dockDetails: true, rememberSsh: mobileClient, agentNotices: true,
+    activityLayout: "expanded", activityAnimation: true,
+    ...readPreference<Partial<WorkbenchDefaults>>(defaultsKey, {}),
+  }));
+  const dockPreference = useRef(defaults.dockDetails);
+  dockPreference.current = defaults.dockDetails;
+  const [portLink, setPortLink] = useState<{ machine: Profile; link: LoopbackLink } | null>(null);
+  const [openingPortLink, setOpeningPortLink] = useState(false);
+  const [wideLayout, setWideLayout] = useState(wideWorkbench.matches);
+  const [landscapeAndroid, setLandscapeAndroid] = useState(() => androidClient && screen.width > screen.height);
+  useEffect(() => {
+    if (!androidClient) return;
+    const update = () => setLandscapeAndroid(screen.width > screen.height);
+    window.addEventListener("resize", update);
+    screen.orientation?.addEventListener("change", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      screen.orientation?.removeEventListener("change", update);
+    };
+  }, []);
+  const nearby = useNearbyMacs(androidClient);
+  const [syncCandidate, setSyncCandidate] = useState("");
+  const [macStatus, setMacStatus] = useState({ active: false, devices: 0 });
+  const [syncPaired, setSyncPaired] = useState(false);
+  const [syncAddress, setSyncAddress] = useState(() => readPreference(syncAddressKey, ""));
+  const [macTerminalAccess, setMacTerminalAccess] = useState<boolean>();
+  const [syncMacProfileId, setSyncMacProfileId] = useState(() => readPreference(syncMacProfileKey, "") ||
+    readPreference<RecentSession[]>(sharedMacSessionsKey, [])[0]?.machineId ||
+    (readProfiles().filter((profile) => profile.syncMac).map(endpointId)[0] ?? ""));
+  const currentMacProfile = useRef(syncMacProfileId);
+  const [sharedMacSessions, setSharedMacSessions] = useState<RecentSession[]>(() => readPreference(sharedMacSessionsKey, []));
+  const androidUpdate = useAndroidUpdate(syncPaired);
+  const [syncConnection, setSyncConnection] = useState<SyncConnection>(syncAddress ? "offline" : "checking");
+  const [syncedSessionData, setSyncedSessionData] = useState<SyncedSessionData>(() => {
+    const { details, sessionCatalog, pendingLegacyRemovalKeys, archives } = readPreference<
+      SyncedSessionData & { archives?: Pick<SessionRecord, "machineId" | "id">[] }
+    >(syncedSessionDataKey, {});
+    return { details, sessionCatalog, pendingLegacyRemovalKeys: pendingLegacyRemovalKeys ?? archives?.map(sessionKey) };
+  });
+  const macWasOffline = useRef(false);
+  const acknowledgedSpaceRevision = useRef(0);
+  const syncRevision = useRef(0);
+  const syncing = useRef<Promise<void> | null>(null);
+  const [endpoint, setEndpoint] = useState(readEndpoint);
+  const [machineRemovals, setMachineRemovals] = useState<MachineRemovals>(() => readPreference(machineRemovalsKey, {}));
+  const currentMachineRemovals = useRef(machineRemovals);
+  currentMachineRemovals.current = machineRemovals;
+  const [profiles, setProfiles] = useState(() => readProfiles().filter((profile) =>
+    profile.local || !removedMachine(readPreference<MachineRemovals>(machineRemovalsKey, {}), profile, endpointId(profile))));
+  const listedWebPreviews = webPreviews.map((preview): ListedWebPreview => {
+    const machine = profiles.find((profile) => endpointId(profile) === preview.source.machineId);
+    const status = preview.window ? (preview.window.minimized ? "minimized" : "window")
+      : preview.key === activeWebPreview ? "right" : "minimized";
+    return { ...preview, status, source: machine ? { ...preview.source, machineName: machineName(machine) } : preview.source };
+  });
+  const [machineStoreReady, setMachineStoreReady] = useState(false);
+  const pinnedHosts = useRef(new Set(Object.keys(readLegacyPins())));
+  const currentProfiles = useRef(profiles);
+  currentProfiles.current = profiles;
+  const [recent, setRecent] = useState<RecentSession[]>(() => readPreference(recentSessionsKey, []));
+  const pendingSession = useRef<WorkspaceSession | null>(null);
+  const outgoingMetadata = useRef<WorkspaceMetadata>({ profiles: [], recent: [] });
+  outgoingMetadata.current = {
+    profiles: profiles.filter((profile) => !profile.local && !profile.syncMac).slice(0, 128)
+      .map(({ host, port, username, name, updatedAt }) => ({ host, port, username, name, updatedAt })),
+    recent: recent.filter((session) => session.machineId !== "local" && !profiles.some((profile) => profile.syncMac && endpointId(profile) === session.machineId)).slice(0, 64),
+    machineRemovals,
+  };
+  const [keychain, setKeychain] = useState(false);
+  const keychainCheck = useRef<Promise<boolean> | null>(null);
+  const [remember, setRemember] = useState(defaults.rememberSsh);
+  const [useSaved, setUseSaved] = useState(true);
+  const [auth, setAuth] = useState<"password" | "key">("password");
+  const [secret, setSecret] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [pendingKey, setPendingKey] = useState<HostKey | null>(null);
+  const [fleetOpen, setFleetOpen] = useState(false);
+  const [installing, setInstalling] = useState<Map<string, Agent | null>>(() => new Map());
+  const [installIssues, setInstallIssues] = useState<Record<string, string[]>>({});
+  const installations = useRef(new Map<string, Agent | null>());
+  const [machineForm, setMachineForm] = useState<"add" | "connect" | null>(null);
+  const [sessionMode, setSessionMode] = useState<"history" | "new">("new");
+  const [tieTarget, setTieTarget] = useState<string | null>(null);
+  const [newTieMonitor, setNewTieMonitor] = useState(() => initialMonitor());
+  const [tiedSettingsTab, setTiedSettingsTab] = useState<TiedSettingsTab>("collaboration");
+  const [tiedSettingsId, setTiedSettingsId] = useState<string | null>(null);
+  const [tiedInboxes, setTiedInboxes] = useState<Record<string, TiedInbox>>({});
+  const tiedInboxRevision = useRef(0);
+  const [tiedError, setTiedError] = useState("");
+  const [tiedBusy, setTiedBusy] = useState(false);
+  const [sessionForm, setSessionForm] = useState<"agent" | "temporary" | null>(null);
+  const [temporary, setTemporary] = useState<Profile | null>(null);
+  const [temporaryShell, setTemporaryShell] = useState<TemporaryShell | null>(null);
+  const liveTemporary = useRef<TemporaryShell | null>(null);
+  const [renamingMachine, setRenamingMachine] = useState<Profile | null>(null);
+  const [machineDraft, setMachineDraft] = useState("");
+  const [removalsReady, setRemovalsReady] = useState(!isTauri());
+  const [exitForm, setExitForm] = useState<WorkspaceSession | null>(null);
+  const [machineRemoval, setMachineRemoval] = useState<Profile | null>(null);
+  const [connectedMachine, setConnectedMachine] = useState<Endpoint | null>(null);
+  const [listings, setListings] = useState<Record<string, SessionListing>>({});
+  const currentListings = useRef(listings);
+  currentListings.current = listings;
+  const [unreachable, setUnreachable] = useState<Set<string>>(() => new Set());
+  const [machineChecks, setMachineChecks] = useState<Record<string, "checking" | "reachable" | "unreachable">>({});
+  const [pinRecords, setPinRecords] = useState(readPinRecords);
+  const currentPins = useRef(pinRecords);
+  currentPins.current = pinRecords;
+  const acknowledgedPins = useRef(new Map<string, PinRecord>());
+  const [contextFiles, setContextFiles] = useState<Record<string, ContextFiles>>({});
+  const fileTransfers = useRef(new Set<string>());
+  const [terminalTip, setTerminalTip] = useState<{ attachmentId: string; text: string } | null>(null);
+  const [selected, setSelected] = useState<WorkspaceSession | null>(null);
+  const [sessionTarget, setSessionTarget] = useState("");
+  const [details, setDetails] = useState<Record<string, SessionDetails>>(() => readPreference(sessionDetailsKey, {}));
+  const [editing, setEditing] = useState<WorkspaceSession | null>(null);
+  const [inspector, setInspector] = useState<{ machine: Profile; session?: WorkspaceSession; file?: { path: string; request: number }; chooseFile?: number } | null>(null);
+  const sessionBrowsing = useRef(new Map<string, SessionFileBrowsing>());
+  const sessionInspectors = useRef(new Map<string, {
+    open: boolean; docked: boolean; width?: number; session: WorkspaceSession; file?: { path: string; request: number };
+  }>());
+  const spaceInspectors = useRef(new Map<string, string>());
+  const linkSession = useRef<WorkspaceSession | null>(null);
+  const fileLinkRequest = useRef(0);
+  const [inspectorDocked, setInspectorDocked] = useState(false);
+  const [inspectorWidth, setInspectorWidth] = useState<number>();
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>(() => {
+    const saved = readPreference<unknown>(collapsedGroupsKey, []);
+    return Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
+  });
+  const [pinnedGroups, setPinnedGroups] = useState<string[]>(() => {
+    const saved = readPreference<unknown>(pinnedGroupsKey, []);
+    return Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
+  });
+  const sharedSpacesRef = useRef<SharedSpaces>({ ...spaces, collapsedGroups, pinnedGroups });
+  sharedSpacesRef.current = { ...spaces, collapsedGroups, pinnedGroups };
+  useEffect(() => {
+    const valid = new Set((spaces.ties ?? []).map(({ id }) => tiedCollapseKey(id)));
+    const next = collapsedGroups.filter((key) => !key.startsWith("tied:") || valid.has(key));
+    if (next.length !== collapsedGroups.length) {
+      setCollapsedGroups(next);
+      localStorage.setItem(collapsedGroupsKey, JSON.stringify(next));
+    }
+  }, [spaces.ties, collapsedGroups]);
+  const [draftName, setDraftName] = useState("");
+  const [draftTags, setDraftTags] = useState("");
+  const sidebarSpaceId = spacePreview && spaces.items.some((space) => space.id === spacePreview) ? spacePreview : spaces.active;
+  const [spaceSettingsId, setSpaceSettingsId] = useState<string>();
+  const spaceBeingEdited = spaces.items.find((space) => space.id === spaceSettingsId);
+  const committedSpace = spaces.items.find((space) => space.id === spaces.active);
+  const [theme, setTheme] = useState<Theme>(() => readPreference<Theme>(themeKey, "dark") === "light" ? "light" : "dark");
+  const effectiveTheme = committedSpace?.appearance ?? theme;
+  const spaceColor = committedSpace?.color ?? "default";
+  const previewSpaceColor = spaces.items.find((space) => space.id === sidebarSpaceId)?.color ?? "default";
+  const [agent, setAgent] = useState<Agent>(defaults.defaultAgent);
+  const [cwd, setCwd] = useState("");
+  const [newSessionTags, setNewSessionTags] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [link, setLink] = useState<"idle" | "opening" | "live" | "closed">("idle");
+  const [readOnly, setReadOnly] = useState(false);
+  const [showTerminal, setShowTerminal] = useState(false);
+  useAndroidBackNavigation(() => {
+    if (!showTerminal) return false;
+    if (!busy && !controlBusy.current) backToSessions();
+    return true;
+  });
+  const [fontSize, setFontSize] = useState(readTerminalFont);
+
+  useEffect(() => {
+    if (!nativeChrome) return;
+    const window = getCurrentWindow();
+    let mounted = true;
+    let unlisten: (() => void) | undefined;
+    const updateFullscreen = () => {
+      void window.isFullscreen().then((value) => { if (mounted) setFullscreen(value); }).catch(() => {});
+    };
+    updateFullscreen();
+    void window.onResized(updateFullscreen).then((stop) => {
+      if (mounted) unlisten = stop;
+      else stop();
+    }).catch(() => {});
+    return () => { mounted = false; unlisten?.(); };
+  }, []);
+
+  const terminalElement = useRef<HTMLDivElement>(null);
+  const terminalArea = useRef<HTMLDivElement>(null);
+  const terminalSpaceAnimation = useRef<Animation | null>(null);
+  const spaceSessionList = useRef<HTMLDivElement>(null);
+  const sidebarScroll = useRef<HTMLDivElement>(null);
+  const spacePreviewAnimation = useRef<Animation | null>(null);
+  const previousSidebarSpace = useRef(sidebarSpaceId);
+  const terminal = useRef<Terminal | null>(null);
+  const webglAttempted = useRef(false);
+  const fit = useRef<FitAddon | null>(null);
+  const serializer = useRef<SerializeAddon | null>(null);
+  const terminalCache = useRef(new Map<string, { screen: string; cols: number; rows: number }>());
+  const installCommand = useRef<HTMLInputElement>(null);
+  const active = useRef<{ id: string; sessionKey?: string; machine: Profile; readOnly: boolean; ready: boolean; painted: boolean; managed: boolean; sharedCols?: number } | null>(null);
+  const controlBusy = useRef(false);
+  const controlRevision = useRef(0);
+  const initialLoads = useRef(new Map<string, Promise<SessionListing | undefined>>());
+  const [copyStatus, setCopyStatus] = useState("");
+  const connectedId = connectedMachine ? endpointId(connectedMachine) : null;
+  const tmuxInstall = connectedId ? listings[connectedId]?.tmuxInstall : null;
+  const connectedProfiles = profiles.filter((machine) => Boolean(listings[endpointId(machine)]) && !unreachable.has(endpointId(machine)));
+  const temporaryMachines = connectedProfiles.filter((machine) => !machine.syncMac);
+  const syncedDetails = Object.fromEntries(Object.entries(syncedSessionData.details ?? {}).flatMap(([key, detail]) => {
+    if (!key.startsWith('["local",')) return [[key, detail] as const];
+    if (!syncMacProfileId) return [];
+    const [, id] = JSON.parse(key) as [string, string];
+    return [[sessionKey({ machineId: syncMacProfileId, id }), detail] as const];
+  }));
+  const displayDetails = { ...syncedDetails, ...details };
+  const removedKeys = new Set(spaces.sessionRemovals);
+  const removedPins = new Set((spaces.sessionRemovals ?? []).map((key) => remapSessionKey(key, syncMacProfileId, "local")));
+  const hiddenKeys = new Set([...removedKeys, ...(syncedSessionData.pendingLegacyRemovalKeys ?? [])
+    .map((key) => remapSessionKey(key, "local", syncMacProfileId || "local"))]);
+  const readyMachines = connectedProfiles.filter((machine) => !listings[endpointId(machine)].tmuxInstall);
+  const hasTerminal = selected !== null || temporary !== null;
+  const viewedKey = showTerminal && selected && sessionSpace(spaces, sessionKey(selected)) === spaces.active
+    ? sessionKey(selected) : undefined;
+  const agentCompletions = useAgentCompletions(listings, defaults.agentNotices);
+  const discovered: WorkspaceSession[] = profiles.flatMap((machine) => {
+    const machineId = endpointId(machine);
+    if (!removalsReady || unreachable.has(machineId) || (machine.syncMac && syncConnection === "offline")) return [];
+    return (listings[machineId]?.sessions ?? [])
+      .filter(({ id }) => !hiddenKeys.has(sessionKey({ machineId, id })))
+      .map((session) => ({ ...session, machine, machineId }));
+  });
+  const discoveredKeys = new Set(discovered.map(sessionKey));
+  const pins = Object.values(pinRecords).filter((pin) => pin.pinned && !removedPins.has(sessionKey(pin)))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((pin) => ({ ...pin, machineId: androidClient && pin.machineId === "local" ? syncMacProfileId : pin.machineId }));
+  const pinKeys = new Set(pins.map(sessionKey));
+  const ties = spaces.ties ?? [];
+  const tiedByKey = new Map(ties.flatMap((group) => group.members.map(({ key }) => [key, group] as const)));
+  const spaceSnapshots = Object.values(spaces.assignments).map(({ session }) => session);
+  const syncedSessions = Object.values(syncedSessionData.sessionCatalog ?? {}).flat();
+  const savedSessions = new Map<string, SessionRecord>();
+  for (const item of [...recent, ...syncedSessions, ...sharedMacSessions, ...pins, ...spaceSnapshots]) {
+    const key = sessionKey(item);
+    savedSessions.set(key, { ...item, agentSessionId: item.agentSessionId || savedSessions.get(key)?.agentSessionId });
+  }
+  const sessions: WorkspaceSession[] = [...discovered.map((session) => ({
+    ...session, agentSessionId: session.agentSessionId || savedSessions.get(sessionKey(session))?.agentSessionId,
+  })), ...Array.from(savedSessions.values()).flatMap((item) => {
+    const key = sessionKey(item);
+    if (!removalsReady || hiddenKeys.has(key) || discoveredKeys.has(key)) return [];
+    const machine = profiles.find((candidate) => endpointId(candidate) === item.machineId);
+    if (!machine) return [];
+    const needsConnection = !listings[item.machineId] || unreachable.has(item.machineId) ||
+      Boolean(machine.syncMac && syncConnection === "offline");
+    return [{ ...item, machine, attached: false, exited: !needsConnection, needsConnection }];
+  })];
+
+  useEffect(() => {
+    if (!removedKeys.size) return;
+    setRecent((current) => withoutRemovedSessions(current, removedKeys));
+    setSharedMacSessions((current) => withoutRemovedSessions(current, removedKeys));
+    setDetails((current) => withoutRemovedKeys(current, removedKeys));
+    setPinRecords((current) => withoutRemovedKeys(current, removedPins));
+    setSyncedSessionData((current) => keepUnchanged(current, cleanSyncedSessions(current, removedPins)));
+    setContextFiles((current) => withoutRemovedKeys(current, removedKeys));
+    setListings((current) => {
+      let next = current;
+      for (const [machineId, listing] of Object.entries(current)) {
+        const sessions = listing.sessions.filter(({ id }) => !removedKeys.has(sessionKey({ machineId, id })));
+        if (sessions.length === listing.sessions.length) continue;
+        if (next === current) next = { ...current };
+        next[machineId] = { ...listing, sessions };
+      }
+      return next;
+    });
+    if (inspector?.session && removedKeys.has(sessionKey(inspector.session))) closeInspector();
+    for (const key of removedKeys) {
+      terminalCache.current.delete(key);
+      sessionBrowsing.current.delete(key);
+      sessionInspectors.current.delete(key);
+    }
+    agentCompletions.discard(removedKeys);
+    for (const key of removedPins) acknowledgedPins.current.delete(key);
+    for (const [space, key] of lastSpaceSession.current) if (removedKeys.has(key)) lastSpaceSession.current.delete(space);
+    for (const [space, key] of spaceInspectors.current) if (removedKeys.has(key)) spaceInspectors.current.delete(space);
+    if (active.current?.sessionKey && removedKeys.has(active.current.sessionKey)) {
+      void detachTerminal(false).catch(() => {});
+    }
+  }, [spaces.sessionRemovals, syncMacProfileId]);
+
+  const pollingMachines = JSON.stringify(profiles.filter((machine) => listings[endpointId(machine)] &&
+    (!machine.syncMac || (syncPaired && syncConnection === "online"))).map(endpointId).sort());
+  useLayoutEffect(() => {
+    localStorage.setItem(spacesKey, JSON.stringify(spaces));
+  }, [spaces]);
+
+  useEffect(() => {
+    if (!removalsReady) return;
+    const legacyRemovals = new Set((syncedSessionData.pendingLegacyRemovalKeys ?? [])
+      .map((key) => remapSessionKey(key, "local", syncMacProfileId || "local")));
+    setSpaces((current) => {
+      let assignments = current.assignments;
+      const removed = new Set(current.sessionRemovals);
+      for (const [machineId, listing] of Object.entries(listings)) {
+        // The paired Mac publishes native IDs from its own polling loop.
+        if (androidClient && machineId === syncMacProfileId) continue;
+        for (const live of listing.sessions) {
+          const { id, agent } = live;
+          const key = sessionKey({ machineId, id });
+          if (removed.has(key) || legacyRemovals.has(key)) continue;
+          const snapshot = assignments[key]?.session;
+          const next: SessionRecord = {
+            machineId, id, agent,
+            agentSessionId: live.agentSessionId || snapshot?.agentSessionId,
+            title: live.title || snapshot?.title,
+            cwd: live.cwd || snapshot?.cwd || "",
+            createdAt: snapshot?.createdAt ?? live.createdAt,
+          };
+          if (snapshot && next.agentSessionId === snapshot.agentSessionId && next.cwd === snapshot.cwd &&
+            next.title === snapshot.title && next.createdAt === snapshot.createdAt) continue;
+          if (assignments === current.assignments) assignments = { ...assignments };
+          assignments[key] = { space: sessionSpace(current, key), session: next };
+        }
+      }
+      return assignments === current.assignments ? current
+        : { ...current, assignments, updatedAt: Math.max(Date.now(), current.updatedAt + 1) };
+    });
+  }, [listings, removalsReady, syncedSessionData.pendingLegacyRemovalKeys, syncMacProfileId]);
+  const profile = profiles.find((candidate) => endpointId(candidate) === endpointId(endpoint));
+  const hasSavedLogin = keychain && Boolean(profile?.remembered);
+  const usingSavedLogin = hasSavedLogin && useSaved;
+
+  useEffect(() => {
+    let running = true;
+    if (!mobileClient) void invoke<LocalMachine>("local_machine").then(({ host, username, listing }) => {
+      if (!running) return;
+      setProfiles((previous) => [
+        { host, port: "", username, local: true, remembered: false, name: previous.find((profile) => profile.local)?.name },
+        ...previous.filter((profile) => !profile.local),
+      ]);
+      updateListing("local", listing);
+    }).catch(() => {});
+    keychainCheck.current ??= invoke<boolean>("can_remember_credentials").catch(() => false);
+    void Promise.all([keychainCheck.current, loadMachineStore()]).then(([available]) => {
+      if (!running) return;
+      setKeychain(available);
+      for (const machine of currentProfiles.current) {
+        if (!machine.local && !machine.syncMac) void checkMachineConnection(machine);
+      }
+    });
+    return () => { running = false; };
+  }, []);
+
+  useEffect(() => {
+    if (mobileClient) {
+      let live = true;
+      void invoke<PhonePair>("lan_phone_status").then(({ paired, address }) => {
+        if (!live || !paired) return;
+        if (address) setSyncAddress(address);
+        setSyncConnection("checking");
+        setSyncPaired(true);
+      }).catch(() => {});
+      return () => { live = false; };
+    }
+    void invoke<typeof macStatus>("lan_host_status").then(setMacStatus).catch(() => {});
+  }, []);
+
+  function mergeMetadata(incoming: WorkspaceMetadata) {
+    const previous = sharedSpacesRef.current;
+    const removed = new Set([...(previous.sessionRemovals ?? []), ...(incoming.sessionRemovals ?? [])]);
+    const latestSpaces = incoming.spaces
+      ? mergeWorkspaceTies(pruneRemovedSessions(previous, removed), incoming.spaces)
+      : incoming.sessionRemovals?.length ? pruneRemovedSessions(previous, removed) : undefined;
+    const removedPins = new Set((latestSpaces?.sessionRemovals ?? [...removed])
+      .map((key) => remapSessionKey(key, currentMacProfile.current, "local")));
+    if (latestSpaces && !sharedSpacesEqual(latestSpaces, sharedSpacesRef.current)) {
+      latestSpaces.sessionRemovals = keepUnchanged(previous.sessionRemovals, latestSpaces.sessionRemovals);
+      const { collapsedGroups, pinnedGroups, ...localSpaces } = latestSpaces;
+      sharedSpacesRef.current = latestSpaces;
+      setSpaces((current) => {
+        const withRemovals = pruneRemovedSessions(localSpaces, current.sessionRemovals ?? []);
+        withRemovals.sessionRemovals = keepUnchanged(current.sessionRemovals, withRemovals.sessionRemovals);
+        return withRemovals;
+      });
+      setCollapsedGroups(collapsedGroups);
+      setPinnedGroups(pinnedGroups);
+      localStorage.setItem(collapsedGroupsKey, JSON.stringify(collapsedGroups));
+      localStorage.setItem(pinnedGroupsKey, JSON.stringify(pinnedGroups));
+    }
+    if (Array.isArray(incoming.pins)) {
+      for (const pin of incoming.pins) {
+        const key = sessionKey(pin);
+        if (!removedPins.has(key) && newerPin(pin, acknowledgedPins.current.get(key))) acknowledgedPins.current.set(key, pin);
+      }
+      setPinRecords((current) => {
+        let next = current;
+        for (const pin of incoming.pins ?? []) {
+          const key = sessionKey(pin);
+          if (!removedPins.has(key) && newerPin(pin, next[key])) {
+            if (next === current) next = { ...current };
+            next[key] = pin;
+          }
+        }
+        return next;
+      });
+    }
+    const removals = { ...currentMachineRemovals.current };
+    let removalsChanged = false;
+    for (const [id, removedAt] of Object.entries(incoming.machineRemovals ?? {})) {
+      if (typeof removedAt === "number" && removedAt > (removals[id] ?? 0)) {
+        removals[id] = removedAt;
+        removalsChanged = true;
+      }
+    }
+    if (removalsChanged) {
+      currentMachineRemovals.current = removals;
+      setMachineRemovals(removals);
+    }
+    setProfiles((current) => {
+      const next = new Map(current.map((item) => [endpointId(item), item]));
+      let changed = false;
+      for (const [key, profile] of next) {
+        if (!profile.local && !profile.syncMac && removedMachine(removals, profile, key)) {
+          next.delete(key);
+          changed = true;
+        }
+      }
+      for (const profile of incoming.profiles) {
+        if (profile.local) continue;
+        const key = endpointId(profile);
+        if (removedMachine(removals, profile, key)) continue;
+        const existing = next.get(key);
+        if (!existing || (profile.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
+          next.set(key, { ...profile, remembered: Boolean(existing?.remembered) });
+          changed = true;
+        } else if (profile.syncMac && !existing.syncMac) {
+          next.set(key, { ...existing, syncMac: true });
+          changed = true;
+        }
+      }
+      return changed ? Array.from(next.values()) : current;
+    });
+    setRecent((current) => {
+      const next = new Map(current.map((item) => [sessionKey(item), item]));
+      let changed = false;
+      for (const item of incoming.recent) {
+        if (removed.has(sessionKey(item)) || (next.get(sessionKey(item))?.lastOpenedAt ?? 0) >= item.lastOpenedAt) continue;
+        next.set(sessionKey(item), item);
+        changed = true;
+      }
+      return changed ? Array.from(next.values()).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt).slice(0, 64) : current;
+    });
+  }
+
+  useEffect(() => {
+    const saved = profiles.filter((profile) => !profile.local);
+    localStorage.setItem(profilesKey, JSON.stringify(saved));
+    if (machineStoreReady) void invoke("machine_store_save", { profiles: saved }).catch(() => {});
+  }, [profiles, machineStoreReady]);
+
+  /** Rust keeps the machine list and host keys; local storage only speeds up the first paint. */
+  async function loadMachineStore() {
+    try {
+      let store = await invoke<MachineStoreSnapshot>("machine_store_load");
+      if (!store.profiles) {
+        store = await invoke<MachineStoreSnapshot>("machine_store_import", {
+          profiles: currentProfiles.current.filter((profile) => !profile.local), hostKeys: readLegacyPins(),
+        });
+      }
+      for (const id of store.pinnedHosts) pinnedHosts.current.add(id);
+      const stored = store.profiles;
+      if (stored) {
+        const merge = (current: Profile[]) => [...current.filter((profile) => profile.local),
+          ...stored.filter((profile) => !profile.local && !removedMachine(currentMachineRemovals.current, profile, endpointId(profile)))];
+        // Auto-connect runs right after this resolves, before React re-renders.
+        currentProfiles.current = merge(currentProfiles.current);
+        setProfiles(merge);
+      }
+      setMachineStoreReady(true);
+    } catch {
+      // Browser builds and older shells have no machine store; keep the local copy.
+    }
+  }
+
+  useEffect(() => {
+    localStorage.setItem(recentSessionsKey, JSON.stringify(recent));
+  }, [recent]);
+
+  useEffect(() => {
+    localStorage.setItem(machineRemovalsKey, JSON.stringify(machineRemovals));
+  }, [machineRemovals]);
+
+  useEffect(() => {
+    if (nativeChrome) localStorage.setItem(webPreviewsKey, JSON.stringify(savedWebPreviews(webPreviews)));
+  }, [webPreviews]);
+
+  useEffect(() => {
+    localStorage.setItem(pinRecordsKey, JSON.stringify(pinRecords));
+  }, [pinRecords]);
+
+  useEffect(() => {
+    localStorage.setItem(sessionDetailsKey, JSON.stringify(details));
+  }, [details]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(syncedSessionDataKey, JSON.stringify(syncedSessionData));
+    } catch {
+      const { details, pendingLegacyRemovalKeys } = syncedSessionData;
+      try { localStorage.setItem(syncedSessionDataKey, JSON.stringify({ details, pendingLegacyRemovalKeys })); } catch {}
+    }
+  }, [syncedSessionData]);
+
+  useEffect(() => {
+    if (mobileClient || !removalsReady) return;
+    const local = profiles.find((profile) => profile.local);
+    const mac = local && listings.local && {
+      name: local.name || local.host,
+      username: local.username,
+      sessions: (listings.local?.sessions ?? []).filter(({ id, exited }) => !exited && !removedKeys.has(sessionKey({ machineId: "local", id })))
+        .slice(0, 64).map(({ id, agentSessionId, title, cwd, agent, createdAt }) => ({
+          machineId: "local", id, agentSessionId, title, cwd, agent, createdAt, lastOpenedAt: (createdAt ?? 1) * 1000,
+        })),
+    };
+    const sessionCatalog: Record<string, SessionRecord[]> = {};
+    let remainingSessions = 256;
+    for (const profile of outgoingMetadata.current.profiles) {
+      const machineId = endpointId(profile);
+      const listing = listings[machineId];
+      if (!listing) continue;
+      const active = listing.sessions.filter(({ id, exited }) => !exited && !removedKeys.has(sessionKey({ machineId, id })));
+      if (active.length && !remainingSessions) continue;
+      sessionCatalog[machineId] = active.slice(0, Math.min(32, remainingSessions))
+        .map(({ id, agentSessionId, title, cwd, agent, createdAt }) => ({ machineId, id, agentSessionId, title, cwd, agent, createdAt }));
+      remainingSessions -= sessionCatalog[machineId].length;
+    }
+    void invoke("lan_host_publish", { workspace: { ...outgoingMetadata.current, pins: Object.values(pinRecords), spaces: sharedSpacesRef.current, sessionRemovals: spaces.sessionRemovals },
+      details, mac: mac ?? null, sessionCatalog }).catch(() => {});
+  }, [profiles, recent, details, listings, removalsReady, pinRecords, spaces, collapsedGroups, pinnedGroups]);
+
+  useEffect(() => {
+    localStorage.setItem(syncAddressKey, JSON.stringify(syncAddress));
+  }, [syncAddress]);
+
+  useEffect(() => {
+    localStorage.setItem(syncMacProfileKey, JSON.stringify(syncMacProfileId));
+  }, [syncMacProfileId]);
+
+  useEffect(() => {
+    if (androidClient) localStorage.setItem(sharedMacSessionsKey, JSON.stringify(sharedMacSessions));
+  }, [sharedMacSessions]);
+
+  useEffect(() => {
+    if (mobileClient) return;
+    let alive = true;
+    let pending = false;
+    let previous: WorkspaceMetadata | undefined;
+    const stop = pollWhileVisible(async () => {
+      if (pending) return;
+      pending = true;
+      const metadata = await invoke<WorkspaceMetadata>("lan_host_workspace").catch(() => undefined);
+      pending = false;
+      if (!alive || !metadata || keepUnchanged(previous, metadata) === previous) return;
+      previous = metadata;
+      mergeMetadata(metadata);
+    }, sessionRefreshInterval);
+    return () => { alive = false; stop(); };
+  }, []);
+
+  useEffect(() => {
+    const resize = () => setWideLayout(wideWorkbench.matches);
+    wideWorkbench.addEventListener("change", resize);
+    return () => wideWorkbench.removeEventListener("change", resize);
+  }, []);
+
+
+  useEffect(() => {
+    if (!syncPaired || !removalsReady) return;
+    const poll = () => {
+      if (document.visibilityState === "visible") void syncWorkspace().catch(() => {});
+    };
+    const stop = pollWhileVisible(poll, sessionRefreshInterval);
+    window.addEventListener("online", poll);
+    return () => {
+      stop();
+      window.removeEventListener("online", poll);
+    };
+  }, [syncPaired, removalsReady]);
+
+  useEffect(() => {
+    if (removalsReady && syncPaired && syncConnection === "online" &&
+      (spaces.updatedAt > acknowledgedSpaceRevision.current || Object.values(pinRecords).some((pin) =>
+        newerPin(pin, acknowledgedPins.current.get(sessionKey(pin)))))) {
+      void syncWorkspace().catch(() => {});
+    }
+  }, [pinRecords, spaces.updatedAt, removalsReady, syncPaired, syncConnection]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let alive = true;
+    void invoke<string[]>("session_removals").then((keys) => {
+      if (alive) mergeMetadata({ profiles: [], recent: [], sessionRemovals: keys });
+    }).catch((error) => {
+      if (alive) setError(describe(error));
+    }).finally(() => {
+      if (alive) setRemovalsReady(true);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  function syncWorkspace(replaceMac = false) {
+    if (syncing.current) return syncing.current;
+    const revision = syncRevision.current;
+    const pins = Object.values(currentPins.current).filter((pin) => (!replaceMac || pin.machineId !== "local") &&
+      newerPin(pin, acknowledgedPins.current.get(sessionKey(pin)))).slice(0, 24);
+    const sharedSpaces = sharedSpacesRef.current;
+    const spacesForHost = androidClient && currentMacProfile.current && !replaceMac
+      ? remapSharedSpaceMachine(sharedSpaces, currentMacProfile.current, "local")
+      : sharedSpaces;
+    const publishedRemovals = (spacesForHost.sessionRemovals ?? []).filter((key) =>
+      !replaceMac || !key.startsWith('["local",'));
+    const operation = invoke<WorkspaceSync>("lan_phone_call", {
+      request: { op: "sync_workspace", args: { workspace: { ...outgoingMetadata.current, pins, spaces: spacesForHost, sessionRemovals: publishedRemovals } } },
+    }).then((snapshot) => {
+      if (revision !== syncRevision.current) return;
+      const reconnecting = macWasOffline.current;
+      macWasOffline.current = false;
+      if (snapshot.spaces) acknowledgedSpaceRevision.current = snapshot.spaces.updatedAt;
+      const sharedMac = snapshot.mac;
+      if (androidClient && sharedMac?.address && sharedMac.username && Array.isArray(sharedMac.sessions)) {
+        const previousMachine = currentMacProfile.current;
+        const previous = !replaceMac ? currentProfiles.current.find((item) => endpointId(item) === previousMachine) : undefined;
+        const profile = { host: sharedMac.address, port: previous?.port ?? "22",
+          username: sharedMac.username, name: previous?.name ?? sharedMac.name, syncMac: true };
+        const machineId = endpointId(profile);
+        const macSessions = sharedMac.sessions.map((session) => ({ ...session, machineId }));
+        if (!replaceMac && previousMachine && previousMachine !== machineId) {
+          setProfiles((current) => current.filter((item) => endpointId(item) !== previousMachine));
+          setRecent((current) => {
+            const next = new Map<string, RecentSession>();
+            for (const item of current) {
+              const session = item.machineId === previousMachine ? { ...item, machineId } : item;
+              const key = sessionKey(session);
+              if (!next.has(key) || (next.get(key)?.lastOpenedAt ?? 0) < session.lastOpenedAt) next.set(key, session);
+            }
+            return [...next.values()].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+          });
+          setDetails((current) => {
+            const next = { ...current };
+            for (const [key, detail] of Object.entries(current)) {
+              const [id, sessionId] = JSON.parse(key) as [string, string];
+              if (id !== previousMachine) continue;
+              next[sessionKey({ machineId, id: sessionId })] ??= detail;
+              delete next[key];
+            }
+            return next;
+          });
+          const { collapsedGroups, pinnedGroups, ...localSpaces } =
+            remapSharedSpaceMachine(sharedSpacesRef.current, previousMachine, machineId);
+          sharedSpacesRef.current = { ...localSpaces, collapsedGroups, pinnedGroups };
+          setSpaces(localSpaces);
+          setCollapsedGroups(collapsedGroups);
+          setPinnedGroups(pinnedGroups);
+          localStorage.setItem(collapsedGroupsKey, JSON.stringify(collapsedGroups));
+          localStorage.setItem(pinnedGroupsKey, JSON.stringify(pinnedGroups));
+          for (const [space, key] of lastSpaceSession.current) {
+            const [id, sessionId] = JSON.parse(key) as [string, string];
+            if (id === previousMachine) lastSpaceSession.current.set(space, sessionKey({ machineId, id: sessionId }));
+          }
+
+        }
+        currentMacProfile.current = machineId;
+        setSyncMacProfileId(machineId);
+        setMacTerminalAccess(Boolean(sharedMac.terminalAccess));
+        if (sharedMac.terminalAccess && (reconnecting || !currentListings.current[machineId] || previousMachine !== machineId)) {
+          void macTerminal<SessionListing>("list", { backgroundActivity: true }).then((listing) => {
+            if (revision === syncRevision.current && currentMacProfile.current === machineId) updateListing(machineId, listing);
+          }).catch(() => {});
+        }
+        const phoneSpaces = snapshot.spaces ? remapSharedSpaceMachine(snapshot.spaces, "local", machineId) : undefined;
+        const sessionRemovals = snapshot.sessionRemovals?.map((key) => remapSessionKey(key, "local", machineId));
+        mergeMetadata({ ...snapshot, sessionRemovals, spaces: phoneSpaces, profiles: [...snapshot.profiles, profile] });
+        const removed = new Set(sharedSpacesRef.current.sessionRemovals);
+        setSharedMacSessions((current) => keepUnchanged(current, withoutRemovedSessions(macSessions, removed)));
+      } else {
+        const phoneSpaces = snapshot.spaces && androidClient && currentMacProfile.current
+          ? remapSharedSpaceMachine(snapshot.spaces, "local", currentMacProfile.current)
+          : snapshot.spaces;
+        const sessionRemovals = snapshot.sessionRemovals?.flatMap((key) => currentMacProfile.current
+          ? [remapSessionKey(key, "local", currentMacProfile.current)] : key.startsWith('["local",') ? [] : [key]);
+        mergeMetadata({ ...snapshot, sessionRemovals, spaces: phoneSpaces });
+      }
+      const removed = new Set((sharedSpacesRef.current.sessionRemovals ?? [])
+        .map((key) => remapSessionKey(key, currentMacProfile.current, "local")));
+      setSyncedSessionData((current) => keepUnchanged(current, cleanSyncedSessions({
+        pendingLegacyRemovalKeys: Array.isArray(snapshot.sessionRemovals) ? undefined : current.pendingLegacyRemovalKeys,
+        details: snapshot.details ?? current.details,
+        sessionCatalog: snapshot.sessionCatalog ? { ...current.sessionCatalog, ...snapshot.sessionCatalog } : current.sessionCatalog,
+      }, removed)));
+      setSyncConnection("online");
+    }).catch((error) => {
+      if (revision === syncRevision.current) {
+        macWasOffline.current = true;
+        setSyncConnection("offline");
+        if (currentMacProfile.current) markUnreachable(currentMacProfile.current);
+      }
+      throw error;
+    }).finally(() => {
+      if (syncing.current === operation) syncing.current = null;
+    });
+    syncing.current = operation;
+    return operation;
+  }
+
+  async function pairPhone(code: string, address?: string) {
+    if (!syncPaired) setSyncConnection("checking");
+    let result: PhonePair;
+    try {
+      result = await invoke<PhonePair>("lan_phone_pair", { code, address: address ?? null });
+    } catch (error) {
+      if (!syncPaired && syncUnavailable(error)) {
+        if (address) setSyncAddress(address);
+        setSyncConnection("offline");
+      }
+      throw error;
+    }
+    setSyncAddress(address ?? "");
+    setMacTerminalAccess(undefined);
+    const replaceMac = Boolean(syncMacProfileId && result?.sameMac === false);
+    if (replaceMac) {
+      currentMacProfile.current = "";
+      setSyncMacProfileId("");
+      setSharedMacSessions([]);
+      setSyncedSessionData({});
+      localStorage.removeItem(sharedMacSessionsKey);
+      setPinRecords((current) => Object.fromEntries(Object.entries(current).filter(([, pin]) => pin.machineId !== "local")));
+    }
+    syncRevision.current += 1;
+    syncing.current = null;
+    acknowledgedPins.current.clear();
+    acknowledgedSpaceRevision.current = 0;
+    setSyncConnection("checking");
+    setSyncPaired(true);
+    await syncWorkspace(replaceMac).then(() => { setSettingsTab(null); setSyncCandidate(""); }).catch(() => {});
+  }
+
+  async function forgetPhone() {
+    await invoke("lan_phone_forget");
+    setSyncAddress("");
+    setMacTerminalAccess(undefined);
+    syncRevision.current += 1;
+    syncing.current = null;
+    setSyncedSessionData({});
+    setSharedMacSessions([]);
+    localStorage.removeItem(sharedMacSessionsKey);
+    setSyncConnection("checking");
+    setSyncPaired(false);
+    if (currentMacProfile.current) markUnreachable(currentMacProfile.current);
+    if (active.current?.machine.syncMac) await detachTerminal();
+  }
+
+  function changeMobileLayout(next: MobileLayout) {
+    setMobileLayout(next);
+    localStorage.setItem(mobileLayoutKey, JSON.stringify(next));
+  }
+
+  useEffect(() => {
+    localStorage.setItem(defaultsKey, JSON.stringify(defaults));
+  }, [defaults]);
+
+  function fitTerminal() {
+    const xterm = terminal.current;
+    const addon = fit.current;
+    const element = terminalElement.current;
+    if (!xterm || !addon || !element?.clientWidth || !element.clientHeight) return;
+    const size = addon.proposeDimensions();
+    if (!size) return;
+    const cols = Math.max(size.cols, active.current?.sharedCols ?? 0);
+    if (cols === size.cols) addon.fit();
+    else if (xterm.cols !== cols || xterm.rows !== size.rows) xterm.resize(cols, size.rows);
+  }
+
+  useEffect(() => {
+    const element = terminalElement.current;
+    if (!element) return;
+    const xterm = new Terminal({
+      fontFamily: '"SF Mono", Menlo, "PingFang SC", "Hiragino Sans GB", "Noto Sans Mono CJK SC", "Apple Color Emoji", monospace',
+      fontSize: defaultTerminalFont,
+      lineHeight: 1.12,
+      minimumContrastRatio: 9,
+      cursorBlink: getActivity() === "foreground",
+      macOptionClickForcesSelection: true,
+      scrollback: 2000,
+      theme: terminalThemes.dark,
+    });
+    const addon = new FitAddon();
+    const serialize = new SerializeAddon();
+    xterm.loadAddon(addon);
+    xterm.loadAddon(serialize);
+    xterm.open(element);
+    const unbindIme = nativeChrome ? bindMacTerminalIme(xterm, element) : undefined;
+    const unbindBrowsing = bindTerminalBrowsing(xterm, element, () => browsingTerminal.current, navigator.platform.startsWith("Mac"), typeInTerminal);
+    terminal.current = xterm;
+    fit.current = addon;
+    serializer.current = serialize;
+    const viewportElement = element.parentElement;
+    if (viewportElement) {
+      touchControls.current = bindTerminalGestures(xterm, viewportElement, () => {
+        const current = active.current;
+        return current ? { id: current.id, managed: current.ready && !current.readOnly && current.managed } : undefined;
+      }, (id, lines) => {
+        return active.current?.id === id ? invoke<void>("terminal_scroll_history", { attachmentId: id, lines }) : Promise.resolve();
+      }, browseTerminal);
+    }
+
+    const resize = new ResizeObserver(fitTerminal);
+    resize.observe(element);
+    const stopCursorActivity = subscribeActivity(() => {
+      xterm.options.cursorBlink = getActivity() === "foreground";
+    });
+
+    const size = xterm.onResize(({ cols, rows }) => {
+      const current = active.current;
+      if (current?.ready) {
+        void invoke("terminal_resize", { attachmentId: current.id, cols, rows }).catch(() => {});
+      }
+    });
+    const input = xterm.onData(sendKey);
+    const terminalLinks = bindTerminalLinks(xterm, (text) => {
+      const current = active.current;
+      if (!current?.ready) return;
+      if (/^https?:\/\//i.test(text)) {
+        const link = loopbackLink(text);
+        if (link && current.machine.syncMac) {
+          setError(uiText("此链接指向 Mac 本机，可在 Mac 的浏览器打开。", "This link points to localhost on your Mac. Open it in a browser on the Mac."));
+          return;
+        }
+        if (link && !current.machine.local) {
+          setPortLink({ machine: current.machine, link });
+        } else {
+          void openNetworkLink(text, "preview", {
+            machineId: endpointId(current.machine), machineName: machineName(current.machine),
+          }).catch((error) => setError(describe(error)));
+        }
+        return;
+      }
+      const session = linkSession.current;
+      if (!session) return;
+      const path = terminalFilePath(text, session.cwd);
+      if (path) {
+        fileBrowsing(sessionKey(session)).tab = "link";
+        openSessionInspector(session, { path, request: ++fileLinkRequest.current });
+      }
+    }, nativeChrome);
+
+    const viewport = window.visualViewport;
+    const setViewport = () => {
+      document.documentElement.style.setProperty("--window-height", `${viewport?.height ?? window.innerHeight}px`);
+    };
+    setViewport();
+    viewport?.addEventListener("resize", setViewport);
+    window.addEventListener("resize", setViewport);
+    return () => {
+      viewport?.removeEventListener("resize", setViewport);
+      window.removeEventListener("resize", setViewport);
+      resize.disconnect();
+      size.dispose();
+      stopCursorActivity();
+      input.dispose();
+      terminalLinks.dispose();
+      unbindBrowsing();
+      unbindIme?.();
+      touchControls.current?.dispose();
+      touchControls.current = null;
+      terminal.current = null;
+      xterm.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    const xterm = terminal.current;
+    if (!androidClient || !isTauri() || !hasTerminal || !showTerminal || !xterm || webglAttempted.current) return;
+    webglAttempted.current = true;
+    void import("@xterm/addon-webgl").then(({ WebglAddon }) => {
+      if (terminal.current !== xterm) return;
+      const renderer = new WebglAddon();
+      renderer.onContextLoss(() => renderer.dispose());
+      try { xterm.loadAddon(renderer); }
+      catch { renderer.dispose(); }
+    }).catch(() => {});
+  }, [hasTerminal, showTerminal]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = effectiveTheme;
+    root.dataset.spaceColor = spaceColor;
+    if (terminal.current) {
+      const palette = getComputedStyle(root);
+      terminal.current.options.theme = {
+        ...terminalThemes[effectiveTheme],
+        cursor: palette.getPropertyValue(effectiveTheme === "light" ? "--space-light" : "--space-swatch").trim()
+          || terminalThemes[effectiveTheme].cursor,
+      };
+    }
+  }, [effectiveTheme, spaceColor]);
+
+  useEffect(() => {
+    localStorage.setItem(themeKey, JSON.stringify(theme));
+  }, [theme]);
+
+  useEffect(() => {
+    if (terminal.current) terminal.current.options.fontSize = fontSize;
+    fitTerminal();
+    try {
+      localStorage.setItem(terminalFontKey, String(fontSize));
+      localStorage.setItem(terminalFontKey + ".migrated", "1");
+    } catch {
+      // Font changes still apply to the current window.
+    }
+  }, [fontSize]);
+
+  function changeTerminalFont(amount: number) {
+    setFontSize((size) => Math.min(maxTerminalFont, Math.max(minTerminalFont, size + amount)));
+  }
+
+  useEffect(() => {
+    if (!hasTerminal) return;
+    function handleZoom(event: KeyboardEvent) {
+      if (!event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === "+" || event.key === "=") changeTerminalFont(1);
+      else if (event.key === "-") changeTerminalFont(-1);
+      else if (event.key === "0") setFontSize(defaultTerminalFont);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    window.addEventListener("keydown", handleZoom, true);
+    return () => window.removeEventListener("keydown", handleZoom, true);
+  }, [hasTerminal]);
+
+  async function run(operation: () => Promise<unknown>) {
+    if (controlBusy.current) return;
+    controlBusy.current = true;
+    controlRevision.current += 1;
+    setBusy(true);
+    setError("");
+    try {
+      await operation();
+    } catch (error) {
+      setError(describe(error));
+    } finally {
+      controlBusy.current = false;
+      setBusy(false);
+    }
+  }
+
+  function connectToMachine(target: Endpoint, login: Login | null, remember: boolean, trusted?: string) {
+    return invoke<Connection>("connect", {
+      host: target.host,
+      port: Number(target.port),
+      username: target.username,
+      login,
+      remember,
+      trusted: trusted ?? null,
+    });
+  }
+
+  function checkMachineConnection(machine: Profile) {
+    const id = endpointId(machine);
+    const existing = initialLoads.current.get(id);
+    if (existing) return existing;
+    setMachineChecks((checks) => ({ ...checks, [id]: "checking" }));
+    const pending = (async () => {
+      if (machine.local || machine.syncMac || currentListings.current[id]) {
+        try {
+          const listing = await listMachineSessions(id);
+          updateListing(id, listing);
+          return listing;
+        } catch {
+          markUnreachable(id);
+          if (machine.local || machine.syncMac) return;
+        }
+      } else if (machine.remembered && pinnedHosts.current.has(hostId(machine)) && await keychainCheck.current) {
+        try {
+          const listing = await connectToMachine(machine, null, false);
+          updateListing(id, listing);
+          return listing;
+        } catch {
+          // A reachable endpoint can still require login or host key confirmation.
+        }
+      }
+      try {
+        const reachable = await invoke<boolean>("probe_machine", { host: machine.host, port: Number(machine.port) });
+        setMachineChecks((checks) => ({ ...checks, [id]: reachable ? "reachable" : "unreachable" }));
+      } catch {
+        setMachineChecks(({ [id]: _failed, ...checks }) => checks);
+      }
+    })().finally(() => {
+      initialLoads.current.delete(id);
+      setMachineChecks((checks) => {
+        if (checks[id] !== "checking") return checks;
+        const { [id]: _finished, ...rest } = checks;
+        return rest;
+      });
+    });
+    initialLoads.current.set(id, pending);
+    return pending;
+  }
+
+  function openFleet() {
+    setFleetOpen(true);
+    if (syncPaired) void syncWorkspace().catch(() => {});
+    for (const machine of currentProfiles.current) {
+      if (!machine.syncMac || (syncPaired && macTerminalAccess && currentListings.current[endpointId(machine)])) {
+        void checkMachineConnection(machine);
+      }
+    }
+  }
+
+  function connectMachine(target: Endpoint, login: Login | null, rememberCredential: boolean, trusted?: string) {
+    void run(async () => {
+      const machineId = endpointId(target);
+      try {
+        await initialLoads.current.get(machineId);
+        const result = await connectToMachine(target, login, rememberCredential, trusted);
+        if (!connectedMachine || endpointId(target) !== endpointId(connectedMachine)) setCwd("");
+        updateListing(machineId, result);
+        if (!hasTerminal) setShowTerminal(Boolean(result.tmuxInstall));
+        setConnectedMachine(target);
+        setMachineForm(null);
+        setPendingKey(null);
+        setSecret("");
+        setPassphrase("");
+        if (trusted) pinnedHosts.current.add(hostId(target));
+        const previous = profiles.find((item) => endpointId(item) === endpointId(target));
+        const name = previous?.name;
+        const saved = { ...target, name, syncMac: previous?.syncMac, updatedAt: previous?.updatedAt ?? Date.now(), remembered: result.remembered || Boolean(previous?.remembered) };
+        setProfiles((current) => {
+          const next = [...current.filter((item) => item.local), saved, ...current.filter((item) => !item.local && endpointId(item) !== machineId)];
+          localStorage.setItem(profilesKey, JSON.stringify(next));
+          return next;
+        });
+        localStorage.setItem(endpointKey, JSON.stringify(target));
+        if (result.warning) setError(result.warning);
+        if (machineForm === "add" && !previous) void provisionMachine(machineId);
+        const resume = pendingSession.current;
+        pendingSession.current = null;
+        if (resume?.machineId === machineId) await selectSession({ ...resume, machine: saved }, result);
+      } catch (error) {
+        if (isHostKey(error)) {
+          setPendingKey(error);
+          return;
+        }
+        throw error;
+      }
+    });
+  }
+
+  async function provisionMachine(machineId: string, agentToInstall?: Agent) {
+    if (installations.current.has(machineId)) return;
+    installations.current.set(machineId, agentToInstall ?? null);
+    setInstalling(new Map(installations.current));
+    setInstallIssues((previous) => ({ ...previous, [machineId]: [] }));
+    try {
+      const pairedMac = currentProfiles.current.some((machine) => machine.syncMac && endpointId(machine) === machineId);
+      const result = pairedMac && agentToInstall
+        ? await macTerminal<ProvisionResult>("installAgent", { agent: agentToInstall })
+        : await invoke<ProvisionResult>("install_missing_agents", { machineId, agent: agentToInstall ?? null });
+      setListings((previous) => previous[machineId] ? {
+        ...previous,
+        [machineId]: { ...previous[machineId], agents: result.agents },
+      } : previous);
+      setInstallIssues((previous) => ({ ...previous, [machineId]: result.issues }));
+      if (!agentToInstall) await refreshMachine(machineId);
+    } catch (error) {
+      setInstallIssues((previous) => ({ ...previous, [machineId]: [describe(error)] }));
+    } finally {
+      installations.current.delete(machineId);
+      setInstalling(new Map(installations.current));
+    }
+  }
+
+  function saveConnection(event?: FormEvent, trusted?: string) {
+    event?.preventDefault();
+    const login = usingSavedLogin ? null : auth === "password"
+      ? { method: "password" as const, password: secret }
+      : { method: "key" as const, privateKey: secret, passphrase };
+    connectMachine(endpoint, login, keychain && remember, trusted);
+  }
+
+  function changeEndpoint(next: Endpoint) {
+    setPendingKey(null);
+    setUseSaved(true);
+    setEndpoint(next);
+  }
+
+  function openMachineForm(mode: "add" | "connect", target: Endpoint = emptyEndpoint) {
+    pendingSession.current = null;
+    setError("");
+    setAuth("password");
+    setSecret("");
+    setPassphrase("");
+    setRemember(defaults.rememberSsh);
+    changeEndpoint(target);
+    setMachineForm(mode);
+  }
+
+  async function connectForSelection(machine: Profile, session?: WorkspaceSession) {
+    const id = endpointId(machine);
+    if (machine.syncMac) {
+      if (!syncPaired || macTerminalAccess === false) {
+        setSettingsTab("sync");
+        return;
+      }
+      return refreshMachine(id);
+    }
+    let failure: unknown;
+    const initial = initialLoads.current.get(id);
+    if (initial || machine.remembered && pinnedHosts.current.has(hostId(machine))) {
+      try {
+        const listing = await initial ?? (machine.remembered ? await connectToMachine(machine, null, false) : undefined);
+        if (listing) {
+          updateListing(id, listing);
+          return listing;
+        }
+      } catch (error) {
+        failure = error;
+      }
+    }
+    openMachineForm("connect", machine);
+    pendingSession.current = session ?? null;
+    if (isHostKey(failure)) {
+      setPendingKey(failure);
+    } else if (failure) {
+      setUseSaved(false);
+      setError(describe(failure));
+    }
+  }
+
+  function selectMachine(profile: Profile) {
+    const id = endpointId(profile);
+    const listing = listings[id];
+    if (listing && !unreachable.has(id)) {
+      setConnectedMachine(profile);
+      if (listing.tmuxInstall) {
+        void run(async () => {
+          if (hasTerminal) await detachTerminal();
+          setShowTerminal(true);
+        });
+      } else {
+        void run(() => refreshMachine(id));
+      }
+      return;
+    }
+    void run(async () => {
+      const connected = await connectForSelection(profile);
+      if (!connected) return;
+      setConnectedMachine(profile);
+      if (connected.tmuxInstall && !hasTerminal) setShowTerminal(true);
+    });
+  }
+
+  /**
+   * Forget a machine everywhere Happiest keeps it: profile, saved login, port forwards, spaces, recent, pins and Tied groups.
+   * Sessions and files on the machine are untouched. The removal record syncs so other devices drop it too.
+   */
+  async function removeMachine(machine: Profile) {
+    const id = endpointId(machine);
+    const onMachine = (key: string) => {
+      try { return (JSON.parse(key) as [string, string])[0] === id; } catch { return false; }
+    };
+    if (selected?.machineId === id || (temporary && endpointId(temporary) === id)) await detachTerminal(false);
+    if (connectedMachine && endpointId(connectedMachine) === id) setConnectedMachine(null);
+    if (inspector && endpointId(inspector.machine) === id) closeInspector();
+    if (machine.remembered) {
+      await invoke("forget_credential", { host: machine.host, port: Number(machine.port), username: machine.username }).catch(() => {});
+    }
+    const forwards = await invoke<{ id: string }[]>("list_port_forwards", { machineId: id }).catch(() => []);
+    await Promise.all(forwards.map((forward) => invoke("stop_port_forward", { id: forward.id }).catch(() => {})));
+    const removals = { ...currentMachineRemovals.current, [id]: Math.max(Date.now(), (machine.updatedAt ?? 0) + 1) };
+    currentMachineRemovals.current = removals;
+    setMachineRemovals(removals);
+    setProfiles((current) => current.filter((profile) => endpointId(profile) !== id));
+    setRecent((current) => current.filter((session) => session.machineId !== id));
+    setPinRecords((current) => Object.fromEntries(Object.entries(current).filter(([, pin]) => pin.machineId !== id)));
+    setDetails((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !onMachine(key))));
+    setListings((current) => {
+      if (!(id in current)) return current;
+      const { [id]: _removed, ...rest } = current;
+      return rest;
+    });
+    setUnreachable((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+    updateSpaces((current) => ({
+      ...current,
+      assignments: Object.fromEntries(Object.entries(current.assignments).filter(([key]) => !onMachine(key))),
+      ties: (current.ties ?? []).filter((group) => !group.members.some(({ key }) => onMachine(key))),
+    }));
+  }
+
+  function forgetLogin() {
+    void run(async () => {
+      await invoke("forget_credential", {
+        host: endpoint.host, port: Number(endpoint.port), username: endpoint.username,
+      });
+      const next = profiles.map((item) => endpointId(item) === endpointId(endpoint)
+        ? { ...item, remembered: false } : item);
+      setProfiles(next);
+      localStorage.setItem(profilesKey, JSON.stringify(next));
+    });
+  }
+
+  async function refreshMachine(machineId: string) {
+    try {
+      const listing = await listMachineSessions(machineId);
+      updateListing(machineId, listing);
+      return listing;
+    } catch (error) {
+      markUnreachable(machineId);
+      throw error;
+    }
+  }
+
+  function listMachineSessions(machineId: string) {
+    return currentProfiles.current.some((profile) => profile.syncMac && endpointId(profile) === machineId)
+      ? macTerminal<SessionListing>("list", { backgroundActivity: true })
+      : invoke<SessionListing>("list_sessions", { machineId });
+  }
+
+  async function refresh() {
+    if (syncPaired) void syncWorkspace().catch(() => {});
+    const refreshes = await Promise.allSettled(profiles.map(async (machine) => {
+      const id = endpointId(machine);
+      const loading = initialLoads.current.get(id);
+      if (loading) return loading;
+      if (listings[id]) await refreshMachine(id);
+      else if (!machine.local && !machine.syncMac) await checkMachineConnection(machine);
+    }));
+    const failed = profiles.filter((_, index) => refreshes[index]?.status === "rejected");
+    if (failed.length) throw new Error(uiText("未能更新会话：", "Could not refresh sessions: ") + failed.map((machine) => machine.host).join("、"));
+  }
+
+  function updateListing(id: string, listing: SessionListing) {
+    const removed = new Set(sharedSpacesRef.current.sessionRemovals);
+    const sessions = listing.sessions.filter((session) => !removed.has(sessionKey({ machineId: id, id: session.id })))
+      .map((session) => session.activity && !knownSessionActivity.has(session.activity)
+        ? { ...session, activity: "unknown" as const, activitySource: "unavailable" as const } : session);
+    listing = { ...listing, sessions };
+    setListings((previous) => keepUnchanged(previous[id], listing) === previous[id]
+      ? previous : { ...previous, [id]: listing });
+    setUnreachable((previous) => {
+      if (!previous.has(id)) return previous;
+      const next = new Set(previous);
+      next.delete(id);
+      return next;
+    });
+    setMachineChecks((checks) => {
+      if (!(id in checks)) return checks;
+      const { [id]: _connected, ...rest } = checks;
+      return rest;
+    });
+  }
+
+  function markUnreachable(id: string) {
+    setUnreachable((previous) => previous.has(id) ? previous : new Set([...previous, id]));
+  }
+
+  useSessionPolling(pollingMachines, {
+    list: listMachineSessions, onListing: updateListing, onUnreachable: markUnreachable, controlBusy, controlRevision,
+  });
+
+  function cacheTerminal() {
+    const xterm = terminal.current;
+    if (!selected || !xterm || !active.current?.painted || !serializer.current) return;
+    const key = sessionKey(selected);
+    if (sharedSpacesRef.current.sessionRemovals?.includes(key)) return;
+    const saved = serializer.current.serialize({ scrollback: 200, excludeModes: true });
+    const cache = terminalCache.current;
+    cache.delete(key);
+    if (saved.length > 512_000) return;
+    cache.set(key, { screen: saved, cols: xterm.cols, rows: xterm.rows });
+    if (cache.size > 8) cache.delete(cache.keys().next().value!);
+  }
+
+  async function openTerminal(target: WorkspaceSession | Profile, viewOnly = false, verify = false) {
+    const session = "machineId" in target ? target : null;
+    const shellMachine = "machineId" in target ? null : target;
+    const xterm = terminal.current;
+    if (!xterm) return;
+    if (session) revealTiedMember(session);
+    xterm.blur();
+    if (shellMachine && liveTemporary.current) {
+      await resumeTemporary(liveTemporary.current);
+      return;
+    }
+    if (shellMachine && active.current) await detachTerminal();
+    if (session && liveTemporary.current && liveTemporary.current.id === active.current?.id) {
+      await new Promise<void>((resolve) => xterm.write("", resolve));
+      saveTemporaryScreen();
+    }
+    restoreSessionInspector(session);
+    await touchControls.current?.leave()?.catch(() => {});
+    touchControls.current?.reset();
+    cacheTerminal();
+    const cached = session && terminalCache.current.get(sessionKey(session));
+    const reset = "\x1b[?1049l\x1bc";
+    const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    const shell = shellMachine ? { id, machine: shellMachine, space: spaces.active, screen: "", pending: [], pendingSize: 0 } satisfies TemporaryShell : null;
+    if (shell) {
+      liveTemporary.current = shell;
+      setTemporaryShell(shell);
+    }
+    active.current = { id, machine: ("machineId" in target ? target.machine : target), readOnly: viewOnly, ready: false, painted: false, managed: Boolean(session),
+      sessionKey: session ? sessionKey(session) : undefined,
+      sharedCols: mobileClient && viewOnly ? session?.windowCols ?? undefined : undefined };
+    setSelected(session);
+    setTemporary(shellMachine);
+    setReadOnly(viewOnly);
+    setLink("opening");
+    setShowTerminal(true);
+    xterm.write(reset);
+    let showingSnapshot = false;
+    if (cached && cached.cols === xterm.cols && cached.rows === xterm.rows) {
+      xterm.write(cached.screen);
+      showingSnapshot = true;
+    }
+    if (terminalElement.current?.parentElement) terminalElement.current.parentElement.scrollLeft = 0;
+
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    fitTerminal();
+
+    const events = new Channel<TerminalEvent>();
+    events.onmessage = (event) => {
+      if (shell && liveTemporary.current?.id !== id) return;
+      if (shell && event.kind === "closed") {
+        liveTemporary.current = null;
+        setTemporaryShell(null);
+      }
+      if (shell && event.kind === "data" && active.current?.id !== id) {
+        const buffer = liveTemporary.current!;
+        buffer.pending.push(event.data);
+        buffer.pendingSize += event.data.length;
+        while (buffer.pendingSize > 1_000_000 && buffer.pending.length) {
+          buffer.pendingSize -= buffer.pending.shift()!.length;
+        }
+        return;
+      }
+      if (active.current?.id !== id) return;
+      if (event.kind === "closed") {
+        touchControls.current?.reset();
+        active.current = null;
+        if (shellMachine) {
+          xterm.reset();
+          setTemporary(null);
+          setShowTerminal(false);
+          setLink("idle");
+        } else {
+          setLink("closed");
+          if (session) {
+            const revision = controlRevision.current;
+            void listMachineSessions(session.machineId).then((listing) => {
+              if (revision === controlRevision.current) updateListing(session.machineId, listing);
+            }).catch(() => {});
+          }
+        }
+      } else {
+        if (showingSnapshot) {
+          xterm.write(reset);
+          showingSnapshot = false;
+        }
+        xterm.write(Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0)), () => {
+          if (active.current?.id === id) active.current.painted = true;
+        });
+      }
+    };
+
+    try {
+      if (session && verify) {
+        type TerminalState = Pick<Session, "attached" | "windowCols"> | null;
+        const latest = session.machine.syncMac
+          ? await macTerminal<TerminalState>("state", { sessionId: session.id })
+          : await invoke<TerminalState>("session_terminal_state", { machineId: session.machineId, sessionId: session.id });
+        if (!latest) {
+          terminalCache.current.delete(sessionKey(session));
+          throw new Error(uiText("会话已退出或不存在。", "The remote session has exited or no longer exists."));
+        }
+        if (active.current?.id !== id) return;
+        viewOnly = latest.attached;
+        active.current.readOnly = viewOnly;
+        active.current.sharedCols = mobileClient && viewOnly ? latest.windowCols ?? undefined : undefined;
+        setReadOnly(viewOnly);
+        setSelected({ ...session, ...latest });
+        fitTerminal();
+      }
+      const attachment = { attachmentId: id, cols: xterm.cols, rows: xterm.rows, events };
+      if (session) {
+        if (session.machine.syncMac) {
+          await invoke("lan_mac_attach", { ...attachment, sessionId: session.id, readOnly: viewOnly });
+        } else {
+          await invoke("attach", { ...attachment, machineId: session.machineId, sessionId: session.id, readOnly: viewOnly });
+        }
+      } else if (shellMachine) {
+        await invoke("open_temporary_terminal", { ...attachment, machineId: endpointId(shellMachine) });
+      }
+      if (active.current?.id === id) {
+        active.current.ready = true;
+        if (xterm.cols !== attachment.cols || xterm.rows !== attachment.rows) {
+          void invoke("terminal_resize", { attachmentId: id, cols: xterm.cols, rows: xterm.rows }).catch(() => {});
+        }
+        setLink("live");
+        if (session) agentCompletions.review(sessionKey(session));
+        if (session && !session.machine.local && !sharedSpacesRef.current.sessionRemovals?.includes(sessionKey(session))) {
+          const { machineId, id, agentSessionId, title, cwd, agent, createdAt } = session;
+          const entry = { machineId, id, agentSessionId, title, cwd, agent, createdAt, lastOpenedAt: Date.now() };
+          setRecent((current) => [entry, ...current.filter((item) => sessionKey(item) !== sessionKey(entry))].slice(0, 64));
+        }
+      }
+    } catch (error) {
+      if (shell && liveTemporary.current?.id === id) {
+        liveTemporary.current = null;
+        setTemporaryShell(null);
+      }
+      if (active.current?.id === id) {
+        active.current = null;
+        if (shellMachine) {
+          setTemporary(null);
+          setShowTerminal(false);
+        }
+        setLink(shellMachine ? "idle" : "closed");
+      }
+      throw error;
+    }
+  }
+
+  function saveTemporaryScreen() {
+    const shell = liveTemporary.current;
+    if (shell && active.current?.id === shell.id && serializer.current) {
+      shell.screen = serializer.current.serialize({ scrollback: 400 });
+    }
+  }
+
+  async function resumeTemporary(shell: TemporaryShell) {
+    const xterm = terminal.current;
+    if (!xterm || liveTemporary.current?.id !== shell.id) return;
+    if (active.current?.id === shell.id) return;
+    xterm.blur();
+    if (active.current) await detachTerminal();
+    if (liveTemporary.current?.id !== shell.id) return;
+    restoreSessionInspector(null);
+    active.current = { id: shell.id, machine: shell.machine, readOnly: false, ready: true, painted: true, managed: false };
+    setTemporary(shell.machine);
+    setSelected(null);
+    setReadOnly(false);
+    setShowTerminal(true);
+    setLink("live");
+    xterm.write("\x1b[?1049l\x1bc" + shell.screen);
+    for (const data of shell.pending) xterm.write(Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0)));
+    shell.pending = [];
+    shell.pendingSize = 0;
+    requestAnimationFrame(() => {
+      if (active.current?.id !== shell.id) return;
+      fitTerminal();
+      void invoke("terminal_resize", { attachmentId: shell.id, cols: xterm.cols, rows: xterm.rows }).catch(() => {});
+    });
+  }
+
+  async function selectSession(session: WorkspaceSession, connection?: SessionListing) {
+    if (session.machine.syncMac && (!syncPaired || macTerminalAccess === false)) {
+      setSettingsTab("sync");
+      return;
+    }
+    if (session.machine.syncMac && syncConnection === "offline") {
+      throw new Error(uiText("Mac 当前离线，重新连上后可打开此会话。", "This Mac is offline. Reconnect to open this session."));
+    }
+    const key = sessionKey(session);
+    if (sharedSpacesRef.current.sessionRemovals?.includes(key)) return;
+    if (!connection && (session.needsConnection || !listings[session.machineId])) {
+      connection = session.machine.local ? await refreshMachine(session.machineId)
+        : await connectForSelection(session.machine, session);
+      if (!connection) return;
+    }
+    if (connection) {
+      const live = connection.sessions.find((item) => item.id === session.id);
+      session = {
+        ...session, ...live, exited: live?.exited ?? true, attached: live?.attached ?? false,
+        agentSessionId: live?.agentSessionId || session.agentSessionId, needsConnection: false,
+      };
+    }
+    agentCompletions.acknowledge(key);
+    lastSpaceSession.current.set(sessionSpace(spaces, key), key);
+    if (session.exited) {
+      if (!canResumeSession(session)) {
+        throw new Error(uiText("未保存原生会话 ID，无法继续原对话。", "The original conversation ID is unavailable."));
+      }
+      const saved = { agentSessionId: session.agentSessionId, cwd: session.cwd };
+      if (session.machine.syncMac) await macTerminal("resume", { sessionId: session.id, saved });
+      else await invoke("resume_exited_session", { machineId: session.machineId, sessionId: session.id, saved });
+      if (selected && sessionKey(selected) === key && active.current) await detachTerminal(false);
+      terminalCache.current.delete(key);
+      const listing = await refreshMachine(session.machineId);
+      const resumed = listing.sessions.find((item) => item.id === session.id);
+      if (!resumed || resumed.exited) {
+        throw new Error(uiText("CLI 未能继续该会话。请确认 CLI 已登录并且原对话仍在。", "The CLI could not resume this session. Check that it is signed in and the original conversation still exists."));
+      }
+      setConnectedMachine(session.machine);
+      await openTerminal({ ...session, ...resumed, agentSessionId: resumed.agentSessionId || session.agentSessionId }, resumed.attached, true);
+      return;
+    }
+    if (selected && sessionKey(selected) === key && active.current?.ready) {
+      revealTiedMember(session);
+      restoreSessionInspector(session);
+      agentCompletions.review(key);
+      return;
+    }
+    setConnectedMachine(session.machine);
+    await openTerminal(session, session.attached, true);
+  }
+
+  function createSession(event: FormEvent) {
+    event.preventDefault();
+    const machine = sessionMachines.find((candidate) => endpointId(candidate) === sessionTarget);
+    if (!machine || sessionForm === "agent" && !agentAvailable(agent, listings[sessionTarget]?.agents)) return;
+    const machineId = endpointId(machine);
+    const anchor = tieCandidates.find((candidate) => sessionKey(candidate) === tieTarget);
+    if (sessionForm === "agent" && tieTarget !== null && !anchor) return;
+    void run(async () => {
+      if (sessionForm === "temporary") {
+        await openTerminal(machine);
+        setSessionForm(null);
+        return;
+      }
+      const tied = anchor ? { group: crypto.randomUUID(), peerId: anchor.id, monitor: newTieMonitor } : undefined;
+      const id = machine.syncMac
+        ? await macTerminal<string>("create", { agent, cwd, tied })
+        : await invoke<string>("create_session", { machineId, agent, cwd, tied });
+      const directory = cwd.trim();
+      const createdSession = directory.startsWith("~")
+        ? (await listMachineSessions(machineId).catch(() => null))?.sessions.find((candidate) => candidate.id === id)
+        : undefined;
+      const session = createdSession ?? { id, title: null, createdAt: null, agent, cwd: directory, attached: false, exited: false };
+      const tags = parseTags(newSessionTags);
+      if (tags.length) {
+        const detailKey = sessionKey({ machineId, id });
+        setDetails((previous) => {
+          const existing = previous[detailKey];
+          return { ...previous, [detailKey]: { name: existing?.name ?? "", tags } };
+        });
+      }
+      if (anchor && tied) {
+        const created = { ...session, machineId };
+        const group: TiedGroup = {
+          id: tied.group, pinned: pinKeys.has(sessionKey(anchor)),
+          tags: mergeTiedTags(tagsOf(anchor), tags),
+          members: [anchor, created].map((member) => ({ key: sessionKey(member), role: "" })),
+        };
+        updateSpaces((current) => ({
+          ...current, ties: [...(current.ties ?? []), group],
+          assignments: placeSessions(current, [anchor, created], spaces.active),
+        }));
+        lastSpaceSession.current.set(spaces.active, sessionKey(created));
+      } else assignSession({ ...session, machineId }, spaces.active);
+      setListings((previous) => ({
+        ...previous,
+        [machineId]: { ...previous[machineId], tmuxInstall: null, sessions: [session, ...(previous[machineId]?.sessions ?? []).filter((item) => item.id !== id)] },
+      }));
+      setSessionForm(null);
+      setConnectedMachine(machine);
+      await openTerminal({ ...session, machine, machineId });
+    });
+  }
+
+  function resumeLocalHistory(item: HistoryItem) {
+    const machine = readyMachines.find((profile) => profile.local);
+    if (!machine || sessionTarget !== "local") return;
+    void run(async () => {
+      const id = await invoke<string>("resume_local_session", { agent, historyId: item.id, cwd: item.cwd });
+      if (selected?.machineId === "local" && selected.id === id && active.current?.ready) {
+        setSessionForm(null);
+        return;
+      }
+      const listing = await refreshMachine("local");
+      const session = listing.sessions.find((candidate) => candidate.id === id);
+      if (!session || session.exited) throw new Error(uiText("CLI 未能继续这条对话。请确认历史仍在本机且 CLI 已登录。", "The CLI could not resume this conversation. Check that its history exists locally and the CLI is signed in."));
+      const key = sessionKey({ machineId: "local", id });
+      const target = spaces.assignments[key] || sessions.some((item) => sessionKey(item) === key) ? sessionSpace(spaces, key) : spaces.active;
+      assignSession({ ...session, machineId: "local" }, target);
+      if (target !== spaces.active) updateSpaces((current) => ({ ...current, active: target }));
+      setConnectedMachine(machine);
+      await openTerminal({ ...session, title: session.title || item.title, machine, machineId: "local" }, session.attached);
+      setSessionForm(null);
+    });
+  }
+
+  async function detachTerminal(keepSnapshot = true, keepTemporary = false) {
+    terminal.current?.blur();
+    await touchControls.current?.leave()?.catch(() => {});
+    touchControls.current?.reset();
+    if (keepSnapshot) cacheTerminal();
+    const id = active.current?.id;
+    const shell = liveTemporary.current;
+    if (shell && shell.id === id) {
+      if (keepTemporary) {
+        const xterm = terminal.current;
+        if (xterm) await new Promise<void>((resolve) => xterm.write("", resolve));
+        saveTemporaryScreen();
+      }
+      else {
+        liveTemporary.current = null;
+        setTemporaryShell(null);
+      }
+    }
+    active.current = null;
+    setLink("idle");
+    setShowTerminal(false);
+    setSelected(null);
+    setTemporary(null);
+    if (temporary) terminal.current?.reset();
+    if (id && !(keepTemporary && shell?.id === id)) await invoke("detach", { attachmentId: id });
+  }
+
+  function closeTerminal() {
+    void run(async () => {
+      const machineId = selected?.machineId;
+      await detachTerminal();
+      if (machineId) await refreshMachine(machineId);
+    });
+  }
+
+  function confirmEndSession(session: WorkspaceSession) {
+    setError("");
+    setExitForm(session);
+  }
+
+  function cancelEndSession() {
+    setExitForm(null);
+    setError("");
+  }
+
+  function endSession(event: FormEvent) {
+    event.preventDefault();
+    if (!exitForm) return;
+    const { machine, machineId, id: sessionId } = exitForm;
+    const key = sessionKey(exitForm);
+    void run(async () => {
+      await removeTiedMember(key);
+      if (machine.syncMac) await macTerminal("end", { sessionId });
+      else await invoke("end_session", { machineId, sessionId });
+      updateSpaces((current) => pruneRemovedSessions(current, [key]));
+      setExitForm(null);
+      if (!machine.syncMac) void refreshMachine(machineId).catch(() => {});
+    });
+  }
+
+  async function copyInstallCommand() {
+    const input = installCommand.current;
+    if (!input) return;
+    try {
+      await navigator.clipboard.writeText(input.value);
+      setCopyStatus(uiText("已复制", "Copied"));
+    } catch {
+      input.select();
+      setCopyStatus(document.execCommand("copy") ? uiText("已复制", "Copied") : uiText("命令已选中，可手动复制", "Command selected. You can copy it manually."));
+    }
+  }
+
+  function insertTerminalText(text: string, status: string) {
+    const current = active.current;
+    const xterm = terminal.current;
+    if (!current?.ready || current.readOnly || !xterm) return;
+    typeInTerminal();
+    xterm.paste(text);
+    setTerminalTip({ attachmentId: current.id, text: status });
+  }
+
+  async function resumeFromTerminal() {
+    const current = active.current;
+    if (!current?.ready || current.readOnly) return;
+    setError("");
+    try {
+      await invoke("apply_agent_setting", { attachmentId: current.id, selection: { kind: "shortcut", value: "resume" } });
+      if (active.current?.id !== current.id) return;
+      setTerminalTip({ attachmentId: current.id, text: uiText("已填入 /resume。按回车打开历史会话。", "Entered /resume. Press Enter to open session history.") });
+      typeInTerminal();
+    } catch (error) {
+      if (active.current?.id === current.id) setError(describe(error));
+    }
+  }
+
+  function updateContextFiles(key: string, update: (current: ContextFiles) => ContextFiles) {
+    setContextFiles((previous) => ({ ...previous, [key]: update(previous[key] ?? emptyContextFiles) }));
+  }
+
+  function recordSessionFiles(key: string, paths: string[]) {
+    if (!paths.length) return;
+    updateContextFiles(key, (current) => ({
+      ...current,
+      paths: [...new Set([...paths, ...current.paths])],
+    }));
+  }
+
+  async function addSessionFile(session: WorkspaceSession, droppedPaths?: string[]) {
+    const key = sessionKey(session);
+    if (fileTransfers.current.has(key)) return;
+    fileTransfers.current.add(key);
+    updateContextFiles(key, (current) => ({ ...current, uploading: true, error: "" }));
+    try {
+      const target = { machineId: session.machineId, sessionId: session.id };
+      if (droppedPaths) {
+        const result = await invoke<{ paths: string[]; errors: string[] }>("drop_session_files", { ...target, paths: droppedPaths });
+        recordSessionFiles(key, result.paths);
+        if (result.errors.length) updateContextFiles(key, (current) => ({ ...current, error: result.errors.join("\n") }));
+      } else {
+        const path = await invoke<string | null>("add_session_file", target);
+        if (path) recordSessionFiles(key, [path]);
+      }
+    } catch (error) {
+      updateContextFiles(key, (current) => ({ ...current, error: describe(error) }));
+    } finally {
+      fileTransfers.current.delete(key);
+      updateContextFiles(key, (current) => ({ ...current, uploading: false }));
+    }
+  }
+
+  function chooseContextFile(session: WorkspaceSession) {
+    openSessionInspector(session);
+    const request = ++fileLinkRequest.current;
+    setInspector((current) => current ? { ...current, chooseFile: request } : current);
+  }
+
+  function referenceSessionFile(session: WorkspaceSession, path: string) {
+    if (fileReference(path) === null) return false;
+    recordSessionFiles(sessionKey(session), [path]);
+    if (inspector?.chooseFile && !docked) closeInspector();
+    return true;
+  }
+
+  function browseTerminal() {
+    const xterm = terminal.current;
+    if (!xterm) return;
+    if (!browsingTerminal.current) {
+      browsingTerminal.current = true;
+      setTerminalBrowsing(true);
+      xterm.options.disableStdin = true;
+      xterm.blur();
+    }
+    if (!document.activeElement?.closest("input, select, textarea, [contenteditable], dialog:modal")) {
+      terminalElement.current?.focus({ preventScroll: true });
+    }
+  }
+
+  function stopBrowsing() {
+    if (!browsingTerminal.current) return;
+    browsingTerminal.current = false;
+    setTerminalBrowsing(false);
+    if (terminal.current) terminal.current.options.disableStdin = false;
+  }
+
+  function typeInTerminal() {
+    const current = active.current;
+    const xterm = terminal.current;
+    if (!current?.ready || current.readOnly || !xterm) return false;
+    if (browsingTerminal.current) {
+      stopBrowsing();
+      const restore = touchControls.current?.bottom();
+      if (restore) {
+        const waiting = restore.catch(() => {}).finally(() => {
+          if (terminalInputWait.current === waiting) terminalInputWait.current = null;
+        });
+        terminalInputWait.current = waiting;
+      }
+    }
+    xterm.focus();
+    return true;
+  }
+
+  function backToSessions() {
+    if (selected) revealTiedMember(selected);
+    if (temporary) void run(() => detachTerminal(true, true));
+    else if (hasTerminal) closeTerminal();
+    else setShowTerminal(false);
+  }
+
+  function sendKey(data: string) {
+    const current = active.current;
+    if (!current?.ready || current.readOnly || browsingTerminal.current) return;
+    function send() {
+      if (!current || active.current?.id !== current.id || browsingTerminal.current) return;
+      void invoke("terminal_input", { attachmentId: current.id, data })
+        .catch((error) => setError(describe(error)));
+    }
+    if (terminalInputWait.current) void terminalInputWait.current.then(send);
+    else send();
+  }
+
+  const terminalStatus = temporary ? (link === "opening" ? uiText("正在连接", "Connecting") : uiText("临时连接", "Temporary connection")) : link === "opening" ? uiText("正在接回", "Reconnecting") : link === "closed" ? uiText("已分离", "Detached") : readOnly ? uiText("只读", "Read-only") : uiText("已连接", "Connected");
+  const sessionsBySpace = new Map<string, WorkspaceSession[]>();
+  for (const session of sessions) {
+    const key = sessionKey(session);
+    const id = sessionSpace(spaces, key);
+    const entries = sessionsBySpace.get(id) ?? [];
+    entries.push(session);
+    sessionsBySpace.set(id, entries);
+  }
+  const activeSessions = sessionsBySpace.get(spaces.active) ?? [];
+  const quotaTargets = new Map<string, SpaceQuotaTarget>();
+  for (const session of sessionsBySpace.get(sidebarSpaceId) ?? []) {
+    const { machineId, machine, agent } = session;
+    const pairedMac = Boolean(machine.syncMac);
+    const online = pairedMac
+      ? syncPaired && syncConnection === "online" && macTerminalAccess === true
+      : Boolean(listings[machineId]) && !unreachable.has(machineId);
+    quotaTargets.set(JSON.stringify([machineId, agent]), { machineId, name: machineName(machine), pairedMac, online, agent });
+  }
+  const tagsOf = (session: WorkspaceSession) => tiedByKey.get(sessionKey(session))?.tags ?? displayDetails[sessionKey(session)]?.tags ?? [];
+  const spaceSettingsTags = spaceSettingsId
+    ? [...new Set((sessionsBySpace.get(spaceSettingsId) ?? []).flatMap(tagsOf))].sort((a, b) => a.localeCompare(b))
+    : [];
+  const titleOf = (session: WorkspaceSession) => displayDetails[sessionKey(session)]?.name || automaticTitle(session);
+  const tiedRole = (key: string) => tiedByKey.get(key)?.members.find((member) => member.key === key)?.role.trim();
+  const memberDisplayName = (session: WorkspaceSession) => tiedRole(sessionKey(session)) || titleOf(session);
+  const groupPreference = (key: string, id = spaces.active) => id === defaultSpace ? key : id + ":" + key;
+  const groupRanks = new Map(pinnedGroups.map((key, index) => [key, index]));
+  type SessionBlock = { key: string; sessions: WorkspaceSession[]; tied?: TiedGroup };
+  type SessionGroup = { key: string; title: string; subtitle?: string; description?: string; blocks: SessionBlock[] };
+  function groupsForSpace(id: string, view = spaces.views[id] ?? defaultSpaceView): SessionGroup[] {
+    const { group: mode, tag } = view;
+    const visible = (sessionsBySpace.get(id) ?? []).filter((session) => !tag || tagsOf(session).includes(tag))
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || sessionKey(a).localeCompare(sessionKey(b)));
+    const byKey = new Map(visible.map((session) => [sessionKey(session), session]));
+    const blocks = new Map<string, SessionBlock>();
+    for (const session of visible) {
+      const key = sessionKey(session);
+      const tied = tiedByKey.get(key);
+      const blockKey = tied?.id ?? key;
+      if (!blocks.has(blockKey)) blocks.set(blockKey, {
+        key: blockKey, tied, sessions: tied ? tied.members.flatMap((member) => byKey.get(member.key) ?? []) : [session],
+      });
+    }
+    const isPinned = (block: SessionBlock) => block.tied?.pinned ?? pinKeys.has(block.key);
+    const pinned: SessionGroup = { key: "pinned", title: uiText("已置顶", "Pinned"), blocks: [...blocks.values()].filter(isPinned) };
+    const regular = [...blocks.values()].filter((block) => !isPinned(block));
+    if (mode === "all") return [pinned, { key: "all", title: "", blocks: regular }].filter((group) => group.blocks.length);
+    const grouped = new Map<string, SessionGroup>();
+    function add(group: Omit<SessionGroup, "blocks">, block: SessionBlock) {
+      const entry = grouped.get(group.key) ?? { ...group, blocks: [] };
+      entry.blocks.push(block);
+      grouped.set(group.key, entry);
+    }
+    for (const block of regular) {
+      const session = block.sessions[0]!;
+      if (mode === "folders") {
+        const path = session.cwd ? session.cwd.replace(/\/+$/, "") || "/" : "";
+        const key = "folder:" + JSON.stringify([session.machineId, path]);
+        const title = path.split("/").at(-1) || path || uiText("未知目录", "Unknown folder");
+        const machine = machineName(session.machine);
+        const description = path ? machine + " · " + path : machine;
+        add({ key, title, subtitle: path || undefined, description }, block);
+      } else {
+        const tags = tagsOf(session);
+        const placement = block.tied ? [tag || tags[0] || ""] : tags.length ? tags : [""];
+        for (const value of placement) add({ key: value ? "tag:" + value : "untagged", title: value || uiText("未标记", "Untagged") }, block);
+      }
+    }
+    const rank = (key: string) => groupRanks.get(groupPreference(key, id)) ?? pinnedGroups.length;
+    const ordered = [...grouped.values()].sort((a, b) =>
+      rank(a.key) - rank(b.key) || Number(a.key === "untagged") - Number(b.key === "untagged") ||
+      a.title.localeCompare(b.title) || (a.description ?? "").localeCompare(b.description ?? ""));
+    return pinned.blocks.length ? [pinned, ...ordered] : ordered;
+  }
+  const activeSpace = spaces.items.find((space) => space.id === sidebarSpaceId) ?? spaces.items[0]!;
+  const displaySpaces = spaces.items.map((space) => space.id === defaultSpace && space.name === "默认空间"
+    ? { ...space, name: uiText("默认空间", "Default space") } : space);
+  const activeSpaceName = displaySpaces.find((space) => space.id === activeSpace.id)?.name ?? activeSpace.name;
+  const activeGroups = groupsForSpace(sidebarSpaceId);
+  const activeTag = spaces.views[sidebarSpaceId]?.tag;
+  const spaceSessionState = (session: WorkspaceSession) => {
+    if (session.exited) return "exited";
+    if (!session.needsConnection && !unreachable.has(session.machineId) &&
+      session.activitySource === "cli" && session.activity !== "unknown") return session.activity;
+  };
+  const activeSessionsInSidebar = [...sessionsBySpace.values()].flat().filter((session) => {
+    const state = spaceSessionState(session);
+    return state === "running" || state === "background" || state === "waiting";
+  }).sort((a, b) => Number(b.activity === "waiting") - Number(a.activity === "waiting"));
+  const activeSessionKeys = new Set(activeSessionsInSidebar.map(sessionKey));
+  const spaceActivity = useSpaceActivity([...sessionsBySpace].flatMap(([space, entries]) => entries.map((session) => ({
+    key: sessionKey(session), space, token: session.completionToken, state: spaceSessionState(session),
+  }))), spaces.active, spaces.items.map(({ id }) => id));
+  const activityContext = (session: WorkspaceSession) => [
+    displaySpaces.find((space) => space.id === sessionSpace(spaces, sessionKey(session)))?.name,
+    machineName(session.machine),
+  ].filter(Boolean).join(" · ");
+  const noticeItem = (notice: AgentNotice) => {
+    const session = sessions.find((item) => sessionKey(item) === notice.key);
+    const status = notice.kind === "tied"
+      ? uiText(`${notice.roles.target} 已完成 ${notice.roles.sender} 的任务`, `${notice.roles.target} completed a task from ${notice.roles.sender}`)
+      : notice.kind === "exited" ? uiText("会话已结束", "Session ended")
+      : notice.kind === "completed" ? uiText("回复已完成", "Response complete") : uiText("已回到空闲", "Idle");
+    return {
+      key: notice.key, notice, status,
+      title: session ? memberDisplayName(session) : uiText("会话不可用", "Session unavailable"),
+      context: session ? [tiedRole(sessionKey(session)) && titleOf(session), activityContext(session)].filter(Boolean).join(" · ") : "",
+      available: Boolean(session),
+    };
+  };
+  const noticeItems = defaults.agentNotices
+    ? agentCompletions.notices.filter(({ key, kind }) => !removedKeys.has(key) && (kind === "tied" || !activeSessionKeys.has(key))).map(noticeItem)
+    : [];
+  const currentSession = selected && (sessions.find((session) => sessionKey(session) === sessionKey(selected)) ?? selected);
+  const highlightedKey = currentSession ? sessionKey(currentSession) : undefined;
+  const activeTieId = highlightedKey ? tiedByKey.get(highlightedKey)?.id : undefined;
+  const [foldedActiveTie, setFoldedActiveTie] = useState<string>();
+  const tiedClock = useTiedBoardClock(Boolean(activeTieId));
+  useLayoutEffect(() => {
+    setFoldedActiveTie((previous) => previous === activeTieId ? previous : undefined);
+  }, [activeTieId]);
+  useLayoutEffect(() => {
+    const container = sidebarScroll.current;
+    const row = highlightedKey ? container?.querySelector<HTMLElement>(`[data-session-key="${CSS.escape(highlightedKey)}"]`) : undefined;
+    if (!container || !row?.getClientRects().length || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const top = row.getBoundingClientRect().top;
+    const start = performance.now();
+    let frame = 0;
+    container.dataset.tiedAnchoring = "";
+    const hold = () => {
+      if (!row.isConnected || !row.getClientRects().length) return;
+      container.scrollTop += row.getBoundingClientRect().top - top;
+      if (performance.now() - start < 180) frame = requestAnimationFrame(hold);
+      else delete container.dataset.tiedAnchoring;
+    };
+    const release = () => { cancelAnimationFrame(frame); delete container.dataset.tiedAnchoring; };
+    frame = requestAnimationFrame(hold);
+    container.addEventListener("wheel", release, { passive: true });
+    container.addEventListener("touchstart", release, { passive: true });
+    return () => {
+      release();
+      container.removeEventListener("wheel", release);
+      container.removeEventListener("touchstart", release);
+    };
+  }, [activeTieId]);
+  const terminalRole = currentSession && tiedRole(sessionKey(currentSession));
+  useLayoutEffect(() => {
+    const key = revealTiedKey.current;
+    const row = key && sidebarPanel.current?.querySelector<HTMLElement>(`[data-session-key="${CSS.escape(key)}"]`);
+    if (!row || !row.getClientRects().length) return;
+    revealTiedKey.current = null;
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [collapsedGroups, currentSession, showTerminal, sidebarSpaceId, spaces.views]);
+  useEffect(() => { linkSession.current = currentSession; }, [currentSession]);
+  useEffect(() => {
+    const current = active.current;
+    if (!mobileClient || !current?.readOnly) return;
+    current.sharedCols = currentSession?.windowCols ?? undefined;
+    fitTerminal();
+  }, [currentSession?.windowCols]);
+
+  const contextKey = currentSession && sessionKey(currentSession);
+  const currentFiles = contextKey ? contextFiles[contextKey] ?? emptyContextFiles : emptyContextFiles;
+  const canCompose = Boolean(currentSession && link === "live" && !readOnly && !busy && !currentSession.exited);
+  const terminalFileOver = useSessionFileDrop(terminalArea,
+    Boolean(canCompose && currentSession && !currentSession.machine.syncMac && !currentFiles.uploading),
+    (paths) => { if (currentSession) void addSessionFile(currentSession, paths); });
+  const currentTip = terminalTip && terminalTip.attachmentId === active.current?.id ? terminalTip.text : "";
+  const requestedSession = inspector?.session;
+  const inspectedSession = requestedSession && (sessions.find((session) => sessionKey(session) === sessionKey(requestedSession)) ?? requestedSession);
+  const canDockInspector = !nativeChrome && !androidClient && wideLayout && (!mobileClient || mobileLayout === "hd");
+  const docked = Boolean(inspector && (nativeChrome || (inspectedSession && inspectorDocked && canDockInspector)));
+  const inspectorOverlay = Boolean(inspector && androidClient && mobileLayout === "hd" && landscapeAndroid);
+  const withRightPanel = Boolean(webPreview || docked);
+  const nearbyCandidates = nearby.filter((mac) => !profiles.some((machine) => machine.host === mac.host));
+  const machineInView = selected?.machine ?? temporary ?? connectedMachine;
+  const workspaceMachine = machineInView && (profiles.find((machine) => endpointId(machine) === endpointId(machineInView)) ?? machineInView);
+  const inspectedMachine = inspector && (profiles.find((machine) => endpointId(machine) === endpointId(inspector.machine)) ?? inspector.machine);
+  const canJoinTie = (session: WorkspaceSession) => !session.exited && !session.needsConnection &&
+    !unreachable.has(session.machineId) && !tiedByKey.has(sessionKey(session));
+  const tieCandidates = activeSessions.filter((session) => session.machineId === sessionTarget && canJoinTie(session));
+  const editedTie = ties.find((group) => group.id === tiedSettingsId);
+  const tiedAnchor = editedTie && spaces.assignments[editedTie.members[0]!.key];
+  function tiedRegistration(group: TiedGroup): TiedRegistration | undefined {
+    const ids = new Map(group.members.map(({ key }) => [key, spaces.assignments[key]?.session.id]));
+    if ([...ids.values()].some((id) => !id)) return;
+    const members = Object.fromEntries(group.members.map(({ key, role }) => [ids.get(key)!, role]));
+    const routes = group.routes?.map(({ from, to }) => ({ from: ids.get(from)!, to: ids.get(to)! })) ?? null;
+    return { members, routes };
+  }
+  const exchangeTargets = JSON.stringify(ties.flatMap((group) => {
+    const machineId = spaces.assignments[group.members[0]!.key]?.session.machineId;
+    const machine = connectedProfiles.find((profile) => endpointId(profile) === machineId);
+    const registration = tiedRegistration(group);
+    return machine && machineId && registration ? [{ machine, machineId, id: group.id, registration }] : [];
+  }));
+  const dutiesUpdating = Boolean(tiedSettingsId && tiedInboxes[tiedSettingsId]?.projectMemory?.pending);
+  useEffect(() => {
+    let mounted = true;
+    let pending = false;
+    const targets = JSON.parse(exchangeTargets) as { machine: Profile; machineId: string; id: string; registration: TiedRegistration }[];
+    if (targets.length === 0) return;
+    async function refresh(editedOnly = false) {
+      if (!mounted || pending || document.visibilityState !== "visible") return;
+      pending = true;
+      const revision = tiedInboxRevision.current;
+      try {
+        const requested = editedOnly ? targets.filter(({ id }) => id === tiedSettingsId) : targets;
+        const inboxes = await Promise.allSettled(requested.map(async ({ machine, machineId, id, registration }) => {
+          const observed: Record<string, TiedObservation> = {};
+          const listing = currentListings.current[machineId];
+          if (listing) {
+            const sessions = new Map(listing.sessions.map((session) => [session.id, session]));
+            for (const member of Object.keys(registration.members)) {
+              const session = sessions.get(member);
+              if (!session || session.exited) observed[member] = ["offline"];
+              else if (session.activitySource === "cli" && session.activity && session.activity !== "unknown") {
+                observed[member] = [session.activity, session.completionToken];
+              }
+            }
+          }
+          return [id, await readTiedInbox(machine, machineId, id, registration, id === tiedSettingsId, observed)] as const;
+        }));
+        if (mounted && revision === tiedInboxRevision.current) setTiedInboxes((current) => keepUnchanged(current, {
+          ...current, ...Object.fromEntries(inboxes.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])),
+        }));
+      } finally { pending = false; }
+    }
+    const stop = pollWhileVisible(() => refresh(), sessionRefreshInterval);
+    const stopProgress = dutiesUpdating ? pollWhileVisible(() => refresh(true), 2_000) : undefined;
+    return () => { mounted = false; stop(); stopProgress?.(); };
+  }, [exchangeTargets, tiedSettingsId, dutiesUpdating]);
+  const requestsFor = (group: TiedGroup) => {
+    const ids = new Map(group.members.map(({ key }) => [spaces.assignments[key]?.session.id, key]));
+    return (tiedInboxes[group.id]?.messages ?? []).filter(({ sender, target }) =>
+      ids.has(sender) && ids.has(target) && (group.routes === undefined ||
+        group.routes.some(({ from, to }) => from === ids.get(sender) && to === ids.get(target))))
+      .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+  };
+  const tiedQueue = ties.flatMap((group) => requestsFor(group).map((request) => ({ group, request })));
+  tiedQueue.sort((left, right) => Number(Boolean(left.request.receipt)) - Number(Boolean(right.request.receipt)) ||
+    left.request.createdAt - right.request.createdAt);
+  const nextTiedRequest = tiedQueue[0];
+  const otherTiedInboxes = [...new Set(tiedQueue.filter(({ request }) => !request.receipt).map(({ group }) => group))]
+    .filter((group) => group.id !== tiedSettingsId)
+    .map((group) => {
+      const names = group.members.map(({ key }) => {
+        const session = sessions.find((item) => sessionKey(item) === key);
+        return session ? titleOf(session) : spaces.assignments[key]?.session.title || uiText("会话暂不可用", "Session unavailable");
+      });
+      return { id: group.id, label: group.members.map(({ role }, index) => role.trim() || names[index]).join(" · "),
+        title: names.join(" · "), count: tiedQueue.filter((item) => item.group.id === group.id && !item.request.receipt).length };
+    });
+  const sessionMachines = sessionForm === "temporary" ? temporaryMachines : readyMachines;
+  const selectedAgents = listings[sessionTarget]?.agents;
+  const showLocalHistory = sessionForm === "agent" && sessionTarget === "local" && sessionMode === "history" && agentAvailable(agent, selectedAgents);
+  const fleet: FleetMachine[] = profiles.map((machine) => {
+    const id = endpointId(machine);
+    const listing = listings[id];
+    return {
+      id, name: machineName(machine), address: machineAddress(machine),
+      state: listing && !unreachable.has(id) ? "online"
+        : machineChecks[id] ?? (unreachable.has(id) ? "unreachable" : "offline"),
+      agents: listing?.agents, installing: installing.has(id), issues: installIssues[id] ?? [], pairedMac: machine.syncMac,
+      active: listing?.sessions.filter((session) => !session.exited && session.activitySource === "cli" &&
+        (session.activity === "running" || session.activity === "background" || session.activity === "waiting")).length ?? 0,
+      sessions: listing?.sessions.filter((session) => !session.exited).length ?? 0,
+    };
+  });
+  const machineStates = new Map(fleet.map((machine) => [machine.id, machine.state]));
+  function machineSessionStats(machineId: string): SessionStats {
+    const stats: SessionStats = { running: 0, background: 0, waiting: 0, idle: 0, exited: 0, unknown: 0,
+      current: Boolean(listings[machineId]) && !unreachable.has(machineId) };
+    for (const session of sessions) {
+      if (session.machineId !== machineId) continue;
+      if (session.exited) stats.exited += 1;
+      else if (!stats.current || session.activitySource !== "cli" || !session.activity || session.activity === "unknown") stats.unknown += 1;
+      else stats[session.activity] += 1;
+    }
+    return stats;
+  }
+  const sessionCounts = new Map<string, number>();
+  for (const session of sessions) {
+    const key = JSON.stringify([session.machineId, titleOf(session)]);
+    sessionCounts.set(key, (sessionCounts.get(key) ?? 0) + 1);
+  }
+
+  function openSessionForm(mode: "agent" | "temporary" = "agent") {
+    if (mode === "temporary" && liveTemporary.current) {
+      const shell = liveTemporary.current;
+      focusSpace(shell.space);
+      void run(() => resumeTemporary(shell));
+      return;
+    }
+    const machines = mode === "temporary" ? temporaryMachines : readyMachines;
+    const inherited = mode === "agent" ? currentSession : null;
+    const currentId = inherited ? inherited.machineId : workspaceMachine ? endpointId(workspaceMachine) : connectedId;
+    const target = machines.find((machine) => endpointId(machine) === currentId) ?? machines[0];
+    if (!target) return;
+    const targetId = endpointId(target);
+    setError("");
+    setTieTarget(null);
+    setCwd(inherited && inherited.machineId === targetId ? inherited.cwd : "");
+    setNewSessionTags(inherited ? tagsOf(inherited).join("，") : "");
+    chooseSessionTarget(targetId, defaults.defaultAgent, Boolean(inherited && inherited.machineId === targetId));
+    setSessionForm(mode);
+  }
+
+  function chooseSessionTarget(id: string, preferred: Agent = agent, preferNew = false) {
+    const availability = listings[id]?.agents;
+    const next = agentAvailable(preferred, availability) ? preferred : agents.find((choice) => agentAvailable(choice, availability)) ?? preferred;
+    setSessionTarget(id);
+    setTieTarget(null);
+    setNewTieMonitor(initialMonitor(availability));
+    setSessionMode(!preferNew && id === "local" && agentAvailable(next, availability) ? "history" : "new");
+    setAgent(next);
+  }
+
+  function showMachineDetails(machine: Profile) {
+    setFleetOpen(false);
+    setInspectorDocked(false);
+    setActiveWebPreview(null);
+    setInspector({ machine });
+  }
+
+  function startMachineRename(machine: Profile) {
+    setMachineDraft(machine.name ?? "");
+    setRenamingMachine(machine);
+  }
+
+  function saveMachineName(event: FormEvent) {
+    event.preventDefault();
+    if (!renamingMachine) return;
+    const id = endpointId(renamingMachine);
+    const name = machineDraft.trim() || undefined;
+    const next = profiles.map((machine) => endpointId(machine) === id ? { ...machine, name, updatedAt: Date.now() } : machine);
+    localStorage.setItem(profilesKey, JSON.stringify(next));
+    setProfiles(next);
+    setRenamingMachine(null);
+  }
+
+  function editSession(session: WorkspaceSession) {
+    const saved = displayDetails[sessionKey(session)];
+    setDraftName(saved?.name ?? "");
+    setDraftTags(tagsOf(session).join("，"));
+    setEditing(session);
+  }
+
+  function inspectSession(session: WorkspaceSession) {
+    openSessionInspector(session);
+    if (!session.createdAt) void refreshMachine(session.machineId).catch(() => {});
+  }
+
+  async function openNetworkLink(url: string, destination: WebDestination, source: WebPreviewSource) {
+    if (!nativeChrome) {
+      await invoke("open_web_link", { url });
+      return;
+    }
+    const key = crypto.randomUUID();
+    if (destination === "window") {
+      const window = await openWebPreviewWindow(url);
+      setWebPreviews((current) => [...current, { key, url: window.url, source, window: { label: window.label, minimized: false } }]);
+      return;
+    }
+    setWebPreviews((current) => [...current, { url, key, source }]);
+    setActiveWebPreview(key);
+  }
+
+  function openSessionInspector(session: WorkspaceSession, file?: { path: string; request: number }) {
+    setActiveWebPreview(null);
+    const key = sessionKey(session);
+    const previous = sessionInspectors.current.get(key);
+    sessionInspectors.current.set(key, {
+      ...previous, session, open: true, docked: previous?.docked ?? dockPreference.current, file: file ?? previous?.file,
+    });
+    restoreSessionInspector(session);
+  }
+
+  function closeWebPreview(key: string) {
+    setActiveWebPreview((active) => active === key ? null : active);
+    setWebPreviews((current) => current.filter((preview) => preview.key !== key));
+  }
+
+  function moveWebPreviewToWindow(key: string, window: WebWindow) {
+    setActiveWebPreview((current) => current === key ? null : current);
+    setWebPreviews((current) => current.map((preview) => preview.key === key
+      ? { ...preview, address: window.url, window: { label: window.label, minimized: false } } : preview));
+  }
+
+  async function manageListedWebPreview(key: string, action: "restore" | "close") {
+    const preview = webPreviews.find((item) => item.key === key);
+    if (!preview) return;
+    if (preview.window) {
+      const { label } = preview.window;
+      await invoke("manage_web_preview_window", { label, action });
+      if (action === "close") {
+        setWebPreviews((current) => current.filter((item) => item.window?.label !== label));
+      } else {
+        setWebPreviews((current) => current.map((item) => item.window?.label === label
+          ? { ...item, window: { label, minimized: false } } : item));
+      }
+    } else if (action === "restore") {
+      if (preview.dormant) setWebPreviews((current) => current.map((item) => item.key === key ? { ...item, dormant: false } : item));
+      setActiveWebPreview(preview.key);
+    } else {
+      closeWebPreview(preview.key);
+    }
+  }
+
+  function restoreSessionInspector(session: WorkspaceSession | null) {
+    const pane = session && sessionInspectors.current.get(sessionKey(session));
+    setInspector(pane?.open && session ? { machine: session.machine, session, file: pane.file } : null);
+    setInspectorDocked(Boolean(pane?.docked));
+    setInspectorWidth(pane?.width);
+  }
+
+  function openSidebarActivity(key: string) {
+    if (controlBusy.current) return;
+    const session = sessions.find((item) => sessionKey(item) === key);
+    if (!session) return;
+    agentCompletions.acknowledge(key);
+    const destination = sessionSpace(spaces, key);
+    if (spaces.active !== destination) {
+      pendingSpaceFocus.current = null;
+      setSpacePreview(null);
+      if (sidebarScroll.current) sidebarScroll.current.scrollTop = 0;
+      updateSpaces((current) => ({ ...current, active: destination }));
+      animateTerminalSpaceChange();
+    }
+    void run(async () => {
+      if (session.exited) {
+        revealTiedMember(session);
+        if (selected && sessionSpace(spaces, sessionKey(selected)) !== destination) await detachTerminal();
+        inspectSession(session);
+        agentCompletions.review(key);
+      } else await selectSession(session);
+    });
+  }
+
+  function fileBrowsing(key: string) {
+    let browsing = sessionBrowsing.current.get(key);
+    if (!browsing) {
+      browsing = {};
+      sessionBrowsing.current.set(key, browsing);
+    }
+    return browsing;
+  }
+
+  function togglePin(session: WorkspaceSession) {
+    const group = tiedByKey.get(sessionKey(session));
+    if (group) {
+      updateTie(group.id, (current) => ({ ...current, pinned: !current.pinned }));
+      return;
+    }
+    const { id, agentSessionId, title, agent, cwd, createdAt } = session;
+    const machineId = session.machineId === syncMacProfileId ? "local" : session.machineId;
+    const key = sessionKey({ machineId, id });
+    setPinRecords((current) => {
+      const existing = current[key];
+      const pin = { machineId, id, agentSessionId: agentSessionId ?? existing?.agentSessionId, title, agent, cwd, createdAt, pinned: !existing?.pinned,
+        updatedAt: Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1) };
+      return { ...current, [key]: pin };
+    });
+  }
+
+  function setGroupCollapse(change: (keys: string[]) => string[]) {
+    const previous = sharedSpacesRef.current.collapsedGroups;
+    const next = keepUnchanged(previous, change(previous));
+    if (next === previous) return;
+    sharedSpacesRef.current = { ...sharedSpacesRef.current, collapsedGroups: next };
+    setCollapsedGroups(next);
+    localStorage.setItem(collapsedGroupsKey, JSON.stringify(next));
+    updateSpaces((current) => current);
+  }
+
+  function toggleCollapseKey(key: string) {
+    setGroupCollapse((keys) => keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key]);
+  }
+
+  function toggleGroup(key: string, spaceId = spaces.active) {
+    toggleCollapseKey(groupPreference(key, spaceId));
+  }
+
+  function revealTiedMember(session: WorkspaceSession) {
+    const key = sessionKey(session);
+    const group = tiedByKey.get(key);
+    if (!group) return;
+    revealTiedKey.current = key;
+    const space = sessionSpace(spaces, key);
+    const view = spaces.views[space] ?? defaultSpaceView;
+    const nextView = view.tag && !group.tags.includes(view.tag) ? { ...view, tag: "" } : view;
+    if (view !== nextView) updateSpaces((current) => ({ ...current, views: { ...current.views, [space]: nextView } }));
+    const parent = groupsForSpace(space, nextView).find(({ blocks }) => blocks.some(({ tied }) => tied?.id === group.id));
+    const parentKey = parent ? groupPreference(parent.key, space) : undefined;
+    setGroupCollapse((keys) => keys.filter((item) => item !== tiedCollapseKey(group.id) && item !== parentKey));
+  }
+
+  function toggleGroupPin(key: string, spaceId = spaces.active) {
+    key = groupPreference(key, spaceId);
+    const next = pinnedGroups.includes(key) ? pinnedGroups.filter((item) => item !== key) : [key, ...pinnedGroups];
+    setPinnedGroups(next);
+    localStorage.setItem(pinnedGroupsKey, JSON.stringify(next));
+    updateSpaces((current) => current);
+  }
+
+  function updateSpaces(change: (current: Spaces<SessionRecord>) => Spaces<SessionRecord>) {
+    setSpaces((current) => {
+      const changed = change(current);
+      const updatedAt = Math.max(Date.now(), current.updatedAt + 1);
+      return { ...changed, updatedAt, ...noteTieEdits(current, changed, updatedAt) };
+    });
+  }
+
+  function placeSessions(current: Spaces<SessionRecord>, members: SessionRecord[], space: string) {
+    const assignments = { ...current.assignments };
+    for (const { machineId, id, agentSessionId, title, cwd, agent, createdAt } of members) {
+      const session = { machineId, id, agentSessionId, title, cwd, agent, createdAt };
+      assignments[sessionKey(session)] = { space, session };
+    }
+    return assignments;
+  }
+
+  function assignSession(session: SessionRecord, space: string, remember = true) {
+    updateSpaces((current) => ({ ...current, assignments: placeSessions(current, [session], space) }));
+    if (remember) lastSpaceSession.current.set(space, sessionKey(session));
+  }
+
+  function updateTie(id: string, change: (group: TiedGroup) => TiedGroup) {
+    updateSpaces((state) => ({ ...state, ties: (state.ties ?? []).map((group) => group.id === id ? change(group) : group) }));
+  }
+
+  function storeTiedSettings(group: TiedGroup, stayOpen = false) {
+    const currentGroup = ties.find((item) => item.id === group.id);
+    if (!currentGroup) return;
+    const leaving = currentGroup.members.filter(({ key }) => !group.members.some((member) => member.key === key));
+    if (leaving.length || group.members.length < 2) {
+      const independent = group.members.length < 2 ? currentGroup.members : leaving;
+      setDetails((current) => {
+        const next = { ...current };
+        for (const { key } of independent) next[key] = { name: displayDetails[key]?.name ?? "", tags: group.tags };
+        return next;
+      });
+    }
+    updateSpaces((current) => ({
+      ...current,
+      ties: (current.ties ?? []).flatMap((item) => item.id !== group.id ? [item] : group.members.length >= 2 ? [group] : []),
+      assignments: placeSessions(current, group.members.flatMap(({ key }) =>
+        sessions.find((session) => sessionKey(session) === key) ?? []),
+        sessionSpace(current, currentGroup.members[0]!.key)),
+    }));
+    if (group.members.length < 2) setGroupCollapse((keys) => keys.filter((key) => key !== tiedCollapseKey(group.id)));
+    if (!stayOpen) setTiedSettingsId(null);
+  }
+
+  async function removeTiedMember(key: string) {
+    const group = tiedByKey.get(key);
+    if (!group) return;
+    const next = { ...group, members: group.members.filter((member) => member.key !== key),
+      routes: group.routes?.filter(({ from, to }) => from !== key && to !== key) };
+    await configureTied(next);
+    storeTiedSettings(next);
+  }
+
+  async function configureTied(group: TiedGroup, monitor?: MonitorConfig) {
+    const before = ties.find((item) => item.id === group.id);
+    if (!before) return;
+    const anchor = spaces.assignments[before.members[0]!.key]?.session;
+    const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
+    if (!anchor || !machine) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
+    if (group.members.length < 2) {
+      await tiedExchange(machine, anchor.machineId, group.id, "disable");
+      tiedInboxRevision.current += 1;
+      setTiedInboxes((current) => {
+        const { [group.id]: removed, ...remaining } = current;
+        return remaining;
+      });
+      return;
+    }
+    const registration = tiedRegistration(group);
+    if (!registration) throw new Error(uiText("找不到 Tied 成员。", "Tied member unavailable."));
+    const configured = await tiedExchange<TiedInbox>(machine, anchor.machineId, group.id, "setup", { ...registration, monitor });
+    tiedInboxRevision.current += 1;
+    setTiedInboxes((current) => ({ ...current, [group.id]: configured }));
+  }
+
+  async function saveTiedSettings(group: TiedGroup, monitor?: MonitorConfig) {
+    if (tiedBusy) return;
+    setTiedBusy(true);
+    setTiedError("");
+    try {
+      const before = ties.find((item) => item.id === group.id);
+      const changedMembers = JSON.stringify(group.members) !== JSON.stringify(before?.members);
+      const changedRoutes = JSON.stringify(group.routes) !== JSON.stringify(before?.routes);
+      if (monitor || changedMembers || changedRoutes || !tiedInboxes[group.id]?.discoveryEnabled) await configureTied(group, monitor);
+      storeTiedSettings(group);
+    } catch (error) {
+      setTiedError(describe(error));
+    } finally { setTiedBusy(false); }
+  }
+
+  async function editTiedMemory(group: TiedGroup, action: MemoryOperation, payload?: { revision: number; memory?: ProjectMemory }) {
+    if (tiedBusy) return false;
+    const anchor = spaces.assignments[group.members[0]!.key]?.session;
+    const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
+    if (!anchor || !machine) {
+      setTiedError(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
+      return false;
+    }
+    setTiedBusy(true);
+    setTiedError("");
+    try {
+      const result = await tiedExchange<{ projectMemory: ProjectMemoryState }>(machine, anchor.machineId, group.id, action, payload);
+      if (!result.projectMemory) throw new Error(uiText("无法读取 Tied 职责。", "Tied duties are unavailable."));
+      tiedInboxRevision.current += 1;
+      setTiedInboxes((current) => current[group.id]
+        ? { ...current, [group.id]: { ...current[group.id], projectMemory: result.projectMemory } } : current);
+      return true;
+    } catch (error) {
+      setTiedError(describe(error));
+      return false;
+    } finally { setTiedBusy(false); }
+  }
+
+  async function editTiedHosts(group: TiedGroup, operation: HostOperation, payload: Record<string, unknown> = {}) {
+    const anchor = spaces.assignments[group.members[0]!.key]?.session;
+    const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
+    if (!anchor || !machine) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
+    const result = await tiedExchange<{ hosts?: TiedHost[]; candidates?: TiedHostCandidate[] }>(machine, anchor.machineId, group.id, operation, payload);
+    if (Array.isArray(result.hosts)) {
+      tiedInboxRevision.current += 1;
+      setTiedInboxes((current) => current[group.id]
+        ? { ...current, [group.id]: { ...current[group.id], hosts: result.hosts } } : current);
+    }
+    return result;
+  }
+
+  function tiedBoardSession(session: WorkspaceSession): TiedBoardSession {
+    return { id: session.id, title: titleOf(session), role: tiedRole(sessionKey(session)), instruction: session.instruction,
+      activity: session.activitySource === "cli" ? session.activity : undefined, exited: session.exited,
+      offline: Boolean(session.needsConnection || unreachable.has(session.machineId)), resumable: canResumeSession(session) };
+  }
+
+  function boardMember(group: TiedGroup, id: string) {
+    const key = group.members.find(({ key }) => spaces.assignments[key]?.session.id === id)?.key;
+    return key ? sessions.find((session) => sessionKey(session) === key) : undefined;
+  }
+
+  function openBoardMember(group: TiedGroup, id: string) {
+    const session = boardMember(group, id);
+    if (!session) return;
+    if (session.exited && !canResumeSession(session)) {
+      inspectSession(session);
+      return;
+    }
+    void run(() => selectSession(session));
+  }
+
+  function openTiedSettings(id: string, tab: TiedSettingsTab = "collaboration") {
+    setTiedError("");
+    setTiedSettingsTab(tab);
+    setTiedSettingsId(id);
+  }
+
+  async function resolveTiedRequest(group: TiedGroup, request: TiedMessage, action: "approve" | "reject" | "copy", editedText?: string) {
+    if (controlBusy.current || tiedBusy || !requestsFor(group).some(({ id }) => id === request.id)) return;
+    await run(async () => {
+      setTiedBusy(true);
+      setTiedError("");
+      try {
+        const anchor = spaces.assignments[group.members[0]!.key]?.session;
+        const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
+        if (!anchor || !machine) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
+        const { machineId } = anchor;
+        const { id, sender, target: targetId, text } = request;
+        const receipt = request.receipt ?? crypto.randomUUID();
+        const change = (next?: TiedMessage) => {
+          tiedInboxRevision.current += 1;
+          setTiedInboxes((current) => {
+            const inbox = current[group.id];
+            if (!inbox) return current;
+            return { ...current, [group.id]: { ...inbox,
+              messages: inbox.messages.flatMap((item) => item.id === id ? next ? [next] : [] : [item]) } };
+          });
+        };
+        if (action === "copy") {
+          if (!request.receipt || !request.delivery) return;
+          await navigator.clipboard.writeText(request.delivery);
+          await tiedExchange(machine, machineId, group.id, "finish", { id, receipt });
+          change();
+          return;
+        }
+        if (request.receipt) return;
+        if (action === "reject") {
+          await tiedExchange(machine, machineId, group.id, "reject", { id, sender, target: targetId, text });
+          change();
+          return;
+        }
+        const target = sessions.find((session) => session.machineId === machineId && session.id === targetId &&
+          tiedByKey.get(sessionKey(session))?.id === group.id);
+        if (!target || target.exited) {
+          throw new Error(uiText("请先打开或恢复目标会话。", "Open or resume the target session first."));
+        }
+        const key = sessionKey(target);
+        function requireReadyForInput(listing: SessionListing) {
+          const latest = listing.sessions.find(({ id }) => id === targetId);
+          if (!latest || latest.exited || latest.activitySource !== "cli" || (latest.activity !== "idle" && latest.activity !== "background")) {
+            throw new Error(uiText("目标 CLI 还不能接收新指令，任务仍在队列中。", "The target CLI cannot accept a new prompt yet. The task remains in the queue."));
+          }
+          return latest;
+        }
+        const latest = requireReadyForInput(await refreshMachine(machineId));
+        await selectSession({ ...target, ...latest });
+        const attachment = active.current;
+        if (attachment?.sessionKey === key) focusSpace(sessionSpace(spaces, key));
+        if (attachment?.sessionKey !== key || !attachment.ready || attachment.readOnly) {
+          throw new Error(uiText("请先取得目标终端的输入权限。", "Take control of the target terminal first."));
+        }
+        const deadline = performance.now() + 1800;
+        const canPaste = () => active.current?.id === attachment.id && attachment.painted && terminal.current?.modes.bracketedPasteMode;
+        while (active.current?.id === attachment.id && !canPaste() && performance.now() < deadline) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+        }
+        if (!canPaste()) throw new Error(uiText("目标 CLI 未就绪，任务仍在队列中。", "The target CLI is not ready for paste. The task remains in the queue."));
+        const approved = await tiedExchange<{ delivery: string }>(machine, machineId, group.id, "ack",
+          { id, sender, target: targetId, text, receipt, editedText });
+        if (typeof approved.delivery !== "string" || !approved.delivery) {
+          throw new Error(uiText("请更新负责此会话的 Happiest。", "Update the Happiest instance hosting this session."));
+        }
+        if (editedText !== undefined && approved.delivery.slice(approved.delivery.indexOf("\n") + 1) !== editedText) {
+          await tiedExchange(machine, machineId, group.id, "release", { id, receipt });
+          throw new Error(uiText("请更新负责此会话的 Happiest，以批准编辑后的任务。", "Update the Happiest instance hosting this session to approve an edited instruction."));
+        }
+        change({ ...request, receipt, delivery: approved.delivery });
+        let stateBeforeDelivery: Session;
+        try {
+          stateBeforeDelivery = requireReadyForInput(await refreshMachine(machineId));
+          if (!canPaste()) throw new Error(uiText("目标终端已切换。", "The target terminal changed."));
+          typeInTerminal();
+          await terminalInputWait.current;
+          if (!canPaste()) throw new Error(uiText("目标终端已切换。", "The target terminal changed."));
+        } catch (error) {
+          await tiedExchange(machine, machineId, group.id, "release", { id, receipt });
+          change(request);
+          throw error;
+        }
+        try {
+          await invoke("terminal_stage_tied", { attachmentId: attachment.id, sessionId: targetId, text: approved.delivery });
+        } catch {
+          throw new Error(uiText("无法确认任务已填入，请先检查目标终端。已批准的任务仍可从收件箱复制。",
+            "Could not verify delivery. Check the target terminal first. You can copy the approved instruction from the inbox."));
+        }
+        const senderKey = sessionKey({ machineId, id: sender });
+        const senderSession = sessions.find((session) => sessionKey(session) === senderKey);
+        const senderRole = group.members.find((member) => member.key === senderKey)?.role.trim();
+        const targetRole = group.members.find((member) => member.key === key)?.role.trim();
+        agentCompletions.recordDelivery(key, {
+          sender: senderRole || (senderSession ? titleOf(senderSession) : sender),
+          target: targetRole || titleOf(target),
+        }, approved.delivery.split("\n", 1)[0].slice(0, 180), stateBeforeDelivery);
+        try {
+          await tiedExchange(machine, machineId, group.id, "finish", { id, receipt });
+          change();
+        } catch {
+          setError(uiText("任务已填入，但未能清理收件箱。", "The instruction was entered, but the inbox could not be cleared."));
+        }
+        setTiedSettingsId(null);
+        setTerminalTip({ attachmentId: attachment.id, text: uiText("Tied 任务已填入，可编辑后按回车提交。", "Tied instruction entered. Edit it or press Enter to submit.") });
+        requestAnimationFrame(() => { if (active.current?.id === attachment.id) typeInTerminal(); });
+      } catch (error) { setTiedError(describe(error)); }
+      finally { setTiedBusy(false); }
+    });
+  }
+
+  function focusSpace(id: string) {
+    if (id === spaces.active || !spaces.items.some((space) => space.id === id)) return;
+    terminal.current?.blur();
+    if (inspector?.session) spaceInspectors.current.set(spaces.active, sessionKey(inspector.session));
+    else spaceInspectors.current.delete(spaces.active);
+    const previous = spaceInspectors.current.get(id);
+    const restored = previous ? sessionInspectors.current.get(previous) : undefined;
+    pendingSpaceFocus.current = id;
+    updateSpaces((current) => ({ ...current, active: id }));
+    restoreSessionInspector(restored && previous && sessionSpace(spaces, previous) === id ? restored.session : null);
+    if (sidebarScroll.current) sidebarScroll.current.scrollTop = 0;
+  }
+
+  function animateTerminalSpaceChange(duration = 200) {
+    if (!nativeChrome || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    terminalSpaceAnimation.current?.cancel();
+    terminalSpaceAnimation.current = terminalArea.current?.animate(
+      [{ opacity: 0.58, transform: "translateY(3px)" }, { opacity: 1, transform: "translateY(0)" }],
+      { duration, easing: "ease-out" },
+    ) ?? null;
+  }
+
+  useEffect(() => {
+    const previous = previousSidebarSpace.current;
+    if (previous === sidebarSpaceId) return;
+    previousSidebarSpace.current = sidebarSpaceId;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const fromIndex = spaces.items.findIndex((space) => space.id === previous);
+    const toIndex = spaces.items.findIndex((space) => space.id === sidebarSpaceId);
+    const offset = toIndex >= fromIndex ? 10 : -10;
+    spacePreviewAnimation.current?.cancel();
+    spacePreviewAnimation.current = spaceSessionList.current?.animate(
+      [{ opacity: 0.48, translate: `${offset}px 0` }, { opacity: 1, translate: "0 0" }],
+      { duration: 100, easing: "ease-out" },
+    ) ?? null;
+    if (spacePreview && !hasTerminal) animateTerminalSpaceChange(100);
+  }, [sidebarSpaceId]);
+
+  useEffect(() => {
+    const id = spaces.active;
+    if (controlBusy.current || pendingSpaceFocus.current !== id) return;
+    pendingSpaceFocus.current = null;
+    if (temporary && liveTemporary.current?.space === id || selected && sessionSpace(spaces, sessionKey(selected)) === id) return;
+
+    const key = lastSpaceSession.current.get(id);
+    const previous = !mobileClient && sessions.find((session) => sessionKey(session) === key &&
+      sessionSpace(spaces, sessionKey(session)) === id && !session.exited &&
+      !session.needsConnection && !unreachable.has(session.machineId));
+    if (previous || selected || temporary) void run(async () => {
+      animateTerminalSpaceChange();
+      if (selected || temporary) await detachTerminal(true, true);
+      if (previous) await selectSession(previous);
+    });
+    else animateTerminalSpaceChange();
+  }, [spaces.active, busy]);
+
+  function saveSpace(value: string, id?: string) {
+    const name = value.trim();
+    if (!name) return false;
+    if (spaces.items.some((space) => space.id !== id && space.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      setError(uiText("已有同名的空间。", "A space with that name already exists."));
+      return false;
+    }
+    const created = id ?? crypto.randomUUID();
+    setError("");
+    updateSpaces((current) => ({ ...current, items: id
+      ? current.items.map((space) => space.id === id ? { ...space, name } : space)
+      : [...current.items, { id: created, name }] }));
+    return true;
+  }
+
+  function reorderSpace(id: string, destination: string) {
+    updateSpaces((current) => {
+      const from = current.items.findIndex((space) => space.id === id);
+      const to = current.items.findIndex((space) => space.id === destination);
+      if (from < 0 || to < 0 || from === to) return current;
+      const items = [...current.items];
+      const [space] = items.splice(from, 1);
+      items.splice(to, 0, space);
+      return { ...current, items };
+    });
+  }
+
+  function removeSpace(id: string) {
+    if (id === defaultSpace) return;
+    lastSpaceSession.current.delete(id);
+    spaceInspectors.current.delete(id);
+    if (liveTemporary.current?.space === id) {
+      liveTemporary.current.space = defaultSpace;
+      setTemporaryShell({ ...liveTemporary.current });
+    }
+    updateSpaces((current) => {
+      const { [id]: _view, ...views } = current.views;
+      const assignments = Object.fromEntries(Object.entries(current.assignments)
+        .map(([key, item]) => [key, item.space === id ? { ...item, space: defaultSpace } : item]));
+      return { ...current, items: current.items.filter((space) => space.id !== id), assignments, views,
+        active: current.active === id ? defaultSpace : current.active };
+    });
+    if (selected && sessionSpace(spaces, sessionKey(selected)) === id) {
+      lastSpaceSession.current.set(defaultSpace, sessionKey(selected));
+    }
+    setCollapsedGroups((current) => {
+      const next = current.filter((key) => !key.startsWith(id + ":"));
+      localStorage.setItem(collapsedGroupsKey, JSON.stringify(next));
+      return next;
+    });
+    setPinnedGroups((current) => {
+      const next = current.filter((key) => !key.startsWith(id + ":"));
+      localStorage.setItem(pinnedGroupsKey, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  function startMove(session: WorkspaceSession) {
+    const current = sessionSpace(spaces, sessionKey(session));
+    setMoving({ session, destination: spaces.items.find((space) => space.id !== current)?.id ?? "" });
+  }
+
+  function moveSession(event: FormEvent) {
+    event.preventDefault();
+    if (!moving || !spaces.items.some((space) => space.id === moving.destination)) return;
+    const key = sessionKey(moving.session);
+    const group = tiedByKey.get(key);
+    const members = group ? group.members.flatMap(({ key: memberKey }) =>
+      sessions.find((session) => sessionKey(session) === memberKey) ?? spaces.assignments[memberKey]?.session ?? []) : [moving.session];
+    const previousSpace = sessionSpace(spaces, key);
+    const movingKeys = new Set(members.map(sessionKey));
+    const currentKey = selected && sessionKey(selected);
+    const isOpen = Boolean(currentKey && movingKeys.has(currentKey));
+    const previousKey = lastSpaceSession.current.get(previousSpace);
+    if (previousKey && movingKeys.has(previousKey)) lastSpaceSession.current.delete(previousSpace);
+    if (isOpen && currentKey) lastSpaceSession.current.set(moving.destination, currentKey);
+    updateSpaces((current) => ({
+      ...current, assignments: placeSessions(current, members, moving.destination),
+      active: isOpen ? moving.destination : current.active,
+    }));
+    setMoving(null);
+  }
+
+  function closeInspector() {
+    const pane = inspector?.session && sessionInspectors.current.get(sessionKey(inspector.session));
+    if (pane) pane.open = false;
+    setInspector(null);
+    setInspectorDocked(false);
+  }
+
+  function saveSessionDetails(event: FormEvent) {
+    event.preventDefault();
+    if (!editing) return;
+    const key = sessionKey(editing);
+    const next = { ...details };
+    const name = draftName.trim();
+    const tags = parseTags(draftTags);
+    const group = tiedByKey.get(key);
+    if (group) updateTie(group.id, (current) => ({ ...current, tags }));
+    if (name || tags.length) next[key] = { name, tags };
+    else delete next[key];
+    setDetails(next);
+    setEditing(null);
+  }
+
+  function closeDialog() {
+    setError("");
+    pendingSession.current = null;
+    setPendingKey(null);
+    setSecret("");
+    setPassphrase("");
+    setMachineForm(null);
+    setSessionForm(null);
+    setExitForm(null);
+    setEditing(null);
+  }
+
+  function resizeSidebar(side: keyof SidebarWidths, width?: number) {
+    if (side === "right" && inspector?.session && !webPreview) {
+      const pane = sessionInspectors.current.get(sessionKey(inspector.session));
+      if (pane) pane.width = width;
+      setInspectorWidth(width);
+      return;
+    }
+    setSidebarWidths((previous) => ({ ...previous, [side]: width }));
+  }
+
+  useEffect(() => {
+    localStorage.setItem(sidebarWidthsKey, JSON.stringify(sidebarWidths));
+  }, [sidebarWidths]);
+
+  const dimensions = {
+    "--sidebar-preferred": sidebarWidths.left === undefined ? undefined : sidebarWidths.left + "px",
+    "--inspector-preferred": ((webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) === undefined
+      ? undefined : ((webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) + "px",
+  } as CSSProperties;
+
+  const machineManagement = (
+        <div className="settings-content">
+        <section className="machine-settings" aria-labelledby="machines-title">
+          <div className="settings-heading">
+            <h3 id="machines-title">{uiText("机器", "Machines")}</h3>
+            <span className="settings-heading-actions">
+              <button type="button" className="icon-button" aria-label={uiText("机器概览", "Machine overview")} title={uiText("机器概览", "Machine overview")}
+                disabled={profiles.length === 0} onClick={openFleet}><LayoutGrid aria-hidden="true" /></button>
+              <button type="button" className="compact" disabled={busy} onClick={() => openMachineForm("add")}>
+                <Plus aria-hidden="true" />{uiText("新增机器", "Add machine")}
+              </button>
+            </span>
+          </div>
+          {profiles.length === 0 && nearbyCandidates.length === 0 && <p className="nav-empty">{uiText("还没有添加机器", "No machines added")}</p>}
+          <div className="machine-scroll" role="region" aria-label={uiText("机器列表", "Machine list")} tabIndex={profiles.length + nearbyCandidates.length > 3 ? 0 : undefined}>
+          {profiles.map((machine) => {
+            const id = endpointId(machine);
+            const isConnected = id === (temporary ? endpointId(temporary) : connectedId);
+            const syncOffline = machine.syncMac && syncPaired && syncConnection === "offline";
+            const state = machineStates.get(id) ?? "offline";
+            return (
+              <div className="machine-item" key={id}>
+                <button className="nav-row machine-row" aria-current={isConnected}
+                  disabled={busy} onClick={() => selectMachine(machine)} title={machineName(machine) + " · " + machineAddress(machine)}>
+                  <span className="nav-icon"><Server aria-hidden="true" /></span>
+                  <span className="nav-text">
+                    <strong>{machineName(machine)}</strong>
+                    <small>{installing.has(id) ? uiText("正在安装 CLI…", "Installing CLI…") : syncOffline ? uiText("同步离线", "Sync offline") : machine.syncMac ? "已配对的 Mac · " + machine.host : machine.local || machine.name ? machineAddress(machine) :
+                      machine.username + (machine.port !== "22" ? " · " + machine.port : "")}</small>
+                  </span>
+                {installing.has(id) ? <span className="machine-installing" title={uiText("正在安装 CLI", "Installing CLI")} aria-label={uiText("正在安装 CLI", "Installing CLI")}>
+                  <LoaderCircle className="spinner" aria-hidden="true" />
+                </span> : state !== "offline" ? <span className="status-dot machine-status-dot"
+                  data-state={state} role="img" title={machineStateLabels[state]} aria-label={machineStateLabels[state]} /> : <ChevronRight className="row-arrow" aria-hidden="true" />}
+                </button>
+                <button className="icon-button machine-options details-button" aria-label={machineName(machine) + " 的机器详情"} title={uiText("机器详情", "Machine details")}
+                  disabled={busy} onClick={() => showMachineDetails(machine)}><Info /></button>
+              </div>
+            );
+          })}
+          {nearbyCandidates.map((mac) => <button type="button" className="nav-row machine-row" key={mac.host}
+              disabled={busy} onClick={() => {
+                setSyncCandidate(mac.host);
+                setSettingsTab("sync");
+              }}>
+              <span className="nav-icon"><Server aria-hidden="true" /></span>
+              <span className="nav-text"><strong>{mac.name}</strong><small>附近的 Mac · {mac.host}</small></span>
+              <Plus className="row-arrow" aria-hidden="true" />
+            </button>)}
+          </div>
+          {temporaryMachines.length > 0 && <div className="settings-actions">
+            <button type="button" className="compact" aria-label={uiText("打开临时终端", "Open temporary terminal")}
+              disabled={busy} onClick={() => { setSettingsTab(null); openSessionForm("temporary"); }}>
+              <TerminalIcon aria-hidden="true" />{uiText("临时终端", "Temporary terminal")}
+            </button>
+          </div>}
+        </section>
+        </div>
+  );
+
+  return (
+    <main style={dimensions} data-space-color={previewSpaceColor} className={"app" + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "")}>
+      <aside ref={sidebarPanel} className="sidebar" aria-label={uiText("会话侧栏", "Session sidebar")}>
+        <header className="brand" data-tauri-drag-region={windowDrag}>
+          <img className="brand-logo" src="/happiest.svg" alt="" />
+          <h1>Happiest</h1>
+          <button type="button" className="icon-button settings-toggle"
+            aria-label={androidUpdate.update ? uiText("设置，有可用更新", "Settings, update available") : uiText("设置", "Settings")} title={uiText("设置", "Settings")}
+            data-update={Boolean(androidUpdate.update)}
+            onClick={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}><Settings /></button>
+        </header>
+
+        <div ref={sidebarScroll} className="sidebar-scroll">
+        {mobileClient && (!profiles.length || (syncPaired || syncAddress) && syncConnection !== "online") && (
+          <section className="mobile-sync-entry" aria-label={uiText("同步状态", "Sync status")}>
+            <p>{(syncPaired || syncAddress) && syncConnection === "offline"
+              ? uiText("Mac 离线", "Mac offline") + (syncAddress ? " · " + syncAddress : "")
+              : syncPaired ? uiText("正在同步 Mac…", "Syncing with Mac…") : uiText("同步 SSH 机器和最近会话", "Sync SSH machines and recent sessions")}</p>
+            <button type="button" className="primary compact" onClick={() => setSettingsTab("sync")}>
+              <QrCode aria-hidden="true" />{syncPaired ? uiText("同步详情", "Sync details") : uiText("扫码配对", "Scan to pair")}
+            </button>
+          </section>
+        )}
+
+          <section ref={spaceSwipePanel} className="nav-section session-section" aria-labelledby="sessions-title">
+            <SpaceSwitcher spaces={displaySpaces} active={spaces.active} preview={spacePreview} activity={spaceActivity}
+              onPreview={setSpacePreview} select={focusSpace} />
+            <div className="nav-heading">
+              <div className="space-heading">
+                <h2 id="sessions-title" title={activeSpaceName}>{activeSpaceName}</h2>
+                <button type="button" className="icon-button space-settings-toggle"
+                  aria-label={uiText("空间设置", "Space settings")} title={uiText("空间设置", "Space settings")}
+                  disabled={Boolean(spacePreview)} onClick={() => setSpaceSettingsId(spaces.active)}><Settings /></button>
+                <SpaceQuotas targets={[...quotaTargets.values()]} enabled={!spacePreview} />
+              </div>
+              <div className="nav-actions">
+                <button type="button" className="icon-button" aria-label={uiText("机器概览", "Machine overview")} title={uiText("机器概览", "Machine overview")}
+                  disabled={profiles.length === 0 || busy} onClick={openFleet}><LayoutGrid /></button>
+                <button type="button" className="icon-button" aria-label={uiText("打开临时终端", "Open temporary terminal")} title={uiText("打开临时终端", "Open temporary terminal")}
+                  disabled={temporaryMachines.length === 0 || busy} onClick={() => openSessionForm("temporary")}><TerminalIcon /></button>
+                <button className="icon-button" aria-label={uiText("刷新会话", "Refresh sessions")} title={uiText("刷新所有机器的会话", "Refresh sessions on all machines")}
+                  disabled={busy} onClick={() => void run(refresh)}><RefreshCw /></button>
+                <button className="icon-button" aria-label={uiText("新建会话", "New session")} title={uiText("新建会话", "New session")}
+                  disabled={busy || readyMachines.length === 0} onClick={() => openSessionForm()}><Plus /></button>
+              </div>
+            </div>
+            {tmuxInstall && (
+              <button className="nav-row setup-row" onClick={() => void run(async () => {
+                if (hasTerminal) await detachTerminal();
+                setShowTerminal(true);
+              })}>
+                <CircleAlert aria-hidden="true" /><span>{uiText("安装 tmux", "Install tmux")}</span><ChevronRight className="row-arrow" aria-hidden="true" />
+              </button>
+            )}
+            <div className="space-carousel" aria-label={uiText("空间会话列表", "Sessions in this space")}>
+              <div ref={spaceSessionList} className="space-session-list">
+                    {temporaryShell?.space === sidebarSpaceId && <div className="session-item machine-item">
+                      <button type="button" className="nav-row session-row" aria-current={Boolean(temporary)} disabled={busy}
+                        onClick={() => void run(() => resumeTemporary(temporaryShell))}>
+                        <span className="session-status idle" aria-hidden="true" />
+                        <TerminalIcon aria-hidden="true" />
+                        <span className="session-title">{uiText("临时终端", "Temporary terminal")}</span>
+                        <span className="session-meta">{machineName(temporaryShell.machine)}</span>
+                      </button>
+                      <button type="button" className="icon-button session-more" title={uiText("退出临时终端", "Close temporary terminal")} aria-label={uiText("退出临时终端", "Close temporary terminal")} disabled={busy}
+                        onClick={() => void run(async () => {
+                          if (active.current?.id === temporaryShell.id) await detachTerminal();
+                          else {
+                            liveTemporary.current = null;
+                            setTemporaryShell(null);
+                            await invoke("detach", { attachmentId: temporaryShell.id });
+                          }
+                        })}><X /></button>
+                    </div>}
+                    {!activeGroups.length && temporaryShell?.space !== sidebarSpaceId && <p className="nav-empty">{activeTag ? uiText("没有符合标签「", "No sessions match the tag “") + activeTag + uiText("」的会话", "”") : profiles.length
+                      ? uiText("此空间还没有会话", "This space has no sessions yet") : uiText("在设置中添加机器后，即可新建会话", "Add a machine in Settings to create a session")}</p>}
+                      {activeGroups.map((group, index) => {
+                        const isPinnedSection = (item: SessionGroup) =>
+                          item.key === "pinned" || pinnedGroups.includes(groupPreference(item.key, activeSpace.id));
+                        const expanded = !group.title || !collapsedGroups.includes(groupPreference(group.key, activeSpace.id));
+                        const groupPinned = pinnedGroups.includes(groupPreference(group.key, activeSpace.id));
+                        const inPinnedArea = group.key === "pinned" || groupPinned;
+                        const divider = index > 0 && isPinnedSection(activeGroups[index - 1]!) && !inPinnedArea;
+                        const groupId = "session-group-" + activeSpace.id + "-" + index;
+                        return (
+                          <Fragment key={group.key}>
+                            {divider && <div className="pinned-divider" role="separator" aria-hidden="true" />}
+                            <div className={"session-group" + (group.title ? " session-group-card" : "")}>
+                            {group.title && <div className="session-group-heading"><h3><button type="button" className="group-toggle"
+                              title={group.description} aria-expanded={expanded} aria-controls={groupId} onClick={() => toggleGroup(group.key, activeSpace.id)}>
+                              <ChevronDown aria-hidden="true" /><span className="group-label">
+                                <span className="group-title">{group.key === "pinned" && <Pin aria-hidden="true" />}{group.title}</span>
+                                {group.subtitle && <DirectoryLabel path={group.subtitle} />}
+                              </span><small aria-hidden="true">{group.blocks.reduce((count, block) => count + block.sessions.length, 0)}</small>
+                            </button></h3>{group.key !== "pinned" && <button type="button" className="icon-button group-pin"
+                              aria-pressed={groupPinned} aria-label={(groupPinned ? uiText("取消置顶分组 ", "Unpin group ") : uiText("置顶分组 ", "Pin group ")) + (group.description ?? group.title)}
+                              title={groupPinned ? uiText("取消置顶分组", "Unpin group") : uiText("置顶分组", "Pin group")} onClick={() => toggleGroupPin(group.key, activeSpace.id)}>
+                              <Pin aria-hidden="true" />
+                            </button>}</div>}
+                            <div className="session-group-rows" id={groupId} hidden={!expanded}>
+                              {group.blocks.map((block) => {
+                                const tied = block.tied;
+                                const collapseKey = tied && tiedCollapseKey(tied.id);
+                                const activeTie = Boolean(tied && tied.id === activeTieId);
+                                const tiedInbox = tied && tiedInboxes[tied.id];
+                                const monitorEnabled = Boolean(tiedInbox?.monitor?.enabled);
+                                const board = tiedInbox?.board;
+                                const mainline = board?.mainline.line ?? board?.mainline.summary;
+                                const folded = activeTie ? foldedActiveTie === activeTieId
+                                  : Boolean(collapseKey && collapsedGroups.includes(collapseKey));
+                                const tiedSessions = tied ? block.sessions.map(tiedBoardSession) : [];
+                                const summaryProps = tied && {
+                                  board, sessions: tiedSessions, approvals: requestsFor(tied).length,
+                                  openMember: (id: string) => openBoardMember(tied, id),
+                                  openInbox: () => openTiedSettings(tied.id, "inbox"),
+                                };
+                                const membersId = tied && `${groupId}-tied-${tied.id}`;
+                                const label = tied ? block.sessions.map((member) => tiedRole(sessionKey(member)) || titleOf(member)).join(" · ") : "";
+                                const foldedTitle = tied && folded ? mainline?.trim() || titleOf(block.sessions[0]!) : "";
+                                const foldedRoles = tied && folded ? block.sessions.map((member) => tiedRole(sessionKey(member))).filter(Boolean).join(" · ") : "";
+                                const machineLabel = tied ? machineName(block.sessions[0]!.machine) : "";
+                                const groupHosts = tied ? tiedInboxes[tied.id]?.hosts ?? [] : [];
+                                const readyHosts = groupHosts.filter((host) => host.status === "ok").length;
+                                const hostSummary = groupHosts.map((host) => host.name + " · " + (host.status === "ok" ? uiText("可用", "ready") : uiText("需处理", "needs attention"))).join("\n");
+                                const machineTags = tied && <>
+                                  <span className="tied-group-machine">{machineLabel}</span>
+                                  {tied.tags.length > 0 && <>
+                                    <span className="tied-group-separator" aria-hidden="true">·</span>
+                                    <span className="tied-group-tags">{tied.tags.join(" · ")}</span>
+                                  </>}
+                                  {groupHosts.length > 0 && <span className="tied-host-mark" data-issue={readyHosts < groupHosts.length || undefined}
+                                    title={uiText("远程主机", "Remote hosts") + "\n" + hostSummary}
+                                    aria-label={uiText(`${readyHosts} 台远程主机可用`, `${readyHosts} remote hosts ready`)}><Server aria-hidden="true" />{readyHosts}</span>}
+                                </>;
+                                const statusOrder = ["waiting", "running", "background", "idle", "exited"] as const;
+                                const state = statusOrder.find((status) => block.sessions.some((session) => spaceSessionState(session) === status));
+                                const stateLabel = state === "waiting" ? uiText("待确认", "Needs input")
+                                  : state === "running" ? uiText("运行中", "Running")
+                                    : state === "background" ? uiText("后台任务运行中", "Background tasks running")
+                                    : state === "idle" ? uiText("空闲", "Idle")
+                                      : state === "exited" ? uiText("已退出", "Exited") : uiText("状态未知", "Unknown status");
+                                const review = folded && block.sessions.some((session) => agentCompletions.needsReview(sessionKey(session)));
+                                return <div key={block.key} className={tied ? "tied-session-block" : undefined} data-folded={folded || undefined} data-active-tie={activeTie || undefined}>
+                              {tied && collapseKey && <div className={folded ? "tied-group-footer tied-folded-footer machine-item session-item" : "tied-group-footer"}>
+                                <button type="button" className={folded ? "nav-row session-row tied-folded-row" : "tied-group-meta"}
+                                aria-expanded={!folded} aria-controls={membersId}
+                                aria-current={folded && Boolean(currentSession && tiedByKey.get(sessionKey(currentSession))?.id === tied.id) || undefined}
+                                aria-label={[folded ? uiText("展开 Tied 组", "Expand Tied group") : uiText("收起 Tied 组", "Collapse Tied group"),
+                                  foldedTitle, label, machineLabel, folded && stateLabel, review && uiText("待检查", "Ready for review")].filter(Boolean).join(" · ")}
+                                title={[foldedTitle, label, machineLabel, ...tied.tags, folded && stateLabel].filter(Boolean).join(" · ")}
+                                onClick={() => {
+                                  if (activeTie) setFoldedActiveTie(folded ? undefined : tied.id);
+                                  else toggleCollapseKey(collapseKey);
+                                }}>
+                                {folded ? <>
+                                  <span className={"session-status " + (state === "exited" ? "unavailable" : state ?? "unknown")} aria-hidden="true" />
+                                  <span className="tied-folded-link" aria-hidden="true"><Link2 /></span>
+                                  <span className="session-title-line">
+                                    <span className="tied-folded-logos" aria-hidden="true">
+                                      {block.sessions.slice(0, 3).map((member) => <AgentLogo key={sessionKey(member)} agent={member.agent} />)}
+                                      {block.sessions.length > 3 && <span>+{block.sessions.length - 3}</span>}
+                                    </span>
+                                    <span className="session-title">{foldedTitle}</span>
+                                    {review && <span className="tied-review-mark" aria-hidden="true"><ClipboardCheck /></span>}
+                                    <ChevronRight className="tied-fold-chevron" aria-hidden="true" />
+                                  </span>
+                                  <span className="session-meta tied-folded-meta">
+                                    {machineTags}
+                                    {foldedRoles && <span className="tied-folded-roles tied-ellipsis" title={foldedRoles}>{foldedRoles}</span>}
+                                  </span>
+                                </> : <>
+                                  {machineTags}
+                                  {activeTie && monitorEnabled && <TiedMonitorTime board={board} now={tiedClock} />}
+                                  <ChevronDown className="tied-fold-chevron" aria-hidden="true" />
+                                </>}
+                                </button>
+                                {(!activeTie || folded) && summaryProps && <TiedMonitorSummary {...summaryProps} />}
+                              </div>}
+                              {summaryProps && mainline && <div className="tied-mainline-track" aria-hidden={!activeTie || folded || undefined} inert={!activeTie || folded || undefined}>
+                                <div className="tied-member-strip-inner"><TiedMonitorSummary {...summaryProps} mainline={mainline} hidden={!activeTie || folded} /></div>
+                              </div>}
+                              {tied && <div className="tied-connector">
+                                <TiedBranches members={block.sessions.map(sessionKey)} folded={folded} />
+                                <button type="button" aria-label={uiText("Tied 设置", "Tied settings")} title={uiText("Tied 设置", "Tied settings")}
+                                  onClick={() => openTiedSettings(tied.id)}><Link2 aria-hidden="true" /></button>
+                              </div>}
+                              <div className={tied ? "tied-session-members" : undefined} id={membersId} hidden={folded}>
+                              {block.sessions.map((session, index) => {
+                                const key = sessionKey(session);
+                                const title = titleOf(session);
+                                const showId = (sessionCounts.get(JSON.stringify([session.machineId, title])) ?? 0) > 1;
+                                const machineTag = profiles.some((machine) => machine.host === session.machine.host && endpointId(machine) !== session.machineId)
+                                  ? machineAddress(session.machine)
+                                  : session.machine.host;
+                                const machineTagLabel = session.machine.name || machineTag;
+                                const tags = tagsOf(session);
+                                const resumable = canResumeSession(session);
+                                const unavailable = session.exited || session.needsConnection || unreachable.has(session.machineId);
+                                const status = unavailable ? "unavailable"
+                                  : session.activitySource === "cli" ? session.activity ?? "unknown" : "unknown";
+                                const statusLabel = resumable ? uiText("已退出，可继续会话", "Exited, can resume") : session.exited ? uiText("已退出", "Exited") : session.needsConnection
+                                  ? session.machine.syncMac ? uiText("连接 Mac 后可打开", "Connect to the Mac to open") : uiText("连接 SSH 后可打开", "Connect over SSH to open")
+                                  : unavailable ? uiText("机器离线", "Machine offline") :
+                                  status === "running" ? uiText("运行中", "Running") :
+                                  status === "background" ? uiText("后台任务运行中", "Background tasks running") :
+                                  status === "waiting" ? uiText("待确认：CLI 在等你确认或选择", "Needs input: the CLI is waiting for a confirmation or choice") :
+                                  status === "idle" ? uiText("空闲，等待新指令", "Idle, ready for instructions") :
+                                  uiText("尚未收到 Agent 状态", "Awaiting agent status");
+                                const role = tiedRole(key);
+                                const roleLabel = role ? uiText("角色", "Role") + " · " + role : undefined;
+                                const description = [title, machineTagLabel, machineTag === machineTagLabel ? "" : machineTag, session.cwd, ...tags]
+                                  .filter(Boolean).join(" · ");
+                                const tooltip = roleLabel ? [roleLabel, description].join("\n") : description;
+                                return (
+                                  <div className="machine-item session-item" key={key} title={roleLabel ? tooltip : undefined}>
+                                    <button className="nav-row session-row" data-session-key={key} aria-current={currentSession ? sessionKey(currentSession) === key : false}
+                                      disabled={busy || (session.exited && !resumable)} onClick={() => void run(() => selectSession(session))} title={tooltip}>
+                                      <span className={"session-status " + status} title={statusLabel} role="img" aria-label={statusLabel} />
+                                      <span className={"session-agent " + session.agent}><AgentLogo agent={session.agent} /></span>
+                                      <span className="session-title-line">
+                                        <span className="session-title">{title}{showId && <small className="session-id"> · {session.id.slice(-6)}</small>}</span>
+                                        {agentCompletions.needsReview(key) &&
+                                          <span className="tied-review-mark" role="img" aria-label={uiText("任务完成，待检查", "Task complete, ready for review")}
+                                            title={uiText("任务完成，待检查", "Task complete, ready for review")}><ClipboardCheck aria-hidden="true" /></span>}
+                                      </span>
+                                      {role && <span className="tied-member-role" title={role}>{role}</span>}
+                                      {!block.tied && <span className="session-meta">
+                                        {resumable && <span className="session-tag">{uiText("继续会话", "Resume")}</span>}
+                                        <span className="machine-tag" title={machineTag}>{machineTagLabel}</span>
+                                        {tags.length > 0 && <span className="session-tag" title={tags.join("、")}>{tags[0]}</span>}
+                                        {tags.length > 1 && <span className="tag-overflow" title={tags.join("、")}>+{tags.length - 1}</span>}
+                                      </span>}
+                                    </button>
+                                    <SessionActions title={title} cwd={session.cwd} agent={session.agent} agentSessionId={session.agentSessionId} pinned={block.tied?.pinned ?? pinKeys.has(key)} tied={Boolean(block.tied)} disabled={busy} onPin={() => togglePin(session)}
+                                      onEnd={() => confirmEndSession(session)} onMove={() => startMove(session)}
+                                      onEdit={() => editSession(session)} />
+                                    {tied && tiedSessions[index] && <TiedMemberStrip board={board} session={tiedSessions[index]} monitor={monitorEnabled}
+                                      now={tiedClock} hidden={!activeTie || folded} openMember={() => openBoardMember(tied, session.id)} />}
+                                  </div>
+                                );
+                              })}
+                              </div>
+                              </div>;
+                              })}
+                            </div>
+                          </div>
+                          </Fragment>
+                        );
+                      })}
+              </div>
+            </div>
+          </section>
+        {!machineForm && !sessionForm && !exitForm && error && <p className="mobile nav-alert" role="alert">{error}</p>}
+        </div>
+        {nativeChrome && <WebPreviewShelf items={listedWebPreviews}
+          onRestore={(key) => manageListedWebPreview(key, "restore")}
+          onClose={(key) => manageListedWebPreview(key, "close")} />}
+        {nextTiedRequest && <button type="button" className="tied-approval-entry" onClick={() => openTiedSettings(nextTiedRequest.group.id, "inbox")}>
+          <Link2 aria-hidden="true" />{uiText("Tied 收件箱", "Tied inbox")}
+          <span>{tiedQueue.length}</span>
+        </button>}
+        <SidebarActivity key={defaults.activityLayout} defaultExpanded={defaults.activityLayout === "expanded"}
+          animateStatus={defaults.activityAnimation} viewedKey={viewedKey} busy={busy} finished={noticeItems}
+          active={activeSessionsInSidebar.map((session) => ({
+            key: sessionKey(session), title: memberDisplayName(session), context: [tiedRole(sessionKey(session)) && titleOf(session), activityContext(session)].filter(Boolean).join(" · "),
+            instruction: session.instruction, state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running",
+          }))}
+          onSelect={openSidebarActivity} markRead={agentCompletions.acknowledgeAll} />
+      </aside>
+
+      <section className="workspace" inert={inspectorOverlay} aria-label={uiText("终端", "Terminal")}>
+        <PanelResize side="left" panel={sidebarPanel} onResize={(width) => resizeSidebar("left", width)} />
+        {webPreview && <PanelResize side="right" panel={previewPanel} onResize={(width) => resizeSidebar("right", width)} />}
+        {!webPreview && docked && <PanelResize key={inspectedSession ? sessionKey(inspectedSession) : undefined} side="right" panel={inspectorPanel} onResize={(width) => resizeSidebar("right", width)} />}
+        <header className="terminal-header" data-tauri-drag-region={windowDrag}>
+          <div className="terminal-title">
+            <button className="icon-button mobile back" aria-label={uiText("返回会话列表", "Back to sessions")} title={uiText("返回", "Back")}
+              disabled={busy} onClick={backToSessions}><ArrowLeft /></button>
+            {hasTerminal && <span className={"nav-icon terminal-agent " + (currentSession?.agent ?? "")}>
+              {currentSession ? <AgentLogo agent={currentSession.agent} /> : <TerminalIcon aria-hidden="true" />}
+            </span>}
+            <div className="workspace-heading">
+              <div className="workspace-title-line">
+                <h2 title={currentSession ? titleOf(currentSession) : undefined}>{currentSession ? titleOf(currentSession) : temporary ? uiText("临时终端", "Temporary terminal") : uiText("终端", "Terminal")}</h2>
+                {terminalRole && <span className="tied-member-role" title={terminalRole}>{terminalRole}</span>}
+              </div>
+              {workspaceMachine && (
+                <div className="workspace-context" title={[workspaceMachine.host, currentSession?.cwd].filter(Boolean).join(" · ")}>
+                  <span>{machineName(workspaceMachine)}</span>
+                  {currentSession?.cwd && <small className="project-path" title={currentSession.cwd}>{compactDirectory(currentSession.cwd)}</small>}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="terminal-actions">
+            {mobileClient && hasTerminal && (
+              <button type="button" className="icon-button" aria-label={uiText("设置", "Settings")} title={uiText("设置", "Settings")} onClick={() => setSettingsTab("general")}><Settings /></button>
+            )}
+            {hasTerminal && <>
+              <span className="terminal-status" data-link={link === "live" && readOnly ? "read-only" : link}>
+                {terminalBrowsing ? uiText("浏览中", "Browsing") : currentSession?.exited ? uiText("已退出", "Exited") : terminalStatus}
+              </span>
+              <button type="button" className="icon-button terminal-browse-button" aria-pressed={terminalBrowsing}
+                aria-label={terminalBrowsing
+                  ? readOnly || link !== "live" ? uiText("退出浏览", "Exit browsing") : uiText("继续输入", "Resume typing")
+                  : uiText("浏览终端历史", "Browse terminal history")}
+                title={terminalBrowsing ? uiText("退出浏览并回到底部", "Exit browsing and return to the bottom") : uiText("浏览终端历史", "Browse terminal history")}
+                onClick={terminalBrowsing
+                  ? readOnly || link !== "live" ? () => { stopBrowsing(); terminal.current?.scrollToBottom(); } : typeInTerminal
+                  : browseTerminal}>{terminalBrowsing ? <Keyboard /> : <BookOpen />}</button>
+              {currentSession && canResumeSession(currentSession) ? (
+                <button className="primary compact terminal-reconnect" disabled={busy}
+                  aria-label={uiText("继续会话", "Resume session")} title={uiText("继续会话", "Resume session")}
+                  onClick={() => void run(() => selectSession(currentSession))}>
+                  <RefreshCw aria-hidden="true" /><span>{uiText("继续会话", "Resume")}</span>
+                </button>
+              ) : selected && !currentSession?.exited && (readOnly || link === "closed") &&
+                <button className="primary compact terminal-reconnect" disabled={busy}
+                  aria-label={link === "closed" ? uiText("重新接回", "Reconnect") : uiText("接管终端", "Take control")} title={link === "closed" ? uiText("重新接回", "Reconnect") : uiText("接管终端", "Take control")}
+                  onClick={() => void run(() => link === "closed" ? selectSession(currentSession ?? selected) : openTerminal(selected))}>
+                  {link === "closed" ? <RefreshCw aria-hidden="true" /> : <TerminalIcon aria-hidden="true" />}
+                  <span>{link === "closed" ? uiText("重新接回", "Reconnect") : uiText("接管终端", "Take control")}</span>
+                </button>}
+              {selected && <>
+                {!mobileClient && selected.agent !== "antigravity" && <MacTerminalResume disabled={!canCompose || terminalBrowsing} onResume={resumeFromTerminal} />}
+                {!selected.machine.syncMac && <AddContextFile disabled={!canCompose} uploading={currentFiles.uploading}
+                  onUpload={() => void addSessionFile(currentSession ?? selected)} onBrowse={() => chooseContextFile(currentSession ?? selected)} />}
+                <button className="icon-button desktop" aria-label={uiText("分离会话", "Detach session")} title={uiText("分离会话并保留机器上的进程", "Detach and keep the remote process running")}
+                  disabled={busy} onClick={closeTerminal}><PanelTopClose /></button>
+                <button className="icon-button" aria-label={uiText("打开当前会话详情", "Open current session details")} title={uiText("当前会话详情", "Current session details")}
+                  disabled={busy} onClick={() => inspectSession(currentSession ?? selected)}><Info /></button>
+                <button className="session-exit compact" aria-label={uiText("结束并移除会话", "End and remove session")}
+                  title={uiText("结束并移除会话", "End and remove session")} disabled={busy}
+                  onClick={() => confirmEndSession(currentSession ?? selected)}>
+                  <LogOut /><span>{uiText("结束", "End")}</span></button>
+              </>}
+              {temporary && (
+                <button type="button" className="session-exit compact" aria-label={uiText("退出临时终端", "Close temporary terminal")} title={uiText("退出临时终端", "Close temporary terminal")}
+                  disabled={busy} onClick={closeTerminal}><LogOut aria-hidden="true" /><span>{uiText("退出", "Exit")}</span></button>
+              )}
+            </>}
+          </div>
+        </header>
+
+        {!machineForm && !sessionForm && !exitForm && error && (
+          <div className="workspace-alert" role="alert">
+            <CircleAlert aria-hidden="true" /><span>{error}</span>
+            <button className="icon-button" aria-label={uiText("关闭提示", "Dismiss notice")} onClick={() => setError("")}><X /></button>
+          </div>
+        )}
+
+        {currentTip && (
+          <div className="terminal-tip" role="status">
+            <span>{currentTip}</span>
+            <button type="button" className="icon-button" aria-label={uiText("关闭终端提示", "Dismiss terminal notice")} onClick={() => setTerminalTip(null)}><X /></button>
+          </div>
+        )}
+        {contextKey && <ContextFileList key={contextKey} files={currentFiles} canInsert={canCompose}
+          onInsert={(text) => insertTerminalText(text, uiText("文件路径已插入，可继续编辑消息。", "File path inserted. You can continue editing the message."))}
+          onRemove={(path) => updateContextFiles(contextKey, (current) => ({ ...current, paths: current.paths.filter((saved) => saved !== path) }))}
+          onClearError={() => updateContextFiles(contextKey, (current) => ({ ...current, error: "" }))} />}
+
+        {mobileClient && link === "live" && readOnly && currentSession?.windowCols && (
+          <div className="terminal-readonly-notice">{uiText("只读预览 · 横向滑动查看整行，接管后按手机宽度排版", "Read-only preview · Swipe sideways to see the full line. Take control to fit the terminal to your phone.")}</div>
+        )}
+        <div ref={terminalArea} className={"terminal-area" + (hasTerminal ? " has-session" : "") + (mobileClient && readOnly ? " terminal-mirror" : "")}>
+          <div ref={terminalElement} className="terminal" tabIndex={-1} aria-hidden={!hasTerminal} />
+          {terminalFileOver && <div className="terminal-file-drop" role="status">
+            <Folder aria-hidden="true" />{uiText("松开以上传到会话目录", "Drop to upload to the session directory")}
+          </div>}
+          {terminalBrowsing && link === "live" && !readOnly && hasTerminal && (
+            <button type="button" className="terminal-resume-strip" onClick={typeInTerminal}>
+              <Keyboard aria-hidden="true" />{uiText("点击或直接打字继续输入", "Click or type to resume input")}
+            </button>
+          )}
+          {!hasTerminal && (
+            <div className="workspace-empty">
+              {nativeChrome && !(tmuxInstall && connectedMachine) && (sessions.length > 0 || readyMachines.length > 0) && <SessionCloudBackground />}
+              {tmuxInstall && connectedMachine ? (
+                <section className="setup-panel" aria-labelledby="tmux-title">
+                  <span className="empty-icon warning"><CircleAlert aria-hidden="true" /></span>
+                  <h2 id="tmux-title">{uiText("这台机器缺少 tmux", "tmux is missing on this machine")}</h2>
+                  <p>在 {machineName(workspaceMachine ?? connectedMachine)} 上安装 tmux 后，即可启动和接回会话。</p>
+                  {tmuxInstall.command && (
+                    <div className="command-field">
+                      <input ref={installCommand} aria-label={uiText("tmux 安装命令", "tmux install command")} readOnly
+                        value={tmuxInstall.command} onFocus={(event) => event.currentTarget.select()} />
+                      <button className="icon-button" aria-label={uiText("复制命令", "Copy command")} title={uiText("复制命令", "Copy command")}
+                        onClick={() => void copyInstallCommand()}><Copy /></button>
+                    </div>
+                  )}
+                  <div className="setup-actions">
+                    <button className="primary" disabled={busy} onClick={() => void run(() => refreshMachine(endpointId(connectedMachine)))}>
+                      <RefreshCw aria-hidden="true" /> {uiText("重新检测", "Check again")}
+                    </button>
+                    {copyStatus && <span role="status">{copyStatus}</span>}
+                  </div>
+                </section>
+              ) : (
+                <section className="empty-state">
+                  <img className="empty-logo" src="/happiest.svg" alt="" />
+                  <h2>{activeSessions.length ? uiText("选择一个会话", "Select a session") : readyMachines.length ? uiText("开启第一个会话", "Start your first session") : uiText("连接机器", "Connect to a machine")}</h2>
+                  {!readyMachines.length && <p>{uiText("连接机器后即可运行", "Connect to a machine to continue")} {agents.map((agent) => agentNames[agent]).join("、")}。</p>}
+                  {readyMachines.length ? (
+                    <button className="primary" disabled={busy} onClick={() => openSessionForm()}>
+                      <Plus aria-hidden="true" /> {uiText("新建会话", "New session")}
+                    </button>
+                  ) : profiles.length ? (
+                    <button className="primary" disabled={busy} onClick={() => selectMachine(profiles[0])}>
+                      {uiText("连接", "Connection")} {machineName(profiles[0])} <ArrowRight aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <button className="primary" disabled={busy} onClick={() => openMachineForm("add")}>
+                      <Plus aria-hidden="true" /> {uiText("新增机器", "Add machine")}
+                    </button>
+                  )}
+                </section>
+              )}
+            </div>
+          )}
+        </div>
+
+        {hasTerminal && (
+          <div className="mobile terminal-keys" aria-label={uiText("终端快捷键", "Terminal shortcuts")}>
+            <div className="terminal-key-list">
+              <button type="button" aria-label={uiText("打开软键盘", "Open on-screen keyboard")} disabled={link !== "live" || readOnly}
+                onClick={typeInTerminal}><Keyboard /></button>
+              {mobileClient && <button type="button" aria-label={uiText("返回终端底部", "Scroll to terminal bottom")} title={uiText("返回终端底部", "Scroll to terminal bottom")}
+                onClick={() => void touchControls.current?.bottom()?.catch(() => {})}><ArrowDownToLine aria-hidden="true" /></button>}
+              {keys.map(([label, value]) => <button key={label} disabled={link !== "live" || readOnly}
+                onPointerDown={(event) => event.preventDefault()} onClick={() => {
+                  if (!browsingTerminal.current || typeInTerminal()) sendKey(value);
+                }}>{label}</button>)}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {settingsTab && (
+        <Dialog title={uiText("设置", "Settings")} busy={false} close={() => { setSettingsTab(null); setSyncCandidate(""); setError(""); }}>
+          <nav className="settings-nav" aria-label={uiText("设置分类", "Settings categories")}>
+            <button type="button" aria-pressed={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{uiText("通用", "General")}</button>
+            <button type="button" aria-pressed={settingsTab === "sessions"} onClick={() => { setError(""); setSettingsTab("sessions"); }}>{uiText("会话", "Sessions")}</button>
+            <button type="button" aria-pressed={settingsTab === "machines"} onClick={() => setSettingsTab("machines")}>{uiText("机器", "Machines")}</button>
+            <button type="button" aria-pressed={settingsTab === "sync"} onClick={() => setSettingsTab("sync")}>
+              {uiText("局域网同步", "LAN sync")}{androidUpdate.update && <span className="completion-dot" aria-label={uiText("有可用更新", "Update available")} />}
+            </button>
+          </nav>
+          {settingsTab === "general"
+            ? <WorkbenchSettings theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
+                minFont={minTerminalFont} maxFont={maxTerminalFont} defaultFont={defaultTerminalFont}
+                layout={mobileClient ? mobileLayout : undefined} setLayout={changeMobileLayout}
+                preferences={defaults} setPreferences={setDefaults} allowDockDetails={!nativeChrome && !androidClient} />
+            : settingsTab === "sessions" ? <SessionManagement spaces={displaySpaces}
+                rows={sessions.map((session) => {
+                  const key = sessionKey(session);
+                  const title = titleOf(session);
+                  const label = memberDisplayName(session);
+                  const space = sessionSpace(spaces, key);
+                  const scope = spaces.items.find((item) => item.id === space)?.name;
+                  return { key, space, searchable: [label, title, session.cwd, machineName(session.machine), ...tagsOf(session)].join(" "),
+                    content: <>
+                      <AgentLogo agent={session.agent} />
+                      <span title={[title, session.cwd].filter(Boolean).join(" · ")}><strong>{label}</strong><small>{scope} · {machineName(session.machine)}
+                        {session.cwd && " · " + compactDirectory(session.cwd, 26)}</small></span>
+                      <SessionActions title={title} cwd={session.cwd} agent={session.agent} agentSessionId={session.agentSessionId} pinned={pinKeys.has(key)} disabled={busy}
+                        onPin={() => togglePin(session)} onEdit={() => editSession(session)} onEnd={() => confirmEndSession(session)}
+                        onMove={() => startMove(session)} />
+                    </> };
+                })}
+                error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
+            : settingsTab === "machines" ? machineManagement
+            : mobileClient
+              ? <PhoneSync key={syncCandidate} initialAddress={syncCandidate} paired={syncPaired} state={syncConnection} savedAddress={syncAddress} terminalAccess={macTerminalAccess} manualAddress={androidClient} pair={pairPhone} forget={forgetPhone} refresh={syncWorkspace} android={androidUpdate} />
+              : <MacSync initial={macStatus} onStatus={setMacStatus} />}
+        </Dialog>
+      )}
+
+      {portLink && (
+        <Dialog title={uiText("打开机器上的本地服务", "Open a localhost service on the machine")} busy={openingPortLink} close={() => setPortLink(null)}>
+          <PortLinkPrompt machineId={endpointId(portLink.machine)} machineName={machineName(portLink.machine)} link={portLink.link}
+            onBusy={setOpeningPortLink} close={() => setPortLink(null)} onOpen={nativeChrome ? openNetworkLink : undefined} />
+        </Dialog>
+      )}
+
+      {machineForm && (
+        <Dialog title={machineForm === "add" ? uiText("新增机器", "Add machine") : uiText("连接机器", "Connect to machine")} busy={busy} close={closeDialog}>
+          <form onSubmit={saveConnection}>
+            <fieldset disabled={busy}>
+              {machineForm === "connect" ? (
+                <div className="connection-target">
+                  <span className="nav-icon"><Server aria-hidden="true" /></span>
+                  <div><strong>{machineName(profile ?? endpoint)}</strong><small>{machineAddress(endpoint)}</small></div>
+                </div>
+              ) : (
+                <>
+                  <label>{uiText("地址", "Address")}<input required autoFocus placeholder={uiText("IP 地址或主机名", "IP address or hostname")} autoCapitalize="none" spellCheck={false}
+                    value={endpoint.host} onChange={(event) => changeEndpoint({ ...endpoint, host: event.target.value })} /></label>
+                  <div className="host-fields">
+                    <label>{uiText("用户名", "Username")}<input required autoCapitalize="none" spellCheck={false}
+                      value={endpoint.username} onChange={(event) => changeEndpoint({ ...endpoint, username: event.target.value })} /></label>
+                    <label>{uiText("SSH 端口", "SSH port")}<input required type="number" min="1" max="65535"
+                      value={endpoint.port} onChange={(event) => changeEndpoint({ ...endpoint, port: event.target.value })} /></label>
+                  </div>
+                </>
+              )}
+              {usingSavedLogin ? (
+                <div className="saved-login">
+                  <span><KeyRound aria-hidden="true" /> {mobileClient ? uiText("此手机保存的 SSH 凭据", "SSH credentials on this phone") : uiText("macOS 钥匙串凭据", "macOS Keychain credentials")}</span>
+                  <div>
+                    <button type="button" className="text-button" onClick={() => setUseSaved(false)}>{uiText("重新输入", "Enter again")}</button>
+                    <button type="button" className="text-button" onClick={forgetLogin}>{uiText("移除凭据", "Remove credentials")}</button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="form-field">
+                    <span id="auth-label">{uiText("认证方式", "Authentication method")}</span>
+                    <div className="auth-choices" role="group" aria-labelledby="auth-label">
+                      {(["password", "key"] as const).map((choice) => (
+                        <button key={choice} type="button" aria-pressed={auth === choice} onClick={() => {
+                          if (auth === choice) return;
+                          setAuth(choice); setSecret(""); setPassphrase("");
+                        }}>
+                          <KeyRound aria-hidden="true" />{choice === "password" ? uiText("密码", "Password") : uiText("SSH 私钥", "SSH private key")}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {auth === "password" ? (
+                    <label>{uiText("密码", "Password")}<input required type="password" autoComplete="current-password"
+                      value={secret} onChange={(event) => setSecret(event.target.value)} /></label>
+                  ) : (
+                    <>
+                      <label>{uiText("私钥", "Private key")}<textarea required rows={4} autoCapitalize="none" spellCheck={false}
+                        placeholder={uiText("粘贴 OpenSSH 私钥", "Paste OpenSSH private key")} value={secret} onChange={(event) => setSecret(event.target.value)} /></label>
+                      <label>{uiText("私钥口令（可选）", "Private key passphrase (optional)")}<input type="password" value={passphrase}
+                        onChange={(event) => setPassphrase(event.target.value)} /></label>
+                    </>
+                  )}
+                  {keychain && <label className="remember"><input type="checkbox" checked={remember}
+                    onChange={(event) => setRemember(event.target.checked)} />{mobileClient ? uiText("在此手机保存 SSH 凭据", "Save SSH credentials on this phone") : uiText("记住到 macOS 钥匙串", "Save to macOS Keychain")}</label>}
+                </>
+              )}
+            </fieldset>
+            {machineForm === "add" && <p className="form-hint">{uiText("连接成功后会自动安装该机器缺少的 Agent CLI。", "Missing agent CLIs will be installed automatically after connecting.")}</p>}
+            {pendingKey && (
+              <div className="dialog-notice">
+                <strong>{pendingKey.changed ? uiText("SSH 主机密钥已变更", "SSH host key changed") : uiText("核对 SSH 主机指纹", "Verify SSH host fingerprint")}</strong>
+                <code>{pendingKey.fingerprint}</code>
+                <p>{uiText("请核对这台机器的主机指纹后继续。", "Verify this machine’s host key fingerprint to continue.")}</p>
+              </div>
+            )}
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <footer className="dialog-actions">
+              <button type="button" disabled={busy} onClick={closeDialog}>{uiText("取消", "Cancel")}</button>
+              {pendingKey ? (
+                <button type="button" className="primary" disabled={busy}
+                  onClick={() => saveConnection(undefined, pendingKey.fingerprint)}>
+                  {busy && <LoaderCircle className="spinner" aria-hidden="true" />}
+                  {busy ? uiText("正在连接", "Connecting") : uiText("确认指纹并连接", "Confirm and connect")}
+                </button>
+              ) : (
+                <button className="primary" disabled={busy}>
+                  {busy && <LoaderCircle className="spinner" aria-hidden="true" />}
+                  {busy ? uiText("正在连接", "Connecting") : machineForm === "add" ? uiText("保存并连接", "Save and connect") : uiText("连接", "Connection")}
+                </button>
+              )}
+            </footer>
+          </form>
+        </Dialog>
+      )}
+
+      {spaceBeingEdited && (
+        <Dialog title={uiText("空间设置", "Space settings")} busy={false} close={() => setSpaceSettingsId(undefined)}>
+          <SpaceSettings key={spaceBeingEdited.id} space={displaySpaces.find((space) => space.id === spaceBeingEdited.id) ?? spaceBeingEdited}
+            view={spaces.views[spaceBeingEdited.id] ?? defaultSpaceView} tags={spaceSettingsTags}
+            close={() => setSpaceSettingsId(undefined)}
+            save={({ name, color, appearance, view }) => {
+              const { id } = spaceBeingEdited;
+              if (!name || displaySpaces.some((space) => space.id !== id && space.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+                return uiText("请使用唯一的空间名称。", "Enter a unique space name.");
+              }
+              const storedName = id === defaultSpace && name === uiText("默认空间", "Default space") ? "默认空间" : name;
+              updateSpaces((current) => {
+                const items = current.items.map((space) => space.id === id ? { id, name: storedName, color, appearance } : space);
+                return { ...current, items, views: { ...current.views, [id]: view } };
+              });
+              setSpaceSettingsId(undefined);
+            }} />
+        </Dialog>
+      )}
+
+      {sessionForm && (
+        <Dialog title={sessionForm === "temporary" ? uiText("打开临时终端", "Open temporary terminal") : sessionTarget === "local" ? uiText("选择会话", "Select session") : uiText("新建会话", "New session")} busy={busy} close={closeDialog}>
+          <form onSubmit={showLocalHistory ? (event) => event.preventDefault() : createSession}>
+            <fieldset disabled={busy}>
+              <label>{uiText("机器", "Machine")}
+                <SelectField icon={Server} value={sessionTarget} onChange={(event) => {
+                  const nextId = event.target.value;
+                  setTieTarget(null);
+                  setCwd(currentSession?.machineId === nextId ? currentSession.cwd : "");
+                  chooseSessionTarget(nextId, agent, Boolean(currentSession));
+                }}>
+                  {sessionMachines.map((machine) => (
+                    <option key={endpointId(machine)} value={endpointId(machine)}>
+                      {machine.local || machine.name ? machineName(machine) + " · " + machineAddress(machine) : machine.host + " · " + machine.username + (machine.port !== "22" ? ":" + machine.port : "")}
+                    </option>
+                  ))}
+                </SelectField>
+              </label>
+              {sessionForm === "temporary" ? (
+                <p className="form-hint temporary-hint">
+                  {uiText("使用这台机器的默认登录 shell。切换会话后，可从原空间的会话列表回到此终端。点击退出会结束连接。",
+                    "Uses the machine’s default login shell. Return to it from its space after switching sessions. Close the terminal to end the connection.")}
+                </p>
+              ) : <>
+                <div className="agent-choices" role="group" aria-label={uiText("选择 Agent", "Select agent")}>
+                  {agents.map((choice) => {
+                    const available = agentAvailable(choice, selectedAgents);
+                    const pending = !available && (installing.get(sessionTarget) === choice || installing.get(sessionTarget) === null);
+                    return <button key={choice} type="button" className={"agent-choice " + choice}
+                      data-install={!available} aria-pressed={available ? agent === choice : undefined}
+                      disabled={!available && installing.has(sessionTarget)}
+                      aria-label={available ? undefined : (pending ? "正在安装 " : "安装 ") + agentNames[choice]}
+                      onClick={() => {
+                        setAgent(choice);
+                        if (available) return;
+                        setSessionMode("new");
+                        void provisionMachine(sessionTarget, choice);
+                      }}>
+                      {pending ? <LoaderCircle className="spinner" aria-hidden="true" /> : <AgentLogo agent={choice} />}
+                      <span>{agentNames[choice]}</span>
+                      {!available && <small>{pending ? uiText("安装中", "Installing") : <><Download aria-hidden="true" />{uiText("安装", "Install")}</>}</small>}
+                    </button>;
+                  })}
+                </div>
+                {installing.has(sessionTarget) && <p className="form-hint" role="status">{uiText("正在为所选机器安装 CLI…", "Installing CLIs on the selected machine…")}</p>}
+                {installIssues[sessionTarget]?.map((issue) => <p key={issue} className="form-error" role="alert">{issue}</p>)}
+                {sessionTarget === "local" && (
+                  <div className="session-mode-switch" role="group" aria-label={uiText("会话方式", "Session mode")}>
+                    <button type="button" aria-pressed={sessionMode === "history"} disabled={!agentAvailable(agent, selectedAgents)}
+                      onClick={() => { setTieTarget(null); setSessionMode("history"); }}>{uiText("继续已有会话", "Resume existing session")}</button>
+                    <button type="button" aria-pressed={sessionMode === "new"} onClick={() => setSessionMode("new")}>{uiText("新建会话", "New session")}</button>
+                  </div>
+                )}
+                {showLocalHistory ? (
+                  <SessionHistory key={agent} agent={agent} disabled={busy} onResume={resumeLocalHistory} />
+                ) : (
+                  <>
+                    {tieCandidates.length > 0 && <label>{uiText("关联已有会话", "Tie to an existing session")}
+                      <SelectField icon={Link2} value={tieTarget ?? ""} onChange={(event) => {
+                        const value = event.target.value;
+                        setTieTarget(value || null);
+                        const anchor = tieCandidates.find((session) => sessionKey(session) === value);
+                        if (anchor) setCwd(anchor.cwd);
+                      }}>
+                        <option value="">{uiText("独立会话", "Standalone session")}</option>
+                        {tieCandidates.map((session) => <option key={sessionKey(session)} value={sessionKey(session)}>
+                          {titleOf(session)} · {agentNames[session.agent]}
+                        </option>)}
+                      </SelectField>
+                    </label>}
+                    {tieTarget !== null && <p className="form-hint">{uiText("关联后，组内成员可以互相提出任务，由你批准后投递，并加载成员名册。可为新 Agent 填写独立 worktree 路径。", "Tied members can see each other and propose tasks that you approve before delivery. Enter a separate worktree path for the new agent if needed.")}</p>}
+                    {tieTarget !== null && <MonitorFields value={newTieMonitor} change={setNewTieMonitor} agents={selectedAgents} seedGoal />}
+                    <label>{uiText("项目目录", "Project directory")}
+                      <span className="path-field"><Folder aria-hidden="true" /><input
+                        placeholder={uiText("如 ~/项目，留空使用主目录", "e.g. ~/project, or leave blank for home")} autoCapitalize="none" spellCheck={false}
+                        value={cwd} onChange={(event) => setCwd(event.target.value)} /></span>
+                    </label>
+                    <label>{uiText("标签", "Tags")}
+                      <span className="path-field"><Tag aria-hidden="true" /><input
+                        maxLength={500} placeholder={uiText("可选，用逗号分隔多个标签", "Optional, separate tags with commas")}
+                        value={newSessionTags} onChange={(event) => setNewSessionTags(event.target.value)} /></span>
+                    </label>
+                  </>
+                )}
+              </>}
+            </fieldset>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <footer className="dialog-actions">
+              <button type="button" disabled={busy} onClick={closeDialog}>{uiText("取消", "Cancel")}</button>
+              {showLocalHistory ? (busy && <span className="history-empty" role="status">{uiText("正在继续会话…", "Resuming session…")}</span>) : (
+                <button className="primary" disabled={busy || sessionForm === "agent" && (!agentAvailable(agent, selectedAgents) || tieTarget !== null && !tieCandidates.some((session) => sessionKey(session) === tieTarget))}>
+                  {busy && <LoaderCircle className="spinner" aria-hidden="true" />}
+                  {busy ? uiText("正在启动", "Starting") : sessionForm === "temporary" ? uiText("打开终端", "Open terminal") : uiText("启动 ", "Start ") + agentNames[agent]}
+                </button>
+              )}
+            </footer>
+          </form>
+        </Dialog>
+      )}
+
+      {editedTie && tiedAnchor && (
+        <Dialog title={uiText("Tied 设置", "Tied settings")} busy={tiedBusy} close={() => { if (!tiedBusy) setTiedSettingsId(null); }}>
+          <TiedSettings key={editedTie.id + editedTie.members.map(({ key }) => key).join("")} group={editedTie}
+            agents={listings[tiedAnchor.session.machineId]?.agents} initialTab={tiedSettingsTab} inbox={tiedInboxes[editedTie.id]} pending={requestsFor(editedTie)} busy={tiedBusy} error={tiedError}
+            otherInboxes={otherTiedInboxes} openInbox={(id) => openTiedSettings(id, "inbox")}
+            onMemory={(action, payload) => editTiedMemory(editedTie, action, payload)}
+            onHosts={(operation, payload) => editTiedHosts(editedTie, operation, payload)}
+            onResolve={(request, action, text) => void resolveTiedRequest(editedTie, request, action, text)}
+            members={editedTie.members.map(({ key }) => {
+              const session = sessions.find((item) => sessionKey(item) === key);
+              return { key, title: session ? titleOf(session) : spaces.assignments[key]?.session.title || uiText("会话暂不可用", "Session unavailable"), agent: session?.agent ?? spaces.assignments[key]?.session.agent, sessionId: session?.id ?? spaces.assignments[key]?.session.id, tags: [] };
+            })}
+            candidates={(sessionsBySpace.get(tiedAnchor.space) ?? []).filter((session) =>
+              canJoinTie(session) && session.machineId === tiedAnchor.session.machineId).map((session) => ({
+                key: sessionKey(session), title: titleOf(session), agent: session.agent, tags: tagsOf(session),
+              }))}
+            close={() => setTiedSettingsId(null)} save={saveTiedSettings} />
+        </Dialog>
+      )}
+
+      {moving && (
+        <Dialog title={uiText("移到空间", "Move to space")} busy={false} close={() => setMoving(null)}>
+          <form onSubmit={moveSession}>
+            <p>{tiedByKey.has(sessionKey(moving.session)) ? uiText("所有关联会话会一起移动。", "All tied sessions will move together.") : titleOf(moving.session)}</p>
+            {moving.destination ? <label>{uiText("目标空间", "Destination space")}
+              <SelectField aria-label={uiText("目标空间", "Destination space")} value={moving.destination}
+                onChange={(event) => setMoving({ ...moving, destination: event.target.value })}>
+                {spaces.items.filter((space) => space.id !== sessionSpace(spaces, sessionKey(moving.session))).map((space) =>
+                  <option key={space.id} value={space.id}>{space.name}</option>)}
+              </SelectField>
+            </label> : <p className="form-hint">{uiText("先在设置中创建另一个空间。", "Create another space in Settings first.")}</p>}
+            <footer className="dialog-actions">
+              <button type="button" onClick={() => setMoving(null)}>{uiText("取消", "Cancel")}</button>
+              {moving.destination ? <button className="primary">{tiedByKey.has(sessionKey(moving.session)) ? uiText("移动 Tied 组", "Move tied group") : uiText("移动会话", "Move session")}</button>
+                : <button type="button" className="primary" onClick={() => { setMoving(null); setError(""); setSettingsTab("sessions"); }}>{uiText("管理空间", "Manage spaces")}</button>}
+            </footer>
+          </form>
+        </Dialog>
+      )}
+
+      {editing && (
+        <Dialog title={uiText("编辑会话", "Edit session")} busy={false} close={closeDialog}>
+          <form onSubmit={saveSessionDetails}>
+            <label>{uiText("会话名称", "Session alias")}<input autoFocus maxLength={100} value={draftName}
+              placeholder={automaticTitle(editing)} onChange={(event) => setDraftName(event.target.value)} /></label>
+            <p className="form-hint">{uiText("名称只用于 Happiest 显示，清空后恢复原名。", "The alias is displayed in Happiest. Clear it to show the original name.")}</p>
+            <label>{uiText("标签", "Tags")}<input maxLength={500} placeholder={uiText("例如：开发，排查问题", "For example: development, debugging")}
+              value={draftTags} onChange={(event) => setDraftTags(event.target.value)} /></label>
+            <p className="form-hint">{tiedByKey.has(sessionKey(editing)) ? uiText("编辑后将更新整组的共享标签。", "Changes apply to the entire tied group.") : uiText("用逗号分隔多个标签。", "Separate tags with commas.")}</p>
+            <footer className="dialog-actions">
+              <button type="button" onClick={closeDialog}>{uiText("取消", "Cancel")}</button>
+              <button className="primary">{uiText("保存", "Save")}</button>
+            </footer>
+          </form>
+        </Dialog>
+      )}
+
+      {fleetOpen && (
+        <Dialog title={uiText("机器概览", "Machine overview")} wide busy={false} close={() => setFleetOpen(false)}>
+          <Suspense fallback={<p className="detail-empty">{uiText("正在打开概览…", "Opening overview…")}</p>}>
+            <MachineFleet machines={fleet}
+              onDetails={(id) => {
+                const machine = profiles.find((profile) => endpointId(profile) === id);
+                if (machine) showMachineDetails(machine);
+              }}
+              onInstall={(id) => void provisionMachine(id)} />
+          </Suspense>
+        </Dialog>
+      )}
+
+      {webPreviews.filter(({ window, dormant }) => !window && !dormant).map(({ url, key }) => {
+        const active = key === activeWebPreview;
+        return <aside key={key} ref={active ? previewPanel : undefined} hidden={!active} className="detail-docked web-preview-docked">
+          <WebPreview url={url} close={() => closeWebPreview(key)}
+            onPopOut={(window) => moveWebPreviewToWindow(key, window)}
+            minimize={() => setActiveWebPreview((current) => current === key ? null : current)}
+            onNavigate={(address) => setWebPreviews((current) => current.map((preview) =>
+              preview.key === key ? { ...preview, address } : preview))} />
+        </aside>;
+      })}
+      {!webPreview && inspector && inspectedMachine && (
+        <Dialog key={inspectedSession ? sessionKey(inspectedSession) : endpointId(inspectedMachine)}
+          title={inspectedSession ? uiText("会话详情 · ", "Session details · ") + titleOf(inspectedSession) : uiText("机器详情 · ", "Machine details · ") + machineName(inspectedMachine)}
+          wide docked={docked} drawer={Boolean(inspectedSession && !docked && !canDockInspector && !androidClient)} terminalOverlay={inspectorOverlay} sessionPopup={androidClient && !inspectorOverlay} busy={false} close={closeInspector} elementRef={inspectorPanel}
+          headerAction={inspectedSession && <>
+            {inspectedSession.agentSessionId && <SessionIdCopy key={inspectedSession.agentSessionId}
+              id={inspectedSession.agentSessionId} agent={inspectedSession.agent} iconOnly />}
+            {canDockInspector && <button type="button" className="icon-button detail-pin"
+              aria-label={docked ? uiText("取消固定", "Undock") : uiText("固定到右侧", "Dock on the right")} title={docked ? uiText("取消固定", "Undock") : uiText("固定到右侧", "Dock on the right")}
+              onClick={() => {
+                const pane = sessionInspectors.current.get(sessionKey(inspectedSession));
+                if (pane) pane.docked = !docked;
+                setInspectorDocked(!docked);
+              }}>
+              {docked ? <PanelRightClose /> : <PanelRightOpen />}
+            </button>}
+          </>}>
+          <Suspense fallback={<p className="detail-empty">{uiText("正在打开详情…", "Opening details…")}</p>}>
+          <RemoteDetails key={(inspectedSession ? sessionKey(inspectedSession) : endpointId(inspector.machine)) + ":" + (inspector.file?.request ?? "")}
+            browsing={inspectedSession ? fileBrowsing(sessionKey(inspectedSession)) : undefined}
+            machineId={endpointId(inspector.machine)} host={inspector.machine.host}
+            linkedFile={inspector.file} pairedMac={inspectedMachine.syncMac} chooseFile={inspector.chooseFile}
+            onReferenceFile={inspectedSession && !inspectedMachine.syncMac
+              ? (path) => referenceSessionFile(inspectedSession, path) : undefined}
+            onOpenWebLink={nativeChrome ? (url, forward) => openNetworkLink(url, "preview", {
+              machineId: endpointId(inspectedMachine), machineName: machineName(inspectedMachine), forward,
+            }) : undefined}
+            onForwardRenamed={nativeChrome ? (forward) => setWebPreviews((current) => current.map((preview) =>
+              preview.source.machineId === endpointId(inspectedMachine) && preview.source.forward?.id === forward.id
+                ? { ...preview, source: { ...preview.source, forward } } : preview)) : undefined}
+            allowForwarding={!inspectedSession && !inspectedMachine.local && !inspectedMachine.syncMac}
+            onRenameMachine={() => startMachineRename(inspectedMachine)}
+            onRemoveMachine={inspectedMachine.local || inspectedMachine.syncMac ? undefined : () => { setError(""); setMachineRemoval(inspectedMachine); }}
+            machineInfo={fleet.find((item) => item.id === endpointId(inspector.machine))}
+            sessionStats={inspectedSession ? undefined : machineSessionStats(endpointId(inspector.machine))}
+            onInstallAgents={inspectedMachine.syncMac ? undefined : () => void provisionMachine(endpointId(inspector.machine))}
+            connected={Boolean(listings[endpointId(inspector.machine)]) && !unreachable.has(endpointId(inspector.machine))} session={inspectedSession}
+            onConnect={() => {
+              closeInspector();
+              selectMachine(inspector.machine);
+            }} onConnectionOptions={inspectedMachine.local || inspectedMachine.syncMac ? undefined : () => {
+              closeInspector();
+              openMachineForm("connect", inspector.machine);
+            }} />
+          </Suspense>
+        </Dialog>
+      )}
+
+      {renamingMachine && (
+        <Dialog title={uiText("修改机器名称", "Edit machine name")} busy={false} close={() => setRenamingMachine(null)}>
+          <form onSubmit={saveMachineName}>
+            <label>{uiText("机器名称", "Machine name")}
+              <input autoFocus maxLength={64} value={machineDraft} placeholder={renamingMachine.host}
+                onChange={(event) => setMachineDraft(event.target.value)} />
+            </label>
+            <p className="form-hint">{uiText("留空时显示机器地址。SSH 地址和凭据保持不变。", "Leave blank to display the host address.")}</p>
+            <footer className="dialog-actions">
+              <button type="button" onClick={() => setRenamingMachine(null)}>{uiText("取消", "Cancel")}</button>
+              <button className="primary">{uiText("保存", "Save")}</button>
+            </footer>
+          </form>
+        </Dialog>
+      )}
+
+      {machineRemoval && (
+        <Dialog title={uiText("移除机器", "Remove machine")} busy={busy} close={() => setMachineRemoval(null)}>
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            const machine = machineRemoval;
+            void run(async () => {
+              await removeMachine(machine);
+              setMachineRemoval(null);
+            });
+          }}>
+            <p>{uiText("将从 Happiest 中移除这台机器，以及它在空间、最近使用、置顶和 Tied 组中的会话记录。已保存的 SSH 凭据和端口转发也会一并移除，并同步到其他设备。",
+              "This removes the machine from Happiest, along with its sessions in spaces, recent sessions, pins and Tied groups. Its saved SSH login and port forwards are removed too, and the change syncs to your other devices.")}</p>
+            <p className="form-hint">{machineName(machineRemoval)} · {machineAddress(machineRemoval)}
+              {(() => {
+                const count = sessions.filter((session) => session.machineId === endpointId(machineRemoval)).length;
+                return count ? uiText(` · ${count} 个会话`, ` · ${count} sessions`) : "";
+              })()}</p>
+            <p className="form-hint">{uiText("机器上的会话和文件不受影响，tmux 会话会继续运行。以后重新添加这台机器，仍在运行的会话会重新出现。",
+              "Sessions and files on the machine are untouched and tmux sessions keep running. If you add the machine again, running sessions show up again.")}</p>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <footer className="dialog-actions">
+              <button type="button" disabled={busy} onClick={() => setMachineRemoval(null)}>{uiText("取消", "Cancel")}</button>
+              <button className="danger-button" disabled={busy}>{busy ? uiText("正在移除", "Removing") : uiText("移除机器", "Remove machine")}</button>
+            </footer>
+          </form>
+        </Dialog>
+      )}
+      {exitForm && (
+        <Dialog title={uiText("结束并移除会话", "End and remove session")} busy={busy} close={cancelEndSession}>
+          <form onSubmit={endSession}>
+            <p>{uiText("会话将从空间、最近使用、置顶和 Tied 中移除。", "The session will be removed from spaces, recent sessions, pins, and Tied groups.")}</p>
+            <p className="form-hint">{machineName(exitForm.machine)} · {titleOf(exitForm)}</p>
+            {["running", "waiting", "background"].includes((sessions.find((session) => sessionKey(session) === sessionKey(exitForm)) ?? exitForm).activity ?? "") &&
+              <p className="form-error" role="alert">{uiText("将结束正在运行的任务。", "This will stop the running task.")}</p>}
+            <p className="form-hint">{exitForm.machine.local || exitForm.machine.syncMac
+              ? uiText("CLI 原生历史仍会保留，可在运行会话的 Mac 上通过「历史会话」恢复。", "The CLI history is kept. Resume it from History on the Mac that ran the session.")
+              : exitForm.agent === "antigravity"
+                ? uiText("CLI 原生历史仍会保留，可在这台机器上用 Antigravity CLI 继续。", "The CLI history is kept. Continue with the Antigravity CLI on this machine.")
+                : uiText("CLI 原生历史仍会保留，可在这台机器上用 ", "The CLI history is kept. On this machine, resume with ")}
+              {!exitForm.machine.local && !exitForm.machine.syncMac && exitForm.agent !== "antigravity" &&
+                <><code>{exitForm.agent === "claude" ? "claude --resume" : "codex resume"}</code>{uiText(" 恢复。", ".")}</>}
+            </p>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <footer className="dialog-actions">
+              <button type="button" disabled={busy} onClick={cancelEndSession}>{uiText("取消", "Cancel")}</button>
+              <button className="danger-button" disabled={busy}>
+                {busy ? uiText("正在结束", "Ending session") : uiText("结束并移除", "End and remove")}
+              </button>
+            </footer>
+          </form>
+        </Dialog>
+      )}
+    </main>
+  );
+}
+
+const windowPreviewUrl = nativeChrome ? new URLSearchParams(location.search).get("web-preview") : null;
+const root = createRoot(document.getElementById("root")!);
+if (windowPreviewUrl) {
+  const params = new URLSearchParams(location.search);
+  setUiLanguage(params.get("preview-language") === "en" ? "en" : "zh");
+  const theme = readPreference<"system" | "dark" | "light">(themeKey, "system");
+  document.documentElement.dataset.theme = theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
+  root.render(<WebPreview url={windowPreviewUrl} standalone />);
+} else {
+  root.render(<App />);
+}

@@ -1,0 +1,977 @@
+import { AgentQuotaSummary, AgentUsage } from "./agent-usage";
+import { uiText } from "./ui-language";
+import { androidClient, invoke, macTerminal } from "./native";
+import { isTauri } from "@tauri-apps/api/core";
+import DOMPurify from "dompurify";
+import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Download, ExternalLink, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { PortForwards } from "./port-forwards";
+import type { Forward } from "./port-links";
+import { previewRefreshShortcut } from "./web-preview";
+import { useAndroidBackLayer } from "./back-navigation";
+import { machineStateLabels } from "./machine-state";
+import { agentAvailable, agentNames, agents, type AgentAvailability } from "./agents";
+
+const PdfPreview = lazy(() => import("./pdf-preview"));
+
+type RemoteEntry = {
+  name: string;
+  path: string;
+  kind: "directory" | "file" | "symlink" | "other";
+  size: number | null;
+  modifiedAt: number | null;
+};
+
+type FileChange =
+  | { operation: "upload"; directory: string }
+  | { operation: "mkdir"; directory: string; name: string }
+  | { operation: "rename"; path: string; name: string }
+  | { operation: "delete"; path: string };
+type NameEditor = { item?: RemoteEntry; name: string };
+
+type Directory = { path: string; entries: RemoteEntry[]; partial: boolean };
+type BrowsePath = { kind: "directory"; value: Directory } | { kind: "file"; value: RemoteEntry };
+type MacFileQuery = { kind: "list"; path: string } | { kind: "recent" } | { kind: "browse"; path: string; base: string };
+
+function pairedFiles<T>(sessionId: string, action: MacFileQuery) {
+  return invoke<T>("lan_phone_call", { request: { op: "mac_files", args: { sessionId, action } } });
+}
+
+type SessionInfo = { id: string; cwd: string; createdAt: number | null };
+type Gpu = {
+  name: string; index: number | null; utilization: number | null; cores: number | null;
+  memoryUsed: number | null; memoryTotal: number | null; temperature: number | null;
+};
+type MachineStatus = {
+  os: string; arch: string; cores: number | null; uptime: number | null; load: number | null;
+  memoryTotal: number | null; memoryUsed: number | null; gpus: Gpu[]; gpuNote: string | null;
+};
+
+type DetailsProps = {
+  machineId: string;
+  host: string;
+  connected: boolean;
+  session?: SessionInfo;
+  onConnect?: () => void;
+  onConnectionOptions?: () => void;
+  machineInfo?: FleetMachine;
+  onInstallAgents?: () => void;
+  onRenameMachine?: () => void;
+  onRemoveMachine?: () => void;
+  readOnlyFiles?: boolean;
+  linkedFile?: { path: string; request: number };
+  chooseFile?: number;
+  onReferenceFile?: (path: string) => boolean;
+  allowForwarding?: boolean;
+  onOpenWebLink?: (url: string, forward: Forward) => Promise<void>;
+  onForwardRenamed?: (forward: Forward) => void;
+  pairedMac?: boolean;
+  sessionStats?: SessionStats;
+  browsing?: SessionFileBrowsing;
+};
+
+type DetailsTab = "status" | "files" | "recent" | "forwarding" | "link";
+type FileBrowsing = { path: string; entry: RemoteEntry | null; scrollTop: number };
+export type SessionFileBrowsing = { tab?: DetailsTab; files?: FileBrowsing; recent?: FileBrowsing };
+
+export type SessionStats = { running: number; background: number; waiting: number; idle: number; exited: number; unknown: number; current: boolean };
+
+function MachineSessions({ stats }: { stats: SessionStats }) {
+  const counts = [
+    { key: "running", label: uiText("运行中", "Running"), value: stats.running },
+    { key: "background", label: uiText("后台", "Background"), value: stats.background },
+    { key: "waiting", label: uiText("待确认", "Needs input"), value: stats.waiting },
+    { key: "idle", label: uiText("空闲", "Idle"), value: stats.idle },
+    { key: "exited", label: uiText("已退出", "Exited"), value: stats.exited },
+    { key: "unknown", label: uiText("状态未知", "Unknown status"), value: stats.unknown },
+  ];
+  const total = counts.reduce((sum, item) => sum + item.value, 0);
+  return <section className="machine-session-stats" aria-label={uiText("会话统计", "Session statistics")}>
+    <header><h3>{uiText("会话统计", "Session statistics")}</h3><strong>{total} 个</strong>{!stats.current && <span>{uiText("已知记录", "Known sessions")}</span>}</header>
+    <div className="session-stat-bar" aria-hidden="true">
+      {counts.filter(({ value }) => value > 0).map(({ key, value }) =>
+        <span key={key} data-status={key} style={{ flexGrow: value }} />)}
+    </div>
+    <dl>{counts.filter(({ key, value }) => (key !== "unknown" && key !== "background") || value > 0).map(({ key, label, value }) =>
+      <div key={key}><dt><span data-status={key} />{label}</dt><dd>{value}</dd></div>)}</dl>
+  </section>;
+}
+
+function message(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && "message" in error) return String(error.message);
+  return uiText("操作失败。", "The operation failed.");
+}
+
+function formatSize(size: number) {
+  if (size < 1024) return size + " B";
+  if (size < 1024 ** 2) return (size / 1024).toFixed(1) + " KiB";
+  if (size < 1024 ** 3) return (size / 1024 ** 2).toFixed(1) + " MiB";
+  return (size / 1024 ** 3).toFixed(1) + " GiB";
+}
+
+function formatDate(seconds: number) {
+  return new Date(seconds * 1000).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+}
+
+function formatUptime(seconds: number) {
+  const hours = Math.floor(seconds / 3600);
+  const days = Math.floor(hours / 24);
+  const minutes = Math.floor(seconds / 60) % 60;
+  if (days) return days + " 天 " + (hours % 24) + " 小时";
+  return (hours ? hours + " 小时 " : "") + minutes + " 分钟";
+}
+
+function formatCapacity(used: number | null, total: number | null) {
+  if (total === null) return "—";
+  if (used === null) return formatSize(total);
+  const gib = 1024 ** 3;
+  return total >= gib
+    ? (used / gib).toFixed(1) + " / " + (total / gib).toFixed(1) + " GiB"
+    : formatSize(used) + " / " + formatSize(total);
+}
+
+export type FleetMachine = {
+  id: string;
+  pairedMac?: boolean;
+  name: string;
+  address: string;
+  state: keyof typeof machineStateLabels;
+  agents?: AgentAvailability;
+  installing: boolean;
+  issues: string[];
+  active: number;
+  sessions: number;
+};
+
+function AgentSetup({ machine, onInstall }: { machine: FleetMachine; onInstall?: () => void }) {
+  const availability = machine.agents;
+  if (!availability && !machine.installing && !machine.issues.length) return null;
+  return (
+    <div className="machine-agent-setup">
+      {availability && <div className="machine-agent-list">
+        {agents.map((agent) => <span key={agent} data-installed={agentAvailable(agent, availability)}>
+          {agentNames[agent]} {agentAvailable(agent, availability) ? uiText("已安装", "Installed") : uiText("未安装", "Missing")}
+        </span>)}
+      </div>}
+      {machine.installing ? <p role="status">{uiText("正在检测并安装缺失的 CLI…", "Checking and installing missing CLIs…")}</p>
+        : onInstall && machine.state === "online" && (agents.some((agent) => !agentAvailable(agent, availability)) || machine.issues.length > 0) && (
+          <button type="button" className="compact" onClick={onInstall}>{machine.issues.length ? uiText("重试安装", "Retry installation") : uiText("安装缺失的 CLI", "Install missing CLIs")}</button>
+        )}
+      {machine.issues.map((issue, index) => <p key={index} className="detail-inline-error" role="alert">{issue}</p>)}
+      {availability?.python === false && <p className="detail-inline-error" role="alert">
+        {uiText("这台机器缺少 python3，无法显示 Agent 的运行状态、指令摘要和额度。安装后点刷新即可：",
+          "python3 is missing, so agent status, instruction previews and limits are unavailable. Install it, then refresh:")}
+        {" "}<code>sudo apt install python3</code>{uiText("（macOS：", " (macOS: ")}<code>xcode-select --install</code>{uiText("）", ")")}
+      </p>}
+    </div>
+  );
+}
+
+function machineStatus(machineId: string, pairedMac?: boolean) {
+  return pairedMac ? macTerminal<MachineStatus>("machineStatus") : invoke<MachineStatus>("machine_status", { machineId });
+}
+
+function FleetVitals({ machineId, pairedMac }: { machineId: string; pairedMac?: boolean }) {
+  const [status, setStatus] = useState<MachineStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void machineStatus(machineId, pairedMac)
+      .then((result) => { if (active) setStatus(result); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [machineId, pairedMac]);
+
+  if (!status) return <p className="fleet-vitals">{failed ? uiText("硬件指标暂不可读", "Hardware metrics unavailable") : uiText("正在读取硬件指标…", "Loading hardware metrics…")}</p>;
+  return (
+    <div className="fleet-vitals">
+      {status.os && <span>{status.os}</span>}
+      {status.cores != null && <span>CPU {status.cores} 核</span>}
+      {status.memoryTotal != null && <span>{uiText("内存", "Memory")} {formatCapacity(status.memoryUsed, status.memoryTotal)}</span>}
+      {status.gpus.length > 0 && <span>{status.gpus.length} 块 GPU</span>}
+    </div>
+  );
+}
+
+export function MachineFleet({ machines, onDetails, onInstall }: {
+  machines: FleetMachine[];
+  onDetails: (id: string) => void;
+  onInstall?: (id: string) => void;
+}) {
+  return (
+    <div className="fleet-grid">
+      {machines.map((machine) => (
+        <article key={machine.id} className="fleet-card">
+          <button type="button" className="fleet-machine" onClick={() => onDetails(machine.id)}>
+            <span><strong>{machine.name}</strong><small>{machine.address}</small></span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+          <div className="fleet-summary">
+            <span className="fleet-state" data-state={machine.state}>
+              {machineStateLabels[machine.state]}
+            </span>
+            {machine.state === "online" && <span>{machine.sessions} 个会话 · {machine.active} 个运行中</span>}
+          </div>
+          {machine.state === "online" && <FleetVitals machineId={machine.id} pairedMac={machine.pairedMac} />}
+          {machine.state === "online" && <AgentQuotaSummary key={machine.id} machineId={machine.id} pairedMac={machine.pairedMac} availability={machine.agents} />}
+          <AgentSetup machine={machine} onInstall={onInstall && !machine.pairedMac ? () => onInstall(machine.id) : undefined} />
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function MachineOverview({ machineId, pairedMac }: { machineId: string; pairedMac?: boolean }) {
+  const [status, setStatus] = useState<MachineStatus | null>(null);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    async function load(manual: boolean) {
+      if (manual) setLoading(true);
+      try {
+        const result = await machineStatus(machineId, pairedMac);
+        if (active) { setStatus(result); setError(""); }
+      } catch (error) {
+        if (active) setError(message(error));
+      } finally {
+        if (active) {
+          setLoading(false);
+          timer = window.setTimeout(() => void load(false), 10_000);
+        }
+      }
+    }
+    void load(true);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [machineId, pairedMac, refresh]);
+
+  return (
+    <section className="machine-overview">
+      <div className="detail-section-heading">
+        <h3>{uiText("系统状态", "System status")}</h3>
+        <button type="button" className="icon-button" aria-label={uiText("刷新机器状态", "Refresh machine status")} title={uiText("刷新机器状态", "Refresh machine status")}
+          disabled={loading} onClick={() => setRefresh((value) => value + 1)}><RefreshCw /></button>
+      </div>
+      {error && <p className="detail-inline-error" role="alert">{error}</p>}
+      {loading && !status && <p className="detail-empty">{uiText("正在读取机器状态…", "Loading machine status…")}</p>}
+      {status && (
+        <>
+          <dl className="machine-metrics">
+            <div><dt>{uiText("系统", "System")}</dt><dd>{[status.os, status.arch].filter(Boolean).join(" · ") || "—"}</dd></div>
+            <div><dt>CPU</dt><dd>{status.cores == null ? "—" : status.cores + " 核"}</dd></div>
+            <div><dt>{uiText("1 分钟负载", "1-minute load")}</dt><dd>{status.load ?? "—"}</dd></div>
+            <div><dt>{uiText("内存", "Memory")}</dt><dd>{formatCapacity(status.memoryUsed, status.memoryTotal)}</dd></div>
+            <div><dt>{uiText("在线", "Online")}</dt><dd>{status.uptime == null ? "—" : formatUptime(status.uptime)}</dd></div>
+          </dl>
+          {status.gpus.length > 0 && (
+            <div className="gpu-grid" aria-label="GPU">
+              {status.gpus.map((gpu, index) => (
+                <article className="gpu-card" key={gpu.index ?? index}>
+                  <h4 title={gpu.name}>{gpu.index === null ? "" : "#" + gpu.index + " · "}{gpu.name}</h4>
+                  <div className="gpu-util-label">
+                    <span>{uiText("利用率", "Utilization")}</span><strong>{gpu.utilization === null ? "—" : gpu.utilization + "%"}</strong>
+                  </div>
+                  {gpu.utilization !== null
+                    ? <progress max={100} value={gpu.utilization} aria-label={gpu.name + " 利用率"} />
+                    : <div className="gpu-track" aria-hidden="true" />}
+                  <dl className="gpu-metrics">
+                    {gpu.memoryTotal !== null && <div><dt>{uiText("显存", "VRAM")}</dt><dd>{formatCapacity(
+                      gpu.memoryUsed === null ? null : gpu.memoryUsed * 1024 ** 2, gpu.memoryTotal * 1024 ** 2,
+                    )}</dd></div>}
+                    {gpu.temperature !== null && <div><dt>{uiText("温度", "Temperature")}</dt><dd>{gpu.temperature + " °C"}</dd></div>}
+                    {gpu.cores !== null && <div><dt>{uiText("核心", "Cores")}</dt><dd>{gpu.cores}</dd></div>}
+                  </dl>
+                </article>
+              ))}
+            </div>
+          )}
+          {(status.gpuNote || !status.gpus.length) &&
+            <p className="file-origin">{status.gpuNote ?? "驱动未报告可用 GPU。"}</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+const imageTypes: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+  webp: "image/webp", avif: "image/avif", bmp: "image/bmp", svg: "image/svg+xml",
+};
+
+function fileFormat(name: string) {
+  const extension = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "";
+  const imageType = imageTypes[extension];
+  if (imageType) return { kind: "image", imageType } as const;
+  if (["md", "markdown", "mdx"].includes(extension)) return { kind: "markdown" } as const;
+  if (["html", "htm"].includes(extension)) return { kind: "html" } as const;
+  if (extension === "pdf") return { kind: "pdf" } as const;
+  if (["txt", "csv", "tsv", "log", "json", "yaml", "yml", "toml", "xml", "css", "js", "ts", "py", "sh", "rs", "sql"].includes(extension)
+    || ["readme", "license", "makefile", "dockerfile"].includes(name.toLowerCase())) return { kind: "text" } as const;
+  return { kind: "unsupported" } as const;
+}
+
+function ImagePreview({ bytes, mime, name }: { bytes: Uint8Array<ArrayBuffer>; mime: string; name: string }) {
+  const url = useMemo(() => URL.createObjectURL(new Blob([bytes], { type: mime })), [bytes, mime]);
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  return <img className="preview-image" src={url} alt={name} />;
+}
+
+function StaticHtmlPreview({ bytes }: { bytes: Uint8Array }) {
+  const document = useMemo(() => {
+    const sanitized = DOMPurify.sanitize(new TextDecoder().decode(bytes), {
+      USE_PROFILES: { html: true },
+      FORBID_TAGS: ["script", "form", "iframe", "meta", "link", "base", "object", "embed", "svg", "audio", "video", "source"],
+      FORBID_ATTR: ["href", "action", "formaction", "srcset", "poster", "ping", "target"],
+    });
+    return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'">' + sanitized;
+  }, [bytes]);
+  return <iframe className="preview-html" title={uiText("HTML 文件预览", "HTML preview")} sandbox="" srcDoc={document} />;
+}
+
+function HtmlPreview({ machineId, path, root }: { machineId: string; path: string; root: string | null }) {
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let disposed = false;
+    let token: string | undefined;
+    const close = (token: string) => void invoke("close_html_preview", { token }).catch(() => {});
+    void invoke<[string, string]>("start_html_preview", { machineId, path, root })
+      .then(([id, previewUrl]) => {
+        if (disposed) { close(id); return; }
+        token = id;
+        setUrl(previewUrl);
+      }).catch((cause) => { if (!disposed) setError(message(cause)); });
+    return () => {
+      disposed = true;
+      if (token) close(token);
+    };
+  }, [machineId, path, root]);
+  if (error) return <p className="detail-inline-error" role="alert">{error}</p>;
+  if (!url) return <p className="detail-empty">{uiText("正在准备 HTML 预览…", "Preparing HTML preview…")}</p>;
+  return <iframe className="preview-html" title={uiText("HTML 文件预览", "HTML preview")} sandbox="allow-scripts" src={url} />;
+}
+
+function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }: {
+  entry: RemoteEntry; machineId: string; root: string | null; macSessionId?: string; checkSize?: boolean;
+}) {
+  const [bytes, setBytes] = useState<Uint8Array<ArrayBuffer> | null>(null);
+  const [error, setError] = useState("");
+  const format = fileFormat(entry.name);
+  const supported = format.kind !== "unsupported";
+  const html = format.kind === "html" && !macSessionId && isTauri() && navigator.platform.startsWith("Mac");
+  const textPreview = ["markdown", "html", "text"].includes(format.kind);
+  const tooLarge = checkSize && textPreview && entry.size !== null && entry.size > 2 * 1024 ** 2;
+
+  useEffect(() => {
+    if (!supported || tooLarge || html) return;
+    let active = true;
+    const request = macSessionId
+      ? invoke<ArrayBuffer | number[]>("lan_mac_file_preview", { sessionId: macSessionId, path: entry.path })
+      : invoke<ArrayBuffer | number[]>("remote_preview", { machineId, path: entry.path, root });
+    void request
+      .then((payload) => {
+        if (!active) return;
+        const data = Array.isArray(payload) ? Uint8Array.from(payload) : new Uint8Array(payload);
+        if (textPreview && data.byteLength > 2 * 1024 ** 2) setError(uiText("文本文件超过 2 MiB，可下载查看。", "This text file is larger than 2 MiB. Download it to view it."));
+        else setBytes(data);
+      }).catch((error) => { if (active) setError(message(error)); });
+    return () => { active = false; };
+  }, [machineId, root, macSessionId, entry.path, supported, tooLarge, textPreview, html]);
+
+  if (html) return <HtmlPreview key={JSON.stringify([machineId, root, entry.path])} machineId={machineId} path={entry.path} root={root} />;
+  if (error) return <p className="detail-inline-error" role="alert">{error}</p>;
+  if (!supported) return <p className="detail-empty">{uiText("此格式可下载后查看。", "Download this file to view it.")}</p>;
+  if (tooLarge) return <p className="detail-empty">{uiText("文本文件超过 2 MiB，可下载查看。", "This text file is larger than 2 MiB. Download it to view it.")}</p>;
+  if (!bytes) return <p className="detail-empty">{uiText("正在读取预览…", "Loading preview…")}</p>;
+  switch (format.kind) {
+    case "image": return <ImagePreview bytes={bytes} mime={format.imageType} name={entry.name} />;
+    case "html": return <StaticHtmlPreview bytes={bytes} />;
+    case "pdf": return <Suspense fallback={<p className="detail-empty">{uiText("正在加载 PDF…", "Loading PDF…")}</p>}><PdfPreview bytes={bytes} /></Suspense>;
+    case "markdown": return (
+      <article className="preview-markdown">
+        <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+          a: ({ children }) => <span>{children}</span>,
+          img: ({ alt }) => <span>{alt || "图片"}</span>,
+        }}>{new TextDecoder().decode(bytes)}</Markdown>
+      </article>
+    );
+    case "text": return <pre className="preview-text">{new TextDecoder().decode(bytes)}</pre>;
+  }
+}
+
+type TextEditTarget = { machineId: string; root: string | null };
+type TextDocument = { text: string; revision: string };
+
+function FileTextEditor({ entry, target, onClose, onSaved }: {
+  entry: RemoteEntry; target: TextEditTarget; onClose: () => void; onSaved: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const titleId = useId();
+  const [original, setOriginal] = useState<TextDocument | null>(null);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [discard, setDiscard] = useState(false);
+  const { machineId, root } = target;
+  const path = entry.path;
+  const dirty = original !== null && text !== original.text;
+
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void invoke<TextDocument>("remote_read_text", { machineId, path, root }).then((document) => {
+      if (!active) return;
+      setOriginal(document);
+      setText(document.text);
+    }).catch((cause) => { if (active) setError(message(cause)); });
+    return () => { active = false; };
+  }, [machineId, path, root]);
+
+  useEffect(() => { if (original) editor.current?.focus(); }, [original]);
+
+  function requestClose() {
+    if (saving) return;
+    if (dirty) setDiscard(true);
+    else onClose();
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!original || !dirty || saving || discard) return;
+    setSaving(true);
+    setError("");
+    try {
+      await invoke("remote_save_text", { machineId, path, root, revision: original.revision, text });
+      onSaved();
+    } catch (cause) {
+      setError(message(cause));
+      setSaving(false);
+    }
+  }
+
+  return <dialog ref={dialog} className="dialog file-text-dialog" aria-labelledby={titleId} onCancel={(event) => {
+    event.preventDefault();
+    requestClose();
+  }}>
+    <header className="dialog-header">
+      <h2 id={titleId} title={path}>{uiText("编辑文件", "Edit file")} · {entry.name}</h2>
+      <button type="button" className="icon-button" aria-label={uiText("关闭编辑器", "Close editor")} disabled={saving} onClick={requestClose}><X /></button>
+    </header>
+    <form onSubmit={(event) => void save(event)} onKeyDown={(event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        event.currentTarget.requestSubmit();
+      }
+    }}>
+      {original ? <textarea ref={editor} aria-label={uiText("文件内容", "File content")} value={text} readOnly={saving}
+        spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(event) => setText(event.target.value)} />
+        : !error && <p className="detail-empty" role="status">{uiText("正在读取文本…", "Loading text…")}</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {discard && <p className="form-hint" role="status">{uiText("要放弃未保存的修改吗？", "Discard unsaved changes?")}</p>}
+      <footer className="dialog-actions">
+        {discard ? <>
+          <button type="button" onClick={() => { setDiscard(false); editor.current?.focus(); }}>{uiText("继续编辑", "Keep editing")}</button>
+          <button type="button" className="danger-button" onClick={onClose}>{uiText("放弃修改", "Discard changes")}</button>
+        </> : <>
+          <button type="button" disabled={saving} onClick={requestClose}>{uiText("取消", "Cancel")}</button>
+          <button className="primary" disabled={!dirty || saving}>{saving ? uiText("保存中…", "Saving…") : uiText("保存", "Save")}</button>
+        </>}
+      </footer>
+    </form>
+  </dialog>;
+}
+
+function FilePreviewPanel({ entry, download, downloading, openExternal, openingExternal, onReference, onDismiss, editTarget, children }: {
+  entry: RemoteEntry; download?: () => void; onReference?: () => void; downloading: boolean; openExternal?: () => void; openingExternal: boolean;
+  onDismiss?: () => void; editTarget?: TextEditTarget;
+  children: (refresh: number) => ReactNode;
+}) {
+  const [refresh, setRefresh] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const heading = useId();
+  const format = fileFormat(entry.name).kind;
+  const canEdit = editTarget && entry.kind === "file" && (format === "markdown" || format === "text") &&
+    (entry.size === null || entry.size <= 2 * 1024 ** 2 || refresh > 0);
+  return <section className="file-preview" aria-labelledby={heading}>
+    <div className="file-preview-window">
+      <div className="file-preview-header">
+        {androidClient && onDismiss && <button type="button" className="icon-button" aria-label={uiText("返回文件列表", "Back to file list")}
+          disabled={downloading || openingExternal} onClick={onDismiss}><ArrowLeft aria-hidden="true" /></button>}
+        <div className="file-preview-name"><strong id={heading} title={entry.name}>{entry.name}</strong>
+          {entry.modifiedAt !== null && <small>{formatDate(entry.modifiedAt)}</small>}
+        </div>
+        <div className="file-preview-actions">
+          {canEdit && <button type="button" className="icon-button" aria-label={uiText("编辑文件", "Edit file")}
+            title={uiText("编辑文件", "Edit file")} onClick={() => { setSaved(false); setEditing(true); }}><Pencil /></button>}
+          <button type="button" className="icon-button" aria-label={uiText("刷新预览", "Refresh preview")} data-preview-refresh=""
+            aria-keyshortcuts={previewRefreshShortcut}
+            title={uiText("刷新预览", "Refresh preview") + (previewRefreshShortcut ? " · ⌘R" : "")} disabled={fileFormat(entry.name).kind === "unsupported"}
+            onClick={() => setRefresh((value) => value + 1)}><RefreshCw /></button>
+          {openExternal && <button type="button" disabled={openingExternal} onClick={openExternal}>
+            <ExternalLink aria-hidden="true" />{openingExternal ? uiText("正在打开", "Opening") : uiText("外部打开", "Open externally")}
+          </button>}
+          {onReference && <button type="button" className="icon-button" onClick={onReference}
+            aria-label={uiText("添加到会话", "Add to session")} title={uiText("添加到会话", "Add to session")}><FilePlus /></button>}
+          {download && <button type="button" disabled={downloading} onClick={download}>
+            <Download aria-hidden="true" />{downloading ? uiText("下载中", "Downloading") : uiText("下载", "Download")}
+          </button>}
+          {!androidClient && onDismiss && <button type="button" className="icon-button" aria-label={uiText("关闭文件预览", "Close file preview")}
+            disabled={downloading || openingExternal} onClick={onDismiss}><X aria-hidden="true" /></button>}
+        </div>
+      </div>
+      <div className="file-preview-body">
+        {saved && <p className="file-origin" role="status">{uiText("文件已保存。", "File saved.")}</p>}
+        {children(refresh)}
+      </div>
+    </div>
+    {editing && editTarget && <FileTextEditor entry={entry} target={editTarget} onClose={() => setEditing(false)} onSaved={() => {
+      setEditing(false);
+      setSaved(true);
+      setRefresh((value) => value + 1);
+    }} />}
+  </section>;
+}
+
+function useFileDownload(machineId: string, root: string | null) {
+  const [downloading, setDownloading] = useState(false);
+  const [openingExternal, setOpeningExternal] = useState(false);
+  const [notice, setNotice] = useState("");
+  async function download(file: RemoteEntry) {
+    setDownloading(true);
+    setNotice("");
+    try {
+      const saved = await invoke<boolean>("remote_download", { machineId, path: file.path, root });
+      if (saved) setNotice("已下载 " + file.name);
+    } catch (error) {
+      setNotice(message(error));
+    } finally {
+      setDownloading(false);
+    }
+  }
+  async function openExternal(file: RemoteEntry) {
+    setOpeningExternal(true);
+    setNotice("");
+    try {
+      await invoke("remote_open_external", { machineId, path: file.path, root });
+      setNotice("已在外部应用中打开 " + file.name);
+    } catch (error) {
+      setNotice(message(error));
+    } finally {
+      setOpeningExternal(false);
+    }
+  }
+  async function openDirectory(path: string) {
+    setOpeningExternal(true);
+    setNotice("");
+    try {
+      await invoke("open_local_directory", { path, root });
+    } catch (error) {
+      setNotice(message(error));
+    } finally {
+      setOpeningExternal(false);
+    }
+  }
+  return { downloading, openingExternal, notice, setNotice, download, openExternal, openDirectory };
+}
+
+function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss }: {
+  machineId: string; path: string; readOnly?: boolean; macSessionId?: string; onDismiss: () => void;
+}) {
+  const entry: RemoteEntry = {
+    path, name: path.split("/").at(-1) ?? path, kind: "file", size: null, modifiedAt: null,
+  };
+  const { downloading, openingExternal, notice, download, openExternal } = useFileDownload(machineId, null);
+  const layer = useRef<HTMLDivElement>(null);
+  useAndroidBackLayer(layer, () => {
+    if (!downloading && !openingExternal) onDismiss();
+    return true;
+  });
+  return <div ref={layer} className="linked-file-preview"><FilePreviewPanel entry={entry} downloading={downloading} openingExternal={openingExternal} onDismiss={onDismiss}
+    editTarget={!readOnly && !macSessionId ? { machineId, root: null } : undefined}
+    openExternal={macSessionId ? undefined : () => void openExternal(entry)} download={readOnly ? undefined : () => void download(entry)}>
+    {(refresh) => <>
+      <p className="file-origin"><code>{path}</code></p>
+      {notice && <p className="file-origin" role="status">{notice}</p>}
+      <FilePreview key={refresh} entry={entry} machineId={machineId} root={null} macSessionId={macSessionId} />
+    </>}
+  </FilePreviewPanel></div>;
+}
+
+function FileExplorer({ machineId, session, macSessionId, recent, readOnly, browsing, choosing, onReferenceFile }: {
+  machineId: string; session?: SessionInfo; recent: boolean; readOnly?: boolean; browsing?: FileBrowsing;
+  macSessionId?: string; choosing?: boolean; onReferenceFile?: (path: string) => boolean;
+}) {
+  const sessionDirectory = session?.cwd ?? "";
+  const root = recent ? sessionDirectory : null;
+  const [path, setPath] = useState(browsing?.path ?? "");
+  const [directory, setDirectory] = useState<Directory | null>(null);
+  const [entry, setEntry] = useState<RemoteEntry | null>(browsing?.entry ?? null);
+  const explorer = useRef<HTMLElement>(null);
+  const directoryTrail = useRef<string[]>([]);
+  const list = useRef<HTMLDivElement>(null);
+  const restoredScroll = useRef(false);
+  const [error, setError] = useState("");
+  const { downloading, openingExternal, notice, setNotice, download, openExternal, openDirectory } = useFileDownload(machineId, root);
+  const finderAvailable = machineId === "local" && isTauri() && navigator.platform.startsWith("Mac");
+  const [changing, setChanging] = useState(false);
+  const [editor, setEditor] = useState<NameEditor | null>(null);
+  const [changeError, setChangeError] = useState("");
+  const [changeStatus, setChangeStatus] = useState("");
+  const changeInProgress = useRef(false);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [pathInput, setPathInput] = useState(path || sessionDirectory || "~");
+  const [jumping, setJumping] = useState(false);
+  const [jumpError, setJumpError] = useState("");
+  const jumpDirectory = useRef<Directory | null>(null);
+  const since = session?.createdAt;
+  const directoryPath = directory?.path;
+  useEffect(() => { if (directoryPath) setPathInput(directoryPath); }, [directoryPath]);
+  useLayoutEffect(() => {
+    if (browsing) {
+      browsing.path = path;
+      browsing.entry = entry;
+    }
+  }, [browsing, path, entry]);
+  useLayoutEffect(() => {
+    if (loading || restoredScroll.current || !list.current) return;
+    restoredScroll.current = true;
+    if (browsing) list.current.scrollTop = browsing.scrollTop;
+  }, [loading, browsing]);
+
+  useEffect(() => {
+    if (!recent && jumpDirectory.current?.path === path) {
+      jumpDirectory.current = null;
+      setError("");
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setError("");
+    const request = macSessionId
+      ? pairedFiles<Directory>(macSessionId, recent ? { kind: "recent" } : { kind: "list", path })
+      : recent ? invoke<Directory>("remote_recent", { machineId, root: sessionDirectory, since })
+        : invoke<Directory>("remote_directory", { machineId, path: path || sessionDirectory });
+    void request.then((result) => { if (active) setDirectory(result); })
+      .catch((error) => { if (active) setError(message(error)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [machineId, sessionDirectory, macSessionId, since, recent, path, revision]);
+
+  function enter(next: string, loaded?: Directory) {
+    if (list.current) list.current.scrollTop = 0;
+    if (browsing) browsing.scrollTop = 0;
+    if (loaded && path !== next) jumpDirectory.current = loaded;
+    setPath(next);
+    setDirectory(loaded ?? null);
+    setPathInput(next);
+    setEntry(null);
+    setNotice("");
+    setEditor(null);
+    setChangeError("");
+    setChangeStatus("");
+    setJumpError("");
+    if (loaded) setError("");
+  }
+
+  function visit(next: string, loaded?: Directory) {
+    const previous = directory?.path ?? path;
+    if (androidClient && previous && previous !== next) {
+      const trail = directoryTrail.current;
+      const visited = trail.lastIndexOf(next);
+      if (visited >= 0) trail.length = visited;
+      else trail.push(previous);
+    }
+    enter(next, loaded);
+  }
+
+  function dismissPreview() {
+    setEntry(null);
+    setNotice("");
+    setPathInput(directory?.path ?? (path || sessionDirectory || "~"));
+  }
+
+  function openPreview(item: RemoteEntry) {
+    if (androidClient) setEditor(null);
+    setNotice("");
+    setEntry(item);
+  }
+
+  useAndroidBackLayer(explorer, () => {
+    if (changeInProgress.current || jumping || downloading || openingExternal) return true;
+    if (editor) {
+      setEditor(null);
+      setChangeError("");
+      return true;
+    }
+    if (entry) {
+      dismissPreview();
+      return true;
+    }
+    const parent = directoryTrail.current.pop();
+    if (!parent) return false;
+    enter(parent);
+    return true;
+  });
+
+  async function jump(event: FormEvent) {
+    event.preventDefault();
+    const requested = pathInput.trim();
+    if (!requested || jumping || changing || loading) return;
+    setJumpError("");
+    setJumping(true);
+    try {
+      const base = directory?.path ?? path;
+      const result = macSessionId
+        ? await pairedFiles<BrowsePath>(macSessionId, { kind: "browse", path: requested, base })
+        : await invoke<BrowsePath>("remote_browse_path", { machineId, path: requested, base: base || sessionDirectory });
+      if (result.kind === "directory") visit(result.value.path, result.value);
+      else {
+        openPreview(result.value);
+        setPathInput(result.value.path);
+      }
+    } catch (error) {
+      setJumpError(message(error));
+    } finally {
+      setJumping(false);
+    }
+  }
+
+  function goUp() {
+    if (!directory) return;
+    const parent = directory.path.slice(0, directory.path.lastIndexOf("/")) || "/";
+    visit(parent);
+  }
+
+  async function changeFiles(change: FileChange, status: string) {
+    if (changeInProgress.current) return;
+    changeInProgress.current = true;
+    setChanging(true);
+    setChangeError("");
+    setChangeStatus("");
+    try {
+      if (await invoke<boolean>("remote_file_change", { machineId, root, change })) {
+        setEditor(null);
+        setEntry((current) => current && (
+          change.operation === "upload" || change.operation === "rename" ||
+          (change.operation === "delete" && change.path === current.path)
+        ) ? null : current);
+        setChangeStatus(status);
+        setRevision((value) => value + 1);
+      }
+    } catch (error) {
+      setChangeError(message(error));
+    } finally {
+      changeInProgress.current = false;
+      setChanging(false);
+    }
+  }
+
+  function startEditing(item?: RemoteEntry) {
+    setChangeError("");
+    setChangeStatus("");
+    setEditor({ item, name: item?.name ?? "" });
+  }
+
+  function submitName(event: FormEvent) {
+    event.preventDefault();
+    if (!editor || !directory) return;
+    if (editor.item) {
+      void changeFiles({ operation: "rename", path: editor.item.path, name: editor.name }, uiText("已重命名", "Renamed"));
+    } else {
+      void changeFiles({ operation: "mkdir", directory: directory.path, name: editor.name }, uiText("已新建文件夹", "Folder created"));
+    }
+  }
+
+  function addReference(item: RemoteEntry) {
+    if (!onReferenceFile || item.kind !== "file") return;
+    setNotice(onReferenceFile(item.path)
+      ? uiText("已添加到会话 · ", "Added to session · ") + item.name
+      : uiText("此文件路径无法插入终端。", "This file path cannot be inserted into the terminal."));
+  }
+
+  const canGoUp = directory && directory.path !== "/";
+  return (
+    <section ref={explorer} className="file-explorer">
+      {choosing && <p className="file-origin">{uiText("点击文件，将路径添加到会话。", "Select a file to add its path to the session.")}</p>}
+      {recent && <p className="file-origin">{uiText("按修改时间显示会话启动后更新的文件，可包含同目录下其他进程的改动。", "Shows files modified since the session started, including changes by other processes in the directory.")}</p>}
+      <form className="file-location" onSubmit={(event) => { if (recent) event.preventDefault(); else void jump(event); }}>
+        {!recent && <button type="button" className="icon-button" aria-label={uiText("上一级目录", "Parent directory")} title={uiText("上一级目录", "Parent directory")}
+          disabled={!canGoUp || loading || changing || jumping} onClick={goUp}><ArrowUp /></button>}
+        {recent ? <code title={directory?.path || sessionDirectory || "~"}>{directory?.path || sessionDirectory || "~"}</code> : <>
+          <input aria-label={uiText("文件或文件夹路径", "File or folder path")} placeholder={uiText("输入路径", "Enter path")}
+            value={pathInput} title={pathInput} spellCheck={false} autoCapitalize="none" autoComplete="off" maxLength={4096}
+            onChange={(event) => { setPathInput(event.target.value); setJumpError(""); }} disabled={jumping} />
+          <button className="icon-button" aria-label={uiText("转到路径", "Go to path")} title={uiText("转到路径", "Go to path")}
+            disabled={!pathInput.trim() || loading || changing || jumping}><ArrowRight /></button>
+        </>}
+        {finderAvailable && <button type="button" className="icon-button" aria-label={uiText("在 Finder 中打开当前目录", "Open current folder in Finder")}
+          title={uiText("在 Finder 中打开当前目录", "Open current folder in Finder")} disabled={!directory || loading || openingExternal}
+          onClick={() => directory && void openDirectory(directory.path)}><FolderOpen /></button>}
+        <button type="button" className="icon-button" aria-label={uiText("刷新文件", "Refresh files")} title={uiText("刷新文件", "Refresh files")}
+          disabled={loading || changing || jumping} onClick={() => setRevision((value) => value + 1)}><RefreshCw /></button>
+      </form>
+      {!recent && !readOnly && (
+        <div className="file-toolbar">
+          <button type="button" disabled={!directory || loading || changing || !!editor}
+            onClick={() => directory && void changeFiles({ operation: "upload", directory: directory.path }, uiText("已上传文件", "File uploaded"))}>
+            <Upload aria-hidden="true" />{uiText("上传", "Upload")}
+          </button>
+          <button type="button" disabled={!directory || loading || changing || !!editor} onClick={() => startEditing()}>
+            <FolderPlus aria-hidden="true" />{uiText("新建文件夹", "New folder")}
+          </button>
+        </div>
+      )}
+      {editor && (
+        <form className="file-change-form" onSubmit={submitName}>
+          <label>
+            <span>{editor.item ? "重命名 " + editor.item.name : uiText("新文件夹名称", "New folder name")}</span>
+            <input autoFocus value={editor.name} required disabled={changing}
+              onFocus={(event) => { if (editor.item) event.currentTarget.select(); }}
+              onChange={(event) => setEditor({ ...editor, name: event.target.value })} />
+          </label>
+          <div>
+            <button type="button" disabled={changing} onClick={() => { setEditor(null); setChangeError(""); }}>{uiText("取消", "Cancel")}</button>
+            <button className="primary" disabled={changing || !editor.name.trim() || editor.name === editor.item?.name}>{uiText("保存", "Save")}</button>
+          </div>
+        </form>
+      )}
+      {changeError && <p className="detail-inline-error" role="alert">{changeError}</p>}
+      {(changing || changeStatus) && <p className="file-origin" role="status">{changing ? uiText("正在处理文件操作…", "Working on the file operation…") : changeStatus}</p>}
+      {error && <p className="detail-inline-error" role="alert">{error}</p>}
+      {jumpError && <p className="detail-inline-error" role="alert">{jumpError}</p>}
+      {!entry && notice && <p className="file-origin" role="status">{notice}</p>}
+      {directory?.partial && <p className="file-origin">{uiText("仅显示部分结果，可从「文件」进入具体目录查看。", "Showing partial results. Open Files to browse a specific directory.")}</p>}
+      <div className={"file-content" + (entry ? " with-preview" : "")}>
+        <div ref={list} className="file-entries" onScroll={(event) => {
+          if (browsing && restoredScroll.current) browsing.scrollTop = event.currentTarget.scrollTop;
+        }}>
+          {loading && <p className="detail-empty">{recent ? uiText("正在扫描近期产出…", "Scanning recent outputs…") : uiText("正在读取目录…", "Loading directory…")}</p>}
+          {!loading && directory?.entries.length === 0 && <p className="detail-empty">{recent ? uiText("暂无会话开始后更新的文件。", "No files have changed since the session started.") : uiText("此目录为空。", "This directory is empty.")}</p>}
+          {!loading && directory?.entries.map((item) => (
+            <div className="file-entry-line" key={item.path}>
+              <button type="button" className="file-row"
+                disabled={changing || jumping || item.kind === "symlink" || item.kind === "other"}
+                aria-current={entry?.path === item.path}
+                title={item.kind === "symlink" ? uiText("符号链接", "Symbolic link") : item.path}
+                onClick={() => {
+                  if (item.kind === "directory") visit(item.path);
+                  else if (choosing && onReferenceFile) addReference(item);
+                  else openPreview(item);
+                }}>
+                {item.kind === "directory" ? <Folder aria-hidden="true" /> : <File aria-hidden="true" />}
+                <span>
+                  <strong>{item.name}</strong>
+                  {recent && <small title={item.path}>{item.path.slice((directory?.path?.length ?? 0) + 1)}</small>}
+                </span>
+                {item.kind === "directory" ? <ChevronRight aria-hidden="true" /> : item.size !== null && <small>{formatSize(item.size)}</small>}
+              </button>
+              {((finderAvailable && item.kind === "directory") || (!recent && !readOnly && item.kind !== "other") ||
+                (onReferenceFile && !choosing && item.kind === "file")) && (
+                <div className="file-actions">
+                  {onReferenceFile && !choosing && item.kind === "file" && <button type="button" className="icon-button"
+                    disabled={changing || jumping} aria-label={uiText("添加到会话 ", "Add to session ") + item.name}
+                    title={uiText("添加到会话", "Add to session")} onClick={() => addReference(item)}><FilePlus /></button>}
+                  {finderAvailable && item.kind === "directory" && <button type="button" className="icon-button" disabled={openingExternal}
+                    aria-label={uiText("在 Finder 中打开 ", "Open in Finder ") + item.name} title={uiText("在 Finder 中打开", "Open in Finder")}
+                    onClick={() => void openDirectory(item.path)}><FolderOpen /></button>}
+                  {!recent && !readOnly && <>
+                    <button type="button" className="icon-button" disabled={changing || !!editor}
+                      aria-label={"重命名 " + item.name} title={uiText("重命名", "Rename")} onClick={() => startEditing(item)}><Pencil /></button>
+                    <button type="button" className="icon-button file-delete" disabled={changing || !!editor}
+                      aria-label={"删除 " + item.name} title={uiText("删除", "Delete")}
+                      onClick={() => void changeFiles({ operation: "delete", path: item.path }, "已删除 " + item.name)}><Trash2 /></button>
+                  </>}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {entry && (
+          <FilePreviewPanel key={entry.path} entry={entry} downloading={downloading} openingExternal={openingExternal} onDismiss={dismissPreview}
+            editTarget={!readOnly && !macSessionId ? { machineId, root } : undefined}
+            onReference={onReferenceFile && entry.kind === "file" ? () => addReference(entry) : undefined}
+            openExternal={macSessionId ? undefined : () => void openExternal(entry)} download={readOnly ? undefined : () => void download(entry)}>
+            {(refresh) => <>
+              {notice && <p className="file-origin" role="status">{notice}</p>}
+              <FilePreview key={entry.path + ":" + revision + ":" + refresh} entry={entry} machineId={machineId} root={root} macSessionId={macSessionId} checkSize={refresh === 0} />
+            </>}
+          </FilePreviewPanel>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export default function RemoteDetails({ machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, chooseFile, onReferenceFile, allowForwarding, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing }: DetailsProps) {
+  const macSessionId = pairedMac ? session?.id : undefined;
+  const [tab, setTab] = useState<DetailsTab>(() => {
+    if (chooseFile !== undefined) return "files";
+    if (browsing?.tab && (browsing.tab !== "link" || linkedFile)) return browsing.tab;
+    return linkedFile ? "link" : browsing?.tab === "link" ? "files" : session ? "recent" : "status";
+  });
+  const linkRequest = useRef(linkedFile?.request);
+  useLayoutEffect(() => {
+    const request = linkedFile?.request;
+    if (request !== linkRequest.current && request !== undefined) setTab("link");
+    linkRequest.current = request;
+  }, [linkedFile?.request]);
+  useLayoutEffect(() => { if (chooseFile !== undefined) setTab("files"); }, [chooseFile]);
+  useLayoutEffect(() => { if (browsing) browsing.tab = tab; }, [browsing, tab]);
+  const fileView = browsing && (tab === "files" || tab === "recent")
+    ? (browsing[tab] ??= { path: "", entry: null, scrollTop: 0 }) : undefined;
+  return (
+    <div className={"remote-details" + (androidClient ? " android-file-pages" : "")}>
+      <div className="details-top">
+        <span>{host}{session && session.cwd ? " · " + session.cwd : ""}</span>
+        {!session && <div className="machine-detail-actions">
+          {onRenameMachine && <button type="button" className="text-button" onClick={onRenameMachine}><Pencil aria-hidden="true" />{uiText("修改名称", "Edit name")}</button>}
+          {onConnectionOptions && <button type="button" className="text-button" onClick={onConnectionOptions}>{uiText("连接选项", "Connection options")}</button>}
+          {onRemoveMachine && <button type="button" className="text-button danger-text" onClick={onRemoveMachine}><Trash2 aria-hidden="true" />{uiText("移除机器", "Remove machine")}</button>}
+        </div>}
+      </div>
+      {!session && tab === "status" && sessionStats && <MachineSessions stats={sessionStats} />}
+      {(connected || allowForwarding) && (
+        <div className="detail-tabs" role="group" aria-label={uiText("详情视图", "Detail views")}>
+          {session
+            ? <button type="button" aria-pressed={tab === "recent"} onClick={() => setTab("recent")}>{uiText("会话产出", "Session outputs")}</button>
+            : <button type="button" aria-pressed={tab === "status"} onClick={() => setTab("status")}>{uiText("机器状态", "Machine status")}</button>}
+          {(!pairedMac || macSessionId) && <button type="button" aria-pressed={tab === "files"} onClick={() => setTab("files")}>{uiText("文件", "Files")}</button>}
+          {linkedFile && <button type="button" aria-pressed={tab === "link"} onClick={() => setTab("link")}>{uiText("链接预览", "Linked file")}</button>}
+          {allowForwarding && <button type="button" aria-pressed={tab === "forwarding"} onClick={() => setTab("forwarding")}>{uiText("端口转发", "Port forwarding")}</button>}
+        </div>
+      )}
+      {tab === "forwarding" ? <PortForwards key={machineId} machineId={machineId} onOpenWebLink={onOpenWebLink} onForwardRenamed={onForwardRenamed} /> : !connected ? (
+        <div className="details-disconnected"><p>{onConnect ? uiText("连接这台机器后即可查看详情。", "Connect to this machine to view details.") : uiText("请在 Mac 上恢复这台机器的连接。", "Reconnect this machine on your Mac.")}</p>
+          {onConnect && <button type="button" className="primary" onClick={onConnect}>{uiText("连接机器", "Connect to machine")}</button>}
+        </div>
+      ) : tab === "status" ? <>
+        {machineInfo && <AgentSetup machine={machineInfo} onInstall={onInstallAgents} />}
+        <MachineOverview machineId={machineId} pairedMac={pairedMac} />
+        <AgentUsage key={machineId} machineId={machineId} pairedMac={pairedMac} />
+      </> : tab === "recent" && !macSessionId && !session?.createdAt ? (
+        <p className="detail-empty">{uiText("还未取得会话开始时间。可先打开「文件」查看目录。", "Session start time is unavailable. Open Files to browse the directory.")}</p>
+      ) : tab === "link" && linkedFile ? (
+        <LinkedFilePreview key={linkedFile.request} machineId={machineId} path={linkedFile.path}
+          readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId} onDismiss={() => setTab("files")} />
+      ) : (
+        <FileExplorer key={tab} machineId={machineId} session={session} recent={tab === "recent"} readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId}
+          browsing={fileView} choosing={chooseFile !== undefined && tab === "files"} onReferenceFile={onReferenceFile} />
+      )}
+    </div>
+  );
+}

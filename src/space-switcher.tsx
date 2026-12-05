@@ -1,0 +1,138 @@
+import { uiText } from "./ui-language";
+import { useEffect, useRef } from "react";
+import type { Space } from "./spaces";
+
+export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string, select: (id: string) => void) {
+  const panel = useRef<HTMLElement>(null);
+  const latest = useRef({ spaces, active, select });
+  latest.current = { spaces, active, select };
+  useEffect(() => {
+    const surface = panel.current;
+    if (!enabled || !surface) return;
+    let start: { id: number; x: number; y: number } | undefined;
+    const clear = () => { start = undefined; };
+    function onStart(event: TouchEvent) {
+      clear();
+      if (event.touches.length !== 1 || latest.current.spaces.length < 2) return;
+      if (event.target instanceof Element && event.target.closest("input, select, textarea, [popover]")) return;
+      const touch = event.touches[0];
+      start = { id: touch.identifier, x: touch.clientX, y: touch.clientY };
+    }
+    function onMove(event: TouchEvent) {
+      const touch = event.touches[0];
+      if (!start || event.touches.length !== 1 || touch.identifier !== start.id) return clear();
+      const dx = Math.abs(touch.clientX - start.x);
+      const dy = Math.abs(touch.clientY - start.y);
+      if (dy >= 14 && dy >= dx) clear();
+    }
+    function onEnd(event: TouchEvent) {
+      const origin = start;
+      clear();
+      if (!origin) return;
+      const touch = Array.from(event.changedTouches).find((item) => item.identifier === origin.id);
+      if (!touch) return;
+      const dx = touch.clientX - origin.x;
+      const dy = touch.clientY - origin.y;
+      if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      if (event.cancelable) event.preventDefault();
+      const { spaces, active, select } = latest.current;
+      const index = spaces.findIndex((space) => space.id === active);
+      const destination = spaces[index + (dx < 0 ? 1 : -1)];
+      if (destination) select(destination.id);
+    }
+    surface.addEventListener("touchstart", onStart, { passive: true });
+    surface.addEventListener("touchmove", onMove, { passive: true });
+    surface.addEventListener("touchend", onEnd, { passive: false });
+    surface.addEventListener("touchcancel", clear);
+    return () => {
+      surface.removeEventListener("touchstart", onStart);
+      surface.removeEventListener("touchmove", onMove);
+      surface.removeEventListener("touchend", onEnd);
+      surface.removeEventListener("touchcancel", clear);
+    };
+  }, [enabled]);
+  return panel;
+}
+
+export function SpaceSwitcher({ spaces, active, activity, preview, select, onPreview }: {
+  spaces: Space[];
+  active: string;
+  activity: { running: ReadonlySet<string>; waiting: ReadonlySet<string>; unseen: ReadonlySet<string> };
+  preview: string | null;
+  select: (id: string) => void;
+  onPreview: (id: string | null) => void;
+}) {
+  const previewRef = useRef<string | null>(null);
+  const latest = useRef({ spaces, active, select, onPreview });
+  latest.current = { spaces, active, select, onPreview };
+
+  useEffect(() => {
+    function clearPreview(commit: boolean) {
+      const id = previewRef.current;
+      previewRef.current = null;
+      latest.current.onPreview(null);
+      if (commit && id) latest.current.select(id);
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && previewRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearPreview(false);
+        return;
+      }
+      if (event.code !== "Tab" || !event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.target instanceof Element && event.target.closest("input:not(.xterm-helper-textarea), textarea:not(.xterm-helper-textarea), select, [contenteditable='true'], dialog:modal, [aria-modal='true']")) return;
+      const { spaces, active } = latest.current;
+      if (spaces.length < 2) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const currentId = previewRef.current ?? active;
+      const index = spaces.findIndex((space) => space.id === currentId);
+      const direction = event.shiftKey ? -1 : 1;
+      const next = spaces[(index + direction + spaces.length) % spaces.length];
+      previewRef.current = next.id;
+      latest.current.onPreview(next.id);
+    }
+
+    function onKeyUp(event: KeyboardEvent) {
+      if (event.key === "Alt" && !event.altKey && previewRef.current) clearPreview(true);
+    }
+
+    function onBlur() { clearPreview(false); }
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  return <nav className="space-switcher" aria-label={uiText("空间", "Spaces")} aria-keyshortcuts="Alt+Tab Alt+Shift+Tab"
+    title={uiText("⌥ Tab 切换空间 · 加 Shift 反向", "⌥ Tab switches spaces · Add Shift to reverse")}>
+      {spaces.map((space) => {
+        const state = activity.waiting.has(space.id) ? "waiting" : activity.running.has(space.id) ? "running"
+          : activity.unseen.has(space.id) ? "completed" : undefined;
+        const label = state === "waiting" ? uiText("有会话需要你确认", "A session needs your input")
+          : state === "running" ? uiText("运行中", "Running") : state === "completed" ? uiText("已完成，待查看", "Finished, unseen") : "";
+        return (
+        <button key={space.id} type="button"
+          className="space-item" title={[space.name, label].filter(Boolean).join(" · ")} aria-label={[space.name, space.id === active ? uiText("当前空间", "Current space") : "", label].filter(Boolean).join(" · ")}
+          aria-current={space.id === active} data-preview={space.id === preview || undefined}
+          data-activity={state} onClick={() => {
+            previewRef.current = null;
+            latest.current.onPreview(null);
+            select(space.id);
+          }}>
+          <span className="space-indicator" aria-hidden="true">
+            <i className="space-dot" />
+            {state && <span className="space-orbit"><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="7" pathLength="100" /></svg></span>}
+          </span>
+          <span className="space-name">{space.name}</span>
+        </button>
+        );
+      })}
+    </nav>;
+}

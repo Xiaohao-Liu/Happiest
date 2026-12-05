@@ -1,0 +1,7 @@
+{
+  "identifier": "mobile",
+  "description": "Scan a Happiest pairing code in the bundled mobile app",
+  "windows": ["main"],
+  "platforms": ["android", "iOS"],
+  "permissions": ["barcode-scanner:allow-scan", "barcode-scanner:allow-cancel"]
+}

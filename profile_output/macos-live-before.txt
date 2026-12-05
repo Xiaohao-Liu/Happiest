@@ -1,0 +1,222 @@
+Processes: 889 total, 4 running, 885 sleeping, 8667 threads 
+2026/12/03 16:12:00
+Load Avg: 3.00, 3.13, 3.76 
+CPU usage: 16.72% user, 12.12% sys, 71.15% idle 
+SharedLibs: 667M resident, 128M data, 107M linkedit.
+MemRegions: 1694313 total, 9310M resident, 214M private, 2377M shared.
+PhysMem: 31G used (3975M wired, 12G compressor), 122M unused.
+VM: 510T vsize, 57G framework vsize, 11844352(0) swapins, 39275799(0) swapouts.
+Networks: packets: 371447522/624G in, 162824075/304G out.
+Disks: 197965041/5345G read, 115462510/2742G written.
+
+PID    COMMAND          %CPU MEM  
+98871  Browser Helper ( 0.0  179M 
+98870  Browser Helper ( 0.0  66M  
+98842  Browser Helper ( 0.0  128M 
+97070  Browser Helper ( 0.0  56M  
+97069  Browser Helper ( 0.0  561M 
+96360  Browser Helper ( 0.0  15M  
+95929  com.apple.appkit 0.0  33M  
+95921  com.apple.Safari 0.0  15M  
+95893  Microsoft Excel  0.0  176M 
+95853  com.apple.appkit 0.0  38M  
+95565  Browser Helper ( 0.0  70M  
+94669  Browser Helper ( 0.0  148M 
+94431  esbuild          0.0  15M  
+94425  node             0.0  127M 
+94410  node             0.0  57M  
+94275  traceroute       0.0  3945K
+94274  traceroute       0.0  4021K
+94204  gitstatusd-darwi 0.0  1680K
+94202  zsh              0.0  1632K
+94201  zsh              0.0  2064K
+94187  zsh              0.0  2176K
+94162  zsh              0.0  6560K
+94094  Updater          0.0  11M  
+94093  Autoupdate       0.0  11M  
+93858  ThemeWidgetContr 0.0  18M  
+Processes: 889 total, 4 running, 885 sleeping, 8669 threads 
+2026/12/03 16:12:02
+Load Avg: 3.00, 3.13, 3.76 
+CPU usage: 15.25% user, 5.79% sys, 78.95% idle 
+SharedLibs: 667M resident, 128M data, 107M linkedit.
+MemRegions: 0 total, 0B resident, 214M private, 2377M shared.
+PhysMem: 31G used (4256M wired, 12G compressor), 87M unused.
+VM: 510T vsize, 57G framework vsize, 11844352(0) swapins, 39275799(0) swapouts.
+Networks: packets: 371447787/624G in, 162824325/304G out.
+Disks: 197965099/5345G read, 115462710/2742G written.
+
+PID    COMMAND          %CPU MEM   
+52544  com.apple.WebKit 54.7 1732M+
+411    WindowServer     45.9 1545M+
+4125   wxplayer         15.4 347M  
+0      kernel_task      10.6 241M- 
+28877  top              7.0  7600K-
+21075  codex            5.5  221M  
+3142   WeChat           3.7  2093M 
+72694  sysmond          3.4  11M+  
+85262  Lark Helper (Ren 2.9  368M+ 
+4908   Activity Monitor 2.7  90M+  
+60985  Browser Helper ( 2.5  796M  
+52541  happiest         2.2  123M+ 
+52543  com.apple.WebKit 1.9  70M+  
+60944  Dia              1.8  1434M+
+29243  Browser Helper ( 1.8  324M+ 
+542    com.apple.Driver 1.7  37M-  
+21056  tmux             1.6  12M   
+27762  Microsoft Outloo 1.5  729M+ 
+23722  Feishu           1.3  255M  
+77724  Browser Helper ( 1.2  1519M+
+23731  Lark Helper      1.2  279M  
+967    logioptionsplus_ 1.0  301M  
+9082   TencentMeeting   1.0  228M  
+383    launchservicesd  0.9  15M   
+541    com.cisco.anycon 0.9  240M+ 
+Processes: 888 total, 3 running, 885 sleeping, 8576 threads 
+2026/12/03 16:12:04
+Load Avg: 2.92, 3.11, 3.75 
+CPU usage: 19.25% user, 5.47% sys, 75.26% idle 
+SharedLibs: 667M resident, 128M data, 107M linkedit.
+MemRegions: 0 total, 0B resident, 214M private, 2377M shared.
+PhysMem: 31G used (4355M wired, 13G compressor), 83M unused.
+VM: 510T vsize, 57G framework vsize, 11844352(0) swapins, 39275799(0) swapouts.
+Networks: packets: 371447858/624G in, 162824384/304G out.
+Disks: 197965196/5345G read, 115462719/2742G written.
+
+PID    COMMAND          %CPU MEM   
+52544  com.apple.WebKit 94.7 1836M+
+411    WindowServer     47.1 1545M+
+77724  Browser Helper ( 38.0 1488M-
+4125   wxplayer         15.8 347M  
+0      kernel_task      10.4 241M  
+28877  top              9.3  7568K-
+3142   WeChat           7.9  2093M 
+21075  codex            7.9  221M+ 
+52543  com.apple.WebKit 5.0  71M+  
+85262  Lark Helper (Ren 3.9  368M- 
+52541  happiest         3.9  123M+ 
+4908   Activity Monitor 2.8  90M   
+21056  tmux             2.5  12M   
+23722  Feishu           2.2  255M  
+9082   TencentMeeting   2.1  228M  
+81582  2.1.296          1.6  242M- 
+23731  Lark Helper      1.5  279M  
+22638  2.1.296          1.5  277M- 
+23735  Lark Helper      1.5  209M  
+60944  Dia              1.5  1433M-
+29243  Browser Helper ( 1.2  324M  
+542    com.apple.Driver 1.2  37M   
+60985  Browser Helper ( 1.2  796M+ 
+967    logioptionsplus_ 1.1  301M  
+383    launchservicesd  1.0  15M   
+Processes: 889 total, 7 running, 882 sleeping, 8617 threads 
+2026/12/03 16:12:06
+Load Avg: 2.92, 3.11, 3.75 
+CPU usage: 17.12% user, 7.86% sys, 75.0% idle 
+SharedLibs: 667M resident, 128M data, 107M linkedit.
+MemRegions: 79 total, 2832K resident, 214M private, 2377M shared.
+PhysMem: 31G used (4252M wired, 13G compressor), 91M unused.
+VM: 510T vsize, 57G framework vsize, 11844352(0) swapins, 39275799(0) swapouts.
+Networks: packets: 371448081/624G in, 162824607/304G out.
+Disks: 197965233/5345G read, 115462742/2742G written.
+
+PID    COMMAND          %CPU MEM   
+52544  com.apple.WebKit 65.9 1763M-
+411    WindowServer     49.5 1559M+
+52541  happiest         20.5 143M+ 
+0      kernel_task      18.7 241M  
+3142   WeChat           18.5 2093M+
+4125   wxplayer         13.8 347M+ 
+28877  top              9.2  7584K+
+52543  com.apple.WebKit 6.8  70M-  
+21075  codex            6.7  221M  
+23735  Lark Helper      4.9  209M+ 
+64105  bluetoothd       4.6  14M-  
+85262  Lark Helper (Ren 3.1  367M- 
+415    loginwindow      2.7  111M  
+60944  Dia              2.4  1432M-
+967    logioptionsplus_ 2.0  301M  
+542    com.apple.Driver 1.9  37M+  
+47245  2.1.296          1.7  284M  
+14756  2.1.296          1.7  260M- 
+60985  Browser Helper ( 1.6  798M+ 
+29243  Browser Helper ( 1.6  324M+ 
+742    sharingd         1.5  39M+  
+21841  2.1.296          1.5  317M  
+77724  Browser Helper ( 1.5  1488M+
+56916  Code Helper (Ren 1.5  384M+ 
+25930  UniversalControl 1.3  7968K 
+Processes: 889 total, 4 running, 885 sleeping, 8607 threads 
+2026/12/03 16:12:08
+Load Avg: 2.76, 3.08, 3.73 
+CPU usage: 12.64% user, 6.71% sys, 80.64% idle 
+SharedLibs: 667M resident, 128M data, 107M linkedit.
+MemRegions: 0 total, 0B resident, 214M private, 2377M shared.
+PhysMem: 31G used (4350M wired, 13G compressor), 70M unused.
+VM: 510T vsize, 57G framework vsize, 11844352(0) swapins, 39275799(0) swapouts.
+Networks: packets: 371448169/624G in, 162824747/304G out.
+Disks: 197965244/5345G read, 115462752/2742G written.
+
+PID    COMMAND          %CPU MEM   
+411    WindowServer     46.0 1571M+
+52544  com.apple.WebKit 21.3 1709M-
+4125   wxplayer         18.3 348M+ 
+0      kernel_task      13.2 241M  
+3142   WeChat           10.5 2093M 
+28877  top              9.3  7600K+
+21075  codex            8.2  221M  
+36766  Dock             4.7  56M+  
+72694  sysmond          4.5  11M+  
+4908   Activity Monitor 4.5  90M   
+85262  Lark Helper (Ren 3.8  367M+ 
+52541  happiest         3.1  142M- 
+29243  Browser Helper ( 3.0  324M+ 
+58195  2.1.296          2.9  267M  
+60985  Browser Helper ( 2.8  800M+ 
+81408  2.1.296          2.8  357M  
+23735  Lark Helper      2.6  209M  
+5334   2.1.296          2.5  288M  
+9082   TencentMeeting   2.2  228M  
+47293  2.1.296          2.0  283M  
+542    com.apple.Driver 1.8  37M   
+64105  bluetoothd       1.7  14M   
+1063   2.1.296          1.6  218M- 
+23731  Lark Helper      1.6  279M  
+415    loginwindow      1.5  111M  
+Processes: 889 total, 5 running, 884 sleeping, 8699 threads 
+2026/12/03 16:12:11
+Load Avg: 2.76, 3.08, 3.73 
+CPU usage: 16.13% user, 13.22% sys, 70.63% idle 
+SharedLibs: 667M resident, 128M data, 107M linkedit.
+MemRegions: 0 total, 0B resident, 214M private, 2377M shared.
+PhysMem: 31G used (4427M wired, 13G compressor), 72M unused.
+VM: 510T vsize, 57G framework vsize, 11844352(0) swapins, 39275799(0) swapouts.
+Networks: packets: 371448384/624G in, 162824929/304G out.
+Disks: 197967492/5345G read, 115463830/2742G written.
+
+PID    COMMAND          %CPU MEM   
+411    WindowServer     79.5 1579M+
+0      kernel_task      28.2 241M  
+700    ControlCenter    22.9 142M+ 
+52544  com.apple.WebKit 18.5 1745M+
+4125   wxplayer         14.5 347M- 
+18153  spotlightknowled 9.4  25M+  
+28877  top              9.2  7616K+
+21075  codex            8.0  221M+ 
+1      launchd          7.8  31M+  
+79255  Finder           7.6  209M+ 
+702    MenuBarAgent     6.9  58M+  
+3142   WeChat           5.1  2093M-
+44640  BiomeAgent       3.9  8944K+
+77724  Browser Helper ( 3.7  1502M+
+677    WindowManager    3.6  184M+ 
+407    corebrightnessd  3.5  7072K+
+85262  Lark Helper (Ren 3.4  368M+ 
+433    lsd              3.0  6320K 
+980    CursorUIViewServ 2.9  32M-  
+36766  Dock             2.7  57M+  
+541    com.cisco.anycon 2.6  240M+ 
+43010  Preview          2.4  448M- 
+4908   Activity Monitor 2.3  90M-  
+72861  PerfPowerService 2.2  15M+  
+29243  Browser Helper ( 2.1  324M+ 

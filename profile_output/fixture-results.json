@@ -1,0 +1,38 @@
+{
+  "result": [
+    {
+      "name": "before",
+      "port": 1497,
+      "style": "/tmp/happiest-baseline-src-078/style.css",
+      "lists": {
+        "foreground": 80,
+        "background": 80,
+        "scrolls": true
+      },
+      "clouds": {
+        "idleDrawCalls": 122,
+        "pointerDrawCalls": 60
+      }
+    },
+    {
+      "name": "after",
+      "port": 1498,
+      "style": "src/style.css",
+      "lists": {
+        "foreground": 1,
+        "background": 0,
+        "scrolls": true
+      },
+      "clouds": {
+        "idleDrawCalls": 0,
+        "pointerDrawCalls": 26
+      }
+    }
+  ],
+  "schedule": {
+    "foreground": 5,
+    "background": 0,
+    "whileHidden": 0,
+    "resume": 1
+  }
+}

@@ -1,0 +1,1573 @@
+mod agent_activity;
+pub mod agent_settings;
+pub mod history;
+mod local;
+pub mod provision;
+pub use agent_activity::CodexModel;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::lan::{protocol::MacTerminalCommand, terminal::PairedTerminal};
+use futures_util::{stream, StreamExt};
+use russh::keys::{
+    decode_secret_key, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate,
+};
+use russh::{client, ChannelMsg};
+use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+// Non-interactive SSH skips ~/.zshrc and friends, so CLIs installed through nvm, fnm, volta or bun
+// stay invisible. Capture the login shell's PATH once every ten minutes, giving up after four seconds.
+const REMOTE_PATH: &str = "export PATH=\"/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.volta/bin:$HOME/.npm-global/bin:$HOME/.cargo/bin:$PATH\"; \
+_happiest_lp=\"$HOME/.cache/happiest/login-path\"; \
+if [ ! -f \"$_happiest_lp\" ] || [ -n \"$(find \"$_happiest_lp\" -mmin +10 2>/dev/null)\" ]; then \
+mkdir -p \"${_happiest_lp%/*}\" 2>/dev/null; _happiest_sh=\"${SHELL:-}\"; \
+[ -n \"$_happiest_sh\" ] || _happiest_sh=$(dscl . -read \"/Users/$(id -un)\" UserShell 2>/dev/null | awk '{print $2}'); \
+[ -n \"$_happiest_sh\" ] || _happiest_sh=$(awk -F: -v u=\"$(id -un)\" '$1==u{print $7}' /etc/passwd 2>/dev/null); \
+[ -x \"$_happiest_sh\" ] || _happiest_sh=/bin/sh; \
+\"$_happiest_sh\" -lic 'printf \"\\n__happiest_path=%s\\n\" \"$PATH\"' </dev/null >\"$_happiest_lp.$$\" 2>/dev/null & _happiest_pid=$!; \
+_happiest_i=0; while kill -0 $_happiest_pid 2>/dev/null && [ $_happiest_i -lt 40 ]; do sleep 0.1; _happiest_i=$((_happiest_i+1)); done; \
+kill $_happiest_pid 2>/dev/null; sed -n 's/^__happiest_path=//p' \"$_happiest_lp.$$\" 2>/dev/null | tail -n 1 >\"$_happiest_lp\"; \
+rm -f \"$_happiest_lp.$$\"; unset _happiest_sh _happiest_pid _happiest_i; fi; \
+[ -s \"$_happiest_lp\" ] && PATH=\"$PATH:$(cat \"$_happiest_lp\")\"; unset _happiest_lp; \
+case \"${LC_ALL:-${LC_CTYPE:-${LANG:-}}}\" in *[Uu][Tt][Ff]-8|*[Uu][Tt][Ff]8) ;; *) \
+unset LC_ALL; _happiest_utf8=en_US.UTF-8; \
+for _happiest_loc in en_US.UTF-8 C.UTF-8 UTF-8 zh_CN.UTF-8 en_US.utf8 C.utf8; do \
+if locale -a 2>/dev/null | grep -Fixq \"$_happiest_loc\"; then _happiest_utf8=\"$_happiest_loc\"; break; fi; \
+done; export LANG=\"$_happiest_utf8\" LC_CTYPE=\"$_happiest_utf8\"; unset _happiest_loc _happiest_utf8 ;; esac; ";
+const TMUX: &str = "tmux -u -L happiest-prototype -f /dev/null";
+const SSH_TIMEOUT: Duration = Duration::from_secs(12);
+
+const TMUX_PROBE: &str = r#"
+if ! command -v tmux >/dev/null 2>&1; then
+    if [ "$(uname -s)" = Darwin ]; then
+        manager=brew
+        if ! command -v brew >/dev/null 2>&1 && command -v port >/dev/null 2>&1; then
+            manager=port
+        fi
+    else
+        manager=unknown
+        for candidate in apt-get dnf yum pacman zypper apk; do
+            if command -v "$candidate" >/dev/null 2>&1; then
+                manager=$candidate
+                break
+            fi
+        done
+    fi
+    printf 'happiest:tmux-missing %s %s\n' "$manager" "$(id -u)"
+    exit 0
+fi
+"#;
+
+#[derive(Deserialize, Serialize)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "method"
+)]
+pub enum Login {
+    Password {
+        password: String,
+    },
+    Key {
+        private_key: String,
+        passphrase: String,
+    },
+}
+
+#[derive(Clone)]
+enum Credential {
+    Password(Zeroizing<String>),
+    Key(Arc<PrivateKey>),
+}
+
+#[derive(Clone)]
+pub struct Machine(Option<RemoteMachine>);
+
+#[derive(Clone)]
+struct RemoteMachine {
+    host: String,
+    port: u16,
+    username: String,
+    credential: Credential,
+    fingerprint: Option<String>,
+    connection: Arc<tokio::sync::Mutex<Option<Arc<ConnectionHandle>>>>,
+    provisioning: Arc<tokio::sync::Mutex<()>>,
+}
+
+pub(crate) type ConnectionHandle = client::Handle<HostVerifier>;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum SshError {
+    Message { message: String },
+    SyncUnavailable { message: String },
+    HostKey { fingerprint: String, changed: bool },
+}
+
+impl From<String> for SshError {
+    fn from(message: String) -> Self {
+        Self::Message { message }
+    }
+}
+
+impl From<&str> for SshError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+pub(crate) struct HostVerifier {
+    expected: Option<String>,
+    observed: Arc<Mutex<Option<String>>>,
+}
+
+impl client::Handler for HostVerifier {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        identity: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        let fingerprint = identity
+            .public_key()
+            .fingerprint(HashAlg::Sha256)
+            .to_string();
+        let trusted = self.expected.as_ref() == Some(&fingerprint);
+        *self.observed.lock().unwrap() = Some(fingerprint);
+        Ok(trusted)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Agent {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TiedLaunch {
+    pub group: String,
+    pub peer_id: String,
+    pub monitor: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAgentSession {
+    pub agent_session_id: Option<String>,
+    pub cwd: String,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct TiedRoute {
+    pub from: String,
+    pub to: String,
+}
+
+pub(crate) fn tied_paste(text: &str) -> Result<Vec<u8>, SshError> {
+    if text.trim().is_empty() || text.chars().count() > 2400
+        || text.chars().any(|char| char.is_control() && !matches!(char, '\n' | '\t'))
+    {
+        return Err("无效的交接指令。".into());
+    }
+    Ok(format!("\x1b[200~{text}\x1b[201~").into_bytes())
+}
+
+pub(crate) fn valid_tied_routes<'a>(
+    routes: &[TiedRoute],
+    members: impl Iterator<Item = &'a str>,
+) -> bool {
+    let mut incoming: std::collections::HashMap<_, usize> = members.map(|key| (key, 0)).collect();
+    let mut pairs = std::collections::HashSet::new();
+    for route in routes {
+        if route.from == route.to || !incoming.contains_key(route.from.as_str())
+            || !pairs.insert((&route.from, &route.to)) {
+            return false;
+        }
+        let Some(count) = incoming.get_mut(route.to.as_str()) else { return false };
+        *count += 1;
+    }
+    while let Some(key) = incoming.iter().find_map(|(key, count)| (*count == 0).then_some(*key)) {
+        incoming.remove(key);
+        for route in routes.iter().filter(|route| route.from == key) {
+            if let Some(count) = incoming.get_mut(route.to.as_str()) {
+                *count -= 1;
+            }
+        }
+    }
+    incoming.is_empty()
+}
+
+impl Agent {
+    fn executable(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "agy",
+        }
+    }
+
+    fn from_session(id: &str) -> Option<Self> {
+        let (agent, suffix) = id.split_once('-')?;
+        if !Uuid::parse_str(suffix).is_ok_and(|uuid| uuid.to_string() == suffix) {
+            return None;
+        }
+        match agent {
+            "claude" => Some(Self::Claude),
+            "codex" => Some(Self::Codex),
+            "agy" => Some(Self::Antigravity),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionActivity {
+    Idle,
+    Running,
+    /// The foreground turn ended while background work continues.
+    Background,
+    /// The agent paused on a permission prompt or a question for the user.
+    Waiting,
+    Unknown,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActivitySource {
+    Cli,
+    Unavailable,
+}
+
+#[derive(Serialize)]
+pub struct Session {
+    pub id: String,
+    #[serde(rename = "agentSessionId", skip_serializing_if = "Option::is_none")]
+    pub agent_session_id: Option<String>,
+    pub title: Option<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: Option<u64>,
+    pub agent: Agent,
+    pub cwd: String,
+    pub attached: bool,
+    pub exited: bool,
+    #[serde(rename = "windowCols")]
+    pub window_cols: Option<u32>,
+    pub activity: SessionActivity,
+    #[serde(rename = "activitySource")]
+    pub activity_source: ActivitySource,
+    #[serde(rename = "completionToken", skip_serializing_if = "Option::is_none")]
+    pub completion_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTerminalState {
+    attached: bool,
+    window_cols: Option<u32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionListing {
+    pub agents: provision::AgentAvailability,
+    pub sessions: Vec<Session>,
+    pub tmux_install: Option<TmuxInstall>,
+}
+
+#[derive(Serialize)]
+pub struct TmuxInstall {
+    command: Option<String>,
+}
+
+fn tmux_install(output: &str) -> Option<TmuxInstall> {
+    let probe = output
+        .lines()
+        .find_map(|line| line.strip_prefix("happiest:tmux-missing "))?;
+    let (manager, uid) = probe.split_once(' ')?;
+    let sudo = if uid == "0" { "" } else { "sudo " };
+    let command = match manager {
+        "brew" => Some("brew install tmux".into()),
+        "port" => Some(format!("{sudo}port install tmux")),
+        "apt-get" => Some(format!(
+            "{sudo}apt-get update && {sudo}apt-get install tmux"
+        )),
+        "dnf" | "yum" | "zypper" => Some(format!("{sudo}{manager} install tmux")),
+        "pacman" => Some(format!("{sudo}pacman -S tmux")),
+        "apk" => Some(format!("{sudo}apk add tmux")),
+        _ => None,
+    };
+    Some(TmuxInstall { command })
+}
+
+/// A label agents use for a host; letters, digits, dot, underscore and dash.
+pub(crate) fn valid_tied_host_name(name: &str) -> bool {
+    (1..=40).contains(&name.len()) && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// An ssh destination or jump spec. It never starts with `-`, so ssh cannot read it as an option.
+pub(crate) fn valid_tied_host_target(value: &str) -> bool {
+    (1..=255).contains(&value.len())
+        && (value.as_bytes()[0].is_ascii_alphanumeric() || matches!(value.as_bytes()[0], b'_' | b'['))
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'%' | b'+' | b'@' | b':' | b'[' | b']' | b','))
+}
+
+pub fn valid_session(id: &str) -> bool {
+    Agent::from_session(id).is_some()
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn project_directory_argument(path: &str) -> Result<String, SshError> {
+    if !path.chars().any(char::is_control) {
+        if path.is_empty() || path == "~" {
+            return Ok("\"$HOME\"".to_owned());
+        }
+        if path.starts_with('/') {
+            return Ok(shell_quote(path));
+        }
+        if let Some(suffix) = path.strip_prefix('~').filter(|suffix| suffix.starts_with('/')) {
+            return Ok(format!("\"$HOME\"{}", shell_quote(suffix)));
+        }
+    }
+    Err("请输入绝对路径或以 ~/ 开头的路径，留空则使用主目录。".into())
+}
+
+impl Machine {
+    pub fn new(
+        host: String,
+        port: u16,
+        username: String,
+        login: Login,
+        fingerprint: Option<String>,
+    ) -> Result<Self, SshError> {
+        let host = host.trim().trim_start_matches('[').trim_end_matches(']');
+        let username = username.trim();
+        if host.is_empty() || username.is_empty() || port == 0 {
+            return Err("请填写主机、SSH 端口和用户名。".into());
+        }
+
+        let credential = match login {
+            Login::Password { password } => Credential::Password(Zeroizing::new(password)),
+            Login::Key {
+                private_key,
+                passphrase,
+            } => {
+                let private_key = Zeroizing::new(private_key);
+                let passphrase = Zeroizing::new(passphrase);
+                let mut key = Zeroizing::new(private_key.trim().to_owned());
+                key.push('\n');
+                let password = (!passphrase.is_empty()).then_some(passphrase.as_str());
+                let key = decode_secret_key(&key, password)
+                    .map_err(|_| "无法读取 SSH 私钥，请检查私钥格式和口令。")?;
+                Credential::Key(Arc::new(key))
+            }
+        };
+
+        Ok(Self(Some(RemoteMachine {
+            host: host.to_owned(),
+            port,
+            username: username.to_owned(),
+            credential,
+            fingerprint,
+            connection: Default::default(),
+            provisioning: Default::default(),
+        })))
+    }
+
+    pub fn local() -> Self {
+        Self(None)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn reap_detached_codex_servers() {
+        let _ = local::capture(
+            include_str!("ssh/agent_activity/codex-reap.sh").into(),
+            Duration::from_secs(10),
+        ).await;
+    }
+
+    pub(crate) fn is_local(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub(crate) async fn forward_channel(
+        &self,
+        remote_host: &str,
+        remote_port: u16,
+        peer: std::net::SocketAddr,
+    ) -> Result<(Arc<ConnectionHandle>, russh::ChannelStream<client::Msg>), SshError> {
+        let handle = self.open().await?;
+        let channel = timeout(
+            SSH_TIMEOUT,
+            handle.channel_open_direct_tcpip(
+                remote_host,
+                remote_port.into(),
+                peer.ip().to_string(),
+                peer.port().into(),
+            ),
+        )
+        .await
+        .map_err(|_| "SSH 端口转发连接超时。")?
+        .map_err(|error| format!("远端端口连接失败，请检查服务端口及 SSH 转发权限：{error}"))?;
+        Ok((handle, channel.into_stream()))
+    }
+
+    async fn open(&self) -> Result<Arc<ConnectionHandle>, SshError> {
+        let remote = self.0.as_ref().ok_or("本机无需 SSH。")?;
+        let mut connection = remote.connection.lock().await;
+        if let Some(handle) = connection.as_ref().filter(|handle| !handle.is_closed()) {
+            return Ok(handle.clone());
+        }
+        let observed = Arc::new(Mutex::new(None));
+        let verifier = HostVerifier {
+            expected: remote.fingerprint.clone(),
+            observed: observed.clone(),
+        };
+        let config = client::Config {
+            nodelay: true,
+            keepalive_interval: Some(Duration::from_secs(10)),
+            keepalive_max: 3,
+            ..Default::default()
+        };
+        let handle = timeout(
+            SSH_TIMEOUT,
+            client::connect(
+                Arc::new(config),
+                (remote.host.as_str(), remote.port),
+                verifier,
+            ),
+        )
+        .await
+        .map_err(|_| "SSH 连接超时，请检查局域网权限、地址和端口。")?;
+
+        let mut handle = match handle {
+            Ok(handle) => handle,
+            Err(error) => {
+                if let Some(fingerprint) = observed.lock().unwrap().take() {
+                    if remote.fingerprint.as_ref() != Some(&fingerprint) {
+                        return Err(SshError::HostKey {
+                            fingerprint,
+                            changed: remote.fingerprint.is_some(),
+                        });
+                    }
+                }
+                return Err(format!("SSH 连接失败：{error}").into());
+            }
+        };
+
+        let authenticated = timeout(SSH_TIMEOUT, async {
+            match &remote.credential {
+                Credential::Password(password) => {
+                    handle
+                        .authenticate_password(remote.username.as_str(), password.as_str())
+                        .await
+                }
+                Credential::Key(key) => {
+                    let algorithm = handle.best_supported_rsa_hash().await?.flatten();
+                    handle
+                        .authenticate_publickey(
+                            remote.username.as_str(),
+                            PrivateKeyWithHashAlg::new(key.clone(), algorithm),
+                        )
+                        .await
+                }
+            }
+        })
+        .await
+        .map_err(|_| "SSH 认证超时。")?
+        .map_err(|error| format!("SSH 认证出错：{error}"))?;
+        if !authenticated.success() {
+            return Err("SSH 登录被拒绝，请检查用户名、密码或私钥授权。".into());
+        }
+        let handle = Arc::new(handle);
+        *connection = Some(handle.clone());
+        Ok(handle)
+    }
+
+    async fn execute(&self, command: String) -> Result<(), SshError> {
+        self.capture(command).await.map(|_| ())
+    }
+
+    pub(crate) async fn capture(&self, command: String) -> Result<String, SshError> {
+        self.capture_with_limit(command, SSH_TIMEOUT).await
+    }
+
+    async fn capture_with_limit(
+        &self,
+        command: String,
+        limit: Duration,
+    ) -> Result<String, SshError> {
+        if self.0.is_none() {
+            return local::capture(command, limit).await;
+        }
+        let handle = self.open().await?;
+        Self::capture_on(&handle, command, limit).await
+    }
+
+    async fn capture_on(
+        handle: &client::Handle<HostVerifier>,
+        command: String,
+        limit: Duration,
+    ) -> Result<String, SshError> {
+        Self::capture_on_with_input(handle, command, limit, None).await
+    }
+
+    async fn capture_on_with_input(
+        handle: &client::Handle<HostVerifier>,
+        command: String,
+        limit: Duration,
+        input: Option<&[u8]>,
+    ) -> Result<String, SshError> {
+        let output = timeout(limit, async {
+            let mut channel = handle.channel_open_session().await?;
+            channel
+                .exec(true, format!("{REMOTE_PATH}{command}"))
+                .await?;
+            if let Some(input) = input {
+                channel.data(input).await?;
+                channel.eof().await?;
+            }
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut status = None;
+            while let Some(message) = channel.wait().await {
+                match message {
+                    ChannelMsg::Data { data } if stdout.len() < 262_144 => {
+                        stdout.extend_from_slice(&data);
+                    }
+                    ChannelMsg::ExtendedData { data, .. } if stderr.len() < 8192 => {
+                        stderr.extend_from_slice(&data);
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                    ChannelMsg::Failure | ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+            Ok::<_, russh::Error>((stdout, stderr, status))
+        })
+        .await
+        .map_err(|_| "远端命令超时。")?
+        .map_err(|error| format!("SSH 通道出错：{error}"))?;
+
+        let (stdout, stderr, status) = output;
+        if status != Some(0) {
+            let details = String::from_utf8_lossy(&stderr);
+            let message = details.trim();
+            return Err(if message.is_empty() {
+                format!("远端命令失败（退出状态 {status:?}）。").into()
+            } else {
+                message.to_owned().into()
+            });
+        }
+        if stdout.len() >= 262_144 {
+            return Err("远端会话列表过大。".into());
+        }
+        Ok(String::from_utf8_lossy(&stdout).into_owned())
+    }
+
+    pub async fn sessions(&self) -> Result<SessionListing, SshError> {
+        let ssh = if self.0.is_some() {
+            Some(self.open().await?)
+        } else {
+            None
+        };
+        let agent_probe = provision::AGENT_PROBE;
+        let agy_probe = "if [ -r \"$HOME/.gemini/antigravity-cli/cache/last_conversations.json\" ]; then \
+            printf 'happiest:agy-cache '; tr -d '\\r\\n' < \"$HOME/.gemini/antigravity-cli/cache/last_conversations.json\" | head -c 65536; printf '\\n'; fi; ";
+        let claude_probe = shell_quote(include_str!("ssh/agent_activity/claude-status.py"));
+        let command = format!(
+                "{agent_probe}{agy_probe}{TMUX_PROBE}report=$({TMUX} list-sessions -F '#{{session_name}}\x1f#{{session_attached}}\x1f#{{pane_dead}}\x1f#{{pane_pid}}\x1f#{{host}}\x1f#{{host_short}}\x1f#{{pane_title}}\x1f#{{session_created}}\x1f#{{@happiest-agent-activity}}\x1f#{{@happiest-codex-socket}}\x1f#{{window_width}}\x1f#{{@happiest-agent-completion}}\x1f#{{@happiest-agent-session-id}}\x1f#{{@happiest-codex-hook-session-id}}\x1f#{{?pane_current_path,#{{pane_current_path}},#{{pane_start_path}}}}\x1f#{{?pane_dead,,#{{@happiest-agent-instruction}}}}' 2>&1) \
+                 || case \"$report\" in *'no server running'*|*'No such file or directory'*) exit 0;; \
+                 *) printf '%s\\n' \"$report\" >&2; exit 1;; esac; printf '%s\\n' \"$report\"; \
+                 case \"$report\" in *claude-*) if command -v python3 >/dev/null; then printf '%s\\n' \"$report\" | python3 -c {claude_probe} 2>/dev/null || :; fi;; esac"
+            );
+        let output = match &ssh {
+            Some(handle) => Self::capture_on(handle, command, SSH_TIMEOUT).await?,
+            None => local::capture(command, SSH_TIMEOUT).await?,
+        };
+
+        let agy_cache: HashMap<String, String> = output
+            .lines()
+            .find_map(|line| serde_json::from_str(line.strip_prefix("happiest:agy-cache ")?).ok())
+            .unwrap_or_default();
+        let claude_states: HashMap<_, _> = output
+            .lines()
+            .filter_map(|line| {
+                let (pid, status) = line.strip_prefix("happiest:claude-status ")?.split_once(' ')?;
+                Some((pid, agent_activity::parse_activity(status)?))
+            })
+            .collect();
+        let mut sockets = Vec::new();
+        let mut codex_status = HashMap::new();
+        let mut codex_hook_ids = std::collections::HashSet::new();
+        let mut sessions: Vec<_> = output
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.splitn(15, '\x1f');
+                let id = fields.next()?;
+                let agent = Agent::from_session(id)?;
+                let attached = fields.next()?.parse::<u32>().ok()? > 0;
+                let exited = fields.next()? == "1";
+                let pane_pid = fields.next()?;
+                let host = fields.next()?;
+                let short_host = fields.next()?;
+                let title = fields
+                    .next()?
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(120)
+                    .collect::<String>();
+                let title = title.trim();
+                let created_at = fields.next()?.parse().ok();
+                let reported = fields.next()?;
+                let socket = fields.next()?;
+                let window_cols = fields
+                    .next()?
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|cols| (2..=500).contains(cols));
+                let marker = fields.next()?;
+                let completion_token = match marker {
+                    "pending" => Some(String::new()),
+                    value if value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit()) => {
+                        Some(value.to_owned())
+                    }
+                    _ => None,
+                };
+                let agent_session_id = Uuid::parse_str(fields.next()?).ok().map(|id| id.to_string());
+                let hook_id = Uuid::parse_str(fields.next()?).ok();
+                let agent_session_id = if let Some(hook_id) = hook_id.filter(|_| agent == Agent::Codex) {
+                    codex_hook_ids.insert(id.to_owned());
+                    Some(hook_id.to_string())
+                } else {
+                    agent_session_id
+                };
+                let (cwd, instruction) = fields.next()?.rsplit_once('\x1f')?;
+                let instruction = serde_json::from_str::<String>(instruction)
+                    .ok()
+                    .and_then(|value| agent_activity::instruction_preview(&value));
+                let cli_activity = match agent {
+                    _ if exited => None,
+                    Agent::Claude => agent_activity::claude_activity(claude_states.get(pane_pid).copied(), reported),
+                    Agent::Antigravity => agent_activity::parse_activity(reported),
+                    Agent::Codex if !exited && agent_activity::is_codex_socket(socket) => {
+                        sockets.push((id.to_owned(), socket.to_owned(), marker.to_owned()));
+                        codex_status.insert(id.to_owned(), (reported, marker, instruction.clone()));
+                        None
+                    }
+                    _ => None,
+                };
+                let (activity, activity_source) = match cli_activity {
+                    Some(state) => (state, ActivitySource::Cli),
+                    None => (SessionActivity::Unknown, ActivitySource::Unavailable),
+                };
+                Some(Session {
+                    id: id.to_owned(),
+                    agent_session_id,
+                    created_at,
+                    title: (!title.is_empty() && title != host && title != short_host)
+                        .then(|| title.to_owned()),
+                    agent,
+                    attached,
+                    exited,
+                    window_cols,
+                    activity,
+                    activity_source,
+                    completion_token,
+                    instruction,
+                    cwd: cwd.to_owned(),
+                })
+            })
+            .collect();
+        let ssh = ssh.as_deref();
+        let mut probes = stream::iter(sockets)
+            .map(move |(id, socket, completion): (String, String, String)| async move {
+                agent_activity::codex_activity(ssh, &socket, &completion)
+                    .await
+                    .map(|activity| (id, activity))
+            })
+            .buffer_unordered(12);
+        let mut reported = HashMap::new();
+        let _ = timeout(Duration::from_secs(5), async {
+            while let Some(result) = probes.next().await {
+                if let Some((id, activity)) = result {
+                    reported.insert(id, activity);
+                }
+            }
+        })
+        .await;
+        let mut agy_cwd_counts = HashMap::<String, usize>::new();
+        for session in &sessions {
+            if session.agent == Agent::Antigravity {
+                let normalized = session.cwd.trim_end_matches('/');
+                let key = if normalized.is_empty() { "/" } else { normalized };
+                *agy_cwd_counts.entry(key.to_owned()).or_default() += 1;
+            }
+        }
+        let mut updates = Vec::new();
+        for session in &mut sessions {
+            let prior_id = session.agent_session_id.clone();
+            if let Some(activity) = reported.remove(session.id.as_str()) {
+                session.activity = activity.activity;
+                session.activity_source = if session.activity == SessionActivity::Unknown {
+                    ActivitySource::Unavailable
+                } else {
+                    ActivitySource::Cli
+                };
+                session.completion_token = activity.completion;
+                if activity.instruction.is_some() {
+                    session.instruction = activity.instruction;
+                }
+                if activity.thread_id.is_some() && !codex_hook_ids.contains(&session.id) {
+                    session.agent_session_id = activity.thread_id;
+                }
+            }
+            if let Some((previous, marker, instruction)) = codex_status.get(&session.id) {
+                let state = match session.activity {
+                    SessionActivity::Running => "running",
+                    SessionActivity::Background => "background",
+                    SessionActivity::Waiting => "waiting",
+                    SessionActivity::Idle => "idle",
+                    SessionActivity::Unknown => "unknown",
+                };
+                if *previous != state {
+                    updates.push(format!("set-option -t '{}' @happiest-agent-activity {state}", session.id));
+                }
+                if let Some(completion) = &session.completion_token {
+                    if completion != marker {
+                        updates.push(format!(
+                            "set-option -t '{}' @happiest-agent-completion {}", session.id, shell_quote(completion)
+                        ));
+                    }
+                }
+                if let Some(latest) = &session.instruction {
+                    if Some(latest) != instruction.as_ref() {
+                        let value = serde_json::to_string(latest).expect("string serializes");
+                        updates.push(format!(
+                            "set-option -t '{}' @happiest-agent-instruction {}", session.id, shell_quote(&value)
+                        ));
+                    }
+                }
+            }
+            if session.agent == Agent::Antigravity && session.agent_session_id.is_none() {
+                let normalized = session.cwd.trim_end_matches('/');
+                let key = if normalized.is_empty() { "/" } else { normalized };
+                if agy_cwd_counts.get(key).copied().unwrap_or(0) <= 1 {
+                    session.agent_session_id = agy_cache
+                        .get(key)
+                        .or_else(|| agy_cache.get(&session.cwd))
+                        .and_then(|value| Uuid::parse_str(value).ok())
+                        .map(|id| id.to_string());
+                }
+            }
+            if session.agent_session_id != prior_id {
+                if let Some(id) = &session.agent_session_id {
+                    let update = format!(
+                        "set-option -t '{}' @happiest-agent-session-id {}",
+                        session.id, shell_quote(id)
+                    );
+                    updates.push(if session.agent == Agent::Codex {
+                        format!(
+                            "if-shell -F -t '{}:' '#{{==:#{{@happiest-codex-hook-session-id}},}}' {}",
+                            session.id, shell_quote(&update)
+                        )
+                    } else {
+                        update
+                    });
+                }
+            }
+        }
+        // Mirror changed Codex probe results for the read-only Tied status helper.
+        // Also keep the native thread ID so a dead pane can resume its conversation.
+        if !updates.is_empty() {
+            let command = format!("{TMUX} {}", updates.join(" \\; "));
+            let _ = match ssh {
+                Some(handle) => Self::capture_on(handle, command, SSH_TIMEOUT).await,
+                None => local::capture(command, SSH_TIMEOUT).await,
+            };
+        }
+        Ok(SessionListing {
+            agents: provision::AgentAvailability::from_probe(&output),
+            sessions,
+            tmux_install: tmux_install(&output),
+        })
+    }
+
+    pub async fn tied_exchange(
+        &self,
+        group: &str,
+        operation: &str,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, SshError> {
+        const SOURCE: &str = include_str!("ssh/tied-exchange.py");
+        const CONTEXT: &str = include_str!("ssh/tied-context.py");
+        const BOARD: &str = include_str!("ssh/tied-monitor.py");
+        const VERSION: u64 = 7;
+        const BOARD_REVISION: u64 = 14;
+        let hooks = || serde_json::json!({
+            "claude": include_str!("ssh/agent_activity/claude-hook.py"),
+            "codex": include_str!("ssh/agent_activity/codex-hook.py"),
+        });
+        let group = Uuid::parse_str(group).map_err(|_| "无效的 Tied 组。")?;
+        let cursor = |key: &str| payload[key].as_str().and_then(|id| Uuid::parse_str(id).ok());
+        let args = match operation {
+            "setup" | "ensure" => {
+                let members = payload["members"].as_object().ok_or("缺少 Tied 成员。")?;
+                if !(2..=24).contains(&members.len())
+                    || members.iter().any(|(key, role)| {
+                        !valid_session(key) || role.as_str().is_none_or(|role| {
+                            role.len() > 320 || role.chars().any(char::is_control)
+                        })
+                    })
+                {
+                    return Err("无效的 Tied 成员。".into());
+                }
+                let routes = if payload["routes"].is_null() { None } else {
+                    let parsed: Vec<TiedRoute> = serde_json::from_value(payload["routes"].clone())
+                        .map_err(|_| "无效的 Tied 协作路线。")?;
+                    if parsed.len() > 276 || !valid_tied_routes(&parsed, members.keys().map(String::as_str)) {
+                        return Err("Tied 连接必须是无环的单向路线。".into());
+                    }
+                    Some(parsed)
+                };
+                let monitor = if payload["monitor"].is_null() {
+                    None
+                } else {
+                    let config = &payload["monitor"];
+                    let provider = config["provider"].as_str();
+                    let model = match provider {
+                        Some("claude") => "claude-haiku-5-5",
+                        Some("codex") => "gpt-6-luna",
+                        _ => return Err("无效的 Tied Monitor 模型。".into()),
+                    };
+                    let enabled = config["enabled"].as_bool().ok_or("无效的 Tied Monitor 开关。")?;
+                    let goal = config["goal"].as_str().filter(|goal| goal.chars().count() <= 1200)
+                        .ok_or("Tied 主线目标过长。")?;
+                    Some(serde_json::json!({"enabled": enabled, "provider": provider, "model": model, "goal": goal}))
+                };
+                let seed = payload["seed"].as_str().filter(|member| members.contains_key(*member));
+                serde_json::json!({"members": members, "source": SOURCE, "context": CONTEXT,
+                    "board": BOARD, "hooks": hooks(), "routes": routes, "monitor": monitor, "seed": seed, "briefings": true})
+            }
+            "read" => {
+                if payload["after"].is_null() {
+                    let observed: HashMap<_, _> = payload["observed"].as_object().into_iter().flatten()
+                        .filter_map(|(id, value)| {
+                            let state = value[0].as_str()?;
+                            if !valid_session(id) || !matches!(state, "running" | "waiting" | "idle" | "background" | "offline") {
+                                return None;
+                            }
+                            let token = value[1].as_str().filter(|token| token.len() == 32
+                                && token.bytes().all(|byte| byte.is_ascii_hexdigit()));
+                            Some((id, (state, token)))
+                        }).take(24).collect();
+                    serde_json::json!({"briefings": payload["briefings"].as_bool().unwrap_or(false), "observed": observed})
+                } else {
+                    serde_json::json!({"after": cursor("after").ok_or("无效的 Tied 分页游标。")?})
+                }
+            }
+            "disable" | "memory_refresh" => serde_json::json!({}),
+            "memory_undo" | "memory_save" => {
+                let revision = payload["revision"].as_u64().ok_or("无效的 Tied 职责版本。")?;
+                let mut args = serde_json::json!({"revision": revision});
+                if operation == "memory_save" {
+                    let memory = &payload["memory"];
+                    let members = memory["members"].as_array().filter(|members| members.len() <= 24)
+                        .ok_or("无效的 Tied 职责成员。")?;
+                    let project = memory["project"].as_str().filter(|value| value.chars().count() <= 1200)
+                        .ok_or("Tied 职责过长。")?;
+                    let members = members.iter().map(|member| {
+                        let id = member["id"].as_str().filter(|id| valid_session(id))?;
+                        let responsibility = member["responsibility"].as_str().filter(|value| value.chars().count() <= 240)?;
+                        let activity = member["activity"].as_str().filter(|value| value.chars().count() <= 400)?;
+                        Some(serde_json::json!({"id": id, "responsibility": responsibility, "activity": activity}))
+                    }).collect::<Option<Vec<_>>>().ok_or("无效的 Tied 职责成员。")?;
+                    args["memory"] = serde_json::json!({"project": project, "members": members});
+                }
+                args
+            }
+            "ack" | "reject" => {
+                let id = cursor("id").ok_or("无效的 Tied 请求。")?;
+                let sender = payload["sender"].as_str().filter(|value| valid_session(value));
+                let target = payload["target"].as_str().filter(|value| valid_session(value));
+                let text = payload["text"].as_str().filter(|text| {
+                    text.chars().count() <= 2400 && !text.chars().any(|char| {
+                        char.is_control() && !matches!(char, '\n' | '\t')
+                    })
+                });
+                let (Some(sender), Some(target), Some(text)) = (sender, target, text) else {
+                    return Err("无效的 Tied 消息。".into());
+                };
+                if operation == "ack" && cursor("receipt").is_none() {
+                    return Err("无效的审批凭据。".into());
+                }
+                let mut request = serde_json::json!({"id": id, "sender": sender, "target": target, "text": text, "receipt": cursor("receipt")});
+                if operation == "ack" && !payload["editedText"].is_null() {
+                    let edited = payload["editedText"].as_str().filter(|value| {
+                        !value.trim().is_empty() && value.chars().count() <= 2400
+                            && !value.chars().any(|char| char.is_control() && !matches!(char, '\n' | '\t'))
+                    }).ok_or("编辑后的指令为空、过长或包含不支持的字符。")?;
+                    request["editedText"] = edited.into();
+                }
+                request
+            }
+            "hosts_save" => {
+                let hosts = payload["hosts"].as_array().filter(|hosts| hosts.len() <= 16)
+                    .ok_or("无效的 Tied 主机列表。")?;
+                let hosts = hosts.iter().map(|host| {
+                    let name = host["name"].as_str().filter(|name| valid_tied_host_name(name))?;
+                    let destination = host["destination"].as_str().filter(|value| valid_tied_host_target(value))?;
+                    let port = match &host["port"] {
+                        serde_json::Value::Null => None,
+                        value => Some(value.as_u64().filter(|port| (1..=65535).contains(port))?),
+                    };
+                    let jump = match &host["jump"] {
+                        serde_json::Value::Null => None,
+                        value => Some(value.as_str().filter(|value| valid_tied_host_target(value))?),
+                    };
+                    let note = match &host["note"] {
+                        serde_json::Value::Null => "",
+                        value => value.as_str().filter(|note| note.chars().count() <= 200 && !note.chars().any(char::is_control))?,
+                    };
+                    Some(serde_json::json!({"name": name, "destination": destination, "port": port, "jump": jump, "note": note}))
+                }).collect::<Option<Vec<_>>>().ok_or("无效的 Tied 主机。")?;
+                let names: std::collections::HashSet<_> = hosts.iter().filter_map(|host| host["name"].as_str()).collect();
+                if names.len() != hosts.len() {
+                    return Err("Tied 主机名称不能重复。".into());
+                }
+                serde_json::json!({"hosts": hosts})
+            }
+            "hosts_probe" | "hosts_discover" => serde_json::json!({}),
+            "hosts_password" => {
+                let name = payload["name"].as_str().filter(|name| valid_tied_host_name(name)).ok_or("无效的 Tied 主机。")?;
+                let password = payload["password"].as_str()
+                    .filter(|value| (1..=1024).contains(&value.chars().count()) && !value.contains(['\r', '\n', '\0']))
+                    .ok_or("密码为空、过长或包含换行。")?;
+                serde_json::json!({"name": name, "password": password})
+            }
+            "hosts_trust" => {
+                let name = payload["name"].as_str().filter(|name| valid_tied_host_name(name)).ok_or("无效的 Tied 主机。")?;
+                let fingerprints = payload["fingerprints"].as_array().filter(|items| (1..=8).contains(&items.len()))
+                    .and_then(|items| items.iter().map(|item| item.as_str().filter(|value| {
+                        value.len() == 50 && value.starts_with("SHA256:")
+                            && value[7..].bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
+                    })).collect::<Option<Vec<_>>>())
+                    .ok_or("无效的主机指纹。")?;
+                serde_json::json!({"name": name, "fingerprints": fingerprints})
+            }
+            "release" | "finish" => serde_json::json!({
+                "id": cursor("id").ok_or("无效的 Tied 请求。")?,
+                "receipt": cursor("receipt").ok_or("无效的审批凭据。")?,
+            }),
+            _ => return Err("无效的协作操作。".into()),
+        };
+        // Host operations test ssh connections or log in once with a password. Stay under the 30 s phone relay limit.
+        let timeout = if operation.starts_with("hosts_") { Duration::from_secs(28) } else { SSH_TIMEOUT };
+        let mut result = self.run_tied_helper(SOURCE, group, operation, &args, timeout).await?;
+        if operation == "read" && result["initialized"] == true
+            && (result["version"].as_u64().is_some_and(|version| version < VERSION)
+                || result["boardRevision"].as_u64().is_some_and(|version| version < BOARD_REVISION))
+        {
+            let mut upgrade = args;
+            upgrade["source"] = SOURCE.into();
+            upgrade["context"] = CONTEXT.into();
+            upgrade["board"] = BOARD.into();
+            upgrade["hooks"] = hooks();
+            result = self.run_tied_helper(SOURCE, group, "upgrade", &upgrade, SSH_TIMEOUT).await?;
+        }
+        if let Some(probes) = result.get_mut("hookProbes").and_then(|probes| probes.take().as_object().cloned()) {
+            let candidates: Vec<_> = probes.into_iter().filter_map(|(member, probe)| {
+                let socket = probe[0].as_str().filter(|socket| agent_activity::is_codex_socket(socket))?;
+                let cwd = probe[1].as_str().filter(|cwd| cwd.starts_with('/') && cwd.len() <= 4096)?;
+                (Agent::from_session(&member) == Some(Agent::Codex))
+                    .then(|| (member, socket.to_owned(), cwd.to_owned()))
+            }).collect();
+            if !candidates.is_empty() {
+                let ssh = if self.0.is_some() { self.open().await.ok() } else { None };
+                if self.0.is_none() || ssh.is_some() {
+                    let ssh = ssh.as_deref();
+                    let mut checks = stream::iter(candidates).map(|(member, socket, cwd): (String, String, String)| async move {
+                        (member, agent_activity::codex_monitor_hook_untrusted(ssh, &socket, &cwd).await)
+                    }).buffer_unordered(12);
+                    while let Some((member, pending)) = checks.next().await {
+                        if pending {
+                            result["briefings"][&member] = "codexTrust".into();
+                        }
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    async fn run_tied_helper(
+        &self, source: &str, group: Uuid, operation: &str, payload: &serde_json::Value, timeout: Duration,
+    ) -> Result<serde_json::Value, SshError> {
+        let command = format!(
+            "umask 077; exec python3 -c {} app {operation} {group}",
+            shell_quote(source),
+        );
+        let input = payload.to_string();
+        let output = if self.0.is_some() {
+            let ssh = self.open().await?;
+            Self::capture_on_with_input(&ssh, command, timeout, Some(input.as_bytes())).await?
+        } else {
+            local::capture_with_input(command, timeout, Some(input.as_bytes())).await?
+        };
+        serde_json::from_str(&output).map_err(|_| "无法读取 Tied 收件箱。".into())
+    }
+
+    #[cfg(test)]
+    pub async fn create(&self, agent: Agent, cwd: String) -> Result<String, SshError> {
+        self.create_with_tie(agent, cwd, None).await
+    }
+
+    pub async fn create_with_tie(
+        &self,
+        agent: Agent,
+        cwd: String,
+        tied: Option<TiedLaunch>,
+    ) -> Result<String, SshError> {
+        let id = format!("{}-{}", agent.executable(), Uuid::new_v4());
+        if let Some(tie) = &tied {
+            self.session_terminal_state(&tie.peer_id)
+                .await?
+                .ok_or("关联会话已退出或不存在。")?;
+            let members = serde_json::json!({
+                "members": { &tie.peer_id: "", &id: "" }, "monitor": tie.monitor, "seed": &tie.peer_id
+            });
+            self.tied_exchange(&tie.group, "setup", members).await?;
+        }
+        if let Err(error) = self.start_agent(agent, &cwd, &id, None, false).await {
+            if let Some(tie) = &tied {
+                let _ = self.tied_exchange(&tie.group, "disable", serde_json::json!({})).await;
+            }
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    #[cfg(test)]
+    pub async fn resume_local(&self, agent: Agent, history_id: &str, cwd: &str) -> Result<String, SshError> {
+        self.resume_local_with_removals(agent, history_id, cwd, &Default::default()).await
+    }
+
+    pub async fn resume_local_with_removals(
+        &self,
+        agent: Agent,
+        history_id: &str,
+        cwd: &str,
+        removals: &crate::session_removal::Removals,
+    ) -> Result<String, SshError> {
+        if self.0.is_some() {
+            return Err("历史会话只支持在本机恢复。".into());
+        }
+        let history_id = Uuid::parse_str(history_id)
+            .map_err(|_| "历史会话标识无效。")?
+            .to_string();
+        let mut id = format!("{}-{history_id}", agent.executable());
+        if removals.contains("local", &id) {
+            let listing = self.sessions().await?;
+            id = listing.sessions.into_iter()
+                .find(|session| session.agent == agent && session.agent_session_id.as_deref() == Some(&history_id)
+                    && !removals.contains("local", &session.id))
+                .map(|session| session.id)
+                .unwrap_or_else(|| format!("{}-{}", agent.executable(), Uuid::new_v4()));
+        }
+        let cwd = if std::path::Path::new(cwd).is_absolute() && std::path::Path::new(cwd).is_dir() {
+            cwd
+        } else {
+            ""
+        };
+        self.start_agent(agent, cwd, &id, Some(&history_id), false).await?;
+        Ok(id)
+    }
+
+    pub async fn resume_exited_session(
+        &self,
+        id: &str,
+        saved: Option<SavedAgentSession>,
+    ) -> Result<(), SshError> {
+        let agent = Agent::from_session(id).ok_or("无效的会话标识。")?;
+        let listing = self.sessions().await?;
+        let session = listing.sessions.iter().find(|session| session.id == id);
+        if session.is_some_and(|session| !session.exited) {
+            return Ok(());
+        }
+        let saved_history = saved.as_ref()
+            .and_then(|record| record.agent_session_id.as_deref())
+            .map(|value| Uuid::parse_str(value).map(|id| id.to_string()))
+            .transpose()
+            .map_err(|_| "保存的原生会话 ID 无效。")?;
+        let (history, cwd) = match session {
+            Some(session) => (
+                session.agent_session_id.as_deref().or(saved_history.as_deref()),
+                session.cwd.as_str(),
+            ),
+            None => {
+                let saved = saved.as_ref().ok_or("该会话已不存在。")?;
+                (saved_history.as_deref(), saved.cwd.as_str())
+            }
+        };
+        // Happiest launches new Claude conversations with the UUID in the tmux name.
+        let history = history.or_else(|| (agent == Agent::Claude).then(|| &id["claude-".len()..]));
+        let pick_history = history.is_none() && agent == Agent::Codex;
+        if history.is_none() && !pick_history {
+            return Err("未识别到原生会话 ID，无法继续原对话。".into());
+        }
+        self.start_agent(agent, cwd, id, history, pick_history).await
+    }
+
+    async fn start_agent(
+        &self,
+        agent: Agent,
+        cwd: &str,
+        id: &str,
+        history: Option<&str>,
+        pick_history: bool,
+    ) -> Result<(), SshError> {
+        let cwd = if history.is_some() || pick_history { cwd } else { cwd.trim() };
+        let cwd = project_directory_argument(cwd)?;
+        let executable = agent.executable();
+        let tied_launch = Uuid::new_v4();
+        let launch = shell_quote(&format!(
+            "{REMOTE_PATH}export HAPPIEST_TIED_LAUNCH={tied_launch}; {}",
+            agent_activity::launch(agent, id, history, pick_history)
+        ));
+        let initial_agent_id = history
+            .map(str::to_owned)
+            .or_else(|| {
+                (agent == Agent::Claude)
+                    .then(|| id.strip_prefix("claude-"))
+                    .flatten()
+                    .and_then(|value| Uuid::parse_str(value).ok())
+                    .map(|value| value.to_string())
+            });
+        let set_agent_id = initial_agent_id
+            .as_deref()
+            .map(|value| format!(" \\; set-option -t '{id}' @happiest-agent-session-id {}", shell_quote(value)))
+            .unwrap_or_default();
+        let check_existing = if history.is_some() || pick_history {
+            format!(
+                "dead=$({TMUX} display-message -p -t '{id}:' '#{{pane_dead}}' 2>/dev/null) || dead=''; \
+                 case \"$dead\" in 0) exit 0;; \
+                 1) exec {TMUX} set-environment -g LANG \"$LANG\" \\; set-environment -g LC_CTYPE \"$LC_CTYPE\"{set_agent_id} \\; \
+                    set-option -t '{id}' @happiest-tied-launch {tied_launch} \\; respawn-pane -t '{id}:' -c \"$PWD\" {launch};; esac; "
+            )
+        } else {
+            String::new()
+        };
+
+        self.execute(format!(
+            "command -v {executable} >/dev/null 2>&1 || {{ printf '%s\\n' '机器的 PATH 中找不到 {executable}。' >&2; exit 1; }}; \
+             cd -- {cwd} || exit; \
+             {check_existing}{TMUX} start-server \\; set-option -g remain-on-exit on \\; \
+             set-environment -g LANG \"$LANG\" \\; set-environment -g LC_CTYPE \"$LC_CTYPE\" \\; \
+             new-session -d -s {id} -c \"$PWD\" {launch} \\; set-option -t '{id}' @happiest-tied-launch {tied_launch}{set_agent_id}"
+        )).await
+    }
+
+    pub async fn session_directory(&self, id: &str) -> Result<String, SshError> {
+        if !valid_session(id) {
+            return Err("无效的会话标识。".into());
+        }
+        let output = self
+            .capture(format!(
+                "{TMUX} display-message -p -t '{id}:' '#{{pane_current_path}}'"
+            ))
+            .await?;
+        let path = output.strip_suffix('\n').unwrap_or(&output);
+        if !path.starts_with('/') || path.chars().any(char::is_control) {
+            return Err("无法确定会话当前的工作目录。".into());
+        }
+        Ok(path.to_owned())
+    }
+
+    pub(crate) async fn remove_legacy_tied_membership(&self, id: &str) -> Result<(), SshError> {
+        if !valid_session(id) {
+            return Err("无效的会话标识。".into());
+        }
+        self.execute(format!(
+            "test ! -d \"$HOME/.local/share/happiest/tied\" || exec python3 -c {} app remove_session {} {}",
+            shell_quote(include_str!("ssh/tied-exchange.py")), Uuid::nil(),
+            shell_quote(&serde_json::json!({"session": id}).to_string())
+        )).await
+    }
+
+    pub async fn end_session(&self, id: &str) -> Result<(), SshError> {
+        if !valid_session(id) {
+            return Err("无效的会话标识。".into());
+        }
+        self.execute(format!(
+            "output=$(LC_ALL=C {TMUX} kill-session -t '={id}' 2>&1) || case \"$output\" in \
+             'no server running on '*|'error connecting to '*'(No such file or directory)'|\"can't find session: \"*|'no sessions') :;; \
+             *) printf '%s\\n' \"$output\" >&2; exit 1;; esac"
+        )).await
+    }
+
+    #[cfg(desktop)]
+    pub(crate) async fn session_file_context(&self, id: &str) -> Result<(String, u64), SshError> {
+        if !valid_session(id) {
+            return Err("无效的会话标识。".into());
+        }
+        let output = self.capture(format!(
+            "{TMUX} display-message -p -t '={id}:' '#{{session_created}}\x1f#{{?pane_current_path,#{{pane_current_path}},#{{pane_start_path}}}}'"
+        )).await?;
+        let output = output.strip_suffix('\n').unwrap_or(&output);
+        let (since, root) = output.split_once('\x1f').ok_or("找不到会话目录。")?;
+        if !root.starts_with('/') || root.len() > 4096 {
+            return Err("找不到会话目录。".into());
+        }
+        Ok((root.to_owned(), since.parse().map_err(|_| "无法读取会话开始时间。")?))
+    }
+
+    pub async fn sftp(&self) -> Result<FileConnection, SshError> {
+        if self.0.is_none() {
+            return local::sftp().await;
+        }
+        let handle = self.open().await?;
+        let sftp = timeout(SSH_TIMEOUT, async {
+            let mut channel = handle
+                .channel_open_session()
+                .await
+                .map_err(|error| format!("无法打开 SFTP 通道：{error}"))?;
+            channel
+                .request_subsystem(true, "sftp")
+                .await
+                .map_err(|error| format!("无法请求 SFTP：{error}"))?;
+            wait_for_request_reply(&mut channel, "启动 SFTP").await?;
+            russh_sftp::client::SftpSession::new(channel.into_stream())
+                .await
+                .map_err(|error| SshError::from(format!("无法初始化 SFTP：{error}")))
+        })
+        .await
+        .map_err(|_| "连接远端文件系统超时。")??;
+        Ok(FileConnection {
+            _connection: Some(handle),
+            _process: None,
+            sftp,
+        })
+    }
+
+    pub async fn attach(
+        &self,
+        id: &str,
+        cols: u32,
+        rows: u32,
+        read_only: bool,
+    ) -> Result<Terminal, SshError> {
+        if !valid_session(id) {
+            return Err("无效的会话标识。".into());
+        }
+        let option = if read_only { "-r" } else { "-d" };
+        let attach = format!("attach-session {option} -t '={id}'");
+        let command = format!(
+            "{REMOTE_PATH}stty iutf8 2>/dev/null || :; \
+             {TMUX} set-environment -g LANG \"$LANG\" \\; set-environment -g LC_CTYPE \"$LC_CTYPE\" >/dev/null 2>&1 || :; \
+             case \"$(tmux -V)\" in \
+             'tmux 1.'*|'tmux 2.'*|'tmux 3.'[0-3]|'tmux 3.'[0-3][a-z]*) exec {TMUX} {attach} ;; \
+             *) exec {TMUX} -T hyperlinks {attach} ;; esac"
+        );
+        self.open_terminal(cols, rows, Some(command)).await
+    }
+
+    pub async fn session_terminal_state(
+        &self,
+        id: &str,
+    ) -> Result<Option<SessionTerminalState>, SshError> {
+        if !valid_session(id) {
+            return Err("无效的会话标识。".into());
+        }
+        let report = self.capture(format!(
+            "command -v tmux >/dev/null || exit 1; {TMUX} has-session -t '={id}' 2>/dev/null || exit 0; \
+             {TMUX} display-message -p -t '{id}:' '#{{pane_dead}} #{{session_attached}} #{{window_width}}'"
+        )).await?;
+        let mut fields = report.split_whitespace();
+        if fields.next() != Some("0") {
+            return Ok(None);
+        }
+        let attached = fields
+            .next()
+            .and_then(|field| field.parse::<u32>().ok())
+            .ok_or("无法读取会话当前连接状态。")?
+            > 0;
+        Ok(Some(SessionTerminalState {
+            attached,
+            window_cols: fields.next().and_then(|field| field.parse().ok()),
+        }))
+    }
+
+    pub async fn temporary_terminal(&self, cols: u32, rows: u32) -> Result<Terminal, SshError> {
+        self.open_terminal(cols, rows, None).await
+    }
+
+    async fn open_terminal(
+        &self,
+        cols: u32,
+        rows: u32,
+        command: Option<String>,
+    ) -> Result<Terminal, SshError> {
+        if self.0.is_none() {
+            let (cols, rows) = terminal_size(cols, rows);
+            return local::LocalTerminal::open(cols, rows, command)
+                .await
+                .map(|terminal| Terminal(TerminalTransport::Local(terminal)));
+        }
+        let handle = self.open().await?;
+        let channel = timeout(SSH_TIMEOUT, async {
+            let mut channel = handle
+                .channel_open_session()
+                .await
+                .map_err(|error| format!("无法打开 SSH 会话通道：{error}"))?;
+            let (cols, rows) = terminal_size(cols, rows);
+            channel
+                .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
+                .await
+                .map_err(|error| format!("无法发送 SSH PTY 请求：{error}"))?;
+            wait_for_request_reply(&mut channel, "分配 SSH 伪终端（PTY）").await?;
+
+            if let Some(command) = command {
+                channel
+                    .exec(true, command)
+                    .await
+                    .map_err(|error| format!("无法发送 SSH 终端命令：{error}"))?;
+                wait_for_request_reply(&mut channel, "执行 tmux 接回命令").await?;
+            } else {
+                let _ = channel.set_env(false, "LANG", "en_US.UTF-8").await;
+                let _ = channel.set_env(false, "LC_CTYPE", "en_US.UTF-8").await;
+                channel
+                    .request_shell(true)
+                    .await
+                    .map_err(|error| format!("无法启动 SSH 登录 shell：{error}"))?;
+                wait_for_request_reply(&mut channel, "启动 SSH 登录 shell").await?;
+            }
+            Ok::<_, SshError>(channel)
+        })
+        .await
+        .map_err(|_| "等待机器确认终端请求超时。")??;
+
+        Ok(Terminal(TerminalTransport::Remote {
+            _connection: handle,
+            channel,
+        }))
+    }
+}
+
+async fn wait_for_request_reply(
+    channel: &mut russh::Channel<client::Msg>,
+    request: &str,
+) -> Result<(), SshError> {
+    loop {
+        if let Some(reply) = request_reply(channel.wait().await, request) {
+            return reply;
+        }
+    }
+}
+
+fn request_reply(message: Option<ChannelMsg>, request: &str) -> Option<Result<(), SshError>> {
+    let error = match message {
+        Some(ChannelMsg::Success) => return Some(Ok(())),
+        // OpenSSH can adjust the flow-control window before acknowledging exec.
+        Some(ChannelMsg::WindowAdjusted { .. }) => return None,
+        Some(ChannelMsg::Failure) => format!("机器拒绝{request}。"),
+        None
+        | Some(
+            ChannelMsg::Close
+            | ChannelMsg::Eof
+            | ChannelMsg::ExitStatus { .. }
+            | ChannelMsg::ExitSignal { .. },
+        ) => {
+            format!("机器在确认{request}前关闭了 SSH 通道。")
+        }
+        Some(_) => format!("等待机器确认{request}时收到意外的 SSH 通道消息。"),
+    };
+    Some(Err(error.into()))
+}
+
+fn terminal_size(cols: u32, rows: u32) -> (u32, u32) {
+    (cols.clamp(2, 500), rows.clamp(2, 300))
+}
+
+pub struct Terminal(TerminalTransport);
+
+enum TerminalTransport {
+    Remote {
+        _connection: Arc<ConnectionHandle>,
+        channel: russh::Channel<client::Msg>,
+    },
+    Local(local::LocalTerminal),
+    Paired(PairedTerminal),
+}
+
+pub struct FileConnection {
+    _connection: Option<Arc<ConnectionHandle>>,
+    _process: Option<tokio::process::Child>,
+    pub sftp: russh_sftp::client::SftpSession,
+}
+
+impl Terminal {
+    pub(crate) fn paired(terminal: PairedTerminal) -> Self {
+        Self(TerminalTransport::Paired(terminal))
+    }
+
+    pub async fn close(&self) {
+        match &self.0 {
+            TerminalTransport::Remote { channel, .. } => {
+                let _ = timeout(Duration::from_secs(2), channel.close()).await;
+            }
+            TerminalTransport::Local(terminal) => terminal.close(),
+            TerminalTransport::Paired(terminal) => terminal.close().await,
+        }
+    }
+
+    pub async fn receive(&mut self) -> Option<ChannelMsg> {
+        match &mut self.0 {
+            TerminalTransport::Remote { channel, .. } => channel.wait().await,
+            TerminalTransport::Local(terminal) => terminal
+                .receive()
+                .await
+                .map(|data| ChannelMsg::Data { data: data.into() }),
+            TerminalTransport::Paired(terminal) => terminal.receive().await,
+        }
+    }
+
+    pub async fn input(&self, bytes: Vec<u8>) -> Result<(), SshError> {
+        match &self.0 {
+            TerminalTransport::Remote { channel, .. } => {
+                timeout(Duration::from_secs(4), channel.data_bytes(bytes))
+                    .await
+                    .map_err(|_| "SSH 终端输入超时。")?
+                    .map_err(|error| error.to_string().into())
+            }
+            TerminalTransport::Local(terminal) => terminal.input(bytes).await,
+            TerminalTransport::Paired(terminal) => {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                terminal
+                    .send(MacTerminalCommand::Input {
+                        data: STANDARD.encode(bytes),
+                    })
+                    .await
+            }
+        }
+    }
+
+    pub(crate) async fn stage_tied(&mut self, text: String) -> Result<(), SshError> {
+        match &mut self.0 {
+            TerminalTransport::Paired(terminal) => terminal.stage_tied(text).await,
+            _ => self.input(tied_paste(&text)?).await,
+        }
+    }
+
+    pub fn scroll_history(
+        &self,
+        id: &str,
+        lines: i32,
+    ) -> impl std::future::Future<Output = Result<(), SshError>> + Send + 'static {
+        let (connection, paired) = match &self.0 {
+            TerminalTransport::Remote { _connection, .. } => (Some(_connection.clone()), None),
+            TerminalTransport::Local(_) => (None, None),
+            TerminalTransport::Paired(terminal) => (
+                None,
+                Some(terminal.send(MacTerminalCommand::Scroll { lines })),
+            ),
+        };
+        let id = id.to_owned();
+        async move {
+            if let Some(operation) = paired {
+                operation.await
+            } else {
+                scroll_tmux_history(connection, &id, lines).await
+            }
+        }
+    }
+
+    pub async fn resize(&self, cols: u32, rows: u32) -> Result<(), SshError> {
+        let (cols, rows) = terminal_size(cols, rows);
+        match &self.0 {
+            TerminalTransport::Remote { channel, .. } => channel
+                .window_change(cols, rows, 0, 0)
+                .await
+                .map_err(|error| error.to_string().into()),
+            TerminalTransport::Local(terminal) => terminal.resize(cols, rows),
+            TerminalTransport::Paired(terminal) => {
+                terminal
+                    .send(MacTerminalCommand::Resize { cols, rows })
+                    .await
+            }
+        }
+    }
+}
+
+async fn scroll_tmux_history(
+    connection: Option<Arc<ConnectionHandle>>,
+    id: &str,
+    lines: i32,
+) -> Result<(), SshError> {
+    if !valid_session(id) {
+        return Err("此终端没有会话历史。".into());
+    }
+    let target = format!("'{id}:'");
+    let repeat = lines.unsigned_abs().clamp(1, 120);
+    let step = if lines == 0 {
+        "cancel"
+    } else if lines < 0 {
+        "scroll-up"
+    } else {
+        "scroll-down-and-cancel"
+    };
+    let enter = if lines < 0 {
+        format!(
+            "if-shell -F -t {target} '#{{==:#{{pane_in_mode}},0}}' {} \\; ",
+            shell_quote(&format!("copy-mode -e -t {target}"))
+        )
+    } else {
+        String::new()
+    };
+    let command = format!(
+        "{TMUX} {enter}if-shell -F -t {target} '#{{==:#{{pane_mode}},copy-mode}}' {}",
+        shell_quote(&format!("send-keys -t {target} -X -N {repeat} {step}"))
+    );
+    let command = if lines == 0 {
+        command
+    } else {
+        // Check the pane and send the wheel event in one SSH exec request.
+        let button = if lines < 0 { 64 } else { 65 };
+        let ticks = repeat.div_ceil(3);
+        format!(
+            r#"state=$({TMUX} display-message -p -t {target} '#{{pane_in_mode}} #{{alternate_on}} #{{mouse_sgr_flag}} #{{pane_width}} #{{pane_height}}') || exit
+set -- $state
+if [ "$#" -eq 5 ] && [ "$1:$2:$3" = "0:1:1" ]; then
+    wheel=$(printf '\033[<{button};%s;%sM' "$(( ($4 + 1) / 2 ))" "$(( ($5 + 1) / 2 ))")
+    input='' i=0
+    while [ "$i" -lt {ticks} ]; do input="$input$wheel"; i=$((i + 1)); done
+    exec {TMUX} if-shell -F -t {target} '#{{&&:#{{==:#{{pane_in_mode}},0}},#{{&&:#{{alternate_on}},#{{mouse_sgr_flag}}}}}}' "send-keys -t {target} -l '$input'"
+fi
+{command}"#
+        )
+    };
+    let command = format!("/bin/sh -c {}", shell_quote(&command));
+    let timeout = Duration::from_secs(3);
+    match connection {
+        Some(handle) => Machine::capture_on(&handle, command, timeout).await?,
+        None => local::capture(command, timeout).await?,
+    };
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
