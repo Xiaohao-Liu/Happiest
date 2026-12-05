@@ -1959,7 +1959,8 @@ button.tied-member-more { min-height: 17px; color: var(--muted); justify-content
 .monitor-fields > .monitor-goal { padding: 4px 9px 6px; border-top: 1px solid var(--edge); }
 .monitor-fields > .monitor-memory { margin: 0; padding: 8px 9px; }
 .monitor-fields .form-hint, .monitor-fields h3 { margin: 0; }
-.monitor-controls .select-field { flex: 0 1 260px; }
+.monitor-controls .select-field { flex: 0 1 340px; }
+.monitor-controls .select-field select { min-height: 28px; padding-block: 3px; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 .monitor-memory { display: grid; min-width: 0; gap: 8px; padding-top: 9px; border-top: 1px solid var(--edge); font-size: 12px; }
 .monitor-memory-heading, .monitor-memory-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .monitor-memory-heading { justify-content: space-between; }
