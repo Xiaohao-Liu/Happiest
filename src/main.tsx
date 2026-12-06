@@ -24,11 +24,13 @@ import { SessionIdCopy } from "./session-id-copy";
 import { useTrackpadSpaces } from "./trackpad-scroll";
 import { SessionManagement } from "./session-management";
 import { SpaceSwitcher, useSpaceSwipe } from "./space-switcher";
+import { interfaceScaleOptions, layoutRect } from "./workbench-scale";
 import { defaultSpace, defaultSpaceView, mergeWorkspaceTies, pruneRemovedSessions, noteTieEdits, readSpaces, sessionSpace, spacesKey, type Spaces } from "./spaces";
 import { mergeTiedTags, readTiedGroups, type TiedGroup } from "./tied-sessions";
 import { TiedBranches, TiedMemberStrip, TiedMonitorSummary, TiedMonitorTime, useTiedBoardClock, type TiedBoardSession } from "./tied-board";
 import { initialMonitor, MonitorFields, type MonitorConfig, type ProjectMemory, type ProjectMemoryState } from "./tied-monitor";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
+import { DiaBrowserSettings } from "./dia-browser";
 import { readTiedInbox, tiedExchange, type HostOperation, type MemoryOperation, type TiedHost, type TiedHostCandidate, type TiedInbox, type TiedMessage, type TiedObservation, type TiedRegistration } from "./tied-exchange";
 import { SpaceSettings } from "./space-settings";
 import { SpaceQuotas, type SpaceQuotaTarget } from "./space-quotas";
@@ -100,7 +102,12 @@ type WorkspaceSync = WorkspaceMetadata & {
 type SyncedSessionData = Partial<Pick<WorkspaceSync, "details" | "sessionCatalog">> & { pendingLegacyRemovalKeys?: string[] };
 type MobileLayout = "phone" | "hd";
 const mobileLayoutKey = "happiest.mobileLayout";
-const defaultMobileLayout = import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT === "hd" ? "hd" : "phone";
+const interfaceScaleKey = "happiest.hdInterfaceScale";
+// One Android APK serves phones and tablets: large screens (shortest side ≥ 600 dp) start in the HD layout.
+// The layout setting overrides this once chosen.
+const defaultMobileLayout = import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT === "hd" || import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT === "phone"
+  ? import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT
+  : Math.min(screen.width, screen.height) >= 600 ? "hd" : "phone";
 type TerminalEvent = { kind: "data"; data: string } | { kind: "closed" };
 type TemporaryShell = { id: string; machine: Profile; space: string; screen: string; pending: string[]; pendingSize: number };
 type HostKey = { kind: "hostKey"; fingerprint: string; changed: boolean };
@@ -339,7 +346,20 @@ function App() {
   const terminalInputWait = useRef<Promise<void> | null>(null);
 
   const [mobileLayout, setMobileLayout] = useState<MobileLayout>(() => readPreference(mobileLayoutKey, defaultMobileLayout) === "hd" ? "hd" : "phone");
-  const [settingsTab, setSettingsTab] = useState<"general" | "sessions" | "machines" | "sync" | null>(null);
+  const [hdInterfaceScale, setHdInterfaceScale] = useState(() => {
+    const value = readPreference<number>(interfaceScaleKey, 100);
+    return interfaceScaleOptions.find((option) => option === value) ?? 100;
+  });
+  const hdAndroid = androidClient && mobileLayout === "hd";
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (hdAndroid) {
+      root.style.setProperty("--interface-scale", String(hdInterfaceScale / 100));
+      localStorage.setItem(interfaceScaleKey, JSON.stringify(hdInterfaceScale));
+    }
+    return () => { root.style.removeProperty("--interface-scale"); };
+  }, [hdAndroid, hdInterfaceScale]);
+  const [settingsTab, setSettingsTab] = useState<"general" | "sessions" | "machines" | "sync" | "plugins" | null>(null);
   const [spaces, setSpaces] = useState(() => readSpaces<SessionRecord>());
   const [keyboardSpacePreview, setSpacePreview] = useState<string | null>(null);
   const [trackpadSpacePreview, setTrackpadSpacePreview] = useState<string | null>(null);
@@ -2272,13 +2292,13 @@ function App() {
     const container = sidebarScroll.current;
     const row = highlightedKey ? container?.querySelector<HTMLElement>(`[data-session-key="${CSS.escape(highlightedKey)}"]`) : undefined;
     if (!container || !row?.getClientRects().length || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const top = row.getBoundingClientRect().top;
+    const top = layoutRect(row).top;
     const start = performance.now();
     let frame = 0;
     container.dataset.tiedAnchoring = "";
     const hold = () => {
       if (!row.isConnected || !row.getClientRects().length) return;
-      container.scrollTop += row.getBoundingClientRect().top - top;
+      container.scrollTop += layoutRect(row).top - top;
       if (performance.now() - start < 180) frame = requestAnimationFrame(hold);
       else delete container.dataset.tiedAnchoring;
     };
@@ -3174,7 +3194,7 @@ function App() {
   );
 
   return (
-    <main style={dimensions} data-space-color={previewSpaceColor} className={"app" + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "")}>
+    <main style={dimensions} data-space-color={previewSpaceColor} className={"app" + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
       <aside ref={sidebarPanel} className="sidebar" aria-label={uiText("会话侧栏", "Session sidebar")}>
         <header className="brand" data-tauri-drag-region={windowDrag}>
           <img className="brand-logo" src="/happiest.svg" alt="" />
@@ -3185,7 +3205,7 @@ function App() {
             onClick={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}><Settings /></button>
         </header>
 
-        <div ref={sidebarScroll} className="sidebar-scroll">
+        <div className="sidebar-body">
         {mobileClient && (!profiles.length || (syncPaired || syncAddress) && syncConnection !== "online") && (
           <section className="mobile-sync-entry" aria-label={uiText("同步状态", "Sync status")}>
             <p>{(syncPaired || syncAddress) && syncConnection === "offline"
@@ -3227,7 +3247,7 @@ function App() {
                 <CircleAlert aria-hidden="true" /><span>{uiText("安装 tmux", "Install tmux")}</span><ChevronRight className="row-arrow" aria-hidden="true" />
               </button>
             )}
-            <div className="space-carousel" aria-label={uiText("空间会话列表", "Sessions in this space")}>
+            <div ref={sidebarScroll} className="space-carousel sidebar-scroll" aria-label={uiText("空间会话列表", "Sessions in this space")}>
               <div ref={spaceSessionList} className="space-session-list">
                     {temporaryShell?.space === sidebarSpaceId && <div className="session-item machine-item">
                       <button type="button" className="nav-row session-row" aria-current={Boolean(temporary)} disabled={busy}
@@ -3620,11 +3640,13 @@ function App() {
             <button type="button" aria-pressed={settingsTab === "sync"} onClick={() => setSettingsTab("sync")}>
               {uiText("局域网同步", "LAN sync")}{androidUpdate.update && <span className="completion-dot" aria-label={uiText("有可用更新", "Update available")} />}
             </button>
+            {nativeChrome && <button type="button" aria-pressed={settingsTab === "plugins"} onClick={() => setSettingsTab("plugins")}>{uiText("插件", "Plugins")}</button>}
           </nav>
           {settingsTab === "general"
             ? <WorkbenchSettings theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
                 minFont={minTerminalFont} maxFont={maxTerminalFont} defaultFont={defaultTerminalFont}
                 layout={mobileClient ? mobileLayout : undefined} setLayout={changeMobileLayout}
+                interfaceScale={hdAndroid ? hdInterfaceScale : undefined} setInterfaceScale={setHdInterfaceScale}
                 preferences={defaults} setPreferences={setDefaults} allowDockDetails={!nativeChrome && !androidClient} />
             : settingsTab === "sessions" ? <SessionManagement spaces={displaySpaces}
                 rows={sessions.map((session) => {
@@ -3645,6 +3667,7 @@ function App() {
                 })}
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
             : settingsTab === "machines" ? machineManagement
+            : settingsTab === "plugins" && nativeChrome ? <DiaBrowserSettings />
             : mobileClient
               ? <PhoneSync key={syncCandidate} initialAddress={syncCandidate} paired={syncPaired} state={syncConnection} savedAddress={syncAddress} terminalAccess={macTerminalAccess} manualAddress={androidClient} pair={pairPhone} forget={forgetPhone} refresh={syncWorkspace} android={androidUpdate} />
               : <MacSync initial={macStatus} onStatus={setMacStatus} />}

@@ -3,6 +3,7 @@ import { ChoiceRow, SwitchRow } from "./setting-controls";
 import { agentNames, type Agent } from "./agents";
 import { SelectField } from "./select-field";
 import type { Theme } from "./preferences";
+import { interfaceScaleOptions } from "./workbench-scale";
 
 export type WorkbenchDefaults = {
   defaultAgent: Agent;
@@ -14,10 +15,11 @@ export type WorkbenchDefaults = {
 };
 
 export function WorkbenchSettings({ theme, setTheme, font, setFont, minFont, maxFont, defaultFont, layout, setLayout,
-  preferences, setPreferences, allowDockDetails, language, setLanguage }: {
+  interfaceScale, setInterfaceScale, preferences, setPreferences, allowDockDetails, language, setLanguage }: {
   theme: Theme; setTheme: (theme: Theme) => void;
   font: number; setFont: (font: number) => void; minFont: number; maxFont: number; defaultFont: number;
   layout?: "phone" | "hd"; setLayout: (layout: "phone" | "hd") => void;
+  interfaceScale?: typeof interfaceScaleOptions[number]; setInterfaceScale: (scale: typeof interfaceScaleOptions[number]) => void;
   allowDockDetails: boolean; preferences: WorkbenchDefaults; setPreferences: (preferences: WorkbenchDefaults) => void;
   language: UiLanguage; setLanguage: (language: UiLanguage) => void;
 }) {
@@ -33,6 +35,15 @@ export function WorkbenchSettings({ theme, setTheme, font, setFont, minFont, max
         </SelectField>
       </label>
       {layout && <ChoiceRow label={uiText("手机布局", "Mobile layout")} value={layout} options={{ phone: uiText("普通版", "Standard"), hd: uiText("HD 版", "HD") }} change={setLayout} />}
+      {interfaceScale !== undefined && <label className="settings-row">
+        <span>{uiText("界面缩放", "Interface scale")}</span>
+        <SelectField value={interfaceScale} onChange={(event) => {
+          const scale = interfaceScaleOptions.find((option) => option === Number(event.target.value));
+          if (scale !== undefined) setInterfaceScale(scale);
+        }}>
+          {interfaceScaleOptions.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}
+        </SelectField>
+      </label>}
     </section>
     <section aria-label={uiText("会话", "Sessions")}>
       <h3>{uiText("会话", "Sessions")}</h3>

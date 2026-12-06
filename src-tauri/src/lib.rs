@@ -2,6 +2,8 @@ mod agent_usage;
 #[cfg(target_os = "android")]
 mod android_back;
 mod credentials;
+#[cfg(target_os = "macos")]
+mod dia_browser;
 mod forwarding;
 #[cfg(target_os = "macos")]
 mod html_preview;
@@ -855,6 +857,8 @@ pub fn run() {
             trackpad::install(app.handle().clone());
             #[cfg(target_os = "macos")]
             tauri::async_runtime::spawn(Machine::reap_detached_codex_servers());
+            #[cfg(target_os = "macos")]
+            tauri::async_runtime::spawn_blocking(dia_browser::upgrade);
             if let Ok(directory) = app.path().app_data_dir() {
                 if let Err(error) = app.state::<AppState>().removals.load(&directory) {
                     eprintln!("无法迁移旧会话归档 {error}");
@@ -940,6 +944,14 @@ pub fn run() {
             probe_machine,
             list_sessions,
             open_web_link,
+            #[cfg(target_os = "macos")]
+            dia_browser::dia_browser_status,
+            #[cfg(target_os = "macos")]
+            dia_browser::dia_browser_install,
+            #[cfg(target_os = "macos")]
+            dia_browser::dia_browser_revoke,
+            #[cfg(target_os = "macos")]
+            dia_browser::dia_browser_reveal,
             #[cfg(target_os = "macos")]
             web_preview::web_preview_layout,
             #[cfg(target_os = "macos")]

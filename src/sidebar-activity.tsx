@@ -132,7 +132,8 @@ export function MarqueeText({ text, paused, onDuration }: { text: string; paused
   useLayoutEffect(() => {
     const measure = () => {
       const element = outer.current;
-      if (element) setDistance(Math.max(0, Math.ceil((element.firstElementChild?.getBoundingClientRect().width ?? 0) - element.clientWidth)));
+      const content = element?.firstElementChild;
+      if (element && content instanceof HTMLElement) setDistance(Math.max(0, content.offsetWidth - element.clientWidth));
     };
     measure();
     const observer = new ResizeObserver(measure);

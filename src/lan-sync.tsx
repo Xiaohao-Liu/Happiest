@@ -79,8 +79,10 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
   const [confirmStop, setConfirmStop] = useState(false);
   const [staging, setStaging] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
+  const statusRevision = useRef(0);
 
   function update(next: HostStatus) {
+    statusRevision.current++;
     setStatus(next);
     onStatus(next);
   }
@@ -93,9 +95,10 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
       if (offer) setClock(Math.min(Date.now(), offer.expiresAt));
       if (pending) return;
       pending = true;
+      const revision = statusRevision.current;
       const status = await invoke<HostStatus>("lan_host_status").catch(() => null);
       pending = false;
-      if (!alive || !status) return;
+      if (!alive || !status || revision !== statusRevision.current) return;
       const next = { ...status, clients: status.clients?.map((client) => ({
         ...client,
         lastSeenSecs: client.lastSeenSecs == null ? client.lastSeenSecs : Math.floor(client.lastSeenSecs / 60) * 60,
@@ -119,7 +122,7 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
       const now = Date.now();
       setClock(now);
       setOffer({ ...code, image, expiresAt: now + code.expiresIn * 1000 });
-      update({ active: true, devices: code.devices, publicAccess: allowPublic });
+      update(await invoke<HostStatus>("lan_host_status"));
       setPublicChoice(undefined);
     } catch (error) {
       setError(describe(error));
@@ -135,7 +138,7 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
       await invoke("lan_host_stop");
       setOffer(null);
       setConfirmStop(false);
-      update({ active: false, devices: 0 });
+      update(await invoke<HostStatus>("lan_host_status"));
     } catch (error) {
       setError(describe(error));
     } finally {
@@ -203,7 +206,7 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
         )}
         {used && <p className="settings-note" role="status">{uiText("手机已配对。", "Phone paired.")}</p>}
         {offer && !used && !remaining && <p className="settings-note">{uiText("配对码已过期。", "Pairing code expired.")}</p>}
-        {confirmStop && <p className="settings-note">{uiText("停止后，手机仍可使用已同步的机器。重新同步需要扫码。", "Your phone can keep using synced machines after you stop. Scan a new code to resume sync.")}</p>}
+        {confirmStop && <p className="settings-note">{uiText("停止同步会断开手机与此 Mac 的连接。已配对设备会保留，重新开启同步后可再次连接。", "Stopping sync disconnects phones from this Mac. Paired devices are kept and can reconnect when you turn sync back on.")}</p>}
         <div className="settings-actions">
           {confirmStop ? <>
             <button type="button" className="compact" onClick={() => setConfirmStop(false)} disabled={pending}>{uiText("取消", "Cancel")}</button>
@@ -216,26 +219,27 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
           </>}
         </div>
       </section>
-      {status.active && status.devices > 0 && (
-        <section className="sync-devices" aria-labelledby="sync-devices-heading">
-          <h3 id="sync-devices-heading">{uiText("已同步设备", "Synced devices")}</h3>
-          {(status.clients ?? []).map((device) => {
-            const title = [device.manufacturer, device.model].filter(Boolean).join(" ") || "Android 手机";
+      <section className="sync-devices" aria-labelledby="sync-devices-heading">
+        <h3 id="sync-devices-heading">{uiText("已同步设备", "Synced devices")}</h3>
+        {!status.devices && <p className="settings-note">{uiText("还没有已配对设备。", "No paired devices yet.")}</p>}
+        {(status.clients ?? []).map((device) => {
+            const title = [device.manufacturer, device.model].filter(Boolean).join(" ") || uiText("Android 设备", "Android device");
+            const online = status.active && device.online;
             const statusText = device.update && {
               offered: uiText("等待手机下载", "Waiting for download"), downloaded: uiText("手机下载完成", "Downloaded on phone"), installed: uiText("已安装", "Installed"),
             }[device.update.status];
             return (
-              <article className="sync-device" key={device.id} aria-label={title}>
+              <article className="sync-device" data-offline={!online || undefined} key={device.id} aria-label={title}>
                 <Smartphone aria-hidden="true" />
                 <div className="sync-device-info">
                   <strong>{title}</strong>
-                  <span>{device.variant === "hd" ? uiText("HD 版", "HD") : uiText("普通版", "Standard")} · v{device.version} · {device.online ? uiText("在线", "Online") : uiText("离线", "Offline")}</span>
+                  <span>{device.variant === "hd" && uiText("旧版 HD 应用 · ", "Legacy HD app · ")}{device.version && `v${device.version} · `}{online ? uiText("在线", "Online") : uiText("离线", "Offline")}</span>
                   {device.lastSeenSecs != null && <span>{lastSeen(device.lastSeenSecs)}{device.address ? " · " + device.address : ""}</span>}
                   {device.update && <span>v{device.update.version} · {statusText}</span>}
                 </div>
-                <button type="button" className="compact" disabled={Boolean(staging) || pending} onClick={() => void sendUpdate(device)}>
+                {status.active && device.version && <button type="button" className="compact" disabled={Boolean(staging) || pending} onClick={() => void sendUpdate(device)}>
                   {staging === device.id ? <LoaderCircle className="spinner" aria-hidden="true" /> : <Upload aria-hidden="true" />}{uiText("发送更新", "Send update")}
-                </button>
+                </button>}
                 <button type="button" className={"compact" + (revoking === device.id ? " danger-button" : "")} disabled={pending}
                   onClick={() => void revoke(device)} onBlur={() => setRevoking((id) => id === device.id ? null : id)}
                   title={uiText("撤销这台设备的同步和终端权限", "Revoke this device’s sync and terminal access")}>
@@ -243,10 +247,8 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
                 </button>
               </article>
             );
-          })}
-          {(status.clients?.length ?? 0) < status.devices && <p className="settings-note">{uiText("尚未上报机型的设备，请先在手机安装新版并打开 Happiest。", "If a device has not reported its model, install the latest version and open Happiest on that phone.")}</p>}
-        </section>
-      )}
+        })}
+      </section>
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
   );

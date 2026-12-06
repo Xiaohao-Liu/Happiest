@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dia Browser</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <div class="title-row"><h1>Dia Browser</h1><span id="connection" class="connection"></span></div>
+    <p class="note connection-error" id="connection-error" hidden></p>
+    <nav id="modes"><button type="button" data-mode="tabs" aria-pressed="true"></button><button type="button" data-mode="access" aria-pressed="false"></button></nav>
+    <input type="search" id="search" autocomplete="off">
+  </header>
+  <section id="access" hidden>
+    <label class="switch-row"><span id="allow-all-label"></span><input type="checkbox" role="switch" id="allow-all"></label>
+    <p class="note" id="allow-all-note"></p>
+    <h2 id="sites-heading"></h2>
+    <ul id="sites" class="list"></ul>
+    <h2 id="recent-heading"></h2>
+    <ul id="recent" class="list"></ul>
+  </section>
+  <p id="status" aria-live="polite"></p>
+  <ul id="items" class="list"></ul>
+</body>
+</html>

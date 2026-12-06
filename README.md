@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.2.5-8366e6?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.2.8-8366e6?style=flat-square">
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Android-1f1d2b?style=flat-square">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white">
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black">
@@ -27,6 +27,7 @@
 | 🖥️ **One sidebar, every machine** — local sessions use a native PTY, remote ones go over SSH; all of them are grouped by space, tag or folder with live status lights. | 🔁 **Sessions that survive** — detach or quit and the agent keeps running in tmux; reattach from the Mac or the phone, take over input when you need it. |
 | 🤝 **Tied collaboration** — agents in the same group propose self-contained tasks; you approve each one before it is filled into the target terminal. | 📋 **Monitor & board** — an event-driven monitor summarises each member: running, background jobs, needs input, waiting for your decision, to-dos and done items. |
 | 🌐 **Remote hosts** — let a Tied group reach extra servers over SSH (GPU boxes, data machines) without installing anything there. | 📱 **Android & LAN sync** — pair with a QR code; the phone opens Mac sessions directly and syncs machines, spaces, pins and recent sessions. |
+| 🧭 **Dia browser** — agents read pages and download files through Dia with your logins, after you approve each site. | |
 
 ## 🧭 How it works
 
@@ -108,18 +109,32 @@ flowchart LR
 - **Port forwarding** binds `127.0.0.1` on this device to a port on the machine over SSH. Localhost links printed in a remote terminal offer to reuse or create a forward and then open with the original path.
 - **Web previews** open in the right pane or a separate window, can be minimised to the sidebar, and are restored on the next launch.
 
+## 🧭 Dia browser for agents
+
+Agents on the Mac can read pages through your [Dia](https://www.diabrowser.com) browser, signed in as you — Overleaf, internal dashboards, anything you can open. They run the `dia-browser` command; a small Dia extension does the work and a native messaging host connects the two, so nothing stays running when Dia is closed.
+
+```bash
+dia-browser tabs --query overleaf
+dia-browser read https://www.overleaf.com/project          # rendered page as Markdown
+dia-browser fetch https://example.com/export.zip -o export.zip
+```
+
+- **You approve every new site** in a Dia window: deny, allow for 10 minutes, or always allow. Redirects to another site ask again. Agents can narrow access but never widen it.
+- **Cookies and passwords stay in Dia.** Page content is labelled as web data, not instructions. Agents can open, focus, pin and move tabs; closing one of your tabs needs your OK.
+- Open **Settings → Plugins** and use the **Dia browser** card to install the host. Then load `~/.local/share/happiest/dia-browser/extension` in `chrome://extensions`. Tied members are told about the command automatically. Details in [extensions/dia-browser](extensions/dia-browser/README.md).
+
 ## 📱 Android and LAN sync
 
 <p align="center">
   <img src="docs/images/settings-en.png" alt="Settings: general preferences and LAN sync with a paired phone" width="100%">
 </p>
 
-- **Two layouts**: the standard app shows the list, then the terminal; the HD build shows sidebar and terminal side by side. Both can be installed together, and the back button walks back through dialogs, details and the terminal.
+- **One app, two layouts**: a single APK works on phones and tablets. The standard layout shows the list, then the terminal; the HD layout shows sidebar and terminal side by side. Large screens start in HD, and you can switch any time in *Settings → General*. The back button walks back through dialogs, details and the terminal.
 - **Pair** in *Settings → LAN sync* on the Mac by generating a one-time QR code (valid for 120 s) and scanning it with the phone. Machines, names, spaces, pins and recent sessions sync both ways.
 - **Mac sessions without SSH.** Scanning authorises the phone to list, create, open, type into and end the Mac's Claude Code and Codex sessions over the paired, encrypted connection — Remote Login is not needed. Share the code only with trusted devices.
 - **Public access** is optional: enable *Allow public connections* before generating the code, forward TCP 47728 to the Mac and enter the public IPv4 on the phone.
 - **Other machines** are reached from the phone with its own SSH logins, stored in the Android Keystore (or the iOS Keychain).
-- **Updates from the Mac**: *Send update* pushes a newer APK of the same build type to a paired phone, which verifies size, SHA-256, package, version and signature before installing.
+- **Updates from the Mac**: *Send update* pushes a newer APK to a paired phone, which verifies size, SHA-256, package, version and signature before installing.
 
 <details>
 <summary><b>Sync details</b></summary>
@@ -144,8 +159,7 @@ npm run tauri -- dev                           # local development
 
 ```sh
 npm ci
-node scripts/android-build.mjs phone   # → dist-mobile/Happiest-Android-arm64.apk
-node scripts/android-build.mjs hd      # → dist-mobile/Happiest-HD-Android-arm64.apk
+node scripts/android-build.mjs   # → dist-mobile/Happiest-Android-arm64.apk (phones and tablets)
 ```
 
 iPhone shares the mobile code; an iOS release still needs Xcode and signing.

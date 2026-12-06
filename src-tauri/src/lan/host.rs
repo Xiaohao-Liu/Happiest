@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -24,9 +24,9 @@ use tokio_rustls::{
 };
 
 use super::{
-    delete, load,
+    load,
     protocol::{
-        self, is_lan, Envelope, MacTerminalAction, PairCode, Reply, Request, HANDSHAKE_TIMEOUT,
+        self, is_lan, AndroidDevice, Envelope, MacTerminalAction, PairCode, Reply, Request, HANDSHAKE_TIMEOUT,
         PORT, SERVER_NAME,
     },
     save, storage,
@@ -52,6 +52,22 @@ struct Identity {
     terminal_devices: HashSet<uuid::Uuid>,
     #[serde(default)]
     public_access: bool,
+    #[serde(default)]
+    paused: bool,
+    #[serde(default)]
+    device_records: HashMap<uuid::Uuid, PairedDevice>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct PairedDevice {
+    id: uuid::Uuid,
+    info: Option<AndroidDevice>,
+}
+
+impl Default for PairedDevice {
+    fn default() -> Self {
+        Self { id: uuid::Uuid::new_v4(), info: None }
+    }
 }
 
 impl Identity {
@@ -64,7 +80,60 @@ impl Identity {
             devices: HashSet::new(),
             terminal_devices: HashSet::new(),
             public_access: false,
+            paused: false,
+            device_records: HashMap::new(),
         })
+    }
+
+    fn load(path: &Path) -> Result<Option<Self>, SshError> {
+        let Some(mut identity) = load::<Self>(path) else { return Ok(None) };
+        if identity.devices.iter().any(|token| !identity.device_records.contains_key(token)) {
+            for token in &identity.devices {
+                identity.device_records.entry(*token).or_default();
+            }
+            save(path, &identity)?;
+        }
+        Ok(Some(identity))
+    }
+
+    fn pause(&mut self, path: &Path) -> Result<(), SshError> {
+        if self.paused {
+            return Ok(());
+        }
+        self.paused = true;
+        if let Err(error) = save(path, self) {
+            self.paused = false;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn status(&self, active: bool, mut clients: Vec<DeviceStatus>) -> HostStatus {
+        let reported: HashSet<_> = clients.iter().map(|device| device.id).collect();
+        clients.extend(self.devices.iter().filter_map(|token| {
+            let device = self.device_records.get(token)?;
+            (!reported.contains(&device.id)).then(|| DeviceStatus::offline(device.id, device.info.as_ref()))
+        }));
+        DeviceStatus::sort(&mut clients);
+        HostStatus { active, devices: self.devices.len(), clients, public_access: self.public_access }
+    }
+
+    fn revoke(&mut self, path: &Path, id: uuid::Uuid) -> Result<uuid::Uuid, SshError> {
+        let token = self.device_records.iter().find_map(|(token, record)|
+            (record.id == id && self.devices.contains(token)).then_some(*token)
+        ).ok_or("找不到此配对设备。")?;
+        let record = self.device_records.remove(&token).expect("record resolved above");
+        self.devices.remove(&token);
+        let terminal = self.terminal_devices.remove(&token);
+        if let Err(error) = save(path, self) {
+            self.device_records.insert(token, record);
+            self.devices.insert(token);
+            if terminal {
+                self.terminal_devices.insert(token);
+            }
+            return Err(error);
+        }
+        Ok(token)
     }
 
     fn acceptor(&self) -> Result<TlsAcceptor, SshError> {
@@ -144,7 +213,7 @@ struct Authorization {
     stopped: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
     active: bool,
@@ -241,9 +310,12 @@ pub async fn restore_host(app: AppHandle) {
     let Ok(path) = storage(&app, HOST_RECORD) else {
         return;
     };
-    let Some(identity) = load(&path) else { return };
     let state = app.state::<LanState>();
     let mut host = state.host.lock().await;
+    let Ok(Some(identity)) = Identity::load(&path) else { return };
+    if identity.paused {
+        return;
+    }
     if host.is_none() {
         *host = Host::start(path, identity, &app).await.ok();
     }
@@ -260,7 +332,8 @@ pub async fn lan_host_offer(
     let mut host = state.host.lock().await;
     if host.is_none() {
         let path = storage(&app, HOST_RECORD)?;
-        let identity = load(&path).map(Ok).unwrap_or_else(Identity::generate)?;
+        let mut identity = Identity::load(&path)?.map(Ok).unwrap_or_else(Identity::generate)?;
+        identity.paused = false;
         *host = Some(Host::start(path, identity, &app).await?);
     }
     host.as_ref()
@@ -269,57 +342,31 @@ pub async fn lan_host_offer(
 }
 
 #[tauri::command]
-pub async fn lan_host_status(state: State<'_, LanState>) -> Result<HostStatus, SshError> {
+pub async fn lan_host_status(app: AppHandle, state: State<'_, LanState>) -> Result<HostStatus, SshError> {
     let host = state.host.lock().await;
-    let devices = host.as_ref().map_or(0, |host| {
-        host.shared
-            .authorization
-            .lock()
-            .unwrap()
-            .identity
-            .devices
-            .len()
-    });
-    Ok(HostStatus {
-        active: host.is_some(),
-        devices,
-        public_access: host.as_ref().is_some_and(|host| {
-            host.shared
-                .authorization
-                .lock()
-                .unwrap()
-                .identity
-                .public_access
-        }),
-        clients: host
-            .as_ref()
-            .map(|host| host.devices().status(&host.shared.guard.seen.lock().unwrap()))
-            .unwrap_or_default(),
-    })
+    if let Some(host) = host.as_ref() {
+        let auth = host.shared.authorization.lock().unwrap();
+        let clients = host.devices().status(&host.shared.guard.seen.lock().unwrap());
+        return Ok(auth.identity.status(true, clients));
+    }
+    let path = storage(&app, HOST_RECORD)?;
+    Ok(Identity::load(&path)?.map(|identity| identity.status(false, Vec::new())).unwrap_or_default())
 }
 
 /// Revokes one paired phone without stopping sync for the others.
 #[tauri::command]
-pub async fn lan_host_revoke(state: State<'_, LanState>, id: uuid::Uuid) -> Result<(), SshError> {
+pub async fn lan_host_revoke(app: AppHandle, state: State<'_, LanState>, id: uuid::Uuid) -> Result<(), SshError> {
     let host = state.host.lock().await;
-    let host = host.as_ref().ok_or("局域网同步未开启。")?;
-    let token = host.devices().token_for(id).ok_or("找不到此配对设备。")?;
-    let mut auth = host.shared.authorization.lock().unwrap();
-    let mut identity_devices = auth.identity.devices.clone();
-    let mut terminal_devices = auth.identity.terminal_devices.clone();
-    identity_devices.remove(&token);
-    terminal_devices.remove(&token);
-    let previous = (
-        std::mem::replace(&mut auth.identity.devices, identity_devices),
-        std::mem::replace(&mut auth.identity.terminal_devices, terminal_devices),
-    );
-    if let Err(error) = save(&host.shared.path, &auth.identity) {
-        (auth.identity.devices, auth.identity.terminal_devices) = previous;
-        return Err(error);
+    if let Some(host) = host.as_ref() {
+        let mut auth = host.shared.authorization.lock().unwrap();
+        let token = auth.identity.revoke(&host.shared.path, id)?;
+        host.devices().forget(token);
+        host.shared.guard.seen.lock().unwrap().remove(&token);
+    } else {
+        let path = storage(&app, HOST_RECORD)?;
+        let mut identity = Identity::load(&path)?.ok_or("找不到此配对设备。")?;
+        identity.revoke(&path, id)?;
     }
-    drop(auth);
-    host.devices().forget(token);
-    host.shared.guard.seen.lock().unwrap().remove(&token);
     Ok(())
 }
 
@@ -376,11 +423,11 @@ pub async fn lan_host_stop(app: AppHandle, state: State<'_, LanState>) -> Result
     let path = storage(&app, HOST_RECORD)?;
     if let Some(current) = host.as_ref() {
         let mut auth = current.shared.authorization.lock().unwrap();
-        delete(&path)?;
+        auth.identity.pause(&path)?;
         auth.stopped = true;
         let _ = current.stop.send(true);
-    } else {
-        delete(&path)?;
+    } else if let Some(mut identity) = Identity::load(&path)? {
+        identity.pause(&path)?;
     }
     host.take();
     Ok(())
@@ -448,18 +495,47 @@ impl HostShared {
             return Ok(json!(token));
         }
         if auth.identity.devices.len() >= 12 {
-            return Err("已达到配对设备上限。可以在 Mac 上停止同步后重新配对。".into());
+            return Err("已达到配对设备上限。请先在 Mac 上取消配对一台设备。".into());
         }
         let token = uuid::Uuid::new_v4();
         auth.identity.devices.insert(token);
         auth.identity.terminal_devices.insert(token);
+        auth.identity.device_records.insert(token, PairedDevice::default());
         if let Err(error) = save(&self.path, &auth.identity) {
             auth.identity.devices.remove(&token);
             auth.identity.terminal_devices.remove(&token);
+            auth.identity.device_records.remove(&token);
             return Err(error);
         }
         auth.offer = None;
         Ok(json!(token))
+    }
+
+    fn report(&self, token: uuid::Uuid, info: AndroidDevice, ready: Option<uuid::Uuid>) -> Reply {
+        let info = Devices::clean_info(info)?;
+        let mut auth = self.authorization.lock().unwrap();
+        if auth.stopped || !auth.identity.devices.contains(&token) {
+            return Err("配对已失效，请重新扫描 Mac 二维码。".into());
+        }
+        let records = &mut auth.identity.device_records;
+        let previous = records.get(&token).cloned();
+        let record = records.entry(token).or_default();
+        if record.info.as_ref().is_some_and(|previous| previous.package != info.package) {
+            return Err("此配对的应用版本类型已改变，请重新配对。".into());
+        }
+        let id = record.id;
+        if record.info.as_ref() != Some(&info) {
+            record.info = Some(info.clone());
+            if let Err(error) = save(&self.path, &auth.identity) {
+                if let Some(previous) = previous {
+                    auth.identity.device_records.insert(token, previous);
+                } else {
+                    auth.identity.device_records.remove(&token);
+                }
+                return Err(error);
+            }
+        }
+        self.devices.report(token, id, info, ready)
     }
 
     fn dispatch(&self, request: Request, terminal_allowed: bool) -> Reply {
@@ -524,7 +600,7 @@ async fn handle(
         .contains(&token);
     match request {
         Request::AndroidReport { device, ready } => {
-            protocol::send(&mut stream, &shared.devices.report(token, device, ready)).await
+            protocol::send(&mut stream, &shared.report(token, device, ready)).await
         }
         Request::AndroidDownload { id } => shared.devices.download(&mut stream, token, id).await,
         Request::MacTerminal { .. } | Request::MacFiles { .. } if !terminal_allowed => {
@@ -582,6 +658,43 @@ pub(crate) type HostStream = tokio_util::codec::Framed<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn revoking_a_pairing_while_sync_is_off_persists() {
+        use super::*;
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(HOST_RECORD);
+        let removed = uuid::Uuid::new_v4();
+        let kept = uuid::Uuid::new_v4();
+        let mut identity = Identity::generate().unwrap();
+        identity.devices.extend([removed, kept]);
+        identity.terminal_devices.extend([removed, kept]);
+        // An older record has pairing tokens but no public device IDs.
+        save(&path, &identity).unwrap();
+        let mut identity = Identity::load(&path).unwrap().unwrap();
+        let id = identity.device_records[&removed].id;
+        assert_ne!(id, removed);
+        identity.device_records.get_mut(&kept).unwrap().info = Some(AndroidDevice {
+            model: "Tablet".into(), manufacturer: "Example".into(),
+            package: "dev.happiest.prototype".into(), version: "0.2.8".into(), version_code: 2008,
+        });
+        identity.pause(&path).unwrap();
+
+        let mut paused = Identity::load(&path).unwrap().unwrap();
+        assert!(paused.paused);
+        let rows = serde_json::to_value(paused.status(false, Vec::new())).unwrap();
+        assert_eq!(rows["devices"], 2);
+        assert!(rows["clients"].as_array().unwrap().iter().all(|row| row["online"] == false));
+        assert!(rows["clients"].as_array().unwrap().iter().any(|row| row["model"] == "Tablet"));
+        assert_eq!(paused.revoke(&path, id).unwrap(), removed);
+
+        let after = Identity::load(&path).unwrap().unwrap();
+        assert!(after.paused);
+        assert_eq!(after.devices, HashSet::from([kept]));
+        assert_eq!(after.terminal_devices, HashSet::from([kept]));
+        assert_eq!(after.status(false, Vec::new()).clients.len(), 1);
+    }
+
     use super::*;
     use futures_util::StreamExt;
 

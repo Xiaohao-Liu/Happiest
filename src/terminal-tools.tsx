@@ -1,6 +1,7 @@
 import { uiText } from "./ui-language";
 import { Copy, FilePlus, FolderOpen, LoaderCircle, Upload, X } from "lucide-react";
 import { useId, useRef, useState, type MouseEvent } from "react";
+import { interfaceScale, layoutRect } from "./workbench-scale";
 
 export type ContextFiles = { paths: string[]; uploading: boolean; error: string };
 
@@ -12,9 +13,10 @@ export function AddContextFile({ disabled, uploading, onUpload, onBrowse }: {
   function place(event: MouseEvent<HTMLButtonElement>) {
     const panel = menu.current;
     if (!panel) return;
-    const button = event.currentTarget.getBoundingClientRect();
-    panel.style.left = Math.max(8, button.right - Math.min(210, window.innerWidth - 16)) + "px";
-    panel.style.top = Math.max(8, Math.min(button.bottom + 4, window.innerHeight - 85)) + "px";
+    const button = layoutRect(event.currentTarget);
+    const scale = interfaceScale();
+    panel.style.left = Math.max(8, button.right - Math.min(210, window.innerWidth / scale - 16)) + "px";
+    panel.style.top = Math.max(8, Math.min(button.bottom + 4, window.innerHeight / scale - 85)) + "px";
   }
 
   function choose(action: () => void) {

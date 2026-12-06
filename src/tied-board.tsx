@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { SessionActivity } from "./machines";
 import { monitorModels, type TiedBoard } from "./tied-monitor";
 import { uiText } from "./ui-language";
+import { interfaceScale, layoutRect } from "./workbench-scale";
 
 export type TiedBoardSession = {
   id: string; title: string; role?: string; activity?: SessionActivity; instruction?: string;
@@ -108,23 +109,29 @@ function Counts({ todo, done }: { todo: number; done: number }) {
 
 function place(anchor: HTMLElement, popup: HTMLElement, preferred: number) {
   const viewport = window.visualViewport;
+  const scale = interfaceScale();
+  const viewportWidth = (viewport?.width ?? window.innerWidth) / scale;
+  const viewportHeight = (viewport?.height ?? window.innerHeight) / scale;
+  const viewportLeft = (viewport?.offsetLeft ?? 0) / scale;
+  const viewportTop = (viewport?.offsetTop ?? 0) / scale;
+  const windowHeight = window.innerHeight / scale;
   const edge = 8;
-  const left = (viewport?.offsetLeft ?? 0) + edge;
-  const top = (viewport?.offsetTop ?? 0) + edge;
-  const width = Math.min(preferred, (viewport?.width ?? window.innerWidth) - edge * 2);
-  const bottom = top + (viewport?.height ?? window.innerHeight) - edge * 2;
+  const left = viewportLeft + edge;
+  const top = viewportTop + edge;
+  const width = Math.min(preferred, viewportWidth - edge * 2);
+  const bottom = top + viewportHeight - edge * 2;
   const height = Math.max(0, bottom - top);
   popup.style.width = width + "px";
   if (popup.classList.contains("tied-member-popup") && matchMedia("(max-width: 600px), (pointer: coarse)").matches) {
-    popup.style.width = (viewport?.width ?? window.innerWidth) + "px";
-    popup.style.left = (viewport?.offsetLeft ?? 0) + "px";
+    popup.style.width = viewportWidth + "px";
+    popup.style.left = viewportLeft + "px";
     popup.style.top = "auto";
-    popup.style.bottom = Math.max(0, window.innerHeight - bottom - edge) + "px";
+    popup.style.bottom = Math.max(0, windowHeight - bottom - edge) + "px";
     popup.style.maxHeight = Math.round(height * 0.58) + "px";
     return Math.round(height * 0.58);
   }
-  const rect = anchor.getBoundingClientRect();
-  const right = left + (viewport?.width ?? window.innerWidth) - edge * 2;
+  const rect = layoutRect(anchor);
+  const right = left + viewportWidth - edge * 2;
   const beside = rect.right + edge + width <= right;
   const maxHeight = Math.min(610, height);
   const below = bottom - rect.bottom - edge;
@@ -134,7 +141,7 @@ function place(anchor: HTMLElement, popup: HTMLElement, preferred: number) {
   popup.style.left = (beside ? rect.right + edge : Math.max(left, Math.min(rect.left, right - width))) + "px";
   popup.style.top = beside ? Math.max(top, Math.min(rect.top, bottom - Math.min(maxHeight, 410))) + "px"
     : useAbove ? "auto" : Math.max(top, rect.bottom + edge) + "px";
-  popup.style.bottom = !beside && useAbove ? Math.max(edge, window.innerHeight - rect.top + edge) + "px" : "auto";
+  popup.style.bottom = !beside && useAbove ? Math.max(edge, windowHeight - rect.top + edge) + "px" : "auto";
   popup.style.maxHeight = (beside ? Math.min(allocated, bottom - parseFloat(popup.style.top)) : allocated) + "px";
   return Number.parseFloat(popup.style.maxHeight);
 }

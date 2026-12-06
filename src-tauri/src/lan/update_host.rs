@@ -45,7 +45,7 @@ pub(super) struct Bundle {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceStatus {
-    id: Uuid,
+    pub(super) id: Uuid,
     model: String,
     manufacturer: String,
     variant: &'static str,
@@ -63,8 +63,28 @@ struct DeviceUpdate {
     status: &'static str,
 }
 
+impl DeviceStatus {
+    pub(super) fn offline(id: Uuid, info: Option<&AndroidDevice>) -> Self {
+        Self {
+            id,
+            model: info.map(|device| device.model.clone()).unwrap_or_default(),
+            manufacturer: info.map(|device| device.manufacturer.clone()).unwrap_or_default(),
+            variant: info.and_then(|device| protocol::android_variant(&device.package)).unwrap_or("phone"),
+            version: info.map(|device| device.version.clone()).unwrap_or_default(),
+            online: false,
+            last_seen_secs: None,
+            address: None,
+            update: None,
+        }
+    }
+
+    pub(super) fn sort(rows: &mut [Self]) {
+        rows.sort_by(|a, b| (&a.model, &a.variant, a.id).cmp(&(&b.model, &b.variant, b.id)));
+    }
+}
+
 impl Devices {
-    pub fn report(&self, token: Uuid, mut info: AndroidDevice, ready: Option<Uuid>) -> Reply {
+    pub(super) fn clean_info(mut info: AndroidDevice) -> Result<AndroidDevice, SshError> {
         if protocol::android_variant(&info.package).is_none() || info.version_code == 0 {
             return Err("设备版本信息无效。".into());
         }
@@ -76,9 +96,13 @@ impl Devices {
                 .take(80)
                 .collect();
         }
+        Ok(info)
+    }
+
+    pub fn report(&self, token: Uuid, id: Uuid, info: AndroidDevice, ready: Option<Uuid>) -> Reply {
         let mut devices = self.0.lock().unwrap();
         let device = devices.entry(token).or_insert_with(|| ConnectedDevice {
-            id: Uuid::new_v4(),
+            id,
             info: info.clone(),
             last_seen: Instant::now(),
             ready: None,
@@ -126,13 +150,8 @@ impl Devices {
                 }),
             })
             .collect();
-        rows.sort_by(|a, b| (&a.model, &a.variant, a.id).cmp(&(&b.model, &b.variant, b.id)));
+        DeviceStatus::sort(&mut rows);
         rows
-    }
-
-    /// Maps the public row id shown on the Mac back to the device's pairing token.
-    pub(super) fn token_for(&self, id: Uuid) -> Option<Uuid> {
-        self.0.lock().unwrap().iter().find(|(_, device)| device.id == id).map(|(token, _)| *token)
     }
 
     pub(super) fn forget(&self, token: Uuid) {

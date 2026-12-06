@@ -1,5 +1,6 @@
 import { uiText } from "./ui-language";
 import { SessionDirectoryCopy, SessionIdCopy } from "./session-id-copy";
+import { interfaceScale, layoutRect } from "./workbench-scale";
 import type { Agent } from "./agents";
 import {  ArrowRightLeft, Ellipsis, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 import { useId, useRef, type MouseEvent } from "react";
@@ -25,11 +26,11 @@ export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied
   function place(event: MouseEvent<HTMLButtonElement>) {
     const panel = menu.current;
     if (!panel) return;
-    const anchor = event.currentTarget.getBoundingClientRect();
+    const anchor = layoutRect(event.currentTarget);
     panel.style.left = Math.max(8, anchor.right - 172) + "px";
     const count = panel.querySelectorAll("button").length;
     const height = count * 34 + 10;
-    panel.style.top = Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - height)) + "px";
+    panel.style.top = Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight / interfaceScale() - height)) + "px";
   }
 
   function choose(action: () => void) {

@@ -21,7 +21,7 @@ Happiest 是一个面向 Claude Code、Codex 和 Antigravity 的跨机器终端�
 
 Mac 工作台采用三栏。左侧显示跨机器会话，中央显示原生终端，右侧按需展开当前会话的项目文件。手机端把会话列表、终端、文件做成独立页面，点会话直接进入全屏终端。各端都显示会话的机器、目录、CLI 和连接状态。手机终端提供 Ctrl、Esc、Tab、方向键和 Ctrl+C，可通过系统输入法输入中文。软键盘弹出、旋转屏幕或切换前台时重新计算 PTY 尺寸。
 
-Android 普通版和 HD 版共用 React、xterm.js 和 Tauri 客户端。普通版默认分操作页和终端，HD 版默认沿用 Mac 工作台。两个 APK 使用独立应用标识，同一安装内可切换布局。
+Android 只构建一个通用 APK，共用 React、xterm.js 和 Tauri 客户端。普通布局分操作页和终端，HD 布局沿用 Mac 工作台；屏幕最短边不少于 600 dp 时默认 HD 布局，设置中可切换。
 
 各设备通过独立的 SSH 连接访问开发机。扫码配对建立局域网 TLS 同步通道，双向交换开发机地址、端口、用户名、别名和最近打开的会话记录。Mac 本机的会话例外：扫码同时授予该手机终端权限，手机经同一 TLS 通道（TCP 47728）请求 Mac 列出、新建、结束会话，并通过长连接接入 Mac 本机的 tmux 会话，Mac 无需开启远程登录。终端长连接每 15 秒双向心跳，任一端 45 秒无数据即断开，Mac 随即释放对应的 tmux 客户端。旧版配对设备需重新扫码才能获得终端权限。机器按 SSH 端点合并，会话按端点和 tmux 标识合并。各设备校验 SSH 主机指纹并使用本端凭据。开发机返回实时会话、终端和文件数据。手机在前台轮询 Mac，同步断开时可继续访问开发机。配对码单次有效。Mac 可单独移除某台设备，也可停止同步撤销全部设备。同一地址 10 分钟内配对或令牌校验失败 8 次后，Mac 会暂时拒绝该地址的连接。设备列表显示本次运行期间各设备的最近连接时间和地址。
 
@@ -142,6 +142,7 @@ CLI 对话历史由远端 CLI 保存，终端画面由 tmux 维持。应用侧�
 - 主机指纹改变时中止连接，展示旧值和新值供用户核对。密码、私钥口令与密文留在凭据链路中，机器列表及诊断日志只显示认证方式、引用与结果。CLI 的账户令牌由远端 CLI 管理。
 - 启动命令由已知 CLI 和固定操作生成。远端路径、CLI 路径和 ID 分别校验并按远端 shell 规则编码，在支持的系统上使用固定的引导方式。文件操作走 SFTP 接口。覆盖空格、引号、Unicode 和前导连字符路径的测试。
 - 终端输出交给 xterm.js 处理。默认关闭终端控制序列写入系统剪贴板和自动打开链接，防止远端输出触发桌面操作。保留用户主动复制、粘贴和 CLI 原生确认。
+- Dia 浏览器不在 Happiest 进程里运行。Happiest 只把插件、连接程序（`src-tauri/src/dia-browser.py`）和本机消息通道登记文件写到用户目录（Dia 从 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts` 读取登记文件，不读自己的配置目录），启动时按内容更新已安装的文件。连接程序由 Dia 启动，在 `~/.local/share/happiest/dia-browser/dia.sock`（权限 0600）上接收 `dia-browser` 命令的请求。插件只接受固定 ID 对应的连接程序，网站授权只在 Dia 弹窗中给出；通过 socket 只能撤销授权，不能扩大授权。插件不读取 Cookie，网页内容按不可信数据返回给 Agent。
 
 [Tauri Capabilities](https://v2.tauri.app/security/capabilities/) · [xterm.js 安全指南](https://xtermjs.org/docs/guides/security/)
 

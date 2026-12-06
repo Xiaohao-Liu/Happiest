@@ -5,6 +5,7 @@ import { agentNames, agents, type Agent } from "./agents";
 import { pollWhileVisible } from "./activity-state";
 import { AgentLogo } from "./agent-logo";
 import { getUiLanguage, uiText } from "./ui-language";
+import { interfaceScale, layoutRect } from "./workbench-scale";
 
 export type SpaceQuotaTarget = { machineId: string; name: string; pairedMac: boolean; online: boolean; agent: Agent };
 
@@ -53,11 +54,12 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
   return <>
     <button type="button" className="icon-button space-quota-button" data-agent={agent} popoverTarget={id} disabled={!enabled}
       title={title + " · " + hint} aria-label={title + " · " + hint} onClick={(event) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        const width = Math.min(300, window.innerWidth - 16);
+        const rect = layoutRect(event.currentTarget);
+        const viewportWidth = window.innerWidth / interfaceScale();
+        const width = Math.min(300, viewportWidth - 16);
         const popover = panel.current;
         if (!popover) return;
-        popover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+        popover.style.left = `${Math.max(8, Math.min(rect.left, viewportWidth - width - 8))}px`;
         popover.style.top = `${rect.bottom + 5}px`;
       }}>
       <QuotaRing value={lowest} />

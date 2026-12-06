@@ -1,4 +1,5 @@
 import { uiText } from "./ui-language";
+import { interfaceScale } from "./workbench-scale";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 export type SidebarWidths = { left?: number; right?: number };
@@ -21,22 +22,22 @@ export function PanelResize({ side, panel, onResize }: {
     const app = element.closest<HTMLElement>(".app");
     const sidebar = left ? null : app?.querySelector<HTMLElement>(".sidebar");
     const measure = () => {
-      setWidth(Math.round(element.getBoundingClientRect().width));
+      setWidth(element.offsetWidth);
       if (left || !app) return;
       const terminalMinimum = parseFloat(getComputedStyle(app).getPropertyValue("--terminal-min"));
-      const available = app.clientWidth - (sidebar?.getBoundingClientRect().width ?? 0) - terminalMinimum;
+      const available = app.clientWidth - (sidebar?.offsetWidth ?? 0) - terminalMinimum;
       setMaximum(Math.max(minimum, Math.floor(Math.min(app.clientWidth / 2, available))));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    if (!left && app) observer.observe(app);
+    if (app) observer.observe(app);
     if (sidebar) observer.observe(sidebar);
     measure();
     return () => observer.disconnect();
   }, [left, minimum, panel]);
 
   const set = (next: number) => onResize(Math.max(minimum, Math.min(maximum, Math.round(next))));
-  const measuredWidth = () => panel.current?.getBoundingClientRect().width ?? width;
+  const measuredWidth = () => panel.current?.offsetWidth ?? width;
   const direction = left ? 1 : -1;
 
   return <div className={"panel-resize panel-resize-" + side} role="separator" tabIndex={0}
@@ -52,7 +53,7 @@ export function PanelResize({ side, panel, onResize }: {
     }}
     onPointerMove={(event) => {
       if (drag.current && event.currentTarget.hasPointerCapture(event.pointerId)) {
-        set(drag.current.width + direction * (event.clientX - drag.current.start));
+        set(drag.current.width + direction * (event.clientX - drag.current.start) / interfaceScale());
       }
     }}
     onLostPointerCapture={(event) => {

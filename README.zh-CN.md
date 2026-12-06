@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="版本" src="https://img.shields.io/badge/version-0.2.5-8366e6?style=flat-square">
+  <img alt="版本" src="https://img.shields.io/badge/version-0.2.8-8366e6?style=flat-square">
   <img alt="平台" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Android-1f1d2b?style=flat-square">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white">
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black">
@@ -27,6 +27,7 @@
 | 🖥️ **一个侧栏，所有机器**：本机会话使用系统伪终端，其他机器走 SSH；按空间、标签或目录分组，状态灯实时更新。 | 🔁 **会话不会丢**：分离或退出应用后，Agent 继续在 tmux 里运行；可以从 Mac 或手机接回，需要时接管输入。 |
 | 🤝 **Tied 协作**：同组 Agent 互相提出完整的任务，每一项都要你批准后才会填入目标终端。 | 📋 **Monitor 与看板**：事件触发的 Monitor 为每个成员整理状态：运行中、后台任务、待确认、待你决定、待做和已完成。 |
 | 🌐 **远程主机**：让 Tied 组通过 SSH 使用更多服务器（GPU 机、数据机），远程主机上不需要安装任何东西。 | 📱 **Android 与局域网同步**：扫码配对后，手机可以直接打开 Mac 上的会话，并同步机器、空间、置顶和最近会话。 |
+| 🧭 **Dia 浏览器**：Agent 经你授权后，通过 Dia 用你的登录状态读取网页、下载文件。 | |
 
 ## 🧭 工作方式
 
@@ -108,18 +109,32 @@ flowchart LR
 - **端口转发**把本设备的 `127.0.0.1` 通过 SSH 绑定到机器上的端口。远程终端里打印的 localhost 链接会提示复用或新建转发，再按原路径打开。
 - **网页预览**可以在右侧面板或独立窗口中打开，也能收到侧栏，下次启动时会恢复。
 
+## 🧭 给 Agent 用的 Dia 浏览器
+
+Mac 上的 Agent 可以通过你的 [Dia](https://www.diabrowser.com) 浏览器读取网页，并带上你的登录状态，比如 Overleaf、内部后台，以及任何你能打开的页面。Agent 运行 `dia-browser` 命令，由 Dia 里的一个小插件完成实际操作，两者通过 Chromium 的本机消息通道连接。Dia 关闭后不会留下任何常驻进程。
+
+```bash
+dia-browser tabs --query overleaf
+dia-browser read https://www.overleaf.com/project          # 渲染后的页面，输出为 Markdown
+dia-browser fetch https://example.com/export.zip -o export.zip
+```
+
+- **每个新网站都要你授权**：Dia 会弹出窗口，选项是「拒绝 / 允许 10 分钟 / 始终允许此网站」。页面跳转到其他网站时会再问一次。Agent 只能撤销授权，不能扩大授权。
+- **Cookie 和密码始终留在 Dia 里。** Agent 拿到的网页内容会标注为网页数据，不当作指令。Agent 可以打开、切换、固定和移动标签页；关闭你自己的标签页需要你确认。
+- 打开**设置 → 插件**，在「Dia 浏览器」卡片中安装连接程序，然后在 `chrome://extensions` 加载 `~/.local/share/happiest/dia-browser/extension`。Tied 组成员会自动收到命令说明。详见 [extensions/dia-browser](extensions/dia-browser/README.md)。
+
 ## 📱 Android 与局域网同步
 
 <p align="center">
   <img src="docs/images/settings-zh.png" alt="设置：通用偏好，以及已配对手机的局域网同步" width="100%">
 </p>
 
-- **两种布局**：普通版先显示列表再进入终端，HD 版并排显示侧栏和终端。两版可以同时安装，返回键会依次退出弹窗、详情和终端。
+- **一个 App，两种布局**：同一个 APK 适用于手机和平板。普通布局先显示列表再进入终端，HD 布局并排显示侧栏和终端。大屏设备默认使用 HD 布局，随时可以在「设置 → 通用」切换。返回键会依次退出弹窗、详情和终端。
 - **配对**：在 Mac 的「设置 → 局域网同步」生成一次性二维码（120 秒内有效），用手机扫描。机器、名称、空间、置顶和最近会话双向同步。
 - **不经 SSH 打开 Mac 会话。** 扫码即授权这部手机通过已配对的加密连接，列出、新建、打开、输入和结束 Mac 上的 Claude Code 与 Codex 会话，不需要开启「远程登录」。请只把二维码给信任的设备。
 - **公网连接**可选：生成二维码前打开「允许公网连接」，把 TCP 47728 端口转发到 Mac，在手机上填写公网 IPv4。
 - **其他机器**由手机用自己保存的 SSH 登录直接连接，凭据保存在 Android Keystore（iOS 为钥匙串）中。
-- **从 Mac 推送更新**：「发送更新」把同类型、版本更高的 APK 发给已配对的手机，手机校验大小、SHA-256、包名、版本和签名后再安装。
+- **从 Mac 推送更新**：「发送更新」把版本更高的 APK 发给已配对的手机，手机校验大小、SHA-256、包名、版本和签名后再安装。
 
 <details>
 <summary><b>同步细节</b></summary>
@@ -144,8 +159,7 @@ npm run tauri -- dev                           # 本地开发
 
 ```sh
 npm ci
-node scripts/android-build.mjs phone   # → dist-mobile/Happiest-Android-arm64.apk
-node scripts/android-build.mjs hd      # → dist-mobile/Happiest-HD-Android-arm64.apk
+node scripts/android-build.mjs   # → dist-mobile/Happiest-Android-arm64.apk（手机和平板通用）
 ```
 
 iPhone 与 Android 共用移动端代码，iOS 发行仍需要 Xcode 和签名。

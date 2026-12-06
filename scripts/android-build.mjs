@@ -5,12 +5,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
-const layout = process.argv[2] ?? "phone";
-if (layout !== "phone" && layout !== "hd") throw new Error("Expected phone or hd.");
+// A single universal APK (package dev.happiest.prototype). The layout is chosen at runtime from the
+// screen size and can be changed in Settings, so there is no separate HD build any more.
+if (process.argv[2] && process.argv[2] !== "universal") {
+  throw new Error("The Android build no longer has phone/HD variants. Run: node scripts/android-build.mjs");
+}
+const { VITE_HAPPIEST_MOBILE_LAYOUT: _layout, HAPPIEST_ANDROID_VARIANT: _variant, ...inherited } = process.env;
 const env = {
-  ...process.env,
-  VITE_HAPPIEST_MOBILE_LAYOUT: layout,
-  HAPPIEST_ANDROID_VARIANT: layout,
+  ...inherited,
   CARGO_PROFILE_DEV_DEBUG: "0",
   CARGO_PROFILE_DEV_STRIP: "symbols",
 };
@@ -87,7 +89,7 @@ if (!xml.includes("android:roundIcon")) {
 }
 writeFileSync(manifest, xml);
 
-const artifacts = join("dist-mobile", layout === "hd" ? "Happiest-HD-Android-arm64.apk" : "Happiest-Android-arm64.apk");
+const artifacts = join("dist-mobile", "Happiest-Android-arm64.apk");
 const apk = join(android, "app/build/outputs/apk/universal/debug/app-universal-debug.apk");
 rmSync(apk, { force: true });
 run(["android", "build", "--debug", "--apk", "--target", "aarch64"]);
