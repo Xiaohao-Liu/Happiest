@@ -1,40 +1,101 @@
 import { uiText } from "./ui-language";
 import { Copy, FilePlus, FolderOpen, LoaderCircle, Upload, X } from "lucide-react";
-import { useId, useRef, useState, type MouseEvent } from "react";
-import { interfaceScale, layoutRect } from "./workbench-scale";
+import { useRef, useState, type RefObject } from "react";
+import { androidClient } from "./native";
 
 export type ContextFiles = { paths: string[]; uploading: boolean; error: string };
 
-export function AddContextFile({ disabled, uploading, onUpload, onBrowse }: {
-  disabled: boolean; uploading: boolean; onUpload: () => void; onBrowse: () => void;
+export function AddContextFile({ disabled, uploading, onOpen }: {
+  disabled: boolean; uploading: boolean; onOpen: () => void;
 }) {
-  const id = useId();
-  const menu = useRef<HTMLDivElement>(null);
-  function place(event: MouseEvent<HTMLButtonElement>) {
-    const panel = menu.current;
-    if (!panel) return;
-    const button = layoutRect(event.currentTarget);
-    const scale = interfaceScale();
-    panel.style.left = Math.max(8, button.right - Math.min(210, window.innerWidth / scale - 16)) + "px";
-    panel.style.top = Math.max(8, Math.min(button.bottom + 4, window.innerHeight / scale - 85)) + "px";
-  }
+  return <button type="button" className="icon-button" aria-label={uiText("添加文件", "Add files")}
+    title={uiText("添加会话文件", "Add session files")} disabled={disabled || uploading} aria-haspopup="dialog" onClick={onOpen}>
+    {uploading ? <LoaderCircle className="spinner" aria-hidden="true" /> : <FilePlus aria-hidden="true" />}
+  </button>;
+}
 
-  function choose(action: () => void) {
-    menu.current?.hidePopover();
-    action();
-  }
-
-  return <>
-    <button type="button" className="icon-button" aria-label={uiText("添加文件", "Add file")}
-      title={uiText("添加会话文件", "Add a session file")} disabled={disabled || uploading} popoverTarget={id} onClick={place}>
-      {uploading ? <LoaderCircle className="spinner" aria-hidden="true" /> : <FilePlus aria-hidden="true" />}
-    </button>
-    <div ref={menu} id={id} popover="auto" className="session-action-menu context-file-menu" role="group"
-      aria-label={uiText("添加文件方式", "Ways to add a file")}>
-      <button type="button" onClick={() => choose(onUpload)}><Upload aria-hidden="true" />{uiText("从这台设备上传", "Upload from this device")}</button>
-      <button type="button" onClick={() => choose(onBrowse)}><FolderOpen aria-hidden="true" />{uiText("从会话目录选择", "Choose from the session directory")}</button>
+export function ContextFilePicker({ area, nativeOver, disabled, uploading, error, onPickLocal, onBrowse, onFiles }: {
+  area: RefObject<HTMLDivElement | null>; nativeOver: boolean; disabled: boolean; uploading: boolean; error: string;
+  onPickLocal: () => void; onBrowse: () => void; onFiles: (files: File[], clipboard?: boolean) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  return <div className="context-file-picker" onPaste={(event) => {
+    event.preventDefault();
+    const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
+    if (!images.length) {
+      for (const item of event.clipboardData.items) {
+        if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+        const file = item.getAsFile();
+        if (file) images.push(file);
+      }
+    }
+    if (!disabled && images.length) onFiles(images, true);
+  }}>
+    <div ref={area} className="context-file-drop-zone" data-over={!disabled && (nativeOver || over)}
+      onDragOver={(event) => {
+        event.preventDefault();
+        const acceptsFiles = !disabled && event.dataTransfer.types.includes("Files");
+        event.dataTransfer.dropEffect = acceptsFiles ? "copy" : "none";
+        setOver(acceptsFiles);
+      }}
+      onDragLeave={(event) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setOver(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setOver(false);
+        if (!disabled && event.dataTransfer.files.length) onFiles(Array.from(event.dataTransfer.files));
+      }}>
+      <Upload aria-hidden="true" />
+      <strong>{uiText("将文件拖到这里", "Drop files here")}</strong>
+      <div ref={(element) => { element?.setAttribute("autofocus", ""); }} className="context-image-paste"
+        aria-label={uiText("粘贴剪贴板里的图片", "Paste an image from the clipboard")}
+        role="textbox" aria-disabled={disabled} tabIndex={disabled ? -1 : 0} contentEditable={!disabled}
+        inputMode="none" suppressContentEditableWarning onBeforeInput={(event) => event.preventDefault()}
+        onKeyDown={(event) => {
+          if (!event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.key === "Enter" || event.key === "Backspace" || event.key === "Delete")) {
+            event.preventDefault();
+          }
+        }}>
+        {uiText(androidClient ? "或长按此处粘贴图片" : "或按 ⌘V 粘贴图片", androidClient ? "Or touch and hold to paste an image" : "Or press ⌘V to paste an image")}
+      </div>
     </div>
-  </>;
+    <div className="context-file-options">
+      <button type="button" disabled={disabled} onClick={() => androidClient ? input.current?.click() : onPickLocal()}>
+        <Upload aria-hidden="true" />{uiText("从本地选择", "Choose local files")}
+      </button>
+      <button type="button" disabled={disabled} onClick={onBrowse}>
+        <FolderOpen aria-hidden="true" />{uiText("从会话目录选择", "Choose from session directory")}
+      </button>
+    </div>
+    {androidClient && <input ref={input} type="file" multiple hidden onChange={(event) => {
+      const files = Array.from(event.currentTarget.files ?? []);
+      event.currentTarget.value = "";
+      if (!disabled && files.length) onFiles(files);
+    }} />}
+    {uploading && <p role="status"><LoaderCircle className="spinner" aria-hidden="true" />{uiText("正在添加文件…", "Adding files…")}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+export function fileData(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => {
+      const data = String(reader.result);
+      resolve(data.slice(data.indexOf(",") + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function clipboardImageName(file: File) {
+  const subtype = file.type.slice("image/".length).toLowerCase();
+  const extension = subtype === "jpeg" ? "jpg" : subtype === "svg+xml" ? "svg"
+    : /^[a-z0-9]{1,12}$/.test(subtype) ? subtype : "img";
+  return "pasted-image-" + crypto.randomUUID().slice(0, 8) + "." + extension;
 }
 
 export function fileReference(path: string) {

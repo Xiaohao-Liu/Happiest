@@ -62,9 +62,17 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
   select: (id: string) => void;
   onPreview: (id: string | null) => void;
 }) {
+  const navRef = useRef<HTMLElement>(null);
   const previewRef = useRef<string | null>(null);
   const latest = useRef({ spaces, active, select, onPreview });
   latest.current = { spaces, active, select, onPreview };
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || nav.scrollWidth <= nav.clientWidth + 1) return;
+    const target = nav.querySelector<HTMLElement>('[data-preview="true"], [aria-current="true"]');
+    target?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }, [active, preview, spaces.length]);
 
   useEffect(() => {
     function clearPreview(commit: boolean) {
@@ -110,7 +118,7 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
     };
   }, []);
 
-  return <nav className="space-switcher" aria-label={uiText("空间", "Spaces")} aria-keyshortcuts="Alt+Tab Alt+Shift+Tab"
+  return <nav ref={navRef} className="space-switcher" aria-label={uiText("空间", "Spaces")} aria-keyshortcuts="Alt+Tab Alt+Shift+Tab"
     title={uiText("⌥ Tab 切换空间 · 加 Shift 反向", "⌥ Tab switches spaces · Add Shift to reverse")}>
       {spaces.map((space) => {
         const state = activity.waiting.has(space.id) ? "waiting" : activity.running.has(space.id) ? "running"

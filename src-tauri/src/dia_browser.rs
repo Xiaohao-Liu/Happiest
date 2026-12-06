@@ -3,9 +3,10 @@
 
 use std::{
     fs,
-    io::{Read, Write},
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    io::{ErrorKind, Read, Write},
+    os::unix::{fs::{FileTypeExt, PermissionsExt}, net::UnixStream},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -16,6 +17,7 @@ const SCRIPT: &str = include_str!("dia-browser.py");
 const VERSION: u64 = 1;
 const HOST_NAME: &str = "dev.happiest.dia_browser";
 const EXTENSION_ID: &str = "caehegedeikdcljpfoolicpleeejbcnk";
+static INSTALLATION: Mutex<()> = Mutex::new(());
 macro_rules! extension_files {
     ($($name:literal),* $(,)?) => {
         &[$(($name, include_bytes!(concat!("../../extensions/dia-browser/", $name)) as &[u8])),*]
@@ -119,6 +121,49 @@ fn install_at(paths: &Paths) -> Result<(), String> {
     Ok(())
 }
 
+fn remove_file(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("无法移除 {}：{error}", path.display())),
+    }
+}
+
+fn uninstall_at(paths: &Paths) -> Result<(), String> {
+    for directory in &paths.hosts {
+        let manifest = directory.join(format!("{HOST_NAME}.json"));
+        if fs::read(&manifest).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|value| value["name"] == HOST_NAME && value["path"].as_str().is_some_and(|path| Path::new(path) == paths.script))
+        {
+            remove_file(&manifest)?;
+        }
+    }
+    if fs::symlink_metadata(&paths.socket).is_ok_and(|entry| entry.file_type().is_socket()) {
+        remove_file(&paths.socket)?;
+    }
+    if fs::read_link(&paths.link).is_ok_and(|target| target == paths.script) {
+        remove_file(&paths.link)?;
+    }
+
+    if fs::symlink_metadata(&paths.extension).is_ok_and(|entry| entry.is_dir()) {
+        let icons = paths.extension.join("icons");
+        let has_icons = fs::symlink_metadata(&icons).is_ok_and(|entry| entry.is_dir());
+        for (name, _) in EXTENSION {
+            if !name.contains('/') || has_icons {
+                remove_file(&paths.extension.join(name))?;
+            }
+        }
+        if has_icons {
+            let _ = fs::remove_dir(&icons);
+        }
+        let _ = fs::remove_dir(&paths.extension);
+    }
+    if installed_version(&paths.script).is_some() {
+        remove_file(&paths.script)?;
+    }
+    Ok(())
+}
+
 fn request(socket: &Path, command: &str, args: Value) -> Result<Value, String> {
     let mut stream = UnixStream::connect(socket).map_err(|_| "Dia 浏览器插件未连接。")?;
     stream.set_read_timeout(Some(Duration::from_secs(5))).map_err(|error| error.to_string())?;
@@ -140,11 +185,12 @@ fn recent_log(path: &Path) -> Vec<Value> {
 }
 
 fn status_at(paths: &Paths) -> DiaBrowserStatus {
-    let extension = request(&paths.socket, "status", json!({})).ok();
+    let installed_version = installed_version(&paths.script);
+    let extension = installed_version.and_then(|_| request(&paths.socket, "status", json!({})).ok());
     let on_path = fs::read_link(&paths.link).is_ok_and(|target| target == paths.script);
     DiaBrowserStatus {
         dia_installed: Path::new("/Applications/Dia.app").exists() || paths.hosts[1].parent().is_some_and(Path::exists),
-        installed_version: installed_version(&paths.script),
+        installed_version,
         current_version: VERSION,
         bundled_extension: serde_json::from_slice::<Value>(EXTENSION[0].1).ok()
             .and_then(|manifest| manifest["version"].as_str().map(str::to_owned)).unwrap_or_default(),
@@ -170,6 +216,7 @@ fn outdated(paths: &Paths) -> bool {
 
 /// Refresh installed files after an app update; first installs need the user's click.
 pub fn upgrade() {
+    let _guard = INSTALLATION.lock().unwrap();
     if let Ok(paths) = paths() {
         if paths.script.is_file() && outdated(&paths) {
             if let Err(error) = install_at(&paths) {
@@ -188,7 +235,22 @@ pub async fn dia_browser_status() -> Result<DiaBrowserStatus, String> {
 pub async fn dia_browser_install() -> Result<DiaBrowserStatus, String> {
     blocking(|| {
         let paths = paths()?;
-        install_at(&paths)?;
+        {
+            let _guard = INSTALLATION.lock().unwrap();
+            install_at(&paths)?;
+        }
+        Ok(status_at(&paths))
+    }).await
+}
+
+#[tauri::command]
+pub async fn dia_browser_uninstall() -> Result<DiaBrowserStatus, String> {
+    blocking(|| {
+        let paths = paths()?;
+        {
+            let _guard = INSTALLATION.lock().unwrap();
+            uninstall_at(&paths)?;
+        }
         Ok(status_at(&paths))
     }).await
 }
@@ -265,5 +327,41 @@ mod tests {
         assert_eq!(status.installed_version, Some(VERSION));
         assert!(!status.connected);
         assert_eq!(status.command, "dia-browser");
+    }
+
+    #[test]
+    fn uninstall_disconnects_dia_and_preserves_unrelated_files() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("dia");
+        let paths = Paths {
+            script: base.join("dia-browser"),
+            extension: base.join("extension"),
+            socket: base.join("dia.sock"),
+            log: base.join("log.jsonl"),
+            link: root.path().join("bin/dia-browser"),
+            hosts: vec![root.path().join("Chrome/hosts"), root.path().join("Dia/hosts")],
+            base,
+        };
+        install_at(&paths).unwrap();
+        let _active_host = std::os::unix::net::UnixListener::bind(&paths.socket).unwrap();
+        let registration = format!("{HOST_NAME}.json");
+        let unrelated_host = paths.hosts[1].join(&registration);
+        fs::write(&unrelated_host, br#"{"name":"dev.happiest.dia_browser","path":"/other/host"}"#).unwrap();
+        fs::write(&paths.log, "{}\n").unwrap();
+        fs::write(paths.extension.join("local.txt"), "Keep this").unwrap();
+
+        uninstall_at(&paths).unwrap();
+        uninstall_at(&paths).unwrap();
+        assert!(!paths.script.exists());
+        assert!(!paths.socket.exists());
+        assert!(fs::symlink_metadata(&paths.link).is_err());
+        assert!(!paths.hosts[0].join(&registration).exists());
+        assert!(unrelated_host.exists());
+        assert!(!paths.extension.join("manifest.json").exists());
+        assert!(paths.extension.join("local.txt").exists());
+        assert!(paths.log.exists());
+        let status = status_at(&paths);
+        assert_eq!(status.installed_version, None);
+        assert!(!status.connected);
     }
 }

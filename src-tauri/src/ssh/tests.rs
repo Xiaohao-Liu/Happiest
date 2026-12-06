@@ -390,7 +390,7 @@ async fn codex_context_survives_client_handoff() {
 async fn temporary_terminal_ends_remote_shell() {
     let fingerprint = std::env::var("HAPPIEST_TEST_HOST_KEY").expect("set HAPPIEST_TEST_HOST_KEY");
     let machine = test_machine(Some(fingerprint));
-    let mut terminal = machine.temporary_terminal(80, 24).await.unwrap();
+    let mut terminal = machine.temporary_terminal(80, 24, None, None).await.unwrap();
     terminal
         .input(b" printf '\\n%s%s\\n' 'HAPPIEST-PID:' \"$$\"\r".to_vec())
         .await

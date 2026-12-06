@@ -5,15 +5,15 @@ import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal } from "@xterm/xterm";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Download, Folder, Info,
-  Keyboard, KeyRound, Link2, LayoutGrid, LoaderCircle, LogOut, PanelRightClose, PanelRightOpen, PanelTopClose, Pin, Plus, QrCode, RefreshCw, Server,
+  ArrowDownToLine, ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Download, Folder, Ghost, Info,
+  Keyboard, KeyRound, Link2, LayoutGrid, LoaderCircle, LogOut, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PanelTopClose, Pin, Plus, QrCode, RefreshCw, Server,
   Settings, Tag, Terminal as TerminalIcon, X,
 } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { FleetMachine, SessionFileBrowsing, SessionStats } from "./remote-details";
 import { machineStateLabels } from "./machine-state";
-import { AddContextFile, ContextFileList, fileReference, type ContextFiles } from "./terminal-tools";
+import { AddContextFile, clipboardImageName, ContextFileList, ContextFilePicker, fileData, fileReference, type ContextFiles } from "./terminal-tools";
 import { MacTerminalResume } from "./mac-terminal-shortcuts";
 import { SessionHistory, type HistoryItem } from "./session-history";
 import { getActivity, pollWhileVisible, subscribeActivity } from "./activity-state";
@@ -36,6 +36,7 @@ import { SpaceSettings } from "./space-settings";
 import { SpaceQuotas, type SpaceQuotaTarget } from "./space-quotas";
 import { useSpaceActivity } from "./space-activity";
 import { SidebarActivity } from "./sidebar-activity";
+import { RailActivityPopover, RailHoverCard, RailMoreMenu, RailSessionTile, RailStatusIcon, type RailCardData, type RailCardState, type RailStatus, type RailTiedInfo } from "./sidebar-rail";
 import { AgentLogo } from "./agent-logo";
 import { agentAvailable, agentNames, agents, type Agent, type AgentAvailability } from "./agents";
 import { compactDirectory } from "./directory-label";
@@ -109,13 +110,14 @@ const defaultMobileLayout = import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT === "hd"
   ? import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT
   : Math.min(screen.width, screen.height) >= 600 ? "hd" : "phone";
 type TerminalEvent = { kind: "data"; data: string } | { kind: "closed" };
-type TemporaryShell = { id: string; machine: Profile; space: string; screen: string; pending: string[]; pendingSize: number };
+type TemporaryShell = { id: string; machine: Profile; space: string; screen: string; pending: string[]; pendingSize: number; agent?: Agent; cwd?: string };
 type HostKey = { kind: "hostKey"; fingerprint: string; changed: boolean };
 type Login = { method: "password"; password: string } | { method: "key"; privateKey: string; passphrase: string };
 
 const recentSessionsKey = "happiest.recentSessions";
 const webPreviewsKey = "happiest.webPreviews";
 const sidebarWidthsKey = "happiest.sidebarWidths";
+const sidebarCollapsedKey = "happiest.sidebarCollapsed";
 const terminalFontKey = mobileClient ? "happiest.mobileTerminalFontSize" : "happiest.terminalFontSize";
 const themeKey = "happiest.theme";
 const defaultsKey = "happiest.workbenchDefaults";
@@ -309,6 +311,9 @@ function App() {
     setLanguage(next);
   }
   const [sidebarWidths, setSidebarWidths] = useState(() => readPreference<SidebarWidths>(sidebarWidthsKey, {}));
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readPreference<boolean>(sidebarCollapsedKey, false));
+  const [railCard, setRailCard] = useState<RailCardState | null>(null);
+  const railCardTimers = useRef<{ open?: number; close?: number }>({});
   const [fullscreen, setFullscreen] = useState(false);
   const sidebarPanel = useRef<HTMLElement>(null);
   const revealTiedKey = useRef<string | null>(null);
@@ -450,7 +455,8 @@ function App() {
   const [installIssues, setInstallIssues] = useState<Record<string, string[]>>({});
   const installations = useRef(new Map<string, Agent | null>());
   const [machineForm, setMachineForm] = useState<"add" | "connect" | null>(null);
-  const [sessionMode, setSessionMode] = useState<"history" | "new">("new");
+  const [sessionMode, setSessionMode] = useState<"history" | "new" | "ephemeral">("new");
+  const [ephemeralCwd, setEphemeralCwd] = useState("");
   const [tieTarget, setTieTarget] = useState<string | null>(null);
   const [newTieMonitor, setNewTieMonitor] = useState(() => initialMonitor());
   const [tiedSettingsTab, setTiedSettingsTab] = useState<TiedSettingsTab>("collaboration");
@@ -479,6 +485,8 @@ function App() {
   currentPins.current = pinRecords;
   const acknowledgedPins = useRef(new Map<string, PinRecord>());
   const [contextFiles, setContextFiles] = useState<Record<string, ContextFiles>>({});
+  const [filePickerKey, setFilePickerKey] = useState<string | null>(null);
+  const filePickerArea = useRef<HTMLDivElement>(null);
   const fileTransfers = useRef(new Set<string>());
   const [terminalTip, setTerminalTip] = useState<{ attachmentId: string; text: string } | null>(null);
   const [selected, setSelected] = useState<WorkspaceSession | null>(null);
@@ -1656,7 +1664,12 @@ function App() {
     if (cache.size > 8) cache.delete(cache.keys().next().value!);
   }
 
-  async function openTerminal(target: WorkspaceSession | Profile, viewOnly = false, verify = false) {
+  async function openTerminal(
+    target: WorkspaceSession | Profile,
+    viewOnly = false,
+    verify = false,
+    ephemeral?: { agent: Agent; cwd: string },
+  ) {
     const session = "machineId" in target ? target : null;
     const shellMachine = "machineId" in target ? null : target;
     const xterm = terminal.current;
@@ -1664,8 +1677,16 @@ function App() {
     if (session) revealTiedMember(session);
     xterm.blur();
     if (shellMachine && liveTemporary.current) {
-      await resumeTemporary(liveTemporary.current);
-      return;
+      if (ephemeral || liveTemporary.current.agent || endpointId(liveTemporary.current.machine) !== endpointId(shellMachine)) {
+        const previous = liveTemporary.current;
+        liveTemporary.current = null;
+        setTemporaryShell(null);
+        if (active.current?.id === previous.id) await detachTerminal();
+        else await invoke("detach", { attachmentId: previous.id }).catch(() => {});
+      } else {
+        await resumeTemporary(liveTemporary.current);
+        return;
+      }
     }
     if (shellMachine && active.current) await detachTerminal();
     if (session && liveTemporary.current && liveTemporary.current.id === active.current?.id) {
@@ -1679,7 +1700,9 @@ function App() {
     const cached = session && terminalCache.current.get(sessionKey(session));
     const reset = "\x1b[?1049l\x1bc";
     const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
-    const shell = shellMachine ? { id, machine: shellMachine, space: spaces.active, screen: "", pending: [], pendingSize: 0 } satisfies TemporaryShell : null;
+    const shell = shellMachine
+      ? { id, machine: shellMachine, space: spaces.active, screen: "", pending: [], pendingSize: 0, agent: ephemeral?.agent, cwd: ephemeral?.cwd || undefined } satisfies TemporaryShell
+      : null;
     if (shell) {
       liveTemporary.current = shell;
       setTemporaryShell(shell);
@@ -1774,7 +1797,12 @@ function App() {
           await invoke("attach", { ...attachment, machineId: session.machineId, sessionId: session.id, readOnly: viewOnly });
         }
       } else if (shellMachine) {
-        await invoke("open_temporary_terminal", { ...attachment, machineId: endpointId(shellMachine) });
+        await invoke("open_temporary_terminal", {
+          ...attachment,
+          machineId: endpointId(shellMachine),
+          agent: ephemeral?.agent ?? null,
+          cwd: ephemeral?.cwd || null,
+        });
       }
       if (active.current?.id === id) {
         active.current.ready = true;
@@ -1900,6 +1928,12 @@ function App() {
     void run(async () => {
       if (sessionForm === "temporary") {
         await openTerminal(machine);
+        setSessionForm(null);
+        return;
+      }
+      if (sessionMode === "ephemeral") {
+        if (machine.syncMac) throw new Error(uiText("已配对的 Mac 暂不支持匿名临时会话。", "Anonymous temporary sessions are not supported on a paired Mac yet."));
+        await openTerminal(machine, false, false, { agent, cwd: ephemeralCwd.trim() });
         setSessionForm(null);
         return;
       }
@@ -2072,30 +2106,51 @@ function App() {
     }));
   }
 
-  async function addSessionFile(session: WorkspaceSession, droppedPaths?: string[]) {
+  async function addSessionFile(session: WorkspaceSession, source: "local" | { paths: string[] } | { files: File[]; clipboard: boolean }) {
     const key = sessionKey(session);
     if (fileTransfers.current.has(key)) return;
     fileTransfers.current.add(key);
     updateContextFiles(key, (current) => ({ ...current, uploading: true, error: "" }));
+    const paths: string[] = [];
+    const errors: string[] = [];
     try {
       const target = { machineId: session.machineId, sessionId: session.id };
-      if (droppedPaths) {
-        const result = await invoke<{ paths: string[]; errors: string[] }>("drop_session_files", { ...target, paths: droppedPaths });
-        recordSessionFiles(key, result.paths);
-        if (result.errors.length) updateContextFiles(key, (current) => ({ ...current, error: result.errors.join("\n") }));
-      } else {
+      if (source === "local") {
         const path = await invoke<string | null>("add_session_file", target);
-        if (path) recordSessionFiles(key, [path]);
+        if (path) paths.push(path);
+      } else if ("paths" in source) {
+        const result = await invoke<{ paths: string[]; errors: string[] }>("drop_session_files", { ...target, paths: source.paths });
+        paths.push(...result.paths);
+        errors.push(...result.errors);
+      } else {
+        if (source.files.length > 64) {
+          throw new Error(uiText("每次最多可添加 64 个文件。", "Add up to 64 files at a time."));
+        }
+        for (const file of source.files) {
+          const name = source.clipboard ? clipboardImageName(file) : file.name;
+          try {
+            if (file.size > 24 * 1024 * 1024) {
+              throw new Error(uiText("每个文件不能超过 24 MiB。", "Files must be 24 MiB or smaller."));
+            }
+            const path = await invoke<string | null>("upload_session_file", { ...target, name, data: await fileData(file) });
+            if (path) paths.push(path);
+          } catch (error) {
+            errors.push(name + " · " + describe(error));
+          }
+        }
       }
     } catch (error) {
-      updateContextFiles(key, (current) => ({ ...current, error: describe(error) }));
+      errors.push(describe(error));
     } finally {
+      recordSessionFiles(key, paths);
+      if (paths.length && !errors.length) setFilePickerKey((current) => current === key ? null : current);
       fileTransfers.current.delete(key);
-      updateContextFiles(key, (current) => ({ ...current, uploading: false }));
+      updateContextFiles(key, (current) => ({ ...current, uploading: false, error: errors.join("\n") }));
     }
   }
 
   function chooseContextFile(session: WorkspaceSession) {
+    setFilePickerKey(null);
     openSessionInspector(session);
     const request = ++fileLinkRequest.current;
     setInspector((current) => current ? { ...current, chooseFile: request } : current);
@@ -2104,7 +2159,10 @@ function App() {
   function referenceSessionFile(session: WorkspaceSession, path: string) {
     if (fileReference(path) === null) return false;
     recordSessionFiles(sessionKey(session), [path]);
-    if (inspector?.chooseFile && !docked) closeInspector();
+    if (inspector?.chooseFile) {
+      if (!docked) closeInspector();
+      else setInspector((current) => current ? { ...current, chooseFile: undefined } : current);
+    }
     return true;
   }
 
@@ -2329,11 +2387,18 @@ function App() {
   }, [currentSession?.windowCols]);
 
   const contextKey = currentSession && sessionKey(currentSession);
+  useEffect(() => {
+    setFilePickerKey((key) => key === contextKey ? key : null);
+  }, [contextKey]);
   const currentFiles = contextKey ? contextFiles[contextKey] ?? emptyContextFiles : emptyContextFiles;
   const canCompose = Boolean(currentSession && link === "live" && !readOnly && !busy && !currentSession.exited);
+  const filePickerSession = filePickerKey && filePickerKey === contextKey ? currentSession : undefined;
   const terminalFileOver = useSessionFileDrop(terminalArea,
     Boolean(canCompose && currentSession && !currentSession.machine.syncMac && !currentFiles.uploading),
-    (paths) => { if (currentSession) void addSessionFile(currentSession, paths); });
+    (paths) => { if (currentSession) void addSessionFile(currentSession, { paths }); });
+  const pickerFileOver = useSessionFileDrop(filePickerArea,
+    Boolean(filePickerSession && canCompose && !currentFiles.uploading),
+    (paths) => { if (filePickerSession) void addSessionFile(filePickerSession, { paths }); }, true);
   const currentTip = terminalTip && terminalTip.attachmentId === active.current?.id ? terminalTip.text : "";
   const requestedSession = inspector?.session;
   const inspectedSession = requestedSession && (sessions.find((session) => sessionKey(session) === sessionKey(requestedSession)) ?? requestedSession);
@@ -2470,6 +2535,7 @@ function App() {
     setError("");
     setTieTarget(null);
     setCwd(inherited && inherited.machineId === targetId ? inherited.cwd : "");
+    setEphemeralCwd("");
     setNewSessionTags(inherited ? tagsOf(inherited).join("，") : "");
     chooseSessionTarget(targetId, defaults.defaultAgent, Boolean(inherited && inherited.machineId === targetId));
     setSessionForm(mode);
@@ -3127,6 +3193,96 @@ function App() {
     localStorage.setItem(sidebarWidthsKey, JSON.stringify(sidebarWidths));
   }, [sidebarWidths]);
 
+  useEffect(() => {
+    localStorage.setItem(sidebarCollapsedKey, JSON.stringify(sidebarCollapsed));
+  }, [sidebarCollapsed]);
+
+  const [splitViewport, setSplitViewport] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia(mobileClient ? "(min-width: 601px)" : "(min-width: 721px)").matches);
+
+  useEffect(() => {
+    const query = window.matchMedia(mobileClient ? "(min-width: 601px)" : "(min-width: 721px)");
+    const update = () => setSplitViewport(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  const railAllowed = splitViewport && (!mobileClient || mobileLayout === "hd");
+  const railMode = railAllowed && sidebarCollapsed;
+  const railShortcut = /Mac/i.test(navigator.platform) ? "⌘\\" : "Ctrl+\\";
+  const railAnimate = defaults.activityAnimation;
+
+  function clearRailTimers() {
+    if (railCardTimers.current.open !== undefined) {
+      window.clearTimeout(railCardTimers.current.open);
+      railCardTimers.current.open = undefined;
+    }
+    if (railCardTimers.current.close !== undefined) {
+      window.clearTimeout(railCardTimers.current.close);
+      railCardTimers.current.close = undefined;
+    }
+  }
+
+  function closeRailCard() {
+    clearRailTimers();
+    setRailCard(null);
+  }
+
+  function scheduleRailHoverOpen(anchor: HTMLElement, data: RailCardData) {
+    clearRailTimers();
+    railCardTimers.current.open = window.setTimeout(() => {
+      railCardTimers.current.open = undefined;
+      setRailCard((current) => current?.pinned ? current : { anchor, data, pinned: false });
+    }, 220);
+  }
+
+  function scheduleRailHoverClose() {
+    if (railCardTimers.current.open !== undefined) {
+      window.clearTimeout(railCardTimers.current.open);
+      railCardTimers.current.open = undefined;
+    }
+    if (railCardTimers.current.close !== undefined) window.clearTimeout(railCardTimers.current.close);
+    railCardTimers.current.close = window.setTimeout(() => {
+      railCardTimers.current.close = undefined;
+      setRailCard((current) => current?.pinned ? current : null);
+    }, 180);
+  }
+
+  function keepRailCardOpen() {
+    if (railCardTimers.current.close !== undefined) {
+      window.clearTimeout(railCardTimers.current.close);
+      railCardTimers.current.close = undefined;
+    }
+  }
+
+  function openPinnedRailCard(anchor: HTMLElement, data: RailCardData) {
+    clearRailTimers();
+    setRailCard({ anchor, data, pinned: true });
+  }
+
+  useEffect(() => {
+    if (!railMode) closeRailCard();
+  }, [railMode, sidebarSpaceId]);
+
+  useEffect(() => clearRailTimers, []);
+
+  useEffect(() => {
+    if (!railAllowed) return;
+    function handleRailShortcut(event: KeyboardEvent) {
+      const mac = /Mac/i.test(navigator.platform);
+      const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!modifier || event.altKey || event.shiftKey) return;
+      if (event.code !== "Backslash" && event.key !== "\\") return;
+      if (event.target instanceof Element && event.target.closest("input:not(.xterm-helper-textarea), textarea:not(.xterm-helper-textarea), select, [contenteditable='true'], dialog:modal, [aria-modal='true']")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSidebarCollapsed((value) => !value);
+    }
+    window.addEventListener("keydown", handleRailShortcut, true);
+    return () => window.removeEventListener("keydown", handleRailShortcut, true);
+  }, [railAllowed]);
+
   const dimensions = {
     "--sidebar-preferred": sidebarWidths.left === undefined ? undefined : sidebarWidths.left + "px",
     "--inspector-preferred": ((webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) === undefined
@@ -3194,19 +3350,40 @@ function App() {
   );
 
   return (
-    <main style={dimensions} data-space-color={previewSpaceColor} className={"app" + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
-      <aside ref={sidebarPanel} className="sidebar" aria-label={uiText("会话侧栏", "Session sidebar")}>
+    <main style={dimensions} data-space-color={previewSpaceColor} className={"app" + (railMode ? " sidebar-rail" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
+      <aside ref={sidebarPanel} className={"sidebar" + (railMode ? " is-rail" : "")} aria-label={railMode ? uiText("会话窄栏", "Session rail") : uiText("会话侧栏", "Session sidebar")}>
         <header className="brand" data-tauri-drag-region={windowDrag}>
-          <img className="brand-logo" src="/happiest.svg" alt="" />
-          <h1>Happiest</h1>
-          <button type="button" className="icon-button settings-toggle"
-            aria-label={androidUpdate.update ? uiText("设置，有可用更新", "Settings, update available") : uiText("设置", "Settings")} title={uiText("设置", "Settings")}
-            data-update={Boolean(androidUpdate.update)}
-            onClick={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}><Settings /></button>
+          {railMode ? (
+            (!nativeChrome || fullscreen) && (
+              <button type="button" className="icon-button rail-toggle"
+                aria-label={uiText("展开侧栏", "Expand sidebar")}
+                title={uiText("展开侧栏", "Expand sidebar") + ` (${railShortcut})`}
+                onClick={() => setSidebarCollapsed(false)}><PanelLeftOpen /></button>
+            )
+          ) : <>
+            <img className="brand-logo" src="/happiest.svg" alt="" />
+            <h1>Happiest</h1>
+            {railAllowed && <button type="button" className="icon-button rail-toggle"
+              aria-label={uiText("收起为窄栏", "Collapse to rail")}
+              title={uiText("收起为窄栏", "Collapse to rail") + ` (${railShortcut})`}
+              onClick={() => setSidebarCollapsed(true)}><PanelLeftClose /></button>}
+            <button type="button" className="icon-button settings-toggle"
+              aria-label={androidUpdate.update ? uiText("设置，有可用更新", "Settings, update available") : uiText("设置", "Settings")} title={uiText("设置", "Settings")}
+              data-update={Boolean(androidUpdate.update)}
+              onClick={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}><Settings /></button>
+          </>}
         </header>
 
         <div className="sidebar-body">
-        {mobileClient && (!profiles.length || (syncPaired || syncAddress) && syncConnection !== "online") && (
+        {railMode && nativeChrome && !fullscreen && (
+          <div className="rail-expand-row">
+            <button type="button" className="icon-button rail-toggle"
+              aria-label={uiText("展开侧栏", "Expand sidebar")}
+              title={uiText("展开侧栏", "Expand sidebar") + ` (${railShortcut})`}
+              onClick={() => setSidebarCollapsed(false)}><PanelLeftOpen /></button>
+          </div>
+        )}
+        {!railMode && mobileClient && (!profiles.length || (syncPaired || syncAddress) && syncConnection !== "online") && (
           <section className="mobile-sync-entry" aria-label={uiText("同步状态", "Sync status")}>
             <p>{(syncPaired || syncAddress) && syncConnection === "offline"
               ? uiText("Mac 离线", "Mac offline") + (syncAddress ? " · " + syncAddress : "")
@@ -3220,6 +3397,14 @@ function App() {
           <section ref={spaceSwipePanel} className="nav-section session-section" aria-labelledby="sessions-title">
             <SpaceSwitcher spaces={displaySpaces} active={spaces.active} preview={spacePreview} activity={spaceActivity}
               onPreview={setSpacePreview} select={focusSpace} />
+            {railMode ? (
+              <div className="rail-space-bar">
+                <button type="button" id="sessions-title" className="rail-space-name"
+                  disabled={Boolean(spacePreview)} title={activeSpaceName + " · " + uiText("空间设置", "Space settings")}
+                  aria-label={activeSpaceName + " · " + uiText("空间设置", "Space settings")}
+                  onClick={() => setSpaceSettingsId(spaces.active)}>{activeSpaceName}</button>
+              </div>
+            ) : (
             <div className="nav-heading">
               <div className="space-heading">
                 <h2 id="sessions-title" title={activeSpaceName}>{activeSpaceName}</h2>
@@ -3239,7 +3424,8 @@ function App() {
                   disabled={busy || readyMachines.length === 0} onClick={() => openSessionForm()}><Plus /></button>
               </div>
             </div>
-            {tmuxInstall && (
+            )}
+            {!railMode && tmuxInstall && (
               <button className="nav-row setup-row" onClick={() => void run(async () => {
                 if (hasTerminal) await detachTerminal();
                 setShowTerminal(true);
@@ -3247,17 +3433,45 @@ function App() {
                 <CircleAlert aria-hidden="true" /><span>{uiText("安装 tmux", "Install tmux")}</span><ChevronRight className="row-arrow" aria-hidden="true" />
               </button>
             )}
-            <div ref={sidebarScroll} className="space-carousel sidebar-scroll" aria-label={uiText("空间会话列表", "Sessions in this space")}>
-              <div ref={spaceSessionList} className="space-session-list">
-                    {temporaryShell?.space === sidebarSpaceId && <div className="session-item machine-item">
+            <div ref={sidebarScroll} className={"space-carousel sidebar-scroll" + (railMode ? " rail-scroll" : "")} aria-label={uiText("空间会话列表", "Sessions in this space")} onScroll={railMode ? () => { if (railCard && !railCard.pinned) closeRailCard(); } : undefined}>
+              <div ref={spaceSessionList} className={"space-session-list" + (railMode ? " rail-session-list" : "")}>
+                    {temporaryShell?.space === sidebarSpaceId && (railMode ? (
+                      <RailSessionTile
+                        data={{
+                          kind: "temporary",
+                          key: "temporary:" + temporaryShell.id,
+                          title: temporaryShell.agent ? uiText("匿名 ", "Anonymous ") + agentNames[temporaryShell.agent] : uiText("临时终端", "Temporary terminal"),
+                          machineLabel: machineName(temporaryShell.machine),
+                          agent: temporaryShell.agent,
+                          cwd: temporaryShell.cwd ?? (temporaryShell.agent ? uiText("临时空目录 (/tmp)", "Isolated /tmp directory") : undefined),
+                          disabled: busy,
+                          onSelect: () => void run(() => resumeTemporary(temporaryShell)),
+                          onClose: () => void run(async () => {
+                            if (active.current?.id === temporaryShell.id) await detachTerminal();
+                            else {
+                              liveTemporary.current = null;
+                              setTemporaryShell(null);
+                              await invoke("detach", { attachmentId: temporaryShell.id });
+                            }
+                          }),
+                        }}
+                        shortLabel={temporaryShell.agent ? uiText("匿名", "Anon") : uiText("临时", "Shell")}
+                        current={Boolean(temporary)}
+                        animate={railAnimate}
+                        onSelect={() => void run(() => resumeTemporary(temporaryShell))}
+                        onHoverOpen={scheduleRailHoverOpen}
+                        onHoverClose={scheduleRailHoverClose}
+                        onPinOpen={openPinnedRailCard}
+                      />
+                    ) : <div className="session-item machine-item">
                       <button type="button" className="nav-row session-row" aria-current={Boolean(temporary)} disabled={busy}
                         onClick={() => void run(() => resumeTemporary(temporaryShell))}>
                         <span className="session-status idle" aria-hidden="true" />
-                        <TerminalIcon aria-hidden="true" />
-                        <span className="session-title">{uiText("临时终端", "Temporary terminal")}</span>
+                        {temporaryShell.agent ? <span className={"session-agent " + temporaryShell.agent}><AgentLogo agent={temporaryShell.agent} /></span> : <TerminalIcon aria-hidden="true" />}
+                        <span className="session-title">{temporaryShell.agent ? uiText("匿名 ", "Anonymous ") + agentNames[temporaryShell.agent] : uiText("临时终端", "Temporary terminal")}</span>
                         <span className="session-meta">{machineName(temporaryShell.machine)}</span>
                       </button>
-                      <button type="button" className="icon-button session-more" title={uiText("退出临时终端", "Close temporary terminal")} aria-label={uiText("退出临时终端", "Close temporary terminal")} disabled={busy}
+                      <button type="button" className="icon-button session-more" title={temporaryShell.agent ? uiText("结束匿名会话", "End anonymous session") : uiText("退出临时终端", "Close temporary terminal")} aria-label={temporaryShell.agent ? uiText("结束匿名会话", "End anonymous session") : uiText("退出临时终端", "Close temporary terminal")} disabled={busy}
                         onClick={() => void run(async () => {
                           if (active.current?.id === temporaryShell.id) await detachTerminal();
                           else {
@@ -3266,9 +3480,11 @@ function App() {
                             await invoke("detach", { attachmentId: temporaryShell.id });
                           }
                         })}><X /></button>
-                    </div>}
-                    {!activeGroups.length && temporaryShell?.space !== sidebarSpaceId && <p className="nav-empty">{activeTag ? uiText("没有符合标签「", "No sessions match the tag “") + activeTag + uiText("」的会话", "”") : profiles.length
-                      ? uiText("此空间还没有会话", "This space has no sessions yet") : uiText("在设置中添加机器后，即可新建会话", "Add a machine in Settings to create a session")}</p>}
+                    </div>)}
+                    {!activeGroups.length && temporaryShell?.space !== sidebarSpaceId && (railMode
+                      ? <p className="rail-empty" title={profiles.length ? uiText("此空间还没有会话", "This space has no sessions yet") : uiText("在设置中添加机器后，即可新建会话", "Add a machine in Settings to create a session")}>–</p>
+                      : <p className="nav-empty">{activeTag ? uiText("没有符合标签「", "No sessions match the tag “") + activeTag + uiText("」的会话", "”") : profiles.length
+                        ? uiText("此空间还没有会话", "This space has no sessions yet") : uiText("在设置中添加机器后，即可新建会话", "Add a machine in Settings to create a session")}</p>)}
                       {activeGroups.map((group, index) => {
                         const isPinnedSection = (item: SessionGroup) =>
                           item.key === "pinned" || pinnedGroups.includes(groupPreference(item.key, activeSpace.id));
@@ -3277,6 +3493,231 @@ function App() {
                         const inPinnedArea = group.key === "pinned" || groupPinned;
                         const divider = index > 0 && isPinnedSection(activeGroups[index - 1]!) && !inPinnedArea;
                         const groupId = "session-group-" + activeSpace.id + "-" + index;
+                        const groupCount = group.blocks.reduce((count, block) => count + block.sessions.length, 0);
+                        if (railMode) {
+                          const groupSessions = group.blocks.flatMap((block) => block.sessions);
+                          const statusOrder = ["waiting", "running", "background", "idle", "exited"] as const;
+                          const groupTopState = statusOrder.find((status) => groupSessions.some((session) => spaceSessionState(session) === status));
+                          const groupRailStatus: RailStatus = groupTopState === "exited" ? "unavailable" : groupTopState ?? "unknown";
+                          const groupHasReview = groupSessions.some((session) => agentCompletions.needsReview(sessionKey(session)));
+                          const groupHasCurrent = Boolean(currentSession && groupSessions.some((session) => sessionKey(session) === sessionKey(currentSession)));
+                          return (
+                            <Fragment key={group.key}>
+                              {divider && <div className="pinned-divider" role="separator" aria-hidden="true" />}
+                              <div className={"rail-group" + (group.title ? " rail-group-titled" : "")}>
+                                {group.title && (
+                                  <button type="button" className="rail-group-toggle"
+                                    data-collapsed={!expanded || undefined}
+                                    data-attention={(!expanded && (groupRailStatus === "waiting" || groupHasReview)) || undefined}
+                                    aria-expanded={expanded} aria-controls={groupId}
+                                    aria-current={!expanded && groupHasCurrent || undefined}
+                                    aria-label={[
+                                      expanded ? uiText("折叠分组", "Collapse group") : uiText("展开分组", "Expand group"),
+                                      group.description ?? group.title,
+                                      uiText(`${groupCount} 个会话`, `${groupCount} sessions`),
+                                      !expanded && groupHasReview && uiText("待检查", "Ready for review"),
+                                    ].filter(Boolean).join(" · ")}
+                                    title={[group.description ?? group.title, uiText(`${groupCount} 个会话`, `${groupCount} sessions`)].filter(Boolean).join(" · ")}
+                                    onClick={() => toggleGroup(group.key, activeSpace.id)}>
+                                    {group.key === "pinned" || groupPinned
+                                      ? <Pin className="rail-group-pin" aria-hidden="true" />
+                                      : expanded
+                                        ? <ChevronDown className="rail-group-chevron" aria-hidden="true" />
+                                        : <ChevronRight className="rail-group-chevron" aria-hidden="true" />}
+                                    <span className="rail-group-name">{group.title}</span>
+                                    <span className="rail-group-count">{groupCount}</span>
+                                    {!expanded && (groupHasReview
+                                      ? <span className="rail-review-badge" aria-hidden="true"><ClipboardCheck /></span>
+                                      : <RailStatusIcon status={groupRailStatus} animate={railAnimate} />)}
+                                  </button>
+                                )}
+                                <div className="rail-group-rows" id={groupId} hidden={!expanded}>
+                                  {group.blocks.map((block) => {
+                                    const tied = block.tied;
+                                    const collapseKey = tied && tiedCollapseKey(tied.id);
+                                    const activeTie = Boolean(tied && tied.id === activeTieId);
+                                    const folded = activeTie ? foldedActiveTie === activeTieId
+                                      : Boolean(collapseKey && collapsedGroups.includes(collapseKey));
+                                    const membersId = tied && `${groupId}-rail-tied-${tied.id}`;
+                                    const statusOrder = ["waiting", "running", "background", "idle", "exited"] as const;
+                                    const blockState = statusOrder.find((status) => block.sessions.some((session) => spaceSessionState(session) === status));
+                                    const blockRailStatus: RailStatus = blockState === "exited" ? "unavailable" : blockState ?? "unknown";
+                                    const blockReview = block.sessions.some((session) => agentCompletions.needsReview(sessionKey(session)));
+                                    const blockHasCurrent = Boolean(currentSession && tied && tiedByKey.get(sessionKey(currentSession))?.id === tied.id);
+                                    const blockApprovals = tied ? requestsFor(tied).length : 0;
+                                    const blockLabel = tied ? block.sessions.map((member) => tiedRole(sessionKey(member)) || titleOf(member)).join(" · ") : "";
+                                    const tiedInbox = tied ? tiedInboxes[tied.id] : undefined;
+                                    const tiedHosts = tiedInbox?.hosts ?? [];
+                                    const tiedReadyHosts = tiedHosts.filter((host) => host.status === "ok").length;
+                                    const tiedMainline = tiedInbox?.board?.mainline.line ?? tiedInbox?.board?.mainline.summary;
+                                    const blockStateLabel = blockState === "waiting" ? uiText("待确认", "Needs input")
+                                      : blockState === "running" ? uiText("运行中", "Running")
+                                      : blockState === "background" ? uiText("后台任务运行中", "Background tasks running")
+                                      : blockState === "idle" ? uiText("空闲", "Idle")
+                                      : blockState === "exited" ? uiText("已退出", "Exited") : uiText("状态未知", "Unknown status");
+                                    const railTiedInfo: RailTiedInfo | undefined = tied ? {
+                                      id: tied.id,
+                                      mode: tied.routes ? "directed" : "open",
+                                      machineLabel: machineName(block.sessions[0]!.machine),
+                                      tags: tied.tags,
+                                      members: block.sessions.map((member) => {
+                                        const memberKey = sessionKey(member);
+                                        const memberUnavailable = member.exited || member.needsConnection || unreachable.has(member.machineId);
+                                        const memberStatus: RailStatus = memberUnavailable ? "unavailable"
+                                          : member.activitySource === "cli" ? (member.activity as RailStatus ?? "unknown") : "unknown";
+                                        return {
+                                          key: memberKey,
+                                          label: tiedRole(memberKey) || titleOf(member),
+                                          agent: member.agent,
+                                          status: memberStatus,
+                                        };
+                                      }),
+                                      hostsTotal: tiedHosts.length,
+                                      hostsReady: tiedReadyHosts,
+                                      approvals: blockApprovals,
+                                      mainline: tiedMainline?.trim() || undefined,
+                                      onOpenSettings: () => openTiedSettings(tied.id),
+                                      onOpenInbox: blockApprovals > 0 ? () => openTiedSettings(tied.id, "inbox") : undefined,
+                                    } : undefined;
+                                    const foldedTiedCard: RailCardData | undefined = tied && railTiedInfo ? {
+                                      kind: "tied-group",
+                                      key: `tied:${tied.id}`,
+                                      title: tiedMainline?.trim() || blockLabel || uiText("Tied 组", "Tied group"),
+                                      status: blockRailStatus,
+                                      statusLabel: blockStateLabel,
+                                      needsReview: blockReview,
+                                      tiedInfo: railTiedInfo,
+                                      onExpand: () => {
+                                        if (activeTie) setFoldedActiveTie(undefined);
+                                        else if (collapseKey) toggleCollapseKey(collapseKey);
+                                      },
+                                    } : undefined;
+                                    return (
+                                      <div key={block.key} className={tied ? "rail-tied-block" : undefined} data-folded={folded || undefined}>
+                                        {tied && collapseKey && (folded ? (
+                                          <button type="button" className="rail-tile rail-tied-folded"
+                                            data-status={blockRailStatus}
+                                            data-review={blockReview || undefined}
+                                            data-attention={(blockRailStatus === "waiting" || blockReview || blockApprovals > 0) || undefined}
+                                            aria-expanded={false} aria-controls={membersId}
+                                            aria-current={blockHasCurrent || undefined}
+                                            aria-label={[uiText("展开 Tied 组", "Expand Tied group"), blockLabel, uiText(`${block.sessions.length} 名成员`, `${block.sessions.length} members`), blockReview && uiText("待检查", "Ready for review")].filter(Boolean).join(" · ")}
+                                            onClick={() => {
+                                              if (activeTie) setFoldedActiveTie(undefined);
+                                              else toggleCollapseKey(collapseKey);
+                                            }}
+                                            onPointerEnter={(event) => {
+                                              if (event.pointerType === "mouse" && foldedTiedCard) scheduleRailHoverOpen(event.currentTarget, foldedTiedCard);
+                                            }}
+                                            onPointerLeave={(event) => {
+                                              if (event.pointerType === "mouse") scheduleRailHoverClose();
+                                            }}
+                                            onContextMenu={(event) => {
+                                              if (!foldedTiedCard) return;
+                                              event.preventDefault();
+                                              openPinnedRailCard(event.currentTarget, foldedTiedCard);
+                                            }}>
+                                            <span className="rail-tile-status" aria-hidden="true">
+                                              <RailStatusIcon status={blockRailStatus} animate={railAnimate} />
+                                            </span>
+                                            {blockReview && <span className="rail-tile-badge" aria-hidden="true"><span className="rail-review-badge"><ClipboardCheck /></span></span>}
+                                            <Link2 className="rail-tied-icon" aria-hidden="true" />
+                                            <span className="rail-tied-logos" aria-hidden="true">
+                                              {block.sessions.slice(0, 3).map((member) => <AgentLogo key={sessionKey(member)} agent={member.agent} />)}
+                                              {block.sessions.length > 3 && <span>+{block.sessions.length - 3}</span>}
+                                            </span>
+                                          </button>
+                                        ) : (
+                                          <div className="rail-tied-header">
+                                            <button type="button" className="icon-button rail-tied-settings"
+                                              aria-label={uiText("Tied 设置", "Tied settings")} title={uiText("Tied 设置", "Tied settings")}
+                                              onClick={() => openTiedSettings(tied.id)}>
+                                              <Link2 aria-hidden="true" />
+                                              {blockApprovals > 0 && <span className="rail-mini-badge">{blockApprovals}</span>}
+                                            </button>
+                                            <button type="button" className="icon-button rail-tied-fold"
+                                              aria-expanded={true} aria-controls={membersId}
+                                              aria-label={uiText("收起 Tied 组", "Collapse Tied group")} title={uiText("收起 Tied 组", "Collapse Tied group")}
+                                              onClick={() => {
+                                                if (activeTie) setFoldedActiveTie(tied.id);
+                                                else toggleCollapseKey(collapseKey);
+                                              }}><ChevronDown aria-hidden="true" /></button>
+                                          </div>
+                                        ))}
+                                        <div className={tied ? "rail-tied-members" : undefined} id={membersId} hidden={folded}>
+                                          {block.sessions.map((session) => {
+                                            const key = sessionKey(session);
+                                            const title = titleOf(session);
+                                            const showId = (sessionCounts.get(JSON.stringify([session.machineId, title])) ?? 0) > 1;
+                                            const machineTag = profiles.some((machine) => machine.host === session.machine.host && endpointId(machine) !== session.machineId)
+                                              ? machineAddress(session.machine)
+                                              : session.machine.host;
+                                            const machineTagLabel = session.machine.name || machineTag;
+                                            const tags = tagsOf(session);
+                                            const resumable = canResumeSession(session);
+                                            const unavailable = session.exited || session.needsConnection || unreachable.has(session.machineId);
+                                            const status: RailStatus = unavailable ? "unavailable"
+                                              : session.activitySource === "cli" ? (session.activity as RailStatus ?? "unknown") : "unknown";
+                                            const statusLabel = resumable ? uiText("已退出，可继续会话", "Exited, can resume") : session.exited ? uiText("已退出", "Exited") : session.needsConnection
+                                              ? session.machine.syncMac ? uiText("连接 Mac 后可打开", "Connect to the Mac to open") : uiText("连接 SSH 后可打开", "Connect over SSH to open")
+                                              : unavailable ? uiText("机器离线", "Machine offline") :
+                                              status === "running" ? uiText("运行中", "Running") :
+                                              status === "background" ? uiText("后台任务运行中", "Background tasks running") :
+                                              status === "waiting" ? uiText("待确认：CLI 在等你确认或选择", "Needs input: the CLI is waiting for a confirmation or choice") :
+                                              status === "idle" ? uiText("空闲，等待新指令", "Idle, ready for instructions") :
+                                              uiText("尚未收到 Agent 状态", "Awaiting agent status");
+                                            const role = tiedRole(key);
+                                            const shortLabel = role || title;
+                                            const disambig = !role && showId ? session.id.slice(-3) : undefined;
+                                            const tileData: RailCardData = {
+                                              kind: "session",
+                                              key,
+                                              title,
+                                              role,
+                                              agent: session.agent,
+                                              agentSessionId: session.agentSessionId,
+                                              machineLabel: machineTagLabel,
+                                              machineAddress: machineTag,
+                                              cwd: session.cwd,
+                                              tags,
+                                              status,
+                                              statusLabel,
+                                              needsReview: agentCompletions.needsReview(key),
+                                              pinned: block.tied?.pinned ?? pinKeys.has(key),
+                                              tied: Boolean(block.tied),
+                                              tiedInfo: railTiedInfo,
+                                              resumable,
+                                              disabled: busy || (session.exited && !resumable),
+                                              onSelect: () => void run(() => selectSession(session)),
+                                              onPin: () => togglePin(session),
+                                              onEdit: () => editSession(session),
+                                              onMove: () => startMove(session),
+                                              onEnd: () => confirmEndSession(session),
+                                            };
+                                            return (
+                                              <RailSessionTile
+                                                key={key}
+                                                data={tileData}
+                                                shortLabel={shortLabel}
+                                                disambig={disambig}
+                                                current={Boolean(currentSession && sessionKey(currentSession) === key)}
+                                                animate={railAnimate}
+                                                onSelect={tileData.onSelect}
+                                                onHoverOpen={scheduleRailHoverOpen}
+                                                onHoverClose={scheduleRailHoverClose}
+                                                onPinOpen={openPinnedRailCard}
+                                              />
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </Fragment>
+                          );
+                        }
                         return (
                           <Fragment key={group.key}>
                             {divider && <div className="pinned-divider" role="separator" aria-hidden="true" />}
@@ -3447,42 +3888,103 @@ function App() {
           </section>
         {!machineForm && !sessionForm && !exitForm && error && <p className="mobile nav-alert" role="alert">{error}</p>}
         </div>
-        {nativeChrome && <WebPreviewShelf items={listedWebPreviews}
-          onRestore={(key) => manageListedWebPreview(key, "restore")}
-          onClose={(key) => manageListedWebPreview(key, "close")} />}
-        {nextTiedRequest && <button type="button" className="tied-approval-entry" onClick={() => openTiedSettings(nextTiedRequest.group.id, "inbox")}>
-          <Link2 aria-hidden="true" />{uiText("Tied 收件箱", "Tied inbox")}
-          <span>{tiedQueue.length}</span>
-        </button>}
-        <SidebarActivity key={defaults.activityLayout} defaultExpanded={defaults.activityLayout === "expanded"}
-          animateStatus={defaults.activityAnimation} viewedKey={viewedKey} busy={busy} finished={noticeItems}
-          active={activeSessionsInSidebar.map((session) => ({
-            key: sessionKey(session), title: memberDisplayName(session), context: [tiedRole(sessionKey(session)) && titleOf(session), activityContext(session)].filter(Boolean).join(" · "),
-            instruction: session.instruction, state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running",
-          }))}
-          onSelect={openSidebarActivity} markRead={agentCompletions.acknowledgeAll} />
+        {railMode ? (
+          <div className="rail-footer">
+            {nextTiedRequest && <button type="button" className="rail-inbox-button"
+              aria-label={uiText(`Tied 收件箱 · ${tiedQueue.length} 项待批准`, `Tied inbox · ${tiedQueue.length} pending`)}
+              title={uiText("Tied 收件箱", "Tied inbox")}
+              onClick={() => openTiedSettings(nextTiedRequest.group.id, "inbox")}>
+              <Link2 aria-hidden="true" /><span>{tiedQueue.length}</span>
+            </button>}
+            <RailActivityPopover
+              active={activeSessionsInSidebar.map((session) => ({
+                key: sessionKey(session),
+                title: memberDisplayName(session),
+                context: [tiedRole(sessionKey(session)) && titleOf(session), activityContext(session)].filter(Boolean).join(" · "),
+                instruction: session.instruction,
+                state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running",
+              }))}
+              finished={noticeItems.map((item) => ({
+                key: item.key,
+                title: item.title,
+                context: item.context,
+                status: item.status,
+                exited: item.notice.kind === "exited",
+                available: item.available,
+              }))}
+              viewedKey={viewedKey}
+              busy={busy}
+              animate={railAnimate}
+              onSelect={openSidebarActivity}
+              markRead={agentCompletions.acknowledgeAll}
+            />
+            <div className="rail-actions" role="toolbar" aria-label={uiText("快捷操作", "Quick actions")}>
+              <button type="button" className="icon-button" aria-label={uiText("新建会话", "New session")} title={uiText("新建会话", "New session")}
+                disabled={busy || readyMachines.length === 0} onClick={() => openSessionForm()}><Plus /></button>
+              <RailMoreMenu
+                busy={busy}
+                hasMachines={profiles.length > 0}
+                hasTemporary={temporaryMachines.length > 0}
+                hasUpdate={Boolean(androidUpdate.update)}
+                onRefresh={() => void run(refresh)}
+                onFleet={openFleet}
+                onTemporary={() => openSessionForm("temporary")}
+                onSettings={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}
+                onExpand={() => setSidebarCollapsed(false)}
+              />
+            </div>
+          </div>
+        ) : <>
+          {nativeChrome && <WebPreviewShelf items={listedWebPreviews}
+            onRestore={(key) => manageListedWebPreview(key, "restore")}
+            onClose={(key) => manageListedWebPreview(key, "close")} />}
+          {nextTiedRequest && <button type="button" className="tied-approval-entry" onClick={() => openTiedSettings(nextTiedRequest.group.id, "inbox")}>
+            <Link2 aria-hidden="true" />{uiText("Tied 收件箱", "Tied inbox")}
+            <span>{tiedQueue.length}</span>
+          </button>}
+          <SidebarActivity key={defaults.activityLayout} defaultExpanded={defaults.activityLayout === "expanded"}
+            animateStatus={defaults.activityAnimation} viewedKey={viewedKey} busy={busy} finished={noticeItems}
+            active={activeSessionsInSidebar.map((session) => ({
+              key: sessionKey(session), title: memberDisplayName(session), context: [tiedRole(sessionKey(session)) && titleOf(session), activityContext(session)].filter(Boolean).join(" · "),
+              instruction: session.instruction, state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running",
+            }))}
+            onSelect={openSidebarActivity} markRead={agentCompletions.acknowledgeAll} />
+        </>}
       </aside>
+      {railMode && railCard && (
+        <RailHoverCard
+          card={railCard}
+          animate={railAnimate}
+          onClose={closeRailCard}
+          onKeepOpen={keepRailCardOpen}
+          onScheduleClose={scheduleRailHoverClose}
+        />
+      )}
 
       <section className="workspace" inert={inspectorOverlay} aria-label={uiText("终端", "Terminal")}>
-        <PanelResize side="left" panel={sidebarPanel} onResize={(width) => resizeSidebar("left", width)} />
+        <PanelResize side="left" panel={sidebarPanel} collapsed={railMode}
+          onCollapseChange={railAllowed ? setSidebarCollapsed : undefined}
+          onResize={(width) => resizeSidebar("left", width)} />
         {webPreview && <PanelResize side="right" panel={previewPanel} onResize={(width) => resizeSidebar("right", width)} />}
         {!webPreview && docked && <PanelResize key={inspectedSession ? sessionKey(inspectedSession) : undefined} side="right" panel={inspectorPanel} onResize={(width) => resizeSidebar("right", width)} />}
         <header className="terminal-header" data-tauri-drag-region={windowDrag}>
           <div className="terminal-title">
             <button className="icon-button mobile back" aria-label={uiText("返回会话列表", "Back to sessions")} title={uiText("返回", "Back")}
               disabled={busy} onClick={backToSessions}><ArrowLeft /></button>
-            {hasTerminal && <span className={"nav-icon terminal-agent " + (currentSession?.agent ?? "")}>
-              {currentSession ? <AgentLogo agent={currentSession.agent} /> : <TerminalIcon aria-hidden="true" />}
+            {hasTerminal && <span className={"nav-icon terminal-agent " + (currentSession?.agent ?? temporaryShell?.agent ?? "")}>
+              {currentSession ? <AgentLogo agent={currentSession.agent} /> : temporaryShell?.agent ? <AgentLogo agent={temporaryShell.agent} /> : <TerminalIcon aria-hidden="true" />}
             </span>}
             <div className="workspace-heading">
               <div className="workspace-title-line">
-                <h2 title={currentSession ? titleOf(currentSession) : undefined}>{currentSession ? titleOf(currentSession) : temporary ? uiText("临时终端", "Temporary terminal") : uiText("终端", "Terminal")}</h2>
+                <h2 title={currentSession ? titleOf(currentSession) : undefined}>{currentSession ? titleOf(currentSession) : temporary ? (temporaryShell?.agent ? uiText("匿名 ", "Anonymous ") + agentNames[temporaryShell.agent] : uiText("临时终端", "Temporary terminal")) : uiText("终端", "Terminal")}</h2>
                 {terminalRole && <span className="tied-member-role" title={terminalRole}>{terminalRole}</span>}
               </div>
               {workspaceMachine && (
-                <div className="workspace-context" title={[workspaceMachine.host, currentSession?.cwd].filter(Boolean).join(" · ")}>
+                <div className="workspace-context" title={[workspaceMachine.host, currentSession?.cwd ?? temporaryShell?.cwd ?? (temporaryShell?.agent ? uiText("临时空目录 (/tmp)", "Isolated /tmp directory") : undefined)].filter(Boolean).join(" · ")}>
                   <span>{machineName(workspaceMachine)}</span>
-                  {currentSession?.cwd && <small className="project-path" title={currentSession.cwd}>{compactDirectory(currentSession.cwd)}</small>}
+                  {(currentSession?.cwd ?? temporaryShell?.cwd)
+                    ? <small className="project-path" title={currentSession?.cwd ?? temporaryShell?.cwd}>{compactDirectory((currentSession?.cwd ?? temporaryShell?.cwd)!)}</small>
+                    : temporaryShell?.agent && <small className="project-path">{uiText("临时空目录", "Isolated /tmp")}</small>}
                 </div>
               )}
             </div>
@@ -3519,7 +4021,11 @@ function App() {
               {selected && <>
                 {!mobileClient && selected.agent !== "antigravity" && <MacTerminalResume disabled={!canCompose || terminalBrowsing} onResume={resumeFromTerminal} />}
                 {!selected.machine.syncMac && <AddContextFile disabled={!canCompose} uploading={currentFiles.uploading}
-                  onUpload={() => void addSessionFile(currentSession ?? selected)} onBrowse={() => chooseContextFile(currentSession ?? selected)} />}
+                  onOpen={() => {
+                    if (!contextKey) return;
+                    updateContextFiles(contextKey, (current) => ({ ...current, error: "" }));
+                    setFilePickerKey(contextKey);
+                  }} />}
                 <button className="icon-button desktop" aria-label={uiText("分离会话", "Detach session")} title={uiText("分离会话并保留机器上的进程", "Detach and keep the remote process running")}
                   disabled={busy} onClick={closeTerminal}><PanelTopClose /></button>
                 <button className="icon-button" aria-label={uiText("打开当前会话详情", "Open current session details")} title={uiText("当前会话详情", "Current session details")}
@@ -3563,11 +4069,6 @@ function App() {
           {terminalFileOver && <div className="terminal-file-drop" role="status">
             <Folder aria-hidden="true" />{uiText("松开以上传到会话目录", "Drop to upload to the session directory")}
           </div>}
-          {terminalBrowsing && link === "live" && !readOnly && hasTerminal && (
-            <button type="button" className="terminal-resume-strip" onClick={typeInTerminal}>
-              <Keyboard aria-hidden="true" />{uiText("点击或直接打字继续输入", "Click or type to resume input")}
-            </button>
-          )}
           {!hasTerminal && (
             <div className="workspace-empty">
               {nativeChrome && !(tmuxInstall && connectedMachine) && (sessions.length > 0 || readyMachines.length > 0) && <SessionCloudBackground />}
@@ -3630,6 +4131,16 @@ function App() {
           </div>
         )}
       </section>
+
+      {filePickerSession && (
+        <Dialog title={uiText("添加文件", "Add files")} busy={currentFiles.uploading} close={() => setFilePickerKey(null)}>
+          <ContextFilePicker area={filePickerArea} nativeOver={pickerFileOver} disabled={!canCompose || currentFiles.uploading}
+            uploading={currentFiles.uploading} error={currentFiles.error}
+            onPickLocal={() => void addSessionFile(filePickerSession, "local")}
+            onBrowse={() => chooseContextFile(filePickerSession)}
+            onFiles={(files, clipboard = false) => void addSessionFile(filePickerSession, { files, clipboard })} />
+        </Dialog>
+      )}
 
       {settingsTab && (
         <Dialog title={uiText("设置", "Settings")} busy={false} close={() => { setSettingsTab(null); setSyncCandidate(""); setError(""); }}>
@@ -3835,18 +4346,39 @@ function App() {
                 </div>
                 {installing.has(sessionTarget) && <p className="form-hint" role="status">{uiText("正在为所选机器安装 CLI…", "Installing CLIs on the selected machine…")}</p>}
                 {installIssues[sessionTarget]?.map((issue) => <p key={issue} className="form-error" role="alert">{issue}</p>)}
-                {sessionTarget === "local" && (
-                  <div className="session-mode-switch" role="group" aria-label={uiText("会话方式", "Session mode")}>
-                    <button type="button" aria-pressed={sessionMode === "history"} disabled={!agentAvailable(agent, selectedAgents)}
-                      onClick={() => { setTieTarget(null); setSessionMode("history"); }}>{uiText("继续已有会话", "Resume existing session")}</button>
+                {(sessionTarget === "local" || !sessionMachines.find((machine) => endpointId(machine) === sessionTarget)?.syncMac) && (
+                  <div className={"session-mode-switch" + (sessionTarget === "local" ? "" : " session-mode-remote")} role="group" aria-label={uiText("会话方式", "Session mode")}>
+                    {sessionTarget === "local" && (
+                      <button type="button" aria-pressed={sessionMode === "history"} disabled={!agentAvailable(agent, selectedAgents)}
+                        onClick={() => { setTieTarget(null); setSessionMode("history"); }}>{uiText("继续已有会话", "Resume existing session")}</button>
+                    )}
                     <button type="button" aria-pressed={sessionMode === "new"} onClick={() => setSessionMode("new")}>{uiText("新建会话", "New session")}</button>
+                    <button type="button" className="session-mode-ephemeral" aria-pressed={sessionMode === "ephemeral"}
+                      disabled={!agentAvailable(agent, selectedAgents)}
+                      aria-label={uiText("匿名临时会话", "Anonymous temporary session")}
+                      title={uiText("匿名临时会话（不保留记录，关闭即结束）", "Anonymous temporary session (not saved, ends when closed)")}
+                      onClick={() => {
+                        setTieTarget(null);
+                        setSessionMode((mode) => mode === "ephemeral" ? "new" : "ephemeral");
+                      }}>
+                      <Ghost aria-hidden="true" />
+                    </button>
                   </div>
                 )}
                 {showLocalHistory ? (
                   <SessionHistory key={agent} agent={agent} disabled={busy} onResume={resumeLocalHistory} />
                 ) : (
                   <>
-                    {tieCandidates.length > 0 && <label>{uiText("关联已有会话", "Tie to an existing session")}
+                    {sessionMode === "ephemeral" && (
+                      <p className="form-hint">
+                        {agent === "claude"
+                          ? uiText("匿名临时会话：默认在空 /tmp 目录启动并开启彻底隔离（不加载技能、MCP、个人配置与本地命令，不保存历史），关闭即销毁。", "Anonymous temporary session: starts in an empty /tmp directory with strict isolation (no skills, MCP, personal settings, shell tools, or saved history) and ends when closed.")
+                          : agent === "codex"
+                            ? uiText("匿名临时会话：默认在空 /tmp 目录与独立临时配置中启动（仅保留登录态，只读沙箱且不加载插件与宿主机技能），关闭即销毁。", "Anonymous temporary session: starts in an empty /tmp directory with an isolated temporary config (auth only, read-only sandbox, no plugins or host skills) and ends when closed.")
+                            : uiText("匿名临时会话：默认在空 /tmp 目录与沙箱中启动，不保留侧栏记录，关闭即结束（注：agy 交互模式暂不支持屏蔽用户级技能）。", "Anonymous temporary session: starts in an empty /tmp directory with sandbox enabled and is not saved (note: interactive agy does not yet disable user-level skills).")}
+                      </p>
+                    )}
+                    {sessionMode !== "ephemeral" && tieCandidates.length > 0 && <label>{uiText("关联已有会话", "Tie to an existing session")}
                       <SelectField icon={Link2} value={tieTarget ?? ""} onChange={(event) => {
                         const value = event.target.value;
                         setTieTarget(value || null);
@@ -3859,18 +4391,22 @@ function App() {
                         </option>)}
                       </SelectField>
                     </label>}
-                    {tieTarget !== null && <p className="form-hint">{uiText("关联后，组内成员可以互相提出任务，由你批准后投递，并加载成员名册。可为新 Agent 填写独立 worktree 路径。", "Tied members can see each other and propose tasks that you approve before delivery. Enter a separate worktree path for the new agent if needed.")}</p>}
-                    {tieTarget !== null && <MonitorFields value={newTieMonitor} change={setNewTieMonitor} agents={selectedAgents} seedGoal />}
+                    {sessionMode !== "ephemeral" && tieTarget !== null && <p className="form-hint">{uiText("关联后，组内成员可以互相提出任务，由你批准后投递，并加载成员名册。可为新 Agent 填写独立 worktree 路径。", "Tied members can see each other and propose tasks that you approve before delivery. Enter a separate worktree path for the new agent if needed.")}</p>}
+                    {sessionMode !== "ephemeral" && tieTarget !== null && <MonitorFields value={newTieMonitor} change={setNewTieMonitor} agents={selectedAgents} seedGoal />}
                     <label>{uiText("项目目录", "Project directory")}
                       <span className="path-field"><Folder aria-hidden="true" /><input
-                        placeholder={uiText("如 ~/项目，留空使用主目录", "e.g. ~/project, or leave blank for home")} autoCapitalize="none" spellCheck={false}
-                        value={cwd} onChange={(event) => setCwd(event.target.value)} /></span>
+                        placeholder={sessionMode === "ephemeral"
+                          ? uiText("留空使用隔离的空临时目录（/tmp）", "Leave blank for an isolated empty /tmp directory")
+                          : uiText("如 ~/项目，留空使用主目录", "e.g. ~/project, or leave blank for home")}
+                        autoCapitalize="none" spellCheck={false}
+                        value={sessionMode === "ephemeral" ? ephemeralCwd : cwd}
+                        onChange={(event) => sessionMode === "ephemeral" ? setEphemeralCwd(event.target.value) : setCwd(event.target.value)} /></span>
                     </label>
-                    <label>{uiText("标签", "Tags")}
+                    {sessionMode !== "ephemeral" && <label>{uiText("标签", "Tags")}
                       <span className="path-field"><Tag aria-hidden="true" /><input
                         maxLength={500} placeholder={uiText("可选，用逗号分隔多个标签", "Optional, separate tags with commas")}
                         value={newSessionTags} onChange={(event) => setNewSessionTags(event.target.value)} /></span>
-                    </label>
+                    </label>}
                   </>
                 )}
               </>}
@@ -3879,9 +4415,9 @@ function App() {
             <footer className="dialog-actions">
               <button type="button" disabled={busy} onClick={closeDialog}>{uiText("取消", "Cancel")}</button>
               {showLocalHistory ? (busy && <span className="history-empty" role="status">{uiText("正在继续会话…", "Resuming session…")}</span>) : (
-                <button className="primary" disabled={busy || sessionForm === "agent" && (!agentAvailable(agent, selectedAgents) || tieTarget !== null && !tieCandidates.some((session) => sessionKey(session) === tieTarget))}>
+                <button className="primary" disabled={busy || sessionForm === "agent" && (!agentAvailable(agent, selectedAgents) || sessionMode !== "ephemeral" && tieTarget !== null && !tieCandidates.some((session) => sessionKey(session) === tieTarget))}>
                   {busy && <LoaderCircle className="spinner" aria-hidden="true" />}
-                  {busy ? uiText("正在启动", "Starting") : sessionForm === "temporary" ? uiText("打开终端", "Open terminal") : uiText("启动 ", "Start ") + agentNames[agent]}
+                  {busy ? uiText("正在启动", "Starting") : sessionForm === "temporary" ? uiText("打开终端", "Open terminal") : (sessionMode === "ephemeral" ? uiText("启动匿名 ", "Start anonymous ") : uiText("启动 ", "Start ")) + agentNames[agent]}
                 </button>
               )}
             </footer>

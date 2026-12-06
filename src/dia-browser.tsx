@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Copy, FolderOpen, LoaderCircle, PackageCheck, Unplug } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowLeft, ChevronRight, Copy, FolderOpen, LoaderCircle, PackageCheck, Puzzle, Unplug } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { pollWhileVisible } from "./activity-state";
 import { keepUnchanged } from "./polling-value";
 import { uiText } from "./ui-language";
@@ -56,29 +56,52 @@ export function DiaBrowserSettings() {
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
+  const [details, setDetails] = useState(false);
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const busy = useRef(false);
+  const revision = useRef(0);
+  const entry = useRef<HTMLButtonElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (details) back.current?.focus();
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      entry.current?.focus();
+    }
+  }, [details]);
 
   useEffect(() => {
     let alive = true;
     let running = false;
     const stop = pollWhileVisible(async () => {
-      if (running) return;
+      if (running || busy.current) return;
       running = true;
+      const started = revision.current;
       const next = await invoke<DiaBrowserStatus>("dia_browser_status").catch(() => null);
       running = false;
-      if (alive && next) setStatus((current) => current ? keepUnchanged(current, next) : next);
+      if (alive && next && started === revision.current) setStatus((current) => current ? keepUnchanged(current, next) : next);
     }, 3000);
     return () => { alive = false; stop(); };
   }, []);
 
   async function run(key: string, action: () => Promise<DiaBrowserStatus | void>) {
+    if (busy.current) return;
+    busy.current = true;
+    revision.current++;
     setError("");
     setPending(key);
     try {
       const next = await action();
-      if (next) setStatus(next);
+      if (next) {
+        setStatus(next);
+        if (key === "uninstall") setConfirmUninstall(false);
+      }
     } catch (error) {
       setError(describe(error));
     } finally {
+      busy.current = false;
       setPending("");
     }
   }
@@ -93,16 +116,69 @@ export function DiaBrowserSettings() {
   </section></div>;
 
   const installed = status.installedVersion != null;
+  const name = uiText("Dia 浏览器", "Dia browser");
+
+  function closeDetails() {
+    restoreFocus.current = true;
+    setError("");
+    setDetails(false);
+  }
+
+  if (!details || !installed) {
+    const summary = <><Puzzle className="plugin-entry-icon" aria-hidden="true" />
+      <span className="plugin-entry-name"><strong>{name}</strong>
+        <small>{installed ? uiText("已安装", "Installed") : uiText("未安装", "Not installed")}</small></span></>;
+    return <div className="settings-content">
+      <section aria-label={uiText("插件管理", "Manage plugins")}>
+        <div className="plugin-entry">
+          {installed ? <button ref={entry} type="button" className="plugin-entry-info"
+            disabled={Boolean(pending)} onClick={() => { setConfirmUninstall(false); setError(""); setDetails(true); }}>
+            {summary}<ChevronRight className="plugin-entry-arrow" aria-hidden="true" />
+          </button> : <div className="plugin-entry-info">{summary}</div>}
+          {installed ? <button type="button" className="compact" disabled={Boolean(pending)}
+            onClick={() => { setError(""); setConfirmUninstall(true); }}>
+            {uiText("卸载", "Uninstall")}
+          </button> : <button type="button" className="compact primary" disabled={Boolean(pending)}
+            onClick={() => void run("install", () => invoke<DiaBrowserStatus>("dia_browser_install"))}>
+            {pending === "install" && <LoaderCircle className="spinner" aria-hidden="true" />}{uiText("安装", "Install")}
+          </button>}
+        </div>
+        {installed && confirmUninstall && <>
+          <p className="settings-note">{uiText("卸载会断开 Happiest 和 Dia 的连接。若要移除 Dia 中的插件条目，请在 Dia 的扩展页操作。",
+            "Uninstalling disconnects Happiest from Dia. To remove the extension entry in Dia, use Dia’s extensions page.")}</p>
+          <div className="settings-actions">
+            <button type="button" className="compact" disabled={Boolean(pending)}
+              onClick={() => setConfirmUninstall(false)}>{uiText("取消", "Cancel")}</button>
+            <button type="button" className="compact danger-button" disabled={Boolean(pending)}
+              onClick={() => void run("uninstall", () => invoke<DiaBrowserStatus>("dia_browser_uninstall"))}>
+              {pending === "uninstall" && <LoaderCircle className="spinner" aria-hidden="true" />}{uiText("确认卸载", "Confirm uninstall")}
+            </button>
+          </div>
+        </>}
+      </section>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </div>;
+  }
+
   const extension = status.extension;
   const reload = extension && status.bundledExtension && extension.version !== status.bundledExtension;
-  const stateText = !installed ? uiText("连接程序未安装", "Host not installed")
-    : extension ? uiText(`已连接 Dia · 插件 v${extension.version}`, `Connected to Dia · extension v${extension.version}`)
+  const stateText = extension ? uiText(`已连接 Dia · 插件 v${extension.version}`, `Connected to Dia · extension v${extension.version}`)
     : uiText("未连接 · 打开 Dia 并启用 Dia Browser 插件", "Not connected · open Dia and enable the Dia Browser extension");
 
   return (
-    <div className="settings-content">
+    <div className="settings-content" onKeyDown={(event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDetails();
+      }
+    }}>
+      <div className="plugin-detail-nav">
+        <button ref={back} type="button" className="text-button" onClick={closeDetails}>
+          <ArrowLeft aria-hidden="true" />{uiText("返回插件列表", "Back to plugins")}
+        </button>
+      </div>
       <section className="dia-browser-settings" aria-labelledby="dia-browser-heading">
-        <h3 id="dia-browser-heading">{uiText("Dia 浏览器", "Dia browser")}</h3>
+        <h3 id="dia-browser-heading">{name}</h3>
         <div className="settings-row">
           <span className="sync-status" role="status"><span className={"sync-dot" + (extension ? " online" : "")} />{stateText}</span>
         </div>
@@ -114,13 +190,13 @@ export function DiaBrowserSettings() {
           `插件已更新到 v${status.bundledExtension}。在 Dia 打开 chrome://extensions，点 Dia Browser 的重新加载按钮。`,
           `The extension was updated to v${status.bundledExtension}. Open chrome://extensions in Dia and reload Dia Browser.`)}</p>}
         <div className="settings-actions">
-          <button type="button" className={"compact" + (installed ? "" : " primary")} disabled={Boolean(pending)}
+          <button type="button" className="compact" disabled={Boolean(pending)}
             onClick={() => void run("install", () => invoke<DiaBrowserStatus>("dia_browser_install"))}>
             {pending === "install" ? <LoaderCircle className="spinner" aria-hidden="true" /> : <PackageCheck aria-hidden="true" />}
-            {installed ? uiText("重新安装", "Reinstall") : uiText("安装连接程序", "Install host")}
+            {uiText("重新安装连接程序", "Reinstall host")}
           </button>
         </div>
-      {installed && !extension && (
+      {!extension && (
         <section aria-labelledby="dia-browser-load-heading">
           <h3 id="dia-browser-load-heading">{uiText("在 Dia 中加载插件", "Load the extension in Dia")}</h3>
           <ol className="dia-browser-steps">
@@ -140,8 +216,7 @@ export function DiaBrowserSettings() {
         </section>
       )}
 
-      {installed && (
-        <section aria-labelledby="dia-browser-agent-heading">
+      <section aria-labelledby="dia-browser-agent-heading">
           <h3 id="dia-browser-agent-heading">{uiText("Agent 使用方式", "For agents")}</h3>
           <p className="settings-note">{uiText("Agent 在终端运行 ", "Agents run ")}<code>{status.command}</code>{uiText(
             "。Tied 组成员会自动收到说明，其他会话可以把下面的说明发给 Agent。",
@@ -151,8 +226,7 @@ export function DiaBrowserSettings() {
               <Copy aria-hidden="true" />{copied === "note" ? uiText("已复制", "Copied") : uiText("复制给 Agent 的说明", "Copy note for agents")}
             </button>
           </div>
-        </section>
-      )}
+      </section>
 
       {extension && (
         <section className="sync-devices" aria-labelledby="dia-browser-sites-heading">
@@ -182,7 +256,7 @@ export function DiaBrowserSettings() {
         </section>
       )}
 
-      {installed && status.log.length > 0 && (
+      {status.log.length > 0 && (
         <section className="sync-devices" aria-labelledby="dia-browser-log-heading">
           <h3 id="dia-browser-log-heading">{uiText("最近访问", "Recent access")}</h3>
           {status.log.slice(0, 12).map((entry, index) => (

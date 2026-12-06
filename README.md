@@ -86,6 +86,7 @@ flowchart LR
 ## 🗂️ Sessions, spaces and machines
 
 - **Spaces** separate projects. Switch with the tabs at the top of the sidebar or by swiping; move sessions between spaces from the ⋯ menu. Each space remembers its grouping (by tag or folder) and filter.
+- **Collapsible rail**: collapse the sidebar into a compact rail with the toolbar button, `⌘\` (`Ctrl+\` on non-Mac), or by dragging the resize divider past its minimum width (drag back out to restore). Each rail tile shows a shape-coded status indicator, attention badges (needs input, ready for review), the agent icon, and a short name or Tied role; hover or right-click on Mac (long-press on Android HD) opens the full session card with actions.
 - **Status lights**: pulsing green = running, hollow green = background tasks, blinking blue = *needs input* (the CLI waits for a confirmation or choice), amber = idle, grey = unknown, red = unavailable. The activity bar at the bottom counts running, background and finished sessions in one line.
 - **Pins, names and tags** sync across your devices. *End and remove* stops the session and removes it everywhere; a session whose process simply exited stays listed as *exited* and can be resumed.
 - **Machine overview** shows connection, CLIs, sessions, CPU, memory and per-GPU utilisation (via `nvidia-smi`). *Remove machine* forgets a machine, its login, port forwards and session records on all devices — sessions and files on the machine are untouched.
@@ -107,7 +108,7 @@ flowchart LR
 
 - **Files** in the details pane browse the session folder or any path you can access, show files changed since the session started, and preview HTML (sandboxed), PDF, Markdown, images and text. Upload, create folders, rename and delete with confirmation.
 - **Port forwarding** binds `127.0.0.1` on this device to a port on the machine over SSH. Localhost links printed in a remote terminal offer to reuse or create a forward and then open with the original path.
-- **Web previews** open in the right pane or a separate window, can be minimised to the sidebar, and are restored on the next launch.
+- **Web previews** open in the right pane or a separate window, can be minimised to the sidebar, and are restored on the next launch. Double-click the separate window's title bar to maximise it or restore its previous size.
 
 ## 🧭 Dia browser for agents
 
@@ -121,7 +122,7 @@ dia-browser fetch https://example.com/export.zip -o export.zip
 
 - **You approve every new site** in a Dia window: deny, allow for 10 minutes, or always allow. Redirects to another site ask again. Agents can narrow access but never widen it.
 - **Cookies and passwords stay in Dia.** Page content is labelled as web data, not instructions. Agents can open, focus, pin and move tabs; closing one of your tabs needs your OK.
-- Open **Settings → Plugins** and use the **Dia browser** card to install the host. Then load `~/.local/share/happiest/dia-browser/extension` in `chrome://extensions`. Tied members are told about the command automatically. Details in [extensions/dia-browser](extensions/dia-browser/README.md).
+- Open **Settings → Plugins** and install **Dia browser** from the list. Open its details for the connection status and load instructions, then load `~/.local/share/happiest/dia-browser/extension` in `chrome://extensions`. Tied members are told about the command automatically. Details in [extensions/dia-browser](extensions/dia-browser/README.md).
 
 ## 📱 Android and LAN sync
 

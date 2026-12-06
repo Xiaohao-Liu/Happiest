@@ -931,8 +931,9 @@ export default function RemoteDetails({ machineId, host, connected, session, onC
     linkRequest.current = request;
   }, [linkedFile?.request]);
   useLayoutEffect(() => { if (chooseFile !== undefined) setTab("files"); }, [chooseFile]);
-  useLayoutEffect(() => { if (browsing) browsing.tab = tab; }, [browsing, tab]);
-  const fileView = browsing && (tab === "files" || tab === "recent")
+  const choosing = chooseFile !== undefined && tab === "files";
+  useLayoutEffect(() => { if (browsing && !choosing) browsing.tab = tab; }, [browsing, tab, choosing]);
+  const fileView = browsing && !choosing && (tab === "files" || tab === "recent")
     ? (browsing[tab] ??= { path: "", entry: null, scrollTop: 0 }) : undefined;
   return (
     <div className={"remote-details" + (androidClient ? " android-file-pages" : "")}>
@@ -969,8 +970,8 @@ export default function RemoteDetails({ machineId, host, connected, session, onC
         <LinkedFilePreview key={linkedFile.request} machineId={machineId} path={linkedFile.path}
           readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId} onDismiss={() => setTab("files")} />
       ) : (
-        <FileExplorer key={tab} machineId={machineId} session={session} recent={tab === "recent"} readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId}
-          browsing={fileView} choosing={chooseFile !== undefined && tab === "files"} onReferenceFile={onReferenceFile} />
+        <FileExplorer key={choosing ? "choose:" + chooseFile : tab} machineId={machineId} session={session} recent={tab === "recent"} readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId}
+          browsing={fileView} choosing={choosing} onReferenceFile={onReferenceFile} />
       )}
     </div>
   );

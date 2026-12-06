@@ -504,6 +504,26 @@ async fn add_session_file(
 }
 
 #[tauri::command]
+async fn upload_session_file(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    machine_id: String,
+    session_id: String,
+    name: String,
+    data: String,
+) -> Result<Option<String>, SshError> {
+    // Bound clipboard and WebView file data before allocating the decoded buffer.
+    const MAX_BYTES: usize = 24 * 1024 * 1024;
+    if data.len() > MAX_BYTES.div_ceil(3) * 4 {
+        return Err("每个文件不能超过 24 MiB。".into());
+    }
+    let bytes = STANDARD.decode(data).map_err(|_| "无法读取文件数据。")?;
+    let machine = state.machine(&machine_id)?;
+    let directory = machine.session_directory(&session_id).await?;
+    remote_files::upload_bytes(&app, &machine, &directory, &name, &bytes).await
+}
+
+#[tauri::command]
 async fn drop_session_files(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -608,6 +628,8 @@ async fn open_temporary_terminal(
     attachment_id: String,
     cols: u32,
     rows: u32,
+    agent: Option<Agent>,
+    cwd: Option<String>,
     events: Channel<TerminalEvent>,
 ) -> Result<(), SshError> {
     let machine = state.machine(&machine_id)?;
@@ -617,7 +639,7 @@ async fn open_temporary_terminal(
         false,
         None,
         events,
-        machine.temporary_terminal(cols, rows),
+        machine.temporary_terminal(cols, rows, agent, cwd),
     )
     .await
 }
@@ -949,6 +971,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             dia_browser::dia_browser_install,
             #[cfg(target_os = "macos")]
+            dia_browser::dia_browser_uninstall,
+            #[cfg(target_os = "macos")]
             dia_browser::dia_browser_revoke,
             #[cfg(target_os = "macos")]
             dia_browser::dia_browser_reveal,
@@ -989,6 +1013,7 @@ pub fn run() {
             open_local_directory,
             remote_file_change,
             add_session_file,
+            upload_session_file,
             drop_session_files,
             codex_session_models,
             apply_agent_setting,

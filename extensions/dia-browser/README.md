@@ -10,7 +10,7 @@ Agent → dia-browser 命令 → 本机 Unix socket → 连接程序（由 Dia �
 
 - **插件**（本目录）：Manifest V3。后台脚本通过 Chromium 的本机消息通道连接 Happiest 的连接程序，读取页面，并负责授权窗口。
 - **连接程序和命令**：`src-tauri/src/dia-browser.py`。Dia 启动它时作为本机消息通道的连接程序，在 `~/.local/share/happiest/dia-browser/dia.sock` 上监听（只有你的账户可访问）。在终端运行时就是 `dia-browser` 命令。
-- **Happiest 设置 → Dia 浏览器**：写入上面两部分，并登记连接程序（`~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.happiest.dia_browser.json`；Dia 的 Chromium 从 Google Chrome 的目录读取用户级连接程序，不读自己的配置目录。登记文件只允许本插件的 ID 连接）。在这里查看连接状态，撤销授权，查看最近的访问记录。
+- **Happiest 设置 → 插件 → Dia 浏览器**：写入上面两部分，并登记连接程序（`~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.happiest.dia_browser.json`；Dia 的 Chromium 从 Google Chrome 的目录读取用户级连接程序，不读自己的配置目录。登记文件只允许本插件的 ID 连接）。在这里查看连接状态，撤销授权，查看最近的访问记录。
 
 Happiest 不需要开着。只要 Dia 在运行，插件就会启动连接程序；Dia 关闭后它也会退出。
 

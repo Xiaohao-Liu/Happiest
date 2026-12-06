@@ -6,6 +6,7 @@ export function useSessionFileDrop(
   area: RefObject<HTMLDivElement | null>,
   enabled: boolean,
   upload: (paths: string[]) => void,
+  modal = false,
 ) {
   const [over, setOver] = useState(false);
   const latest = useRef({ enabled, upload });
@@ -26,9 +27,12 @@ export function useSessionFileDrop(
       }
       if (payload.type !== "over") hasFiles = payload.paths.length > 0;
       const { x, y } = payload.position;
-      const hit = document.elementFromPoint(x / window.devicePixelRatio, y / window.devicePixelRatio);
+      // Wry delivers WKWebView drag coordinates in points, not backing pixels.
+      const scale = navigator.platform.startsWith("Mac") ? 1 : window.devicePixelRatio;
+      const hit = document.elementFromPoint(x / scale, y / scale);
+      const dialog = Array.from(document.querySelectorAll("dialog:modal")).at(-1);
       const allowed = hasFiles && latest.current.enabled &&
-        !document.querySelector("dialog:modal") && Boolean(hit && area.current?.contains(hit));
+        Boolean(hit && area.current?.contains(hit)) && (modal ? Boolean(dialog?.contains(hit)) : !dialog);
       if (payload.type === "drop") {
         hasFiles = false;
         setOver(false);
@@ -39,7 +43,7 @@ export function useSessionFileDrop(
       else stop = unlisten;
     }).catch(() => {});
     return () => { disposed = true; stop?.(); };
-  }, [area]);
+  }, [area, modal]);
 
   return enabled && over;
 }

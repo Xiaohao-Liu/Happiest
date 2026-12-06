@@ -1,5 +1,5 @@
 mod mutations;
-pub use mutations::{change, read_text, save_text, upload_dropped_files, upload_file, FileChange, FileDropResult, TextFile};
+pub use mutations::{change, read_text, save_text, upload_bytes, upload_dropped_files, upload_file, FileChange, FileDropResult, TextFile};
 
 use std::{collections::VecDeque, path::Path, time::Duration};
 

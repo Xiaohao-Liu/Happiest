@@ -347,6 +347,84 @@ fn project_directory_argument(path: &str) -> Result<String, SshError> {
     Err("请输入绝对路径或以 ~/ 开头的路径，留空则使用主目录。".into())
 }
 
+fn ephemeral_agent_command(agent: Agent, cwd: &str) -> Result<String, SshError> {
+    let trimmed = cwd.trim();
+    let dir_setup = if trimmed.is_empty() {
+        "_happiest_wd=$(mktemp -d /tmp/happiest-anon-XXXXXX) || exit 1; cd \"$_happiest_wd\""
+            .to_owned()
+    } else {
+        let directory = project_directory_argument(trimmed)?;
+        format!("cd {directory}")
+    };
+    let launch = match agent {
+        Agent::Claude => {
+            "_happiest_help=$(claude --help 2>/dev/null || :); set --; \
+             if printf '%s' \"$_happiest_help\" | grep -q -- '--restricted'; then \
+               set -- \"$@\" --restricted; \
+             elif printf '%s' \"$_happiest_help\" | grep -q -- '--setting-sources'; then \
+               set -- \"$@\" --setting-sources ''; \
+             fi; \
+             printf '%s' \"$_happiest_help\" | grep -q -- '--disable-slash-commands' && set -- \"$@\" --disable-slash-commands; \
+             printf '%s' \"$_happiest_help\" | grep -q -- '--strict-mcp-config' && set -- \"$@\" --strict-mcp-config; \
+             printf '%s' \"$_happiest_help\" | grep -q -- '--no-session-persistence' && set -- \"$@\" --no-session-persistence; \
+             claude \"$@\""
+        }
+        Agent::Codex => {
+            "_happiest_ch=$(mktemp -d /tmp/happiest-anon-codex-XXXXXX) || exit 1; chmod 700 \"$_happiest_ch\"; \
+             if [ -f \"${CODEX_HOME:-$HOME/.codex}/auth.json\" ]; then cp -p \"${CODEX_HOME:-$HOME/.codex}/auth.json\" \"$_happiest_ch/auth.json\"; fi; \
+             set -- -s read-only -c features.plugins=false; \
+             if codex features list 2>/dev/null | grep -q 'skip_host_skill_discovery'; then set -- \"$@\" -c features.skip_host_skill_discovery=true; fi; \
+             CODEX_HOME=\"$_happiest_ch\" codex \"$@\""
+        }
+        Agent::Antigravity => {
+            "unset HAPPIEST_AGY_SESSION_ID; \
+             if agy --help 2>/dev/null | grep -q -- '--sandbox'; then agy --sandbox; else agy; fi"
+        }
+    };
+    Ok(format!(
+        "{REMOTE_PATH}_happiest_wd=''; _happiest_ch=''; \
+         trap '[ -n \"$_happiest_wd\" ] && rm -rf \"$_happiest_wd\"; [ -n \"$_happiest_ch\" ] && rm -rf \"$_happiest_ch\"' EXIT HUP INT TERM; \
+         {dir_setup} && {{ {launch}; }}"
+    ))
+}
+
+#[cfg(test)]
+mod ephemeral_tests {
+    use super::*;
+
+    #[test]
+    fn builds_ephemeral_agent_commands_without_tmux() {
+        let claude = ephemeral_agent_command(Agent::Claude, "").unwrap();
+        assert!(claude.contains("mktemp -d /tmp/happiest-anon-XXXXXX"));
+        assert!(claude.contains("--restricted"));
+        assert!(claude.contains("--disable-slash-commands"));
+        assert!(claude.contains("--strict-mcp-config"));
+        assert!(claude.contains("--no-session-persistence"));
+        assert!(!claude.contains("tmux"));
+        assert!(!claude.contains("cd \"$HOME\""));
+
+        let claude_custom = ephemeral_agent_command(Agent::Claude, "~/proj").unwrap();
+        assert!(claude_custom.contains("cd \"$HOME\"'/proj'"));
+        assert!(!claude_custom.contains("mktemp -d /tmp/happiest-anon-XXXXXX"));
+
+        let codex = ephemeral_agent_command(Agent::Codex, "").unwrap();
+        assert!(codex.contains("mktemp -d /tmp/happiest-anon-XXXXXX"));
+        assert!(codex.contains("mktemp -d /tmp/happiest-anon-codex-XXXXXX"));
+        assert!(codex.contains("CODEX_HOME=\"$_happiest_ch\" codex \"$@\""));
+        assert!(codex.contains("-s read-only"));
+        assert!(codex.contains("features.plugins=false"));
+        assert!(codex.contains("features.skip_host_skill_discovery=true"));
+        assert!(!codex.contains("tmux"));
+
+        let agy = ephemeral_agent_command(Agent::Antigravity, "/tmp/demo").unwrap();
+        assert!(agy.contains("unset HAPPIEST_AGY_SESSION_ID"));
+        assert!(agy.contains("--sandbox"));
+        assert!(agy.contains("cd '/tmp/demo'"));
+
+        assert!(ephemeral_agent_command(Agent::Claude, "relative/path").is_err());
+    }
+}
+
 impl Machine {
     pub fn new(
         host: String,
@@ -1312,8 +1390,18 @@ impl Machine {
         }))
     }
 
-    pub async fn temporary_terminal(&self, cols: u32, rows: u32) -> Result<Terminal, SshError> {
-        self.open_terminal(cols, rows, None).await
+    pub async fn temporary_terminal(
+        &self,
+        cols: u32,
+        rows: u32,
+        agent: Option<Agent>,
+        cwd: Option<String>,
+    ) -> Result<Terminal, SshError> {
+        let command = match agent {
+            Some(agent) => Some(ephemeral_agent_command(agent, cwd.as_deref().unwrap_or(""))?),
+            None => None,
+        };
+        self.open_terminal(cols, rows, command).await
     }
 
     async fn open_terminal(

@@ -10,7 +10,7 @@ use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::{
     fs::File,
-    io::{self, AsyncReadExt, AsyncWriteExt},
+    io::{self, AsyncRead, AsyncReadExt, AsyncWriteExt},
     sync::oneshot,
 };
 use uuid::Uuid;
@@ -295,7 +295,7 @@ async fn upload<F, Decision>(
     sftp: &SftpSession,
     directory: &str,
     name: &str,
-    mut local: File,
+    mut local: impl AsyncRead + Unpin + Send,
     approve_overwrite: F,
 ) -> Result<bool, SshError>
 where
@@ -397,6 +397,22 @@ pub async fn upload_file(
     let connection = machine.sftp().await?;
     let (directory, _) = resolve(&connection.sftp, directory, root).await?;
     save_upload_source(&app, machine, &connection.sftp, &directory, local, name, file).await
+}
+
+pub async fn upload_bytes(
+    app: &AppHandle, machine: &Machine, root: &str, name: &str, bytes: &[u8],
+) -> Result<Option<String>, SshError> {
+    validate_name(name)?;
+    if name.len() > 255 || name.chars().any(char::is_control) {
+        return Err("文件名称无效。".into());
+    }
+    let connection = machine.sftp().await?;
+    let (directory, _) = resolve(&connection.sftp, "", Some(root)).await?;
+    let destination = child(&directory, name);
+    let saved = upload(&connection.sftp, &directory, name, bytes, || {
+        confirm(app, "覆盖", format!("将覆盖文件「{destination}」。"))
+    }).await?;
+    Ok(saved.then_some(destination))
 }
 
 async fn save_upload_source(
@@ -563,6 +579,21 @@ async fn text_save_preserves_file_and_rejects_stale_edits() {
             .is_err()
     );
     assert!(std::fs::read_dir(folder.path()).unwrap().next().is_none());
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires a local SFTP server executable"]
+async fn in_memory_upload_preserves_bytes() {
+    let folder = tempfile::tempdir().unwrap();
+    let connection = Machine::local().sftp().await.unwrap();
+    let directory = folder.path().to_str().unwrap();
+    let name = "pasted-image.png";
+    let image = b"\x89PNG\r\n\x1a\n";
+    let saved = upload(&connection.sftp, directory, name, &image[..], || async { Ok(false) }).await;
+    assert!(saved.unwrap());
+    assert_eq!(std::fs::read(folder.path().join(name)).unwrap(), image);
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
 }
 
 #[cfg(test)]
