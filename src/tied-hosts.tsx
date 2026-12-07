@@ -205,11 +205,11 @@ export function TiedHosts({ hosts, ready, action }: { hosts: TiedHost[]; ready: 
               {uiText("保存", "Save")}</button>
           </div>
           : host.note && <p className="tied-host-note">{host.note}</p>}
-        {host.status === "hostkey" && <div className="tied-host-help">
+        {host.status === "hostkey" && <div className="tied-host-help security-notice">
           {host.fingerprints?.length ? <>
             <span>{uiText("核对看到的主机指纹，与远程主机管理员提供的一致后再确认：", "Compare the fingerprint with the one from the remote host's administrator before confirming:")}</span>
             {host.fingerprints.map(({ fingerprint, type }) => <code key={fingerprint}>{type} {fingerprint}</code>)}
-            <button type="button" className="compact" disabled={Boolean(busy)} onClick={() => void perform(uiText("正在写入主机指纹…", "Saving host key…"),
+            <button type="button" className="primary compact" disabled={Boolean(busy)} onClick={() => void perform(uiText("正在写入主机指纹…", "Saving host key…"),
               "hosts_trust", { name: host.name, fingerprints: host.fingerprints!.map(({ fingerprint }) => fingerprint) })}>
               <Check aria-hidden="true" />{uiText("确认指纹", "Confirm fingerprint")}</button>
           </> : <span>{uiText("无法自动读取指纹（例如经跳板机连接）。请在机器终端执行一次下面的命令确认指纹，然后重新检测：",

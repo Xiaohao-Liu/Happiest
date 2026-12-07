@@ -9,7 +9,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { PortForwards } from "./port-forwards";
 import type { Forward } from "./port-links";
-import { previewRefreshShortcut } from "./web-preview";
+import { shortcutAria, shortcutText, usePreviewBinding } from "./workbench-shortcuts";
+import { useDelayedFeedback } from "./async-feedback";
 import { useAndroidBackLayer } from "./back-navigation";
 import { machineStateLabels } from "./machine-state";
 import { agentAvailable, agentNames, agents, type AgentAvailability } from "./agents";
@@ -498,6 +499,7 @@ function FilePreviewPanel({ entry, download, downloading, openExternal, openingE
   onDismiss?: () => void; editTarget?: TextEditTarget;
   children: (refresh: number) => ReactNode;
 }) {
+  const previewRefreshShortcut = usePreviewBinding();
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -517,8 +519,8 @@ function FilePreviewPanel({ entry, download, downloading, openExternal, openingE
           {canEdit && <button type="button" className="icon-button" aria-label={uiText("编辑文件", "Edit file")}
             title={uiText("编辑文件", "Edit file")} onClick={() => { setSaved(false); setEditing(true); }}><Pencil /></button>}
           <button type="button" className="icon-button" aria-label={uiText("刷新预览", "Refresh preview")} data-preview-refresh=""
-            aria-keyshortcuts={previewRefreshShortcut}
-            title={uiText("刷新预览", "Refresh preview") + (previewRefreshShortcut ? " · ⌘R" : "")} disabled={fileFormat(entry.name).kind === "unsupported"}
+            aria-keyshortcuts={shortcutAria(previewRefreshShortcut)}
+            title={uiText("刷新预览", "Refresh preview") + (previewRefreshShortcut ? " · " + shortcutText(previewRefreshShortcut) : "")} disabled={fileFormat(entry.name).kind === "unsupported"}
             onClick={() => setRefresh((value) => value + 1)}><RefreshCw /></button>
           {openExternal && <button type="button" disabled={openingExternal} onClick={openExternal}>
             <ExternalLink aria-hidden="true" />{openingExternal ? uiText("正在打开", "Opening") : uiText("外部打开", "Open externally")}
@@ -635,6 +637,8 @@ function FileExplorer({ machineId, session, macSessionId, recent, readOnly, brow
   const [loading, setLoading] = useState(true);
   const [pathInput, setPathInput] = useState(path || sessionDirectory || "~");
   const [jumping, setJumping] = useState(false);
+  const slowListing = useDelayedFeedback(loading);
+  const slowChange = useDelayedFeedback(changing);
   const [jumpError, setJumpError] = useState("");
   const jumpDirectory = useRef<Directory | null>(null);
   const since = session?.createdAt;
@@ -806,7 +810,7 @@ function FileExplorer({ machineId, session, macSessionId, recent, readOnly, brow
 
   const canGoUp = directory && directory.path !== "/";
   return (
-    <section ref={explorer} className="file-explorer">
+    <section ref={explorer} className="file-explorer" aria-busy={loading || changing || jumping}>
       {choosing && <p className="file-origin">{uiText("点击文件，将路径添加到会话。", "Select a file to add its path to the session.")}</p>}
       {recent && <p className="file-origin">{uiText("按修改时间显示会话启动后更新的文件，可包含同目录下其他进程的改动。", "Shows files modified since the session started, including changes by other processes in the directory.")}</p>}
       <form className="file-location" onSubmit={(event) => { if (recent) event.preventDefault(); else void jump(event); }}>
@@ -851,7 +855,7 @@ function FileExplorer({ machineId, session, macSessionId, recent, readOnly, brow
         </form>
       )}
       {changeError && <p className="detail-inline-error" role="alert">{changeError}</p>}
-      {(changing || changeStatus) && <p className="file-origin" role="status">{changing ? uiText("正在处理文件操作…", "Working on the file operation…") : changeStatus}</p>}
+      {(slowChange || changeStatus) && <p className="file-origin" role="status">{slowChange ? uiText("正在处理文件操作…", "Working on the file operation…") : changeStatus}</p>}
       {error && <p className="detail-inline-error" role="alert">{error}</p>}
       {jumpError && <p className="detail-inline-error" role="alert">{jumpError}</p>}
       {!entry && notice && <p className="file-origin" role="status">{notice}</p>}
@@ -860,7 +864,7 @@ function FileExplorer({ machineId, session, macSessionId, recent, readOnly, brow
         <div ref={list} className="file-entries" onScroll={(event) => {
           if (browsing && restoredScroll.current) browsing.scrollTop = event.currentTarget.scrollTop;
         }}>
-          {loading && <p className="detail-empty">{recent ? uiText("正在扫描近期产出…", "Scanning recent outputs…") : uiText("正在读取目录…", "Loading directory…")}</p>}
+          {slowListing && <p className="detail-empty" role="status">{recent ? uiText("正在扫描近期产出…", "Scanning recent outputs…") : uiText("正在读取目录…", "Loading directory…")}</p>}
           {!loading && directory?.entries.length === 0 && <p className="detail-empty">{recent ? uiText("暂无会话开始后更新的文件。", "No files have changed since the session started.") : uiText("此目录为空。", "This directory is empty.")}</p>}
           {!loading && directory?.entries.map((item) => (
             <div className="file-entry-line" key={item.path}>

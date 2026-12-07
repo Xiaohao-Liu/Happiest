@@ -13,10 +13,13 @@ mod remote_files;
 mod remote_status;
 mod session_removal;
 mod ssh;
+mod terminal_clipboard;
 #[cfg(target_os = "macos")]
 mod trackpad;
 #[cfg(target_os = "macos")]
 mod web_preview;
+#[cfg(target_os = "macos")]
+mod web_preview_element;
 
 use std::{
     collections::HashMap,
@@ -48,19 +51,85 @@ fn open_web_link(app: tauri::AppHandle, url: String) -> Result<(), SshError> {
         .map_err(|error| format!("无法打开浏览器：{error}").into())
 }
 
+const FILE_DROP_TTL: Duration = Duration::from_secs(30);
+const MAX_FILE_DROP_RECEIPTS: usize = 32;
+
 struct FileDrop {
     paths: Vec<PathBuf>,
     received: Instant,
 }
 
 #[derive(Default)]
+struct FileDropReceipts {
+    entries: HashMap<String, FileDrop>,
+}
+
+impl FileDropReceipts {
+    fn prune(&mut self, now: Instant) {
+        self.entries
+            .retain(|_, entry| now.saturating_duration_since(entry.received) <= FILE_DROP_TTL);
+    }
+
+    fn record(&mut self, paths: Vec<PathBuf>, now: Instant) -> Option<String> {
+        if !(1..=64).contains(&paths.len()) {
+            return None;
+        }
+        self.prune(now);
+        if self.entries.len() >= MAX_FILE_DROP_RECEIPTS {
+            if let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.received)
+                .map(|(id, _)| id.clone())
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        self.entries.insert(id.clone(), FileDrop { paths, received: now });
+        Some(id)
+    }
+
+    fn take(&mut self, id: &str, now: Instant) -> Option<Vec<PathBuf>> {
+        self.prune(now);
+        self.entries.remove(id).map(|entry| entry.paths)
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeFileDragPosition {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum NativeFileDragEvent {
+    Enter {
+        position: NativeFileDragPosition,
+        count: usize,
+    },
+    Over {
+        position: NativeFileDragPosition,
+    },
+    Drop {
+        id: String,
+        position: NativeFileDragPosition,
+        names: Vec<String>,
+    },
+    Leave,
+}
+
+#[derive(Default)]
 struct AppState {
     machines: Arc<Mutex<HashMap<String, Machine>>>,
-    terminal: Arc<Mutex<Option<Attachment>>>,
-    temporary_terminal: Arc<Mutex<Option<Attachment>>>,
+    terminal: Arc<Mutex<HashMap<String, Attachment>>>,
+    temporary_terminal: Arc<Mutex<HashMap<String, Attachment>>>,
     removals: Arc<session_removal::Removals>,
     machine_store: Arc<Mutex<machine_store::MachineStore>>,
-    file_drop: Mutex<Option<FileDrop>>,
+    file_drop: Mutex<FileDropReceipts>,
+    ssh_challenges: ssh::interactive_auth::Challenges,
 }
 
 #[tauri::command]
@@ -106,7 +175,7 @@ fn machine_for(machines: &Mutex<HashMap<String, Machine>>, id: &str) -> Result<M
 }
 
 struct Attachment {
-    id: String,
+    slot: u8,
     read_only: bool,
     session: Option<TerminalSession>,
     sender: mpsc::Sender<TerminalCommand>,
@@ -188,6 +257,17 @@ async fn install_missing_agents(
     ssh::provision::install_missing(&machine, agent).await
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn ssh_config_aliases() -> Vec<ssh::config::SshAlias> {
+    ssh::config::aliases().await
+}
+
+#[tauri::command]
+fn answer_ssh_challenge(state: State<'_, AppState>, id: String, answers: Option<Vec<String>>) -> Result<(), SshError> {
+    state.ssh_challenges.respond(&id, answers)
+}
+
 #[tauri::command]
 async fn connect(
     app: tauri::AppHandle,
@@ -199,6 +279,9 @@ async fn connect(
     login: Option<Login>,
     remember: bool,
     trusted: Option<String>,
+    proxy_jump: Option<String>,
+    interactive: bool,
+    challenges: Channel<ssh::interactive_auth::Challenge>,
 ) -> Result<Connection, SshError> {
     let account = credentials::account(&host, port, &username);
     let using_saved = login.is_none();
@@ -206,7 +289,7 @@ async fn connect(
         Some(login) => login,
         None => credentials::load(&app, &account).await?,
     };
-    let to_store = if remember && !using_saved {
+    let to_store = if remember && !using_saved && !matches!(&login, Login::Interactive) {
         Some(Zeroizing::new(
             serde_json::to_vec(&login).map_err(|_| "无法准备 SSH 凭据。")?,
         ))
@@ -214,11 +297,14 @@ async fn connect(
         None
     };
     // Only a fingerprint the user just confirmed comes from the UI; saved pins stay in Rust.
-    let expected = trusted
-        .clone()
-        .or_else(|| state.machine_store.lock().unwrap().host_key(&host, port));
+    let pin = state.machine_store.lock().unwrap().host_key(&host, port);
+    let trusted = trusted.filter(|fingerprint| pin.as_ref().is_none_or(|saved| saved == fingerprint));
+    let expected = pin.or_else(|| trusted.clone());
     let (pin_host, pin_port) = (host.clone(), port);
-    let machine = Machine::new(host, port, username, login, expected)?;
+    let machine = Machine::new(host, port, username, login, expected)?.with_proxy_jump(proxy_jump);
+    if interactive {
+        machine.interactive_connect(&state.ssh_challenges, &challenges).await?;
+    }
     state.removals.retry_legacy(&machine, &account).await;
     let listing = machine.sessions().await?;
     if let Some(fingerprint) = &trusted {
@@ -250,6 +336,14 @@ async fn connect(
         remembered,
         warning,
     })
+}
+
+#[tauri::command]
+async fn verify_ssh_host(
+    state: State<'_, AppState>, host: String, port: u16, username: String, trusted: Option<String>, proxy_jump: Option<String>,
+) -> Result<(), SshError> {
+    let expected = state.machine_store.lock().unwrap().host_key(&host, port).or(trusted);
+    Machine::new(host, port, username, Login::Interactive, expected)?.with_proxy_jump(proxy_jump).verify_host().await
 }
 
 #[tauri::command]
@@ -529,20 +623,14 @@ async fn drop_session_files(
     state: State<'_, AppState>,
     machine_id: String,
     session_id: String,
-    paths: Vec<PathBuf>,
+    drop_id: String,
 ) -> Result<remote_files::FileDropResult, SshError> {
-    if paths.is_empty() || paths.len() > 64 {
-        return Err("每次可拖入 1 至 64 个文件。".into());
-    }
-    {
-        let mut drop = state.file_drop.lock().unwrap();
-        if !drop.as_ref().is_some_and(|receipt| {
-            receipt.received.elapsed() <= Duration::from_secs(30) && receipt.paths == paths
-        }) {
-            return Err("无法确认拖入的文件，请重新拖入。".into());
-        }
-        drop.take();
-    }
+    let paths = state
+        .file_drop
+        .lock()
+        .unwrap()
+        .take(&drop_id, Instant::now())
+        .ok_or("无法确认拖入的文件，请重新拖入。")?;
     let machine = state.machine(&machine_id)?;
     let directory = machine.session_directory(&session_id).await?;
     remote_files::upload_dropped_files(&app, &machine, &directory, paths).await
@@ -567,8 +655,8 @@ async fn apply_agent_setting(
     {
         let active = state.terminal.lock().unwrap();
         let attachment = active
-            .as_ref()
-            .filter(|attachment| attachment.id == attachment_id && !attachment.read_only)
+            .get(&attachment_id)
+            .filter(|attachment| !attachment.read_only)
             .ok_or("当前终端无法输入。")?;
         let target = attachment
             .session
@@ -604,12 +692,14 @@ async fn attach(
     cols: u32,
     rows: u32,
     read_only: bool,
+    slot: Option<u8>,
     events: Channel<TerminalEvent>,
 ) -> Result<(), SshError> {
     let machine = state.machine(&machine_id)?;
     start_terminal(
         state.terminal.clone(),
         attachment_id,
+        slot.unwrap_or(0),
         read_only,
         Some(TerminalSession {
             id: session_id.clone(),
@@ -636,6 +726,7 @@ async fn open_temporary_terminal(
     start_terminal(
         state.temporary_terminal.clone(),
         attachment_id,
+        0,
         false,
         None,
         events,
@@ -645,8 +736,9 @@ async fn open_temporary_terminal(
 }
 
 async fn start_terminal(
-    active: Arc<Mutex<Option<Attachment>>>,
+    active: Arc<Mutex<HashMap<String, Attachment>>>,
     attachment_id: String,
+    slot: u8,
     read_only: bool,
     session: Option<TerminalSession>,
     events: Channel<TerminalEvent>,
@@ -655,13 +747,19 @@ async fn start_terminal(
     let (sender, mut receiver) = mpsc::channel(64);
     let (stop, mut stopped) = oneshot::channel();
 
-    *active.lock().unwrap() = Some(Attachment {
-        id: attachment_id.clone(),
-        read_only,
-        session,
-        sender,
-        _stop: stop,
-    });
+    if slot > 1 {
+        return Err("终端格子无效。".into());
+    }
+    {
+        let mut attachments = active.lock().unwrap();
+        if attachments.contains_key(&attachment_id) {
+            return Err("终端连接标识已在使用。".into());
+        }
+        attachments.retain(|_, attachment| attachment.slot != slot);
+        attachments.insert(attachment_id.clone(), Attachment {
+            slot, read_only, session, sender, _stop: stop,
+        });
+    }
 
     let mut terminal = tokio::select! {
         biased;
@@ -731,11 +829,8 @@ async fn start_terminal(
     Ok(())
 }
 
-fn clear_attachment(active: &Mutex<Option<Attachment>>, id: &str) {
-    let mut active = active.lock().unwrap();
-    if active.as_ref().is_some_and(|terminal| terminal.id == id) {
-        active.take();
-    }
+fn clear_attachment(active: &Mutex<HashMap<String, Attachment>>, id: &str) {
+    active.lock().unwrap().remove(id);
 }
 
 #[tauri::command]
@@ -747,13 +842,9 @@ fn detach(state: State<'_, AppState>, attachment_id: String) {
 fn terminal_command(state: &AppState, id: &str, command: TerminalCommand) -> Result<(), SshError> {
     let active = state.terminal.lock().unwrap();
     let temporary = state.temporary_terminal.lock().unwrap();
-    let terminal = active
-        .as_ref()
-        .filter(|attachment| {
-            attachment.id == id
-                && (!attachment.read_only || matches!(command, TerminalCommand::Resize(..)))
-        })
-        .or_else(|| temporary.as_ref().filter(|attachment| attachment.id == id))
+    let terminal = active.get(id)
+        .filter(|attachment| !attachment.read_only || matches!(command, TerminalCommand::Resize(..)))
+        .or_else(|| temporary.get(id))
         .ok_or("当前终端无法输入。")?;
     terminal
         .sender
@@ -783,7 +874,7 @@ async fn terminal_stage_tied(
     let (reply, result) = oneshot::channel();
     {
         let active = state.terminal.lock().unwrap();
-        let attachment = active.as_ref().filter(|item| item.id == attachment_id && !item.read_only
+        let attachment = active.get(&attachment_id).filter(|item| !item.read_only
             && item.session.as_ref().is_some_and(|session| session.id == session_id))
             .ok_or("目标终端已切换或进入只读模式。")?;
         attachment.sender.try_send(TerminalCommand::StageTied(text, reply))
@@ -802,8 +893,8 @@ async fn terminal_scroll_history(
     {
         let active = state.terminal.lock().unwrap();
         let attachment = active
-            .as_ref()
-            .filter(|terminal| terminal.id == attachment_id && !terminal.read_only)
+            .get(&attachment_id)
+            .filter(|terminal| !terminal.read_only)
             .ok_or("当前终端无法滚动会话历史。")?;
         let session = attachment.session.as_ref().ok_or("此终端没有会话历史。")?;
         attachment
@@ -826,6 +917,24 @@ fn terminal_resize(
     rows: u32,
 ) -> Result<(), SshError> {
     terminal_command(&state, &attachment_id, TerminalCommand::Resize(cols, rows))
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn set_preview_accelerator(app: tauri::AppHandle, accelerator: Option<String>) -> Result<(), SshError> {
+    if accelerator.as_ref().is_some_and(|value| value.len() > 64 || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '+')) {
+        return Err("预览快捷键无效。".into());
+    }
+    if let Some(menu) = app.menu() {
+        for entry in menu.items().map_err(|error| error.to_string())? {
+            if let Some(item) = entry.as_submenu().and_then(|submenu| submenu.get("refresh-preview")) {
+                if let Some(item) = item.as_menuitem() {
+                    return item.set_accelerator(accelerator.as_deref()).map_err(|error| error.to_string().into());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -870,7 +979,8 @@ pub fn run() {
     let builder = builder
         .plugin(lan::update_phone::plugin())
         .plugin(android_back::plugin())
-        .plugin(credentials::plugin());
+        .plugin(credentials::plugin())
+        .plugin(terminal_clipboard::plugin());
     let builder = builder.manage(forwarding::Tunnels::default());
     builder
         .manage(lan::LanState::default())
@@ -910,16 +1020,54 @@ pub fn run() {
                 web_preview::window_destroyed(window);
             }
             if window.label() == "main" {
-                if let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                    *window.state::<AppState>().file_drop.lock().unwrap() = (1..=64).contains(&paths.len())
-                        .then(|| FileDrop { paths: paths.clone(), received: Instant::now() });
+                if let WindowEvent::DragDrop(drag) = event {
+                    use tauri::{Emitter, EventTarget};
+                    let payload = match drag {
+                        tauri::DragDropEvent::Enter { paths, position } => Some(NativeFileDragEvent::Enter {
+                            position: NativeFileDragPosition { x: position.x, y: position.y },
+                            count: paths.len(),
+                        }),
+                        tauri::DragDropEvent::Over { position } => Some(NativeFileDragEvent::Over {
+                            position: NativeFileDragPosition { x: position.x, y: position.y },
+                        }),
+                        tauri::DragDropEvent::Drop { paths, position } => {
+                            let names = paths
+                                .iter()
+                                .map(|path| {
+                                    path.file_name()
+                                        .map(|name| name.to_string_lossy().into_owned())
+                                        .unwrap_or_default()
+                                })
+                                .collect();
+                            window
+                                .state::<AppState>()
+                                .file_drop
+                                .lock()
+                                .unwrap()
+                                .record(paths.clone(), Instant::now())
+                                .map(|id| NativeFileDragEvent::Drop {
+                                    id,
+                                    position: NativeFileDragPosition { x: position.x, y: position.y },
+                                    names,
+                                })
+                        }
+                        tauri::DragDropEvent::Leave => Some(NativeFileDragEvent::Leave),
+                        _ => None,
+                    };
+                    if let Some(payload) = payload {
+                        let _ = window.app_handle().emit_to(
+                            EventTarget::webview("main"),
+                            "happiest-file-drag",
+                            payload,
+                        );
+                    }
                 }
             }
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
                 #[cfg(target_os = "macos")]
                 trackpad::remove();
-                window.state::<AppState>().terminal.lock().unwrap().take();
-                window.state::<AppState>().temporary_terminal.lock().unwrap().take();
+                window.state::<AppState>().terminal.lock().unwrap().clear();
+                window.state::<AppState>().temporary_terminal.lock().unwrap().clear();
                 window.state::<forwarding::Tunnels>().clear();
             }
         })
@@ -949,6 +1097,7 @@ pub fn run() {
             android_back::android_back,
             lan::lan_phone_status,
             lan::lan_phone_pair,
+            lan::lan_phone_edit,
             lan::lan_phone_forget,
             lan::lan_phone_call,
             lan::lan_mac_file_preview,
@@ -959,6 +1108,10 @@ pub fn run() {
             local_machine,
             install_missing_agents,
             connect,
+            #[cfg(target_os = "macos")]
+            ssh_config_aliases,
+            answer_ssh_challenge,
+            verify_ssh_host,
             machine_store_load,
             machine_store_save,
             machine_store_import,
@@ -980,6 +1133,8 @@ pub fn run() {
             web_preview::web_preview_layout,
             #[cfg(target_os = "macos")]
             web_preview::web_preview_action,
+            #[cfg(target_os = "macos")]
+            web_preview::web_preview_picker,
             #[cfg(target_os = "macos")]
             web_preview::open_web_preview_window,
             #[cfg(target_os = "macos")]
@@ -1022,6 +1177,9 @@ pub fn run() {
             open_temporary_terminal,
             detach,
             terminal_input,
+            terminal_clipboard::terminal_clipboard_write,
+            #[cfg(target_os = "macos")]
+            set_preview_accelerator,
             terminal_stage_tied,
             terminal_resize,
             terminal_scroll_history
@@ -1037,4 +1195,64 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("Happiest failed to launch");
+}
+
+#[cfg(test)]
+mod file_drop_tests {
+    use super::*;
+
+    #[test]
+    fn receipts_are_single_use_expire_and_reject_unknown_ids() {
+        let mut receipts = FileDropReceipts::default();
+        let t0 = Instant::now();
+
+        // Unknown id is rejected.
+        assert!(receipts.take("unknown-id", t0).is_none());
+
+        // Empty or oversized drops are not recorded.
+        assert!(receipts.record(vec![], t0).is_none());
+        let too_many = (0..65).map(|i| PathBuf::from(format!("/tmp/f{i}"))).collect();
+        assert!(receipts.record(too_many, t0).is_none());
+
+        // Valid drop produces a token usable exactly once.
+        let paths_a = vec![PathBuf::from("/tmp/中文 文件.txt"), PathBuf::from("/tmp/b.png")];
+        let paths_b = vec![PathBuf::from("/tmp/c.pdf")];
+        let id_a = receipts.record(paths_a.clone(), t0).expect("id_a");
+        let id_b = receipts.record(paths_b.clone(), t0).expect("id_b");
+        assert_ne!(id_a, id_b);
+
+        // Second drop does not overwrite the first drop's receipt.
+        assert_eq!(receipts.take(&id_a, t0 + Duration::from_secs(5)), Some(paths_a));
+        // Second consumption of the same token fails.
+        assert!(receipts.take(&id_a, t0 + Duration::from_secs(6)).is_none());
+
+        // Expired token (> 30s) is rejected.
+        assert!(receipts.take(&id_b, t0 + FILE_DROP_TTL + Duration::from_secs(1)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod terminal_slot_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_input_and_detach_use_the_attachment_id() {
+        let state = AppState::default();
+        let mut receivers = Vec::new();
+        for (slot, id) in [(0, "upper"), (1, "lower")] {
+            let (sender, receiver) = mpsc::channel(2);
+            let (stop, _) = oneshot::channel();
+            state.terminal.lock().unwrap().insert(id.into(), Attachment {
+                slot, read_only: false, session: None, sender, _stop: stop,
+            });
+            receivers.push(receiver);
+        }
+        terminal_command(&state, "lower", TerminalCommand::Input(b"b".to_vec())).unwrap();
+        terminal_command(&state, "upper", TerminalCommand::Input(b"a".to_vec())).unwrap();
+        assert!(matches!(receivers[0].try_recv(), Ok(TerminalCommand::Input(bytes)) if bytes == b"a"));
+        assert!(matches!(receivers[1].try_recv(), Ok(TerminalCommand::Input(bytes)) if bytes == b"b"));
+        clear_attachment(&state.terminal, "upper");
+        assert!(terminal_command(&state, "upper", TerminalCommand::Input(vec![0])).is_err());
+        assert!(terminal_command(&state, "lower", TerminalCommand::Input(vec![1])).is_ok());
+    }
 }

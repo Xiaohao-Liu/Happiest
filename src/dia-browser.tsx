@@ -144,8 +144,8 @@ export function DiaBrowserSettings() {
           </button>}
         </div>
         {installed && confirmUninstall && <>
-          <p className="settings-note">{uiText("卸载会断开 Happiest 和 Dia 的连接。若要移除 Dia 中的插件条目，请在 Dia 的扩展页操作。",
-            "Uninstalling disconnects Happiest from Dia. To remove the extension entry in Dia, use Dia’s extensions page.")}</p>
+          <p className="settings-note">{uiText("如需清除 Dia 中的插件条目，请打开 Dia 的扩展页。",
+            "To remove the extension entry from Dia, open Dia’s extensions page.")}</p>
           <div className="settings-actions">
             <button type="button" className="compact" disabled={Boolean(pending)}
               onClick={() => setConfirmUninstall(false)}>{uiText("取消", "Cancel")}</button>
@@ -218,9 +218,7 @@ export function DiaBrowserSettings() {
 
       <section aria-labelledby="dia-browser-agent-heading">
           <h3 id="dia-browser-agent-heading">{uiText("Agent 使用方式", "For agents")}</h3>
-          <p className="settings-note">{uiText("Agent 在终端运行 ", "Agents run ")}<code>{status.command}</code>{uiText(
-            "。Tied 组成员会自动收到说明，其他会话可以把下面的说明发给 Agent。",
-            " in their terminal. Tied members are told automatically; for other sessions, send the agent the note below.")}</p>
+          <p className="settings-note">{uiText("终端命令 ", "Terminal command ")}<code>{status.command}</code></p>
           <div className="settings-actions">
             <button type="button" className="compact" onClick={() => copy("note", agentNote(status.command))}>
               <Copy aria-hidden="true" />{copied === "note" ? uiText("已复制", "Copied") : uiText("复制给 Agent 的说明", "Copy note for agents")}

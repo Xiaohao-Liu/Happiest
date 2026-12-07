@@ -5,9 +5,11 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef, useState } from "react";
 import { invoke, mobileClient } from "./native";
 import { getUiLanguage, uiText } from "./ui-language";
+import { useWebPreviewPicker, type ElementCapture } from "./web-preview-picker";
+import { shortcutAria, shortcutText, usePreviewBinding } from "./workbench-shortcuts";
 
 export type WebDestination = "preview" | "window";
-export const previewRefreshShortcut = !mobileClient && isTauri() && navigator.platform.startsWith("Mac") ? "Meta+R" : undefined;
+const nativePreviewShortcut = !mobileClient && isTauri() && navigator.platform.startsWith("Mac") ? "Meta+R" : undefined;
 export type WebPreviewSource = {
   machineId: string;
   machineName: string;
@@ -16,6 +18,10 @@ export type WebPreviewSource = {
 export type OpenWebLink = (url: string, destination: WebDestination, source: WebPreviewSource) => Promise<void>;
 export type WebWindow = { label: string; url: string };
 type WebWindowEvent = ({ kind: "navigated" | "minimized" | "docked" } & WebWindow) | { kind: "closed"; label: string };
+
+export function useWebElementInsert(receive: (capture: ElementCapture) => void, enabled: boolean) {
+  usePreviewEvents<ElementCapture>("web-preview-insert-element", receive, enabled);
+}
 
 export function openWebPreviewWindow(url: string, id?: string) {
   return invoke<WebWindow>("open_web_preview_window", { url, id, language: getUiLanguage() });
@@ -43,7 +49,7 @@ export function usePreviewRefreshShortcut(enabled: boolean) {
     const modal = document.activeElement?.closest("dialog:modal") ?? Array.from(document.querySelectorAll("dialog:modal")).at(-1);
     const buttons = (modal ?? document).querySelectorAll<HTMLButtonElement>("button[data-preview-refresh]:enabled");
     Array.from(buttons).find((button) => button.getClientRects().length > 0)?.click();
-  }, enabled && !!previewRefreshShortcut);
+  }, enabled && !!nativePreviewShortcut);
 }
 
 function failure(error: unknown) {
@@ -157,6 +163,8 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const picker = useWebPreviewPicker(id, ready, address);
+  const binding = usePreviewBinding();
   usePreviewRefreshShortcut(standalone);
   usePreviewEvents<[string, string]>("web-preview-page", ([source, current]) => {
     if (source !== id) return;
@@ -228,6 +236,7 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
 
   async function act(action: "refresh" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
     if (busy) return;
+    if (action !== "pin" && action !== "unpin") picker.cancel();
     if (action === "close" && !standalone) {
       close?.();
       return;
@@ -258,15 +267,16 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
   }
 
   function tool(name: string, action: Parameters<typeof act>[0], Icon: typeof X, pressed?: boolean) {
-    const shortcut = action === "refresh" ? previewRefreshShortcut : undefined;
-    return <button type="button" className="icon-button" aria-label={name} title={shortcut ? name + " · ⌘R" : name} disabled={busy}
-      data-preview-refresh={action === "refresh" ? "" : undefined} aria-keyshortcuts={shortcut}
+    const shortcut = action === "refresh" ? binding : undefined;
+    return <button type="button" className="icon-button" aria-label={name} title={shortcut ? name + " · " + shortcutText(shortcut) : name} disabled={busy}
+      data-preview-refresh={action === "refresh" ? "" : undefined} aria-keyshortcuts={shortcutAria(shortcut)}
       aria-pressed={pressed} onClick={() => void act(action)}><Icon aria-hidden="true" /></button>;
   }
 
   return <section className="web-preview" aria-label={uiText("网页预览", "Web preview")}>
     <header className="web-preview-controls" data-tauri-drag-region={standalone ? "" : undefined}>
       <span className="web-preview-address" title={address} data-tauri-drag-region={standalone ? "" : undefined}>{address}</span>
+      {picker.button}
       {tool(uiText("刷新网页", "Refresh page"), "refresh", RefreshCw)}
       {standalone ? tool(uiText("移到右侧预览", "Move to right preview"), "dock", PanelRightOpen)
         : tool(uiText("在独立窗口打开", "Open in separate window"), "window", SquareArrowOutUpRight)}
@@ -276,6 +286,7 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
       {tool(uiText("关闭网页预览", "Close web preview"), "close", X)}
     </header>
     {error && <p className="web-preview-error" role="alert">{error}</p>}
+    {picker.panel}
     <div ref={area} className="web-preview-surface" />
   </section>;
 }

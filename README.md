@@ -58,12 +58,15 @@ flowchart LR
 ## 🚀 Quick start
 
 1. **Open Happiest.** This Mac is added automatically and the installed CLIs are detected. Local sessions need tmux but not macOS Remote Login.
-2. **Add a machine** in *Settings → Machines → Add machine*: host, port, SSH user, and a password or OpenSSH key. Verify the host key fingerprint on first connect; optionally remember the login in the macOS Keychain. Missing CLIs (Codex, Claude Code, Antigravity) can be installed from the machine details with the official installers.
+2. **Add a machine** in *Settings → Machines → Add machine*. On Mac, choose an alias from your SSH config or enter an address, port and user. Verify the host key first, then sign in with a password, an OpenSSH key or interactive authentication. The machine list has a startup reconnect switch, and the sidebar shows cached sessions before it reconnects.
 3. **Start a session** with *New session*: pick the machine, the agent and a project folder — or continue an existing conversation from *History*.
 4. **Detach anytime.** The process keeps running in tmux. Reopen it from the sidebar; if another client is using it, you start read-only and can *Take over*.
 5. **End and remove** a session from its ⋯ menu when you are done. The CLI's own history stays, so `claude --resume` or `codex resume` still work.
 
 ## 🤝 Tied: agents that work together
+
+- Tied team, status, and send show a short result and what to do next. Use --json for a single structured response.
+
 
 <table>
   <tr>
@@ -84,6 +87,10 @@ flowchart LR
 - **Briefings** are injected through CLI hooks (Claude Code, Codex, Antigravity), so every member knows the roster, its allowed recipients and the available hosts.
 
 ## 🗂️ Sessions, spaces and machines
+
+- Customize New Session, space and session navigation, and other bindings in **Settings → Shortcuts**. On Mac and Android HD each space remembers its single or stacked terminal layout.
+- Right-click or long-press the terminal to copy recent context. **General** settings can disable OSC 52 clipboard writes.
+
 
 - **Spaces** separate projects. Switch with the tabs at the top of the sidebar or by swiping; move sessions between spaces from the ⋯ menu. Each space remembers its grouping (by tag or folder) and filter.
 - **Collapsible rail**: collapse the sidebar into a compact rail with the toolbar button, `⌘\` (`Ctrl+\` on non-Mac), or by dragging the resize divider past its minimum width (drag back out to restore). Each rail tile shows a shape-coded status indicator, attention badges (needs input, ready for review), the agent icon, and a short name or Tied role; hover or right-click on Mac (long-press on Android HD) opens the full session card with actions.
@@ -108,7 +115,8 @@ flowchart LR
 
 - **Files** in the details pane browse the session folder or any path you can access, show files changed since the session started, and preview HTML (sandboxed), PDF, Markdown, images and text. Upload, create folders, rename and delete with confirmation.
 - **Port forwarding** binds `127.0.0.1` on this device to a port on the machine over SSH. Localhost links printed in a remote terminal offer to reuse or create a forward and then open with the original path.
-- **Web previews** open in the right pane or a separate window, can be minimised to the sidebar, and are restored on the next launch. Double-click the separate window's title bar to maximise it or restore its previous size.
+- **Web previews** open in the right pane or a separate window, can be minimised to the sidebar, and are restored on the next launch. Use the pointer button to pick an element and copy its selector, HTML and key styles, or insert them into the current agent's input. Double-click the separate window's title bar to toggle maximisation.
+- In *Settings → General*, enable **Insert paths after dropping files** to fill the terminal input with paths after upload. Submit with Enter once you have reviewed the input.
 
 ## 🧭 Dia browser for agents
 
@@ -125,6 +133,9 @@ dia-browser fetch https://example.com/export.zip -o export.zip
 - Open **Settings → Plugins** and install **Dia browser** from the list. Open its details for the connection status and load instructions, then load `~/.local/share/happiest/dia-browser/extension` in `chrome://extensions`. Tied members are told about the command automatically. Details in [extensions/dia-browser](extensions/dia-browser/README.md).
 
 ## 📱 Android and LAN sync
+
+- Edit the paired Mac’s name or address on the phone. The phone reconnects once the new address passes the existing pairing identity checks.
+
 
 <p align="center">
   <img src="docs/images/settings-en.png" alt="Settings: general preferences and LAN sync with a paired phone" width="100%">
@@ -197,7 +208,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib codex_context_survives_cli
 | Document | What's inside |
 |---|---|
 | [DESIGN.md](DESIGN.md) | Interface rules, light and dark themes, and the **glossary** |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture across Mac, Android and machines |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture, development checks, and verified CLI capabilities |
 | [PERFORMANCE.md](PERFORMANCE.md) | Profiling notes |
 | [RELEASES.md](RELEASES.md) | What changed in each packaged version |
 

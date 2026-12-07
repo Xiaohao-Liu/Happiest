@@ -41,6 +41,7 @@ pub struct LanState {
 pub struct PhoneStatus {
     paired: bool,
     address: Option<String>,
+    display_name: Option<String>,
     same_mac: bool,
 }
 
@@ -98,6 +99,10 @@ impl LanState {
 }
 
 impl Link {
+    pub(crate) async fn verify_paired_endpoint(&self) -> Result<(), SshError> {
+        self.request(Request::Workspace).await.map(|_| ())
+    }
+
     async fn request(&self, request: Request) -> Result<(terminal::ClientStream, Value), SshError> {
         protocol::open(
             &self.addresses,
@@ -117,7 +122,10 @@ pub fn lan_phone_status(state: State<'_, LanState>) -> PhoneStatus {
     let link = state.phone.lock().unwrap();
     PhoneStatus {
         paired: link.is_some(),
-        address: link.as_ref().and_then(|link| link.manual_address.clone()),
+        address: link.as_ref().and_then(|link| link.manual_address.clone().or_else(|| {
+            link.addresses.first().map(|address| format!("{address}:{}", link.port))
+        })),
+        display_name: link.as_ref().and_then(|link| link.display_name.clone()),
         same_mac: false,
     }
 }
@@ -167,20 +175,68 @@ pub async fn lan_phone_pair(
         certificate: code.certificate,
         token,
         manual_address: manual_address.map(str::to_owned),
+        display_name: previous.as_ref().and_then(|link| link.display_name.clone()),
     };
+    let mut current = state.phone.lock().unwrap();
     save(&storage(&app, PHONE_RECORD)?, &link)?;
-    *state.phone.lock().unwrap() = Some(link);
+    let display_name = link.display_name.clone();
+    *current = Some(link);
     Ok(PhoneStatus {
         paired: true,
         address: manual_address.map(str::to_owned),
+        display_name,
         same_mac: previous.is_some(),
     })
 }
 
 #[tauri::command]
+pub async fn lan_phone_edit(
+    app: AppHandle,
+    state: State<'_, LanState>,
+    address: String,
+    display_name: String,
+) -> Result<PhoneStatus, SshError> {
+    let display_name = display_name.trim();
+    if display_name.chars().count() > 64 || display_name.chars().any(char::is_control) {
+        return Err("请输入不超过 64 个字符的显示名称。".into());
+    }
+    let previous = state.link()?;
+    let mut candidate = previous.clone();
+    if !address.trim().is_empty() {
+        let (ip, port) = protocol::manual_target(&address)?;
+        candidate.addresses = vec![ip];
+        candidate.port = port;
+        candidate.manual_address = Some(address.trim().to_owned());
+    }
+    candidate.display_name = (!display_name.is_empty()).then(|| display_name.to_owned());
+    if candidate.addresses != previous.addresses || candidate.port != previous.port {
+        // Workspace authenticates the existing device token after TLS verifies the
+        // paired certificate. No credentials are sent to a different certificate.
+        candidate.verify_paired_endpoint().await.map_err(|_| {
+            SshError::from("无法确认新地址属于已配对的 Mac。请核对地址、网络和 Mac 同步设置。")
+        })?;
+    }
+    let mut link = state.phone.lock().unwrap();
+    if !link.as_ref().is_some_and(|active| active.token == previous.token
+        && active.certificate == previous.certificate && active.addresses == previous.addresses
+        && active.port == previous.port && active.display_name == previous.display_name)
+    {
+        return Err("配对连接已改变，请重新打开编辑窗口。".into());
+    }
+    save(&storage(&app, PHONE_RECORD)?, &candidate)?;
+    let result = PhoneStatus {
+        paired: true, address: candidate.manual_address.clone(),
+        display_name: candidate.display_name.clone(), same_mac: true,
+    };
+    *link = Some(candidate);
+    Ok(result)
+}
+
+#[tauri::command]
 pub fn lan_phone_forget(app: AppHandle, state: State<'_, LanState>) -> Result<(), SshError> {
+    let mut current = state.phone.lock().unwrap();
     delete(&storage(&app, PHONE_RECORD)?)?;
-    state.phone.lock().unwrap().take();
+    current.take();
     Ok(())
 }
 

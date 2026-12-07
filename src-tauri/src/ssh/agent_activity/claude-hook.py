@@ -35,6 +35,12 @@ try:
     else:
         state = "idle"
     command = ["tmux", "-L", "happiest-prototype", "set-option", "-t", session, "@happiest-agent-activity", state]
+    reason = ""
+    if state == "waiting":
+        reason = "approval" if event == "PermissionRequest" or (
+            event == "Notification" and payload.get("notification_type") == "permission_prompt"
+        ) else "answer"
+    command += [";", "set-option", "-t", session, "@happiest-agent-wait-reason", reason]
     if event in ("SessionStart", "UserPromptSubmit"):
         prompt = payload.get("prompt") if event == "UserPromptSubmit" else None
         preview = " ".join(prompt.split())[:180] if isinstance(prompt, str) else ""

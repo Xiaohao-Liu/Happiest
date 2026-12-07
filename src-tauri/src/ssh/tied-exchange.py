@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 8
+# Happiest Tied helper version: 9
 import argparse
 import concurrent.futures
 import fcntl
@@ -19,7 +19,7 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 8
+VERSION = 9
 BOARD_REVISION = 14
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
@@ -738,50 +738,87 @@ def member_status(member):
     return response
 
 
-def agent():
-    root = Path(__file__).parent
-    parser = argparse.ArgumentParser(description="Propose a Tied message for human approval.")
+class AgentError(Exception):
+    def __init__(self, code, message, next_step):
+        self.code = code
+        self.message = message
+        self.next_step = next_step
+
+
+class AgentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise AgentError("usage", message, "Run the command with --help and correct its arguments.")
+
+
+def output(ok, value, *, as_json, lines=()):
+    if as_json:
+        print(json.dumps({"ok": ok, "result" if ok else "error": value}, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print("\n".join([*lines, "Next: " + value["next"]]))
+
+
+def agent(root=None, argv=None):
+    root = root or Path(__file__).parent
+    argv = sys.argv[1:] if argv is None else argv
+    parser = AgentParser(description="Propose a Tied task for human approval.")
     parser.add_argument("--as", dest="sender", required=True)
+    parser.add_argument("--json", action="store_true")
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("team")
+    team = actions.add_parser("team")
     status = actions.add_parser("status")
     status.add_argument("--of", required=True)
     send = actions.add_parser("send")
     send.add_argument("--to", required=True)
     send.add_argument("--text", required=True)
-    args = parser.parse_args()
+    for action in (team, status, send):
+        action.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    try:
+        args = parser.parse_args(argv)
+        result, lines = agent_action(root, args)
+        output(True, result, as_json=args.json, lines=lines)
+        return 0
+    except AgentError as error:
+        output(False, {"code": error.code, "message": error.message, "next": error.next_step},
+               as_json="--json" in argv, lines=(error.message,))
+    except (OSError, ValueError, KeyError, TypeError):
+        message = "Could not read or update this Tied group."
+        output(False, {"code": "unavailable", "message": message, "next": "Open the Tied group in Happiest and retry."},
+               as_json="--json" in argv, lines=(message,))
+    return 2
+
+
+def agent_action(root, args):
     with (root.parent / ".membership.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         members = read_json(root / "members.json")
         if args.sender not in members:
-            parser.error("The session is no longer a member of this group.")
+            raise AgentError("not_member", "The session is no longer a member.", "Check the Tied group in Happiest.")
         routes = read_routes(root)
         if args.action == "team":
-            team = members if routes is None else {"members": members, "routes": [
-                {"from": route["from"], "to": route["to"]} for route in routes]}
+            recipients = {key: role for key, role in members.items()
+                          if key != args.sender and permits(members, routes, args.sender, key)}
             hosts = [{"name": host["name"], "ssh": shlex.join(host_command(host)), "note": host["note"]}
                      for host in read_hosts(root) if host.get("status") == "ok"]
-            if hosts:
-                team = {**(team if routes is not None else {"members": members}), "hosts": hosts}
-            print(json.dumps(team, ensure_ascii=False))
-            return
+            next_step = "Use a recipient ID with status --of or send --to." if recipients else "Ask the user to review this group's allowed routes."
+            result = {"members": members, "recipients": list(recipients), "routes": routes, "hosts": hosts, "next": next_step}
+            return result, [key + (" · " + " ".join(role.split()) if role else "") for key, role in recipients.items()]
         target = args.of if args.action == "status" else args.to
-        if target not in members or target == args.sender:
-            parser.error("Choose another Tied member.")
-        if not permits(members, routes, args.sender, target):
-            parser.error("There is no route to that recipient.")
+        if target not in members or target == args.sender or not permits(members, routes, args.sender, target):
+            raise AgentError("invalid_recipient", "This recipient is unavailable from your session.", "Run team and select an allowed recipient ID.")
         if args.action == "send":
             if not valid_text(args.text) or not args.text.strip() or not valid_text(delivery(members, args.sender, args.text)):
-                parser.error("Provide nonempty text without control characters. The task and sender line must fit in 2400 characters.")
+                raise AgentError("invalid_task", "The task and sender line must fit in 2400 characters.",
+                                 "Shorten the task and remove control characters, then resend.")
             message_id = str(uuid.uuid4())
             atomic_json(root / "messages" / (message_id + ".json"), {
                 "id": message_id, "sender": args.sender, "target": target, "text": args.text,
                 "createdAt": int(time.time()),
             })
             monitor(root, "request_changed", members)
-            print(message_id)
-            return
-    print(json.dumps(member_status(target), ensure_ascii=False))
+            return {"id": message_id, "status": "pending", "next": "Waiting for user approval. Continue your work without waiting for a reply."}, [message_id + " · pending"]
+    state = member_status(target)
+    guidance = "Inspect the shared files or artifacts." if state["activity"] in ("idle", "background") else "Continue your work and check again if needed."
+    return {**state, "id": target, "next": guidance}, [target + " · " + state["activity"]]
 
 
 if __name__ == "__main__":
@@ -791,6 +828,6 @@ if __name__ == "__main__":
             payload = json.loads(sys.argv[4]) if len(sys.argv) == 5 else json.load(sys.stdin)
             app(sys.argv[2], sys.argv[3], payload)
         else:
-            agent()
+            sys.exit(agent())
     except (OSError, ValueError, KeyError, TypeError) as error:
         sys.exit(str(error))

@@ -1989,12 +1989,13 @@ dependencies = [
 
 [[package]]
 name = "happiest"
-version = "0.2.18"
+version = "0.2.30"
 dependencies = [
  "base64 0.22.1",
  "block2",
  "bytes",
  "futures-util",
+ "glob",
  "if-addrs",
  "objc2",
  "objc2-app-kit",

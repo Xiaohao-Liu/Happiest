@@ -1,22 +1,27 @@
+import packageMeta from "../package.json";
 import { getUiLanguage, setUiLanguage, uiText, type UiLanguage } from "./ui-language";
 import { Channel, isTauri } from "@tauri-apps/api/core";
-import { FitAddon } from "@xterm/addon-fit";
-import { SerializeAddon } from "@xterm/addon-serialize";
-import { Terminal } from "@xterm/xterm";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Download, Folder, Ghost, Info,
-  Keyboard, KeyRound, Link2, LayoutGrid, LoaderCircle, LogOut, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PanelTopClose, Pin, Plus, QrCode, RefreshCw, Server,
+  ArrowDownToLine, ArrowLeft, ArrowRight, Bell, BellOff, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Download, Folder, Ghost, Info,
+  Keyboard, Link2, LayoutGrid, LoaderCircle, LogOut, PanelsTopLeft, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PanelTopClose, Pin, Plus, QrCode, RefreshCw, Server,
   Settings, Tag, Terminal as TerminalIcon, X,
 } from "lucide-react";
-import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { Dialog } from "./dialog";
+import { PendingButton } from "./async-feedback";
+import { MachineConnectionForm, type HostKey, type MachineAuth } from "./machine-connection-form";
+import { useMachineConnectionOptions, type SshChallenge } from "./machine-connection-options";
 import type { FleetMachine, SessionFileBrowsing, SessionStats } from "./remote-details";
 import { machineStateLabels } from "./machine-state";
 import { AddContextFile, clipboardImageName, ContextFileList, ContextFilePicker, fileData, fileReference, type ContextFiles } from "./terminal-tools";
 import { MacTerminalResume } from "./mac-terminal-shortcuts";
+import { TerminalContextMenu } from "./terminal-clipboard";
+import { fitTerminalPane, sessionDragType, slots, TerminalDeck, TerminalPaneView, useTerminalLayout, useTerminalPanes, useTerminalSurface, type Slot, type TerminalPane } from "./terminal-deck";
+import { ShortcutSettings, shortcutAccelerator, shortcutBinding, shortcutText, useNavigationShortcuts, useShortcuts } from "./workbench-shortcuts";
 import { SessionHistory, type HistoryItem } from "./session-history";
-import { getActivity, pollWhileVisible, subscribeActivity } from "./activity-state";
+import { pollWhileVisible } from "./activity-state";
 import { keepUnchanged } from "./polling-value";
 import { SessionCloudBackground } from "./session-cloud-background";
 import { SessionActions } from "./session-actions";
@@ -42,17 +47,17 @@ import { agentAvailable, agentNames, agents, type Agent, type AgentAvailability 
 import { compactDirectory } from "./directory-label";
 import { DirectoryLabel } from "./directory-label-view";
 import { PanelResize, type SidebarWidths } from "./panel-resize";
-import { bindTerminalGestures } from "./terminal-gestures";
-import { bindTerminalBrowsing } from "./terminal-browsing";
-import { bindMacTerminalIme } from "./terminal-ime";
-import { bindTerminalLinks, terminalFilePath } from "./terminal-links";
+import { terminalFilePath } from "./terminal-links";
 import { useSessionFileDrop } from "./session-file-drop";
+import { formatDroppedPath } from "./terminal-drop-path";
+import { elementContextLine } from "./web-preview-picker";
 import { SelectField } from "./select-field";
 import { PortLinkPrompt, loopbackLink, type LoopbackLink } from "./port-links";
 import {
-  openWebPreviewWindow, readSavedWebPreviews, savedWebPreviews, usePreviewRefreshShortcut, useWebWindowEvents, WebPreview, WebPreviewShelf,
+  openWebPreviewWindow, readSavedWebPreviews, savedWebPreviews, usePreviewRefreshShortcut, useWebElementInsert, useWebWindowEvents, WebPreview, WebPreviewShelf,
   type ListedWebPreview, type WebDestination, type WebPreviewEntry, type WebPreviewSource, type WebWindow,
 } from "./web-preview";
+import { sessionIsLive, useViewedSession, waitingIcon, waitingLabel } from "./agent-attention";
 import { useAgentCompletions, type AgentNotice } from "./agent-completions";
 import { WorkbenchSettings, type WorkbenchDefaults } from "./workbench-settings";
 import { androidClient, invoke, macTerminal, mobileClient } from "./native";
@@ -75,6 +80,7 @@ const windowDrag = nativeChrome ? "deep" : undefined;
 const wideWorkbench = matchMedia("(min-width: 721px)");
 
 type WorkspaceSession = Session & { machine: Profile; machineId: string; needsConnection?: boolean };
+type WorkspacePane = TerminalPane<WorkspaceSession, Profile>;
 function canResumeSession(session: WorkspaceSession) {
   return session.exited && (Boolean(session.agentSessionId) || session.agent === "codex" || session.agent === "claude");
 }
@@ -94,7 +100,7 @@ type MachineRemovals = Record<string, number>;
 const machineRemovalsKey = "happiest.machineRemovals";
 const removedMachine = (removals: MachineRemovals, profile: Pick<Profile, "updatedAt">, id: string) =>
   removals[id] !== undefined && (profile.updatedAt ?? 0) <= removals[id]!;
-type PhonePair = { paired: boolean; address?: string; sameMac?: boolean };
+type PhonePair = { paired: boolean; address?: string; displayName?: string; sameMac?: boolean };
 type WorkspaceSync = WorkspaceMetadata & {
   details: Record<string, SessionDetails>;
   sessionCatalog?: Record<string, SessionRecord[]>;
@@ -111,8 +117,7 @@ const defaultMobileLayout = import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT === "hd"
   : Math.min(screen.width, screen.height) >= 600 ? "hd" : "phone";
 type TerminalEvent = { kind: "data"; data: string } | { kind: "closed" };
 type TemporaryShell = { id: string; machine: Profile; space: string; screen: string; pending: string[]; pendingSize: number; agent?: Agent; cwd?: string };
-type HostKey = { kind: "hostKey"; fingerprint: string; changed: boolean };
-type Login = { method: "password"; password: string } | { method: "key"; privateKey: string; passphrase: string };
+type Login = { method: "interactive" } | { method: "password"; password: string } | { method: "key"; privateKey: string; passphrase: string };
 
 const recentSessionsKey = "happiest.recentSessions";
 const webPreviewsKey = "happiest.webPreviews";
@@ -271,39 +276,6 @@ function isHostKey(error: unknown): error is HostKey {
   return Boolean(error && typeof error === "object" && "kind" in error && error.kind === "hostKey");
 }
 
-function Dialog({ title, busy, wide, docked = false, drawer = false, sessionPopup = false, terminalOverlay = false, headerAction, elementRef, close, children }: {
-  title: string; busy: boolean; wide?: boolean; docked?: boolean; drawer?: boolean; sessionPopup?: boolean; terminalOverlay?: boolean; headerAction?: ReactNode; elementRef?: React.RefObject<HTMLDialogElement | null>;
-  close: () => void; children: ReactNode;
-}) {
-  const internalRef = useRef<HTMLDialogElement>(null);
-  const dialog = elementRef ?? internalRef;
-  const titleId = useId();
-  useEffect(() => {
-    const element = dialog.current;
-    if (docked || terminalOverlay) element?.show();
-    else element?.showModal();
-    return () => element?.close();
-  }, [docked, terminalOverlay]);
-  const classes = "dialog" + (wide ? " detail-dialog" : "") + (docked ? " detail-docked" : terminalOverlay ? " detail-terminal-overlay" : drawer ? " detail-drawer" : sessionPopup ? " android-detail-page" : "");
-  return (
-    <dialog ref={dialog} className={classes} aria-labelledby={titleId} onCancel={(event) => {
-      event.preventDefault();
-      if (!busy) close();
-    }}>
-      <header className="dialog-header" data-tauri-drag-region={docked ? windowDrag : undefined}>
-        {(sessionPopup || terminalOverlay) && <button type="button" className="icon-button" aria-label={uiText("返回", "Back")}
-          onClick={close} disabled={busy}><ArrowLeft aria-hidden="true" /></button>}
-        <h2 id={titleId} title={title}>{title}</h2>
-        <div className="dialog-header-actions">
-          {headerAction}
-          {!sessionPopup && !terminalOverlay && <button type="button" className="icon-button" aria-label={uiText("关闭", "Close")} onClick={close} disabled={busy}><X /></button>}
-        </div>
-      </header>
-      {children}
-    </dialog>
-  );
-}
-
 function App() {
   const [language, setLanguage] = useState(getUiLanguage);
   function changeLanguage(next: UiLanguage) {
@@ -345,11 +317,6 @@ function App() {
       ? { ...item, address: event.url, window: { ...item.window, minimized: event.kind === "minimized" || item.window.minimized } }
       : item));
   });
-  const touchControls = useRef<ReturnType<typeof bindTerminalGestures> | null>(null);
-  const [terminalBrowsing, setTerminalBrowsing] = useState(false);
-  const browsingTerminal = useRef(false);
-  const terminalInputWait = useRef<Promise<void> | null>(null);
-
   const [mobileLayout, setMobileLayout] = useState<MobileLayout>(() => readPreference(mobileLayoutKey, defaultMobileLayout) === "hd" ? "hd" : "phone");
   const [hdInterfaceScale, setHdInterfaceScale] = useState(() => {
     const value = readPreference<number>(interfaceScaleKey, 100);
@@ -364,8 +331,25 @@ function App() {
     }
     return () => { root.style.removeProperty("--interface-scale"); };
   }, [hdAndroid, hdInterfaceScale]);
-  const [settingsTab, setSettingsTab] = useState<"general" | "sessions" | "machines" | "sync" | "plugins" | null>(null);
+  const [settingsTab, setSettingsTab] = useState<"general" | "sessions" | "machines" | "sync" | "plugins" | "shortcuts" | "about" | null>(null);
   const [spaces, setSpaces] = useState(() => readSpaces<SessionRecord>());
+  const deckLayout = useTerminalLayout(spaces.active);
+  const panes = useTerminalPanes<WorkspaceSession, Profile>();
+  const [windowHeight, setWindowHeight] = useState(window.innerHeight);
+  const layoutSupported = nativeChrome || hdAndroid;
+  const splitTerminals = layoutSupported && deckLayout.value.split && windowHeight >= 405 * (hdAndroid ? hdInterfaceScale / 100 : 1);
+  const focusedSlot = layoutSupported ? deckLayout.value.focus : 0;
+  const focusedPane = panes[focusedSlot];
+  const focusedPaneRef = useRef(focusedPane);
+  focusedPaneRef.current = focusedPane;
+  const { selected, temporary, link, readOnly, terminalBrowsing } = focusedPane.state.current;
+  const { terminal, active, area: terminalArea, gestures: touchControls, browsing: browsingTerminal } = focusedPane;
+  useEffect(() => {
+    const resize = () => setWindowHeight(window.innerHeight);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
   const [keyboardSpacePreview, setSpacePreview] = useState<string | null>(null);
   const [trackpadSpacePreview, setTrackpadSpacePreview] = useState<string | null>(null);
   const spacePreview = keyboardSpacePreview ?? trackpadSpacePreview;
@@ -378,6 +362,8 @@ function App() {
     activityLayout: "expanded", activityAnimation: true,
     ...readPreference<Partial<WorkbenchDefaults>>(defaultsKey, {}),
   }));
+  const clipboardEnabled = useRef(true);
+  clipboardEnabled.current = defaults.allowTerminalClipboard !== false;
   const dockPreference = useRef(defaults.dockDetails);
   dockPreference.current = defaults.dockDetails;
   const [portLink, setPortLink] = useState<{ machine: Profile; link: LoopbackLink } | null>(null);
@@ -398,6 +384,7 @@ function App() {
   const [syncCandidate, setSyncCandidate] = useState("");
   const [macStatus, setMacStatus] = useState({ active: false, devices: 0 });
   const [syncPaired, setSyncPaired] = useState(false);
+  const syncDisplayName = useRef("");
   const [syncAddress, setSyncAddress] = useState(() => readPreference(syncAddressKey, ""));
   const [macTerminalAccess, setMacTerminalAccess] = useState<boolean>();
   const [syncMacProfileId, setSyncMacProfileId] = useState(() => readPreference(syncMacProfileKey, "") ||
@@ -446,7 +433,10 @@ function App() {
   const keychainCheck = useRef<Promise<boolean> | null>(null);
   const [remember, setRemember] = useState(defaults.rememberSsh);
   const [useSaved, setUseSaved] = useState(true);
-  const [auth, setAuth] = useState<"password" | "key">("password");
+  const [auth, setAuth] = useState<MachineAuth>("password");
+  const [sshChallenge, setSshChallenge] = useState<SshChallenge | null>(null);
+  const [verifiedHost, setVerifiedHost] = useState<{ trusted?: string } | null>(null);
+  const connectionOptions = useMachineConnectionOptions();
   const [secret, setSecret] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [pendingKey, setPendingKey] = useState<HostKey | null>(null);
@@ -466,7 +456,6 @@ function App() {
   const [tiedError, setTiedError] = useState("");
   const [tiedBusy, setTiedBusy] = useState(false);
   const [sessionForm, setSessionForm] = useState<"agent" | "temporary" | null>(null);
-  const [temporary, setTemporary] = useState<Profile | null>(null);
   const [temporaryShell, setTemporaryShell] = useState<TemporaryShell | null>(null);
   const liveTemporary = useRef<TemporaryShell | null>(null);
   const [renamingMachine, setRenamingMachine] = useState<Profile | null>(null);
@@ -489,7 +478,6 @@ function App() {
   const filePickerArea = useRef<HTMLDivElement>(null);
   const fileTransfers = useRef(new Set<string>());
   const [terminalTip, setTerminalTip] = useState<{ attachmentId: string; text: string } | null>(null);
-  const [selected, setSelected] = useState<WorkspaceSession | null>(null);
   const [sessionTarget, setSessionTarget] = useState("");
   const [details, setDetails] = useState<Record<string, SessionDetails>>(() => readPreference(sessionDetailsKey, {}));
   const [editing, setEditing] = useState<WorkspaceSession | null>(null);
@@ -499,7 +487,6 @@ function App() {
     open: boolean; docked: boolean; width?: number; session: WorkspaceSession; file?: { path: string; request: number };
   }>());
   const spaceInspectors = useRef(new Map<string, string>());
-  const linkSession = useRef<WorkspaceSession | null>(null);
   const fileLinkRequest = useRef(0);
   const [inspectorDocked, setInspectorDocked] = useState(false);
   const [inspectorWidth, setInspectorWidth] = useState<number>();
@@ -536,8 +523,6 @@ function App() {
   const [newSessionTags, setNewSessionTags] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [link, setLink] = useState<"idle" | "opening" | "live" | "closed">("idle");
-  const [readOnly, setReadOnly] = useState(false);
   const [showTerminal, setShowTerminal] = useState(false);
   useAndroidBackNavigation(() => {
     if (!showTerminal) return false;
@@ -562,20 +547,13 @@ function App() {
     return () => { mounted = false; unlisten?.(); };
   }, []);
 
-  const terminalElement = useRef<HTMLDivElement>(null);
-  const terminalArea = useRef<HTMLDivElement>(null);
   const terminalSpaceAnimation = useRef<Animation | null>(null);
   const spaceSessionList = useRef<HTMLDivElement>(null);
   const sidebarScroll = useRef<HTMLDivElement>(null);
   const spacePreviewAnimation = useRef<Animation | null>(null);
   const previousSidebarSpace = useRef(sidebarSpaceId);
-  const terminal = useRef<Terminal | null>(null);
-  const webglAttempted = useRef(false);
-  const fit = useRef<FitAddon | null>(null);
-  const serializer = useRef<SerializeAddon | null>(null);
   const terminalCache = useRef(new Map<string, { screen: string; cols: number; rows: number }>());
   const installCommand = useRef<HTMLInputElement>(null);
-  const active = useRef<{ id: string; sessionKey?: string; machine: Profile; readOnly: boolean; ready: boolean; painted: boolean; managed: boolean; sharedCols?: number } | null>(null);
   const controlBusy = useRef(false);
   const controlRevision = useRef(0);
   const initialLoads = useRef(new Map<string, Promise<SessionListing | undefined>>());
@@ -597,9 +575,17 @@ function App() {
     .map((key) => remapSessionKey(key, "local", syncMacProfileId || "local"))]);
   const readyMachines = connectedProfiles.filter((machine) => !listings[endpointId(machine)].tmuxInstall);
   const hasTerminal = selected !== null || temporary !== null;
+  const anyTerminal = panes.some(({ state }) => state.current.selected || state.current.temporary);
   const viewedKey = showTerminal && selected && sessionSpace(spaces, sessionKey(selected)) === spaces.active
     ? sessionKey(selected) : undefined;
-  const agentCompletions = useAgentCompletions(listings, defaults.agentNotices);
+  const watching = useViewedSession(viewedKey);
+  const agentCompletions = useAgentCompletions(listings, defaults.agentNotices, watching);
+  const badge = defaults.agentNotices ? agentCompletions.badgeCount : 0;
+  useEffect(() => {
+    if (nativeChrome) void getCurrentWindow().setBadgeCount(badge || undefined).catch(() => {});
+  }, [badge]);
+  const reportBell = useRef(agentCompletions.flag);
+  reportBell.current = agentCompletions.flag;
   const discovered: WorkspaceSession[] = profiles.flatMap((machine) => {
     const machineId = endpointId(machine);
     if (!removalsReady || unreachable.has(machineId) || (machine.syncMac && syncConnection === "offline")) return [];
@@ -617,7 +603,7 @@ function App() {
   const spaceSnapshots = Object.values(spaces.assignments).map(({ session }) => session);
   const syncedSessions = Object.values(syncedSessionData.sessionCatalog ?? {}).flat();
   const savedSessions = new Map<string, SessionRecord>();
-  for (const item of [...recent, ...syncedSessions, ...sharedMacSessions, ...pins, ...spaceSnapshots]) {
+  for (const item of [...connectionOptions.cached, ...recent, ...syncedSessions, ...sharedMacSessions, ...pins, ...spaceSnapshots]) {
     const key = sessionKey(item);
     savedSessions.set(key, { ...item, agentSessionId: item.agentSessionId || savedSessions.get(key)?.agentSessionId });
   }
@@ -661,9 +647,8 @@ function App() {
     for (const key of removedPins) acknowledgedPins.current.delete(key);
     for (const [space, key] of lastSpaceSession.current) if (removedKeys.has(key)) lastSpaceSession.current.delete(space);
     for (const [space, key] of spaceInspectors.current) if (removedKeys.has(key)) spaceInspectors.current.delete(space);
-    if (active.current?.sessionKey && removedKeys.has(active.current.sessionKey)) {
-      void detachTerminal(false).catch(() => {});
-    }
+    for (const pane of panes) if (pane.active.current?.sessionKey && removedKeys.has(pane.active.current.sessionKey))
+      void detachTerminal(false, false, pane).catch(() => {});
   }, [spaces.sessionRemovals, syncMacProfileId]);
 
   const pollingMachines = JSON.stringify(profiles.filter((machine) => listings[endpointId(machine)] &&
@@ -723,7 +708,7 @@ function App() {
       if (!running) return;
       setKeychain(available);
       for (const machine of currentProfiles.current) {
-        if (!machine.local && !machine.syncMac) void checkMachineConnection(machine);
+        if (!machine.local && !machine.syncMac) void checkMachineConnection(machine, connectionOptions.autoConnect(endpointId(machine)));
       }
     });
     return () => { running = false; };
@@ -732,9 +717,10 @@ function App() {
   useEffect(() => {
     if (mobileClient) {
       let live = true;
-      void invoke<PhonePair>("lan_phone_status").then(({ paired, address }) => {
+      void invoke<PhonePair>("lan_phone_status").then(({ paired, address, displayName }) => {
         if (!live || !paired) return;
         if (address) setSyncAddress(address);
+        syncDisplayName.current = displayName ?? "";
         setSyncConnection("checking");
         setSyncPaired(true);
       }).catch(() => {});
@@ -1009,7 +995,7 @@ function App() {
         const previousMachine = currentMacProfile.current;
         const previous = !replaceMac ? currentProfiles.current.find((item) => endpointId(item) === previousMachine) : undefined;
         const profile = { host: sharedMac.address, port: previous?.port ?? "22",
-          username: sharedMac.username, name: previous?.name ?? sharedMac.name, syncMac: true };
+          username: sharedMac.username, name: syncDisplayName.current || previous?.name || sharedMac.name, syncMac: true };
         const machineId = endpointId(profile);
         const macSessions = sharedMac.sessions.map((session) => ({ ...session, machineId }));
         if (!replaceMac && previousMachine && previousMachine !== machineId) {
@@ -1102,7 +1088,8 @@ function App() {
       }
       throw error;
     }
-    setSyncAddress(address ?? "");
+    syncDisplayName.current = result.displayName ?? "";
+    setSyncAddress(result.address ?? address ?? "");
     setMacTerminalAccess(undefined);
     const replaceMac = Boolean(syncMacProfileId && result?.sameMac === false);
     if (replaceMac) {
@@ -1122,8 +1109,20 @@ function App() {
     await syncWorkspace(replaceMac).then(() => { setSettingsTab(null); setSyncCandidate(""); }).catch(() => {});
   }
 
+  async function editPairedMac(address: string, displayName: string) {
+    const result = await invoke<PhonePair>("lan_phone_edit", { address, displayName });
+    syncDisplayName.current = result.displayName ?? "";
+    setSyncAddress(result.address ?? "");
+    setProfiles((current) => current.map((machine) => machine.syncMac ? { ...machine, name: result.displayName } : machine));
+    syncRevision.current += 1;
+    syncing.current = null;
+    setSyncConnection("checking");
+    await syncWorkspace().catch(() => {});
+  }
+
   async function forgetPhone() {
     await invoke("lan_phone_forget");
+    syncDisplayName.current = "";
     setSyncAddress("");
     setMacTerminalAccess(undefined);
     syncRevision.current += 1;
@@ -1134,7 +1133,7 @@ function App() {
     setSyncConnection("checking");
     setSyncPaired(false);
     if (currentMacProfile.current) markUnreachable(currentMacProfile.current);
-    if (active.current?.machine.syncMac) await detachTerminal();
+    for (const pane of panes) if (pane.active.current?.machine.syncMac) await detachTerminal(true, false, pane);
   }
 
   function changeMobileLayout(next: MobileLayout) {
@@ -1146,149 +1145,62 @@ function App() {
     localStorage.setItem(defaultsKey, JSON.stringify(defaults));
   }, [defaults]);
 
-  function fitTerminal() {
-    const xterm = terminal.current;
-    const addon = fit.current;
-    const element = terminalElement.current;
-    if (!xterm || !addon || !element?.clientWidth || !element.clientHeight) return;
-    const size = addon.proposeDimensions();
-    if (!size) return;
-    const cols = Math.max(size.cols, active.current?.sharedCols ?? 0);
-    if (cols === size.cols) addon.fit();
-    else if (xterm.cols !== cols || xterm.rows !== size.rows) xterm.resize(cols, size.rows);
+  function fitTerminal(pane = focusedPaneRef.current) { fitTerminalPane(pane); }
+
+  function terminalLink(text: string, pane: WorkspacePane) {
+    const current = pane.active.current;
+    if (!current?.ready) return;
+    focusTerminalPane(pane.slot);
+    if (/^https?:\/\//i.test(text)) {
+      const link = loopbackLink(text);
+      if (link && current.machine.syncMac) {
+        setError(uiText("此链接指向 Mac 本机，可在 Mac 的浏览器打开。", "This link points to localhost on your Mac. Open it in a browser on the Mac."));
+      } else if (link && !current.machine.local) setPortLink({ machine: current.machine, link });
+      else void openNetworkLink(text, "preview", {
+        machineId: endpointId(current.machine), machineName: machineName(current.machine),
+      }).catch((error) => setError(describe(error)));
+      return;
+    }
+    const session = pane.state.current.selected;
+    const path = session && terminalFilePath(text, session.cwd);
+    if (session && path) {
+      fileBrowsing(sessionKey(session)).tab = "link";
+      openSessionInspector(session, { path, request: ++fileLinkRequest.current });
+    }
   }
 
-  useEffect(() => {
-    const element = terminalElement.current;
-    if (!element) return;
-    const xterm = new Terminal({
-      fontFamily: '"SF Mono", Menlo, "PingFang SC", "Hiragino Sans GB", "Noto Sans Mono CJK SC", "Apple Color Emoji", monospace',
-      fontSize: defaultTerminalFont,
-      lineHeight: 1.12,
-      minimumContrastRatio: 9,
-      cursorBlink: getActivity() === "foreground",
-      macOptionClickForcesSelection: true,
-      scrollback: 2000,
-      theme: terminalThemes.dark,
-    });
-    const addon = new FitAddon();
-    const serialize = new SerializeAddon();
-    xterm.loadAddon(addon);
-    xterm.loadAddon(serialize);
-    xterm.open(element);
-    const unbindIme = nativeChrome ? bindMacTerminalIme(xterm, element) : undefined;
-    const unbindBrowsing = bindTerminalBrowsing(xterm, element, () => browsingTerminal.current, navigator.platform.startsWith("Mac"), typeInTerminal);
-    terminal.current = xterm;
-    fit.current = addon;
-    serializer.current = serialize;
-    const viewportElement = element.parentElement;
-    if (viewportElement) {
-      touchControls.current = bindTerminalGestures(xterm, viewportElement, () => {
-        const current = active.current;
-        return current ? { id: current.id, managed: current.ready && !current.readOnly && current.managed } : undefined;
-      }, (id, lines) => {
-        return active.current?.id === id ? invoke<void>("terminal_scroll_history", { attachmentId: id, lines }) : Promise.resolve();
-      }, browseTerminal);
-    }
-
-    const resize = new ResizeObserver(fitTerminal);
-    resize.observe(element);
-    const stopCursorActivity = subscribeActivity(() => {
-      xterm.options.cursorBlink = getActivity() === "foreground";
-    });
-
-    const size = xterm.onResize(({ cols, rows }) => {
-      const current = active.current;
-      if (current?.ready) {
-        void invoke("terminal_resize", { attachmentId: current.id, cols, rows }).catch(() => {});
-      }
-    });
-    const input = xterm.onData(sendKey);
-    const terminalLinks = bindTerminalLinks(xterm, (text) => {
-      const current = active.current;
-      if (!current?.ready) return;
-      if (/^https?:\/\//i.test(text)) {
-        const link = loopbackLink(text);
-        if (link && current.machine.syncMac) {
-          setError(uiText("此链接指向 Mac 本机，可在 Mac 的浏览器打开。", "This link points to localhost on your Mac. Open it in a browser on the Mac."));
-          return;
-        }
-        if (link && !current.machine.local) {
-          setPortLink({ machine: current.machine, link });
-        } else {
-          void openNetworkLink(text, "preview", {
-            machineId: endpointId(current.machine), machineName: machineName(current.machine),
-          }).catch((error) => setError(describe(error)));
-        }
-        return;
-      }
-      const session = linkSession.current;
-      if (!session) return;
-      const path = terminalFilePath(text, session.cwd);
-      if (path) {
-        fileBrowsing(sessionKey(session)).tab = "link";
-        openSessionInspector(session, { path, request: ++fileLinkRequest.current });
-      }
-    }, nativeChrome);
-
-    const viewport = window.visualViewport;
-    const setViewport = () => {
-      document.documentElement.style.setProperty("--window-height", `${viewport?.height ?? window.innerHeight}px`);
-    };
-    setViewport();
-    viewport?.addEventListener("resize", setViewport);
-    window.addEventListener("resize", setViewport);
-    return () => {
-      viewport?.removeEventListener("resize", setViewport);
-      window.removeEventListener("resize", setViewport);
-      resize.disconnect();
-      size.dispose();
-      stopCursorActivity();
-      input.dispose();
-      terminalLinks.dispose();
-      unbindBrowsing();
-      unbindIme?.();
-      touchControls.current?.dispose();
-      touchControls.current = null;
-      terminal.current = null;
-      xterm.dispose();
-    };
-  }, []);
-
-  useEffect(() => {
-    const xterm = terminal.current;
-    if (!androidClient || !isTauri() || !hasTerminal || !showTerminal || !xterm || webglAttempted.current) return;
-    webglAttempted.current = true;
-    void import("@xterm/addon-webgl").then(({ WebglAddon }) => {
-      if (terminal.current !== xterm) return;
-      const renderer = new WebglAddon();
-      renderer.onContextLoss(() => renderer.dispose());
-      try { xterm.loadAddon(renderer); }
-      catch { renderer.dispose(); }
-    }).catch(() => {});
-  }, [hasTerminal, showTerminal]);
+  const surfaceOptions = {
+    mac: nativeChrome, fontSize, theme: terminalThemes[effectiveTheme],
+    clipboard: () => clipboardEnabled.current, webgl: androidClient && isTauri() && anyTerminal && showTerminal,
+    onData: sendKey, browse: browseTerminal, type: typeInTerminal, link: terminalLink,
+    bell: (pane: WorkspacePane) => {
+      const attachment = pane.active.current;
+      if (attachment?.ready && attachment.sessionKey) reportBell.current(attachment.sessionKey, "bell");
+    },
+  };
+  useTerminalSurface(panes[0], surfaceOptions);
+  useTerminalSurface(panes[1], surfaceOptions);
 
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = effectiveTheme;
     root.dataset.spaceColor = spaceColor;
-    if (terminal.current) {
-      const palette = getComputedStyle(root);
-      terminal.current.options.theme = {
-        ...terminalThemes[effectiveTheme],
-        cursor: palette.getPropertyValue(effectiveTheme === "light" ? "--space-light" : "--space-swatch").trim()
-          || terminalThemes[effectiveTheme].cursor,
-      };
+    const palette = getComputedStyle(root);
+    for (const { terminal } of panes) if (terminal.current) {
+      terminal.current.options.theme = { ...terminalThemes[effectiveTheme],
+        cursor: palette.getPropertyValue(effectiveTheme === "light" ? "--space-light" : "--space-swatch").trim() || terminalThemes[effectiveTheme].cursor };
     }
-  }, [effectiveTheme, spaceColor]);
-
+  }, [effectiveTheme, spaceColor, fontSize]);
   useEffect(() => {
-    localStorage.setItem(themeKey, JSON.stringify(theme));
-  }, [theme]);
-
+    const viewport = window.visualViewport;
+    const resize = () => document.documentElement.style.setProperty("--window-height", `${viewport?.height ?? window.innerHeight}px`);
+    resize();
+    viewport?.addEventListener("resize", resize);
+    window.addEventListener("resize", resize);
+    return () => { viewport?.removeEventListener("resize", resize); window.removeEventListener("resize", resize); };
+  }, []);
+  useEffect(() => { localStorage.setItem(themeKey, JSON.stringify(theme)); }, [theme]);
   useEffect(() => {
-    if (terminal.current) terminal.current.options.fontSize = fontSize;
-    fitTerminal();
     try {
       localStorage.setItem(terminalFontKey, String(fontSize));
       localStorage.setItem(terminalFontKey + ".migrated", "1");
@@ -1301,20 +1213,6 @@ function App() {
     setFontSize((size) => Math.min(maxTerminalFont, Math.max(minTerminalFont, size + amount)));
   }
 
-  useEffect(() => {
-    if (!hasTerminal) return;
-    function handleZoom(event: KeyboardEvent) {
-      if (!event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "+" || event.key === "=") changeTerminalFont(1);
-      else if (event.key === "-") changeTerminalFont(-1);
-      else if (event.key === "0") setFontSize(defaultTerminalFont);
-      else return;
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    window.addEventListener("keydown", handleZoom, true);
-    return () => window.removeEventListener("keydown", handleZoom, true);
-  }, [hasTerminal]);
 
   async function run(operation: () => Promise<unknown>) {
     if (controlBusy.current) return;
@@ -1332,7 +1230,9 @@ function App() {
     }
   }
 
-  function connectToMachine(target: Endpoint, login: Login | null, remember: boolean, trusted?: string) {
+  function connectToMachine(target: Endpoint, login: Login | null, remember: boolean, trusted?: string, interactive = false) {
+    const challenges = new Channel<SshChallenge>();
+    if (interactive) challenges.onmessage = setSshChallenge;
     return invoke<Connection>("connect", {
       host: target.host,
       port: Number(target.port),
@@ -1340,10 +1240,12 @@ function App() {
       login,
       remember,
       trusted: trusted ?? null,
+      proxyJump: nativeChrome ? target.proxyJump ?? null : null,
+      challenges, interactive,
     });
   }
 
-  function checkMachineConnection(machine: Profile) {
+  function checkMachineConnection(machine: Profile, autoConnect = true) {
     const id = endpointId(machine);
     const existing = initialLoads.current.get(id);
     if (existing) return existing;
@@ -1358,7 +1260,7 @@ function App() {
           markUnreachable(id);
           if (machine.local || machine.syncMac) return;
         }
-      } else if (machine.remembered && pinnedHosts.current.has(hostId(machine)) && await keychainCheck.current) {
+      } else if (autoConnect && machine.remembered && await keychainCheck.current) {
         try {
           const listing = await connectToMachine(machine, null, false);
           updateListing(id, listing);
@@ -1400,7 +1302,7 @@ function App() {
       const machineId = endpointId(target);
       try {
         await initialLoads.current.get(machineId);
-        const result = await connectToMachine(target, login, rememberCredential, trusted);
+        const result = await connectToMachine(target, login, rememberCredential, trusted, true).finally(() => setSshChallenge(null));
         if (!connectedMachine || endpointId(target) !== endpointId(connectedMachine)) setCwd("");
         updateListing(machineId, result);
         if (!hasTerminal) setShowTerminal(Boolean(result.tmuxInstall));
@@ -1412,7 +1314,7 @@ function App() {
         if (trusted) pinnedHosts.current.add(hostId(target));
         const previous = profiles.find((item) => endpointId(item) === endpointId(target));
         const name = previous?.name;
-        const saved = { ...target, name, syncMac: previous?.syncMac, updatedAt: previous?.updatedAt ?? Date.now(), remembered: result.remembered || Boolean(previous?.remembered) };
+        const saved = { ...target, name, syncMac: previous?.syncMac, updatedAt: previous?.updatedAt ?? Math.max(Date.now(), (currentMachineRemovals.current[machineId] ?? 0) + 1), remembered: result.remembered || Boolean(previous?.remembered) };
         setProfiles((current) => {
           const next = [...current.filter((item) => item.local), saved, ...current.filter((item) => !item.local && endpointId(item) !== machineId)];
           localStorage.setItem(profilesKey, JSON.stringify(next));
@@ -1426,6 +1328,9 @@ function App() {
         if (resume?.machineId === machineId) await selectSession({ ...resume, machine: saved }, result);
       } catch (error) {
         if (isHostKey(error)) {
+          setVerifiedHost(null);
+          setSecret("");
+          setPassphrase("");
           setPendingKey(error);
           return;
         }
@@ -1458,15 +1363,37 @@ function App() {
     }
   }
 
+  async function respondSshChallenge(answers: string[] | null) {
+    if (!sshChallenge) return;
+    try { await invoke("answer_ssh_challenge", { id: sshChallenge.id, answers }); }
+    catch (error) { setError(describe(error)); }
+  }
+
   function saveConnection(event?: FormEvent, trusted?: string) {
     event?.preventDefault();
-    const login = usingSavedLogin ? null : auth === "password"
+    if (!verifiedHost) {
+      if (pendingKey?.changed || (pendingKey && !trusted)) return;
+      void run(async () => {
+        try {
+          await invoke("verify_ssh_host", { host: endpoint.host, port: Number(endpoint.port), username: endpoint.username,
+            trusted: trusted ?? null, proxyJump: nativeChrome ? endpoint.proxyJump ?? null : null });
+          setPendingKey(null);
+          setVerifiedHost({ trusted });
+        } catch (error) {
+          if (isHostKey(error)) setPendingKey(error);
+          else throw error;
+        }
+      });
+      return;
+    }
+    const login = usingSavedLogin ? null : auth === "interactive" ? { method: "interactive" as const } : auth === "password"
       ? { method: "password" as const, password: secret }
       : { method: "key" as const, privateKey: secret, passphrase };
-    connectMachine(endpoint, login, keychain && remember, trusted);
+    connectMachine(endpoint, login, auth !== "interactive" && keychain && remember, verifiedHost.trusted);
   }
 
   function changeEndpoint(next: Endpoint) {
+    setVerifiedHost(null);
     setPendingKey(null);
     setUseSaved(true);
     setEndpoint(next);
@@ -1494,7 +1421,7 @@ function App() {
     }
     let failure: unknown;
     const initial = initialLoads.current.get(id);
-    if (initial || machine.remembered && pinnedHosts.current.has(hostId(machine))) {
+    if (initial || machine.remembered) {
       try {
         const listing = await initial ?? (machine.remembered ? await connectToMachine(machine, null, false) : undefined);
         if (listing) {
@@ -1547,7 +1474,7 @@ function App() {
     const onMachine = (key: string) => {
       try { return (JSON.parse(key) as [string, string])[0] === id; } catch { return false; }
     };
-    if (selected?.machineId === id || (temporary && endpointId(temporary) === id)) await detachTerminal(false);
+    for (const pane of panes) if (pane.active.current && endpointId(pane.active.current.machine) === id) await detachTerminal(false, false, pane);
     if (connectedMachine && endpointId(connectedMachine) === id) setConnectedMachine(null);
     if (inspector && endpointId(inspector.machine) === id) closeInspector();
     if (machine.remembered) {
@@ -1558,6 +1485,7 @@ function App() {
     const removals = { ...currentMachineRemovals.current, [id]: Math.max(Date.now(), (machine.updatedAt ?? 0) + 1) };
     currentMachineRemovals.current = removals;
     setMachineRemovals(removals);
+    connectionOptions.remove(id);
     setProfiles((current) => current.filter((profile) => endpointId(profile) !== id));
     setRecent((current) => current.filter((session) => session.machineId !== id));
     setPinRecords((current) => Object.fromEntries(Object.entries(current).filter(([, pin]) => pin.machineId !== id)));
@@ -1628,6 +1556,7 @@ function App() {
       .map((session) => session.activity && !knownSessionActivity.has(session.activity)
         ? { ...session, activity: "unknown" as const, activitySource: "unavailable" as const } : session);
     listing = { ...listing, sessions };
+    connectionOptions.record(id, listing);
     setListings((previous) => keepUnchanged(previous[id], listing) === previous[id]
       ? previous : { ...previous, [id]: listing });
     setUnreachable((previous) => {
@@ -1651,7 +1580,9 @@ function App() {
     list: listMachineSessions, onListing: updateListing, onUnreachable: markUnreachable, controlBusy, controlRevision,
   });
 
-  function cacheTerminal() {
+  function cacheTerminal(pane = focusedPaneRef.current) {
+    const { terminal, active, serializer } = pane;
+    const { selected } = pane.state.current;
     const xterm = terminal.current;
     if (!selected || !xterm || !active.current?.painted || !serializer.current) return;
     const key = sessionKey(selected);
@@ -1669,9 +1600,18 @@ function App() {
     viewOnly = false,
     verify = false,
     ephemeral?: { agent: Agent; cwd: string },
+    pane = focusedPaneRef.current,
   ) {
+    const { active, terminal, gestures: touchControls, element: terminalElement } = pane;
+    const paneSpace = sharedSpacesRef.current.active;
     const session = "machineId" in target ? target : null;
     const shellMachine = "machineId" in target ? null : target;
+    if (session) {
+      const duplicate = panes.find((other) => other !== pane && other.active.current?.sessionKey === sessionKey(session));
+      if (duplicate) { focusTerminalPane(duplicate.slot); return; }
+      deckLayout.remember(pane.slot, sessionKey(session), paneSpace);
+    }
+    const oldAttachment = active.current;
     const xterm = terminal.current;
     if (!xterm) return;
     if (session) revealTiedMember(session);
@@ -1681,27 +1621,30 @@ function App() {
         const previous = liveTemporary.current;
         liveTemporary.current = null;
         setTemporaryShell(null);
-        if (active.current?.id === previous.id) await detachTerminal();
+        const owner = panes.find((item) => item.active.current?.id === previous.id);
+        if (owner) await detachTerminal(true, false, owner);
         else await invoke("detach", { attachmentId: previous.id }).catch(() => {});
       } else {
-        await resumeTemporary(liveTemporary.current);
+        await resumeTemporary(liveTemporary.current, pane);
         return;
       }
     }
-    if (shellMachine && active.current) await detachTerminal();
+    if (shellMachine && active.current) await detachTerminal(true, false, pane);
     if (session && liveTemporary.current && liveTemporary.current.id === active.current?.id) {
       await new Promise<void>((resolve) => xterm.write("", resolve));
-      saveTemporaryScreen();
+      saveTemporaryScreen(pane);
     }
-    restoreSessionInspector(session);
+    if (focusedPaneRef.current === pane) restoreSessionInspector(session);
     await touchControls.current?.leave()?.catch(() => {});
     touchControls.current?.reset();
-    cacheTerminal();
+    cacheTerminal(pane);
+    stopBrowsing(pane);
+    if (oldAttachment?.managed) await invoke("detach", { attachmentId: oldAttachment.id }).catch(() => {});
     const cached = session && terminalCache.current.get(sessionKey(session));
     const reset = "\x1b[?1049l\x1bc";
     const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
     const shell = shellMachine
-      ? { id, machine: shellMachine, space: spaces.active, screen: "", pending: [], pendingSize: 0, agent: ephemeral?.agent, cwd: ephemeral?.cwd || undefined } satisfies TemporaryShell
+      ? { id, machine: shellMachine, space: paneSpace, screen: "", pending: [], pendingSize: 0, agent: ephemeral?.agent, cwd: ephemeral?.cwd || undefined } satisfies TemporaryShell
       : null;
     if (shell) {
       liveTemporary.current = shell;
@@ -1710,10 +1653,11 @@ function App() {
     active.current = { id, machine: ("machineId" in target ? target.machine : target), readOnly: viewOnly, ready: false, painted: false, managed: Boolean(session),
       sessionKey: session ? sessionKey(session) : undefined,
       sharedCols: mobileClient && viewOnly ? session?.windowCols ?? undefined : undefined };
-    setSelected(session);
-    setTemporary(shellMachine);
-    setReadOnly(viewOnly);
-    setLink("opening");
+    pane.set("space", paneSpace);
+    pane.set("selected", session);
+    pane.set("temporary", shellMachine);
+    pane.set("readOnly", viewOnly);
+    pane.set("link", "opening");
     setShowTerminal(true);
     xterm.write(reset);
     let showingSnapshot = false;
@@ -1724,7 +1668,7 @@ function App() {
     if (terminalElement.current?.parentElement) terminalElement.current.parentElement.scrollLeft = 0;
 
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    fitTerminal();
+    fitTerminal(pane);
 
     const events = new Channel<TerminalEvent>();
     events.onmessage = (event) => {
@@ -1748,11 +1692,11 @@ function App() {
         active.current = null;
         if (shellMachine) {
           xterm.reset();
-          setTemporary(null);
-          setShowTerminal(false);
-          setLink("idle");
+          pane.set("temporary", null);
+          if (!panes.some((item) => item.active.current)) setShowTerminal(false);
+          pane.set("link", "idle");
         } else {
-          setLink("closed");
+          pane.set("link", "closed");
           if (session) {
             const revision = controlRevision.current;
             void listMachineSessions(session.machineId).then((listing) => {
@@ -1785,11 +1729,11 @@ function App() {
         viewOnly = latest.attached;
         active.current.readOnly = viewOnly;
         active.current.sharedCols = mobileClient && viewOnly ? latest.windowCols ?? undefined : undefined;
-        setReadOnly(viewOnly);
-        setSelected({ ...session, ...latest });
-        fitTerminal();
+        pane.set("readOnly", viewOnly);
+        pane.set("selected", { ...session, ...latest });
+        fitTerminal(pane);
       }
-      const attachment = { attachmentId: id, cols: xterm.cols, rows: xterm.rows, events };
+      const attachment = { slot: pane.slot, attachmentId: id, cols: xterm.cols, rows: xterm.rows, events };
       if (session) {
         if (session.machine.syncMac) {
           await invoke("lan_mac_attach", { ...attachment, sessionId: session.id, readOnly: viewOnly });
@@ -1809,7 +1753,7 @@ function App() {
         if (xterm.cols !== attachment.cols || xterm.rows !== attachment.rows) {
           void invoke("terminal_resize", { attachmentId: id, cols: xterm.cols, rows: xterm.rows }).catch(() => {});
         }
-        setLink("live");
+        pane.set("link", "live");
         if (session) agentCompletions.review(sessionKey(session));
         if (session && !session.machine.local && !sharedSpacesRef.current.sessionRemovals?.includes(sessionKey(session))) {
           const { machineId, id, agentSessionId, title, cwd, agent, createdAt } = session;
@@ -1825,48 +1769,53 @@ function App() {
       if (active.current?.id === id) {
         active.current = null;
         if (shellMachine) {
-          setTemporary(null);
-          setShowTerminal(false);
+          pane.set("temporary", null);
+          if (!panes.some((item) => item.active.current)) setShowTerminal(false);
         }
-        setLink(shellMachine ? "idle" : "closed");
+        pane.set("link", shellMachine ? "idle" : "closed");
       }
       throw error;
     }
   }
 
-  function saveTemporaryScreen() {
+  function saveTemporaryScreen(pane = focusedPaneRef.current) {
+    const { active, serializer } = pane;
     const shell = liveTemporary.current;
     if (shell && active.current?.id === shell.id && serializer.current) {
       shell.screen = serializer.current.serialize({ scrollback: 400 });
     }
   }
 
-  async function resumeTemporary(shell: TemporaryShell) {
+  async function resumeTemporary(shell: TemporaryShell, pane = focusedPaneRef.current) {
+    const { active, terminal } = pane;
     const xterm = terminal.current;
     if (!xterm || liveTemporary.current?.id !== shell.id) return;
     if (active.current?.id === shell.id) return;
     xterm.blur();
-    if (active.current) await detachTerminal();
+    const previous = panes.find((item) => item.active.current?.id === shell.id);
+    if (previous && previous !== pane) { focusTerminalPane(previous.slot); return; }
+    if (active.current) await detachTerminal(true, false, pane);
     if (liveTemporary.current?.id !== shell.id) return;
     restoreSessionInspector(null);
     active.current = { id: shell.id, machine: shell.machine, readOnly: false, ready: true, painted: true, managed: false };
-    setTemporary(shell.machine);
-    setSelected(null);
-    setReadOnly(false);
+    pane.set("space", shell.space);
+    pane.set("temporary", shell.machine);
+    pane.set("selected", null);
+    pane.set("readOnly", false);
     setShowTerminal(true);
-    setLink("live");
+    pane.set("link", "live");
     xterm.write("\x1b[?1049l\x1bc" + shell.screen);
     for (const data of shell.pending) xterm.write(Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0)));
     shell.pending = [];
     shell.pendingSize = 0;
     requestAnimationFrame(() => {
       if (active.current?.id !== shell.id) return;
-      fitTerminal();
+      fitTerminal(pane);
       void invoke("terminal_resize", { attachmentId: shell.id, cols: xterm.cols, rows: xterm.rows }).catch(() => {});
     });
   }
 
-  async function selectSession(session: WorkspaceSession, connection?: SessionListing) {
+  async function selectSession(session: WorkspaceSession, connection?: SessionListing, slot?: Slot, move = false) {
     if (session.machine.syncMac && (!syncPaired || macTerminalAccess === false)) {
       setSettingsTab("sync");
       return;
@@ -1875,6 +1824,11 @@ function App() {
       throw new Error(uiText("Mac 当前离线，重新连上后可打开此会话。", "This Mac is offline. Reconnect to open this session."));
     }
     const key = sessionKey(session);
+    const existing = panes.find(({ state }) => state.current.selected && sessionKey(state.current.selected) === key);
+    const pane = move && slot !== undefined ? panes[slot] : existing ?? (slot === undefined ? focusedPaneRef.current : panes[slot]);
+    const moved = move && existing && existing !== pane ? existing.state.current.readOnly : undefined;
+    if (moved !== undefined && existing) await detachTerminal(true, false, existing);
+    if (slot === undefined || move) focusTerminalPane(pane.slot);
     if (sharedSpacesRef.current.sessionRemovals?.includes(key)) return;
     if (!connection && (session.needsConnection || !listings[session.machineId])) {
       connection = session.machine.local ? await refreshMachine(session.machineId)
@@ -1897,7 +1851,7 @@ function App() {
       const saved = { agentSessionId: session.agentSessionId, cwd: session.cwd };
       if (session.machine.syncMac) await macTerminal("resume", { sessionId: session.id, saved });
       else await invoke("resume_exited_session", { machineId: session.machineId, sessionId: session.id, saved });
-      if (selected && sessionKey(selected) === key && active.current) await detachTerminal(false);
+      if (pane.active.current?.sessionKey === key) await detachTerminal(false, false, pane);
       terminalCache.current.delete(key);
       const listing = await refreshMachine(session.machineId);
       const resumed = listing.sessions.find((item) => item.id === session.id);
@@ -1905,17 +1859,17 @@ function App() {
         throw new Error(uiText("CLI 未能继续该会话。请确认 CLI 已登录并且原对话仍在。", "The CLI could not resume this session. Check that it is signed in and the original conversation still exists."));
       }
       setConnectedMachine(session.machine);
-      await openTerminal({ ...session, ...resumed, agentSessionId: resumed.agentSessionId || session.agentSessionId }, resumed.attached, true);
+      await openTerminal({ ...session, ...resumed, agentSessionId: resumed.agentSessionId || session.agentSessionId }, resumed.attached, true, undefined, pane);
       return;
     }
-    if (selected && sessionKey(selected) === key && active.current?.ready) {
+    if (pane.active.current?.sessionKey === key && pane.active.current.ready) {
       revealTiedMember(session);
       restoreSessionInspector(session);
       agentCompletions.review(key);
       return;
     }
     setConnectedMachine(session.machine);
-    await openTerminal(session, session.attached, true);
+    await openTerminal(session, moved ?? session.attached, moved === undefined, undefined, pane);
   }
 
   function createSession(event: FormEvent) {
@@ -1999,18 +1953,19 @@ function App() {
     });
   }
 
-  async function detachTerminal(keepSnapshot = true, keepTemporary = false) {
+  async function detachTerminal(keepSnapshot = true, keepTemporary = false, pane = focusedPaneRef.current) {
+    const { terminal, active, gestures: touchControls } = pane;
     terminal.current?.blur();
     await touchControls.current?.leave()?.catch(() => {});
     touchControls.current?.reset();
-    if (keepSnapshot) cacheTerminal();
+    if (keepSnapshot) cacheTerminal(pane);
     const id = active.current?.id;
     const shell = liveTemporary.current;
     if (shell && shell.id === id) {
       if (keepTemporary) {
         const xterm = terminal.current;
         if (xterm) await new Promise<void>((resolve) => xterm.write("", resolve));
-        saveTemporaryScreen();
+        saveTemporaryScreen(pane);
       }
       else {
         liveTemporary.current = null;
@@ -2018,18 +1973,28 @@ function App() {
       }
     }
     active.current = null;
-    setLink("idle");
-    setShowTerminal(false);
-    setSelected(null);
-    setTemporary(null);
-    if (temporary) terminal.current?.reset();
+    if (!panes.some((item) => item.active.current)) setShowTerminal(false);
+    if (pane.state.current.temporary) terminal.current?.reset();
+    pane.set("link", "idle");
+    pane.set("selected", null);
+    pane.set("temporary", null);
+    pane.set("space", undefined);
+    pane.set("readOnly", false);
+    stopBrowsing(pane);
     if (id && !(keepTemporary && shell?.id === id)) await invoke("detach", { attachmentId: id });
   }
 
   function closeTerminal() {
     void run(async () => {
-      const machineId = selected?.machineId;
-      await detachTerminal();
+      const pane = focusedPaneRef.current;
+      const machineId = pane.state.current.selected?.machineId;
+      deckLayout.update((layout) => {
+        const sessions = [...layout.sessions] as typeof layout.sessions;
+        sessions[pane.slot] = null;
+        return { ...layout, sessions };
+      });
+      lastSpaceSession.current.delete(spaces.active);
+      await detachTerminal(true, false, pane);
       if (machineId) await refreshMachine(machineId);
     });
   }
@@ -2053,6 +2018,7 @@ function App() {
       await removeTiedMember(key);
       if (machine.syncMac) await macTerminal("end", { sessionId });
       else await invoke("end_session", { machineId, sessionId });
+      for (const pane of panes) if (pane.state.current.selected && sessionKey(pane.state.current.selected) === key) await detachTerminal(false, false, pane).catch(() => {});
       updateSpaces((current) => pruneRemovedSessions(current, [key]));
       setExitForm(null);
       if (!machine.syncMac) void refreshMachine(machineId).catch(() => {});
@@ -2072,25 +2038,27 @@ function App() {
   }
 
   function insertTerminalText(text: string, status: string) {
-    const current = active.current;
-    const xterm = terminal.current;
+    const pane = focusedPaneRef.current;
+    const current = pane.active.current;
+    const xterm = pane.terminal.current;
     if (!current?.ready || current.readOnly || !xterm) return;
-    typeInTerminal();
+    typeInTerminal(pane);
     xterm.paste(text);
     setTerminalTip({ attachmentId: current.id, text: status });
   }
 
   async function resumeFromTerminal() {
-    const current = active.current;
+    const pane = focusedPaneRef.current;
+    const current = pane.active.current;
     if (!current?.ready || current.readOnly) return;
     setError("");
     try {
       await invoke("apply_agent_setting", { attachmentId: current.id, selection: { kind: "shortcut", value: "resume" } });
-      if (active.current?.id !== current.id) return;
+      if (pane.active.current?.id !== current.id) return;
       setTerminalTip({ attachmentId: current.id, text: uiText("已填入 /resume。按回车打开历史会话。", "Entered /resume. Press Enter to open session history.") });
-      typeInTerminal();
+      if (focusedPaneRef.current === pane) typeInTerminal(pane);
     } catch (error) {
-      if (active.current?.id === current.id) setError(describe(error));
+      if (pane.active.current?.id === current.id) setError(describe(error));
     }
   }
 
@@ -2106,9 +2074,19 @@ function App() {
     }));
   }
 
-  async function addSessionFile(session: WorkspaceSession, source: "local" | { paths: string[] } | { files: File[]; clipboard: boolean }) {
+  useWebElementInsert((capture) => {
+    if (!active.current?.sessionKey || !active.current.ready || active.current.readOnly) {
+      setError(uiText("请先打开可输入的 Agent 会话。", "Open a writable agent session first."));
+      return;
+    }
+    insertTerminalText(elementContextLine(capture), uiText("网页元素已填入，可编辑后提交。", "Element context inserted. Review it before submitting."));
+  }, nativeChrome);
+
+  async function addSessionFile(session: WorkspaceSession, source: "local" | { dropId: string } | { files: File[]; clipboard: boolean; dropped?: boolean }) {
     const key = sessionKey(session);
     if (fileTransfers.current.has(key)) return;
+    const sourcePane = focusedPaneRef.current;
+    const attachmentId = sourcePane.active.current?.id;
     fileTransfers.current.add(key);
     updateContextFiles(key, (current) => ({ ...current, uploading: true, error: "" }));
     const paths: string[] = [];
@@ -2118,8 +2096,8 @@ function App() {
       if (source === "local") {
         const path = await invoke<string | null>("add_session_file", target);
         if (path) paths.push(path);
-      } else if ("paths" in source) {
-        const result = await invoke<{ paths: string[]; errors: string[] }>("drop_session_files", { ...target, paths: source.paths });
+      } else if ("dropId" in source) {
+        const result = await invoke<{ paths: string[]; errors: string[] }>("drop_session_files", { ...target, dropId: source.dropId });
         paths.push(...result.paths);
         errors.push(...result.errors);
       } else {
@@ -2143,6 +2121,12 @@ function App() {
       errors.push(describe(error));
     } finally {
       recordSessionFiles(key, paths);
+      const dropped = source !== "local" && ("dropId" in source || source.dropped);
+      const attachment = sourcePane.active.current;
+      if (focusedPaneRef.current === sourcePane && paths.length && dropped && defaults.insertDroppedPaths && attachment?.id === attachmentId && attachment?.sessionKey === key) {
+        insertTerminalText(" " + paths.map(formatDroppedPath).join(" ") + " ",
+          uiText("文件路径已填入，可继续编辑。", "File paths inserted. You can continue editing."));
+      }
       if (paths.length && !errors.length) setFilePickerKey((current) => current === key ? null : current);
       fileTransfers.current.delete(key);
       updateContextFiles(key, (current) => ({ ...current, uploading: false, error: errors.join("\n") }));
@@ -2166,12 +2150,13 @@ function App() {
     return true;
   }
 
-  function browseTerminal() {
+  function browseTerminal(pane = focusedPaneRef.current) {
+    const { browsing: browsingTerminal, element: terminalElement, terminal } = pane;
     const xterm = terminal.current;
     if (!xterm) return;
     if (!browsingTerminal.current) {
       browsingTerminal.current = true;
-      setTerminalBrowsing(true);
+      pane.set("terminalBrowsing", true);
       xterm.options.disableStdin = true;
       xterm.blur();
     }
@@ -2180,19 +2165,21 @@ function App() {
     }
   }
 
-  function stopBrowsing() {
+  function stopBrowsing(pane = focusedPaneRef.current) {
+    const { terminal, browsing: browsingTerminal } = pane;
     if (!browsingTerminal.current) return;
     browsingTerminal.current = false;
-    setTerminalBrowsing(false);
+    pane.set("terminalBrowsing", false);
     if (terminal.current) terminal.current.options.disableStdin = false;
   }
 
-  function typeInTerminal() {
+  function typeInTerminal(pane = focusedPaneRef.current) {
+    const { terminal, active, browsing: browsingTerminal, gestures: touchControls, inputWait: terminalInputWait } = pane;
     const current = active.current;
     const xterm = terminal.current;
     if (!current?.ready || current.readOnly || !xterm) return false;
     if (browsingTerminal.current) {
-      stopBrowsing();
+      stopBrowsing(pane);
       const restore = touchControls.current?.bottom();
       if (restore) {
         const waiting = restore.catch(() => {}).finally(() => {
@@ -2212,13 +2199,19 @@ function App() {
     else setShowTerminal(false);
   }
 
-  function sendKey(data: string) {
+  function sendKey(data: string, pane = focusedPaneRef.current) {
+    const { active, browsing: browsingTerminal, inputWait: terminalInputWait } = pane;
     const current = active.current;
-    if (!current?.ready || current.readOnly || browsingTerminal.current) return;
+    if (browsingTerminal.current || current?.readOnly) return;
+    const dropped = () => setError(uiText("断线期间的输入未发送。接回会话后请重新输入。", "Input while disconnected was not sent. Re-enter it after reconnecting."));
+    if (!current?.ready) { dropped(); return; }
     function send() {
-      if (!current || active.current?.id !== current.id || browsingTerminal.current) return;
-      void invoke("terminal_input", { attachmentId: current.id, data })
-        .catch((error) => setError(describe(error)));
+      if (!current || active.current?.id !== current.id || !active.current.ready) { dropped(); return; }
+      if (browsingTerminal.current) return;
+      void invoke("terminal_input", { attachmentId: current.id, data }).catch(() => {
+        if (active.current?.id !== current.id && active.current?.ready) return;
+        setError(uiText("连接中断，最后的输入可能未送达。请在终端核对后再输入。", "The connection was interrupted. Check the terminal before re-entering the last input."));
+      });
     }
     if (terminalInputWait.current) void terminalInputWait.current.then(send);
     else send();
@@ -2307,14 +2300,13 @@ function App() {
   const activeTag = spaces.views[sidebarSpaceId]?.tag;
   const spaceSessionState = (session: WorkspaceSession) => {
     if (session.exited) return "exited";
-    if (!session.needsConnection && !unreachable.has(session.machineId) &&
+    if (sessionIsLive(session, !unreachable.has(session.machineId)) &&
       session.activitySource === "cli" && session.activity !== "unknown") return session.activity;
   };
   const activeSessionsInSidebar = [...sessionsBySpace.values()].flat().filter((session) => {
     const state = spaceSessionState(session);
     return state === "running" || state === "background" || state === "waiting";
   }).sort((a, b) => Number(b.activity === "waiting") - Number(a.activity === "waiting"));
-  const activeSessionKeys = new Set(activeSessionsInSidebar.map(sessionKey));
   const spaceActivity = useSpaceActivity([...sessionsBySpace].flatMap(([space, entries]) => entries.map((session) => ({
     key: sessionKey(session), space, token: session.completionToken, state: spaceSessionState(session),
   }))), spaces.active, spaces.items.map(({ id }) => id));
@@ -2326,7 +2318,10 @@ function App() {
     const session = sessions.find((item) => sessionKey(item) === notice.key);
     const status = notice.kind === "tied"
       ? uiText(`${notice.roles.target} 已完成 ${notice.roles.sender} 的任务`, `${notice.roles.target} completed a task from ${notice.roles.sender}`)
-      : notice.kind === "exited" ? uiText("会话已结束", "Session ended")
+      : notice.kind === "waiting" ? waitingLabel(notice.reason)
+      : notice.kind === "manual" ? uiText("标为未读", "Marked unread")
+      : notice.kind === "bell" ? uiText("终端响铃", "Terminal bell")
+      : notice.kind === "exited" ? uiText("会话已退出", "Session exited")
       : notice.kind === "completed" ? uiText("回复已完成", "Response complete") : uiText("已回到空闲", "Idle");
     return {
       key: notice.key, notice, status,
@@ -2336,7 +2331,7 @@ function App() {
     };
   };
   const noticeItems = defaults.agentNotices
-    ? agentCompletions.notices.filter(({ key, kind }) => !removedKeys.has(key) && (kind === "tied" || !activeSessionKeys.has(key))).map(noticeItem)
+    ? agentCompletions.notices.filter(({ key }) => !removedKeys.has(key)).map(noticeItem)
     : [];
   const currentSession = selected && (sessions.find((session) => sessionKey(session) === sessionKey(selected)) ?? selected);
   const highlightedKey = currentSession ? sessionKey(currentSession) : undefined;
@@ -2378,7 +2373,6 @@ function App() {
     revealTiedKey.current = null;
     row.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [collapsedGroups, currentSession, showTerminal, sidebarSpaceId, spaces.views]);
-  useEffect(() => { linkSession.current = currentSession; }, [currentSession]);
   useEffect(() => {
     const current = active.current;
     if (!mobileClient || !current?.readOnly) return;
@@ -2395,10 +2389,10 @@ function App() {
   const filePickerSession = filePickerKey && filePickerKey === contextKey ? currentSession : undefined;
   const terminalFileOver = useSessionFileDrop(terminalArea,
     Boolean(canCompose && currentSession && !currentSession.machine.syncMac && !currentFiles.uploading),
-    (paths) => { if (currentSession) void addSessionFile(currentSession, { paths }); });
+    (dropId) => { if (currentSession) void addSessionFile(currentSession, { dropId }); });
   const pickerFileOver = useSessionFileDrop(filePickerArea,
     Boolean(filePickerSession && canCompose && !currentFiles.uploading),
-    (paths) => { if (filePickerSession) void addSessionFile(filePickerSession, { paths }); }, true);
+    (dropId) => { if (filePickerSession) void addSessionFile(filePickerSession, { dropId }); }, true);
   const currentTip = terminalTip && terminalTip.attachmentId === active.current?.id ? terminalTip.text : "";
   const requestedSession = inspector?.session;
   const inspectedSession = requestedSession && (sessions.find((session) => sessionKey(session) === sessionKey(requestedSession)) ?? requestedSession);
@@ -2945,6 +2939,8 @@ function App() {
         }
         const latest = requireReadyForInput(await refreshMachine(machineId));
         await selectSession({ ...target, ...latest });
+        const targetPane = panes.find((pane) => pane.active.current?.sessionKey === key) ?? focusedPaneRef.current;
+        const { active, terminal, inputWait: terminalInputWait } = targetPane;
         const attachment = active.current;
         if (attachment?.sessionKey === key) focusSpace(sessionSpace(spaces, key));
         if (attachment?.sessionKey !== key || !attachment.ready || attachment.readOnly) {
@@ -2970,7 +2966,7 @@ function App() {
         try {
           stateBeforeDelivery = requireReadyForInput(await refreshMachine(machineId));
           if (!canPaste()) throw new Error(uiText("目标终端已切换。", "The target terminal changed."));
-          typeInTerminal();
+          typeInTerminal(targetPane);
           await terminalInputWait.current;
           if (!canPaste()) throw new Error(uiText("目标终端已切换。", "The target terminal changed."));
         } catch (error) {
@@ -3000,7 +2996,7 @@ function App() {
         }
         setTiedSettingsId(null);
         setTerminalTip({ attachmentId: attachment.id, text: uiText("Tied 任务已填入，可编辑后按回车提交。", "Tied instruction entered. Edit it or press Enter to submit.") });
-        requestAnimationFrame(() => { if (active.current?.id === attachment.id) typeInTerminal(); });
+        requestAnimationFrame(() => { if (active.current?.id === attachment.id) typeInTerminal(targetPane); });
       } catch (error) { setTiedError(describe(error)); }
       finally { setTiedBusy(false); }
     });
@@ -3044,23 +3040,43 @@ function App() {
     if (spacePreview && !hasTerminal) animateTerminalSpaceChange(100);
   }, [sidebarSpaceId]);
 
+  function focusTerminalPane(slot: Slot, typing = false) {
+    const pane = panes[slot];
+    if (pane !== focusedPaneRef.current) {
+      focusedPaneRef.current.terminal.current?.blur();
+      focusedPaneRef.current = pane;
+      deckLayout.update((layout) => layout.focus === slot ? layout : { ...layout, focus: slot });
+      restoreSessionInspector(pane.state.current.selected);
+    }
+    if (typing) typeInTerminal(pane);
+  }
+
+  const restoredTerminalSpace = useRef("");
   useEffect(() => {
     const id = spaces.active;
-    if (controlBusy.current || pendingSpaceFocus.current !== id) return;
-    pendingSpaceFocus.current = null;
-    if (temporary && liveTemporary.current?.space === id || selected && sessionSpace(spaces, sessionKey(selected)) === id) return;
-
-    const key = lastSpaceSession.current.get(id);
-    const previous = !mobileClient && sessions.find((session) => sessionKey(session) === key &&
-      sessionSpace(spaces, sessionKey(session)) === id && !session.exited &&
-      !session.needsConnection && !unreachable.has(session.machineId));
-    if (previous || selected || temporary) void run(async () => {
-      animateTerminalSpaceChange();
-      if (selected || temporary) await detachTerminal(true, true);
-      if (previous) await selectSession(previous);
+    if (controlBusy.current || !removalsReady) return;
+    const changed = restoredTerminalSpace.current !== id;
+    const wanted = deckLayout.read(id);
+    const visible = splitTerminals ? slots : [focusedSlot];
+    const targets = visible.flatMap((slot) => {
+      const pane = panes[slot];
+      if (pane.state.current.space === id && pane.state.current.link !== "idle") return [];
+      const saved = wanted.sessions[slot] ?? (changed && slot === focusedSlot ? lastSpaceSession.current.get(id) : undefined);
+      const session = sessions.find((entry) => sessionKey(entry) === saved && sessionSpace(spaces, sessionKey(entry)) === id &&
+        !entry.exited && !entry.needsConnection && !unreachable.has(entry.machineId));
+      return session ? [{ slot, session }] : [];
     });
-    else animateTerminalSpaceChange();
-  }, [spaces.active, busy]);
+    if (!changed && !targets.length) return;
+    restoredTerminalSpace.current = id;
+    pendingSpaceFocus.current = null;
+    const old = panes.filter((pane) => pane.state.current.space && pane.state.current.space !== id);
+    if (!targets.length && !old.length) return;
+    void run(async () => {
+      if (changed) animateTerminalSpaceChange();
+      for (const pane of old) await detachTerminal(true, true, pane);
+      for (const { slot, session } of targets) await selectSession(session, undefined, slot);
+    });
+  }, [spaces.active, busy, removalsReady, splitTerminals, focusedSlot, listings]);
 
   function saveSpace(value: string, id?: string) {
     const name = value.trim();
@@ -3210,7 +3226,6 @@ function App() {
 
   const railAllowed = splitViewport && (!mobileClient || mobileLayout === "hd");
   const railMode = railAllowed && sidebarCollapsed;
-  const railShortcut = /Mac/i.test(navigator.platform) ? "⌘\\" : "Ctrl+\\";
   const railAnimate = defaults.activityAnimation;
 
   function clearRailTimers() {
@@ -3267,21 +3282,40 @@ function App() {
 
   useEffect(() => clearRailTimers, []);
 
+  const orderedShortcuts = new Map(activeGroups.flatMap((group) => group.blocks.flatMap((block) =>
+    block.sessions.filter((session) => !session.exited || canResumeSession(session)).map((session) => [sessionKey(session), session] as const))));
+  const navigationShortcuts = useNavigationShortcuts({
+    spaceIds: spaces.items.map(({ id }) => id), space: spaces.active, sessionKeys: [...orderedShortcuts.keys()], current: contextKey || undefined,
+    selectSpace: focusSpace, selectSession: (key) => {
+      const session = orderedShortcuts.get(key);
+      if (!session || controlBusy.current) return false;
+      void run(() => selectSession(session));
+      return true;
+    },
+  });
+  const toggleTerminalLayout = () => {
+    if (!layoutSupported || controlBusy.current) return false;
+    deckLayout.update((layout) => ({ ...layout, split: !layout.split }));
+  };
+  function dropSessionInPane(key: string, slot: Slot) {
+    const session = sessions.find((entry) => sessionKey(entry) === key && sessionSpace(spaces, sessionKey(entry)) === spaces.active);
+    if (session && !controlBusy.current) void run(() => selectSession(session, undefined, slot, true));
+  }
+  const [shortcuts, setShortcuts] = useShortcuts({ ...navigationShortcuts,
+    layout: toggleTerminalLayout, pane: () => { if (!splitTerminals || controlBusy.current) return false; focusTerminalPane(focusedSlot === 0 ? 1 : 0, true); },
+    new: () => { if (controlBusy.current || !readyMachines.length) return false; openSessionForm(); },
+    sidebar: () => { if (!railAllowed) return false; setSidebarCollapsed((value) => !value); },
+    fontMore: () => { if (!hasTerminal) return false; changeTerminalFont(1); },
+    fontLess: () => { if (!hasTerminal) return false; changeTerminalFont(-1); },
+    fontReset: () => { if (!hasTerminal) return false; setFontSize(defaultTerminalFont); },
+    resume: () => { if (!canCompose || terminalBrowsing || selected?.agent === "antigravity") return false; void resumeFromTerminal(); },
+  });
+  const railShortcut = shortcutText(shortcutBinding(shortcuts, "sidebar"));
+  const previewAccelerator = shortcutAccelerator(shortcutBinding(shortcuts, "refresh"));
   useEffect(() => {
-    if (!railAllowed) return;
-    function handleRailShortcut(event: KeyboardEvent) {
-      const mac = /Mac/i.test(navigator.platform);
-      const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (!modifier || event.altKey || event.shiftKey) return;
-      if (event.code !== "Backslash" && event.key !== "\\") return;
-      if (event.target instanceof Element && event.target.closest("input:not(.xterm-helper-textarea), textarea:not(.xterm-helper-textarea), select, [contenteditable='true'], dialog:modal, [aria-modal='true']")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setSidebarCollapsed((value) => !value);
-    }
-    window.addEventListener("keydown", handleRailShortcut, true);
-    return () => window.removeEventListener("keydown", handleRailShortcut, true);
-  }, [railAllowed]);
+    if (nativeChrome) void invoke("set_preview_accelerator", { accelerator: previewAccelerator ?? null }).catch(() => {});
+  }, [previewAccelerator]);
+
 
   const dimensions = {
     "--sidebar-preferred": sidebarWidths.left === undefined ? undefined : sidebarWidths.left + "px",
@@ -3311,6 +3345,12 @@ function App() {
             const state = machineStates.get(id) ?? "offline";
             return (
               <div className="machine-item" key={id}>
+                {!machine.local && !machine.syncMac && <button type="button" className="icon-button machine-mute" aria-pressed={connectionOptions.autoConnect(id)}
+                  aria-label={uiText("启动时自动重连", "Reconnect on startup")} title={uiText("启动时自动重连", "Reconnect on startup")}
+                  onClick={() => connectionOptions.toggleAutoConnect(id)}><RefreshCw /></button>}
+                <button type="button" className="icon-button machine-mute" aria-pressed={agentCompletions.isMuted(id)}
+                  aria-label={uiText("机器通知静音", "Mute machine notifications")} title={uiText("机器通知静音", "Mute machine notifications")}
+                  onClick={() => agentCompletions.toggleMute(id)}>{agentCompletions.isMuted(id) ? <BellOff /> : <Bell />}</button>
                 <button className="nav-row machine-row" aria-current={isConnected}
                   disabled={busy} onClick={() => selectMachine(machine)} title={machineName(machine) + " · " + machineAddress(machine)}>
                   <span className="nav-icon"><Server aria-hidden="true" /></span>
@@ -3396,7 +3436,8 @@ function App() {
 
           <section ref={spaceSwipePanel} className="nav-section session-section" aria-labelledby="sessions-title">
             <SpaceSwitcher spaces={displaySpaces} active={spaces.active} preview={spacePreview} activity={spaceActivity}
-              onPreview={setSpacePreview} select={focusSpace} />
+              onPreview={setSpacePreview} select={focusSpace}
+              forwardKey={shortcutBinding(shortcuts, "spacePreview")} reverseKey={shortcutBinding(shortcuts, "spacePreviewPrevious")} />
             {railMode ? (
               <div className="rail-space-bar">
                 <button type="button" id="sessions-title" className="rail-space-name"
@@ -3659,11 +3700,11 @@ function App() {
                                             const status: RailStatus = unavailable ? "unavailable"
                                               : session.activitySource === "cli" ? (session.activity as RailStatus ?? "unknown") : "unknown";
                                             const statusLabel = resumable ? uiText("已退出，可继续会话", "Exited, can resume") : session.exited ? uiText("已退出", "Exited") : session.needsConnection
-                                              ? session.machine.syncMac ? uiText("连接 Mac 后可打开", "Connect to the Mac to open") : uiText("连接 SSH 后可打开", "Connect over SSH to open")
+                                              ? session.machine.syncMac ? uiText("连接 Mac 后可打开", "Connect to the Mac to open") : (listings[session.machineId] ? uiText("连接 SSH 后可打开", "Connect over SSH to open") : uiText("缓存会话 · 等待连接", "Cached session · Awaiting connection"))
                                               : unavailable ? uiText("机器离线", "Machine offline") :
                                               status === "running" ? uiText("运行中", "Running") :
                                               status === "background" ? uiText("后台任务运行中", "Background tasks running") :
-                                              status === "waiting" ? uiText("待确认：CLI 在等你确认或选择", "Needs input: the CLI is waiting for a confirmation or choice") :
+                                              status === "waiting" ? waitingLabel(session.waitingReason) :
                                               status === "idle" ? uiText("空闲，等待新指令", "Idle, ready for instructions") :
                                               uiText("尚未收到 Agent 状态", "Awaiting agent status");
                                             const role = tiedRole(key);
@@ -3682,6 +3723,10 @@ function App() {
                                               tags,
                                               status,
                                               statusLabel,
+                                              waitingReason: session.waitingReason,
+                                              muted: agentCompletions.isMuted(key),
+                                              onMute: () => agentCompletions.toggleMute(key),
+                                              onUnread: () => agentCompletions.flag(key, "manual"),
                                               needsReview: agentCompletions.needsReview(key),
                                               pinned: block.tied?.pinned ?? pinKeys.has(key),
                                               tied: Boolean(block.tied),
@@ -3835,29 +3880,33 @@ function App() {
                                 const status = unavailable ? "unavailable"
                                   : session.activitySource === "cli" ? session.activity ?? "unknown" : "unknown";
                                 const statusLabel = resumable ? uiText("已退出，可继续会话", "Exited, can resume") : session.exited ? uiText("已退出", "Exited") : session.needsConnection
-                                  ? session.machine.syncMac ? uiText("连接 Mac 后可打开", "Connect to the Mac to open") : uiText("连接 SSH 后可打开", "Connect over SSH to open")
+                                  ? session.machine.syncMac ? uiText("连接 Mac 后可打开", "Connect to the Mac to open") : (listings[session.machineId] ? uiText("连接 SSH 后可打开", "Connect over SSH to open") : uiText("缓存会话 · 等待连接", "Cached session · Awaiting connection"))
                                   : unavailable ? uiText("机器离线", "Machine offline") :
                                   status === "running" ? uiText("运行中", "Running") :
                                   status === "background" ? uiText("后台任务运行中", "Background tasks running") :
-                                  status === "waiting" ? uiText("待确认：CLI 在等你确认或选择", "Needs input: the CLI is waiting for a confirmation or choice") :
+                                  status === "waiting" ? waitingLabel(session.waitingReason) :
                                   status === "idle" ? uiText("空闲，等待新指令", "Idle, ready for instructions") :
                                   uiText("尚未收到 Agent 状态", "Awaiting agent status");
                                 const role = tiedRole(key);
                                 const roleLabel = role ? uiText("角色", "Role") + " · " + role : undefined;
+                                const WaitGlyph = waitingIcon(session.waitingReason);
                                 const description = [title, machineTagLabel, machineTag === machineTagLabel ? "" : machineTag, session.cwd, ...tags]
                                   .filter(Boolean).join(" · ");
                                 const tooltip = roleLabel ? [roleLabel, description].join("\n") : description;
                                 return (
                                   <div className="machine-item session-item" key={key} title={roleLabel ? tooltip : undefined}>
-                                    <button className="nav-row session-row" data-session-key={key} aria-current={currentSession ? sessionKey(currentSession) === key : false}
+                                    <button className="nav-row session-row" data-session-key={key}
+                                      onContextMenu={(event) => { const actions = event.currentTarget.parentElement?.querySelector(".session-more"); if (actions instanceof HTMLElement && !busy) { event.preventDefault(); actions.click(); } }} aria-current={currentSession ? sessionKey(currentSession) === key : false} draggable={splitTerminals}
+                                      onDragStart={(event) => { event.dataTransfer.setData(sessionDragType, key); event.dataTransfer.effectAllowed = "move"; }}
                                       disabled={busy || (session.exited && !resumable)} onClick={() => void run(() => selectSession(session))} title={tooltip}>
-                                      <span className={"session-status " + status} title={statusLabel} role="img" aria-label={statusLabel} />
+                                      {status === "waiting" ? <WaitGlyph className="session-wait-glyph" role="img" aria-label={statusLabel}><title>{statusLabel}</title></WaitGlyph>
+                                        : <span className={"session-status " + status} title={statusLabel} role="img" aria-label={statusLabel} />}
                                       <span className={"session-agent " + session.agent}><AgentLogo agent={session.agent} /></span>
                                       <span className="session-title-line">
                                         <span className="session-title">{title}{showId && <small className="session-id"> · {session.id.slice(-6)}</small>}</span>
                                         {agentCompletions.needsReview(key) &&
-                                          <span className="tied-review-mark" role="img" aria-label={uiText("任务完成，待检查", "Task complete, ready for review")}
-                                            title={uiText("任务完成，待检查", "Task complete, ready for review")}><ClipboardCheck aria-hidden="true" /></span>}
+                                          <span className="tied-review-mark" role="img" aria-label={uiText("未读活动", "Unread activity")}
+                                            title={uiText("未读活动", "Unread activity")}><ClipboardCheck aria-hidden="true" /></span>}
                                       </span>
                                       {role && <span className="tied-member-role" title={role}>{role}</span>}
                                       {!block.tied && <span className="session-meta">
@@ -3868,6 +3917,7 @@ function App() {
                                       </span>}
                                     </button>
                                     <SessionActions title={title} cwd={session.cwd} agent={session.agent} agentSessionId={session.agentSessionId} pinned={block.tied?.pinned ?? pinKeys.has(key)} tied={Boolean(block.tied)} disabled={busy} onPin={() => togglePin(session)}
+                                      muted={agentCompletions.isMuted(key)} onMute={() => agentCompletions.toggleMute(key)} onUnread={() => agentCompletions.flag(key, "manual")}
                                       onEnd={() => confirmEndSession(session)} onMove={() => startMove(session)}
                                       onEdit={() => editSession(session)} />
                                     {tied && tiedSessions[index] && <TiedMemberStrip board={board} session={tiedSessions[index]} monitor={monitorEnabled}
@@ -3901,14 +3951,14 @@ function App() {
                 key: sessionKey(session),
                 title: memberDisplayName(session),
                 context: [tiedRole(sessionKey(session)) && titleOf(session), activityContext(session)].filter(Boolean).join(" · "),
-                instruction: session.instruction,
+                waitingReason: session.waitingReason, instruction: session.instruction,
                 state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running",
               }))}
               finished={noticeItems.map((item) => ({
                 key: item.key,
                 title: item.title,
                 context: item.context,
-                status: item.status,
+                status: item.status, notice: item.notice,
                 exited: item.notice.kind === "exited",
                 available: item.available,
               }))}
@@ -3946,7 +3996,7 @@ function App() {
             animateStatus={defaults.activityAnimation} viewedKey={viewedKey} busy={busy} finished={noticeItems}
             active={activeSessionsInSidebar.map((session) => ({
               key: sessionKey(session), title: memberDisplayName(session), context: [tiedRole(sessionKey(session)) && titleOf(session), activityContext(session)].filter(Boolean).join(" · "),
-              instruction: session.instruction, state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running",
+              waitingReason: session.waitingReason, instruction: session.instruction, state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running",
             }))}
             onSelect={openSidebarActivity} markRead={agentCompletions.acknowledgeAll} />
         </>}
@@ -3990,6 +4040,9 @@ function App() {
             </div>
           </div>
           <div className="terminal-actions">
+            {layoutSupported && <button type="button" className="icon-button" aria-pressed={deckLayout.value.split}
+              aria-label={uiText("上下两个会话", "Two stacked sessions")} title={uiText("切换终端排布", "Toggle terminal layout")}
+              onClick={toggleTerminalLayout}><PanelsTopLeft aria-hidden="true" /></button>}
             {mobileClient && hasTerminal && (
               <button type="button" className="icon-button" aria-label={uiText("设置", "Settings")} title={uiText("设置", "Settings")} onClick={() => setSettingsTab("general")}><Settings /></button>
             )}
@@ -4003,8 +4056,8 @@ function App() {
                   : uiText("浏览终端历史", "Browse terminal history")}
                 title={terminalBrowsing ? uiText("退出浏览并回到底部", "Exit browsing and return to the bottom") : uiText("浏览终端历史", "Browse terminal history")}
                 onClick={terminalBrowsing
-                  ? readOnly || link !== "live" ? () => { stopBrowsing(); terminal.current?.scrollToBottom(); } : typeInTerminal
-                  : browseTerminal}>{terminalBrowsing ? <Keyboard /> : <BookOpen />}</button>
+                  ? readOnly || link !== "live" ? () => { stopBrowsing(); terminal.current?.scrollToBottom(); } : () => typeInTerminal()
+                  : () => browseTerminal()}>{terminalBrowsing ? <Keyboard /> : <BookOpen />}</button>
               {currentSession && canResumeSession(currentSession) ? (
                 <button className="primary compact terminal-reconnect" disabled={busy}
                   aria-label={uiText("继续会话", "Resume session")} title={uiText("继续会话", "Resume session")}
@@ -4019,7 +4072,7 @@ function App() {
                   <span>{link === "closed" ? uiText("重新接回", "Reconnect") : uiText("接管终端", "Take control")}</span>
                 </button>}
               {selected && <>
-                {!mobileClient && selected.agent !== "antigravity" && <MacTerminalResume disabled={!canCompose || terminalBrowsing} onResume={resumeFromTerminal} />}
+                {!mobileClient && selected.agent !== "antigravity" && <MacTerminalResume binding={shortcutBinding(shortcuts, "resume")} disabled={!canCompose || terminalBrowsing} onResume={resumeFromTerminal} />}
                 {!selected.machine.syncMac && <AddContextFile disabled={!canCompose} uploading={currentFiles.uploading}
                   onOpen={() => {
                     if (!contextKey) return;
@@ -4050,6 +4103,9 @@ function App() {
           </div>
         )}
 
+        {hasTerminal && !readOnly && (link === "closed" || link === "opening") && (
+          <p className="terminal-readonly-notice" role="status">{uiText("连接恢复前，输入不会发送。", "Input is unavailable until the terminal reconnects.")}</p>
+        )}
         {currentTip && (
           <div className="terminal-tip" role="status">
             <span>{currentTip}</span>
@@ -4064,12 +4120,14 @@ function App() {
         {mobileClient && link === "live" && readOnly && currentSession?.windowCols && (
           <div className="terminal-readonly-notice">{uiText("只读预览 · 横向滑动查看整行，接管后按手机宽度排版", "Read-only preview · Swipe sideways to see the full line. Take control to fit the terminal to your phone.")}</div>
         )}
-        <div ref={terminalArea} className={"terminal-area" + (hasTerminal ? " has-session" : "") + (mobileClient && readOnly ? " terminal-mirror" : "")}>
-          <div ref={terminalElement} className="terminal" tabIndex={-1} aria-hidden={!hasTerminal} />
-          {terminalFileOver && <div className="terminal-file-drop" role="status">
+        <TerminalDeck split={splitTerminals} focus={focusedSlot} ratio={deckLayout.value.ratio}
+          onResize={(ratio) => deckLayout.update((layout) => ({ ...layout, ratio }))}
+          top={<TerminalPaneView pane={panes[0]} visible={splitTerminals || focusedSlot === 0} split={splitTerminals}
+            title={panes[0].state.current.selected ? titleOf(panes[0].state.current.selected!) : ""} focus={focusTerminalPane} onSessionDrop={dropSessionInPane}>
+          {focusedSlot === 0 && terminalFileOver && <div className="terminal-file-drop" role="status">
             <Folder aria-hidden="true" />{uiText("松开以上传到会话目录", "Drop to upload to the session directory")}
           </div>}
-          {!hasTerminal && (
+          {!panes[0].state.current.selected && !panes[0].state.current.temporary && (
             <div className="workspace-empty">
               {nativeChrome && !(tmuxInstall && connectedMachine) && (sessions.length > 0 || readyMachines.length > 0) && <SessionCloudBackground />}
               {tmuxInstall && connectedMachine ? (
@@ -4114,13 +4172,25 @@ function App() {
               )}
             </div>
           )}
-        </div>
-
+          </TerminalPaneView>}
+          bottom={<TerminalPaneView pane={panes[1]} visible={splitTerminals || focusedSlot === 1} split={splitTerminals}
+            title={panes[1].state.current.selected ? titleOf(panes[1].state.current.selected!) : ""} focus={focusTerminalPane} onSessionDrop={dropSessionInPane}>
+            {!panes[1].state.current.selected && !panes[1].state.current.temporary && <div className="workspace-empty pane-empty">
+              {uiText("选择或拖入一个会话", "Select or drop a session")}
+            </div>}
+            {focusedSlot === 1 && terminalFileOver && <div className="terminal-file-drop" role="status">
+              <Folder aria-hidden="true" />{uiText("松开以上传到会话目录", "Drop to upload to the session directory")}
+            </div>}
+          </TerminalPaneView>} />
+        {panes.map((pane) => <TerminalContextMenu key={pane.slot} surface={pane.area} terminal={pane.terminal}
+          enabled={Boolean(pane.state.current.selected || pane.state.current.temporary)}
+          session={pane.state.current.selected ? titleOf(pane.state.current.selected) : uiText("临时终端", "Temporary terminal")}
+          machine={pane.active.current?.machine ? machineName(pane.active.current.machine) : ""} />)}
         {hasTerminal && (
           <div className="mobile terminal-keys" aria-label={uiText("终端快捷键", "Terminal shortcuts")}>
             <div className="terminal-key-list">
               <button type="button" aria-label={uiText("打开软键盘", "Open on-screen keyboard")} disabled={link !== "live" || readOnly}
-                onClick={typeInTerminal}><Keyboard /></button>
+                onClick={() => typeInTerminal()}><Keyboard /></button>
               {mobileClient && <button type="button" aria-label={uiText("返回终端底部", "Scroll to terminal bottom")} title={uiText("返回终端底部", "Scroll to terminal bottom")}
                 onClick={() => void touchControls.current?.bottom()?.catch(() => {})}><ArrowDownToLine aria-hidden="true" /></button>}
               {keys.map(([label, value]) => <button key={label} disabled={link !== "live" || readOnly}
@@ -4138,7 +4208,7 @@ function App() {
             uploading={currentFiles.uploading} error={currentFiles.error}
             onPickLocal={() => void addSessionFile(filePickerSession, "local")}
             onBrowse={() => chooseContextFile(filePickerSession)}
-            onFiles={(files, clipboard = false) => void addSessionFile(filePickerSession, { files, clipboard })} />
+            onFiles={(files, clipboard = false, dropped) => void addSessionFile(filePickerSession, { files, clipboard, dropped })} />
         </Dialog>
       )}
 
@@ -4152,6 +4222,8 @@ function App() {
               {uiText("局域网同步", "LAN sync")}{androidUpdate.update && <span className="completion-dot" aria-label={uiText("有可用更新", "Update available")} />}
             </button>
             {nativeChrome && <button type="button" aria-pressed={settingsTab === "plugins"} onClick={() => setSettingsTab("plugins")}>{uiText("插件", "Plugins")}</button>}
+            <button type="button" aria-pressed={settingsTab === "shortcuts"} onClick={() => setSettingsTab("shortcuts")}>{uiText("快捷键", "Shortcuts")}</button>
+            <button type="button" aria-pressed={settingsTab === "about"} onClick={() => setSettingsTab("about")}>{uiText("关于", "About")}</button>
           </nav>
           {settingsTab === "general"
             ? <WorkbenchSettings theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
@@ -4179,8 +4251,36 @@ function App() {
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
             : settingsTab === "machines" ? machineManagement
             : settingsTab === "plugins" && nativeChrome ? <DiaBrowserSettings />
+            : settingsTab === "shortcuts" ? <ShortcutSettings settings={shortcuts} change={setShortcuts} split={layoutSupported} />
+            : settingsTab === "about" ? (
+              <section className="about-panel" aria-label={uiText("关于 Happiest", "About Happiest")}>
+                <div className="about-hero">
+                  <img className="about-logo" src="/happiest.svg" alt="Happiest" />
+                  <div className="about-title-row">
+                    <h3>Happiest</h3>
+                    <span className="about-version">v{packageMeta.version}</span>
+                  </div>
+                  <p className="about-tagline">
+                    {uiText(
+                      "为多机器、多终端 AI Agent 打造的轻量工作台，让会话管理、协作与跨设备衔接更顺手。",
+                      "A lightweight workbench for multi-machine AI agents, bringing sessions, collaboration, and cross-device continuity together.",
+                    )}
+                  </p>
+                </div>
+                <dl className="about-meta">
+                  <div>
+                    <dt>{uiText("开发者", "Developer")}</dt>
+                    <dd>Xiaohao</dd>
+                  </div>
+                  <div>
+                    <dt>{uiText("版本", "Version")}</dt>
+                    <dd>{packageMeta.version}</dd>
+                  </div>
+                </dl>
+              </section>
+            )
             : mobileClient
-              ? <PhoneSync key={syncCandidate} initialAddress={syncCandidate} paired={syncPaired} state={syncConnection} savedAddress={syncAddress} terminalAccess={macTerminalAccess} manualAddress={androidClient} pair={pairPhone} forget={forgetPhone} refresh={syncWorkspace} android={androidUpdate} />
+              ? <PhoneSync key={syncCandidate} initialAddress={syncCandidate} paired={syncPaired} state={syncConnection} savedAddress={syncAddress} displayName={syncDisplayName.current} edit={editPairedMac} terminalAccess={macTerminalAccess} manualAddress={androidClient} pair={pairPhone} forget={forgetPhone} refresh={syncWorkspace} android={androidUpdate} />
               : <MacSync initial={macStatus} onStatus={setMacStatus} />}
         </Dialog>
       )}
@@ -4193,91 +4293,12 @@ function App() {
       )}
 
       {machineForm && (
-        <Dialog title={machineForm === "add" ? uiText("新增机器", "Add machine") : uiText("连接机器", "Connect to machine")} busy={busy} close={closeDialog}>
-          <form onSubmit={saveConnection}>
-            <fieldset disabled={busy}>
-              {machineForm === "connect" ? (
-                <div className="connection-target">
-                  <span className="nav-icon"><Server aria-hidden="true" /></span>
-                  <div><strong>{machineName(profile ?? endpoint)}</strong><small>{machineAddress(endpoint)}</small></div>
-                </div>
-              ) : (
-                <>
-                  <label>{uiText("地址", "Address")}<input required autoFocus placeholder={uiText("IP 地址或主机名", "IP address or hostname")} autoCapitalize="none" spellCheck={false}
-                    value={endpoint.host} onChange={(event) => changeEndpoint({ ...endpoint, host: event.target.value })} /></label>
-                  <div className="host-fields">
-                    <label>{uiText("用户名", "Username")}<input required autoCapitalize="none" spellCheck={false}
-                      value={endpoint.username} onChange={(event) => changeEndpoint({ ...endpoint, username: event.target.value })} /></label>
-                    <label>{uiText("SSH 端口", "SSH port")}<input required type="number" min="1" max="65535"
-                      value={endpoint.port} onChange={(event) => changeEndpoint({ ...endpoint, port: event.target.value })} /></label>
-                  </div>
-                </>
-              )}
-              {usingSavedLogin ? (
-                <div className="saved-login">
-                  <span><KeyRound aria-hidden="true" /> {mobileClient ? uiText("此手机保存的 SSH 凭据", "SSH credentials on this phone") : uiText("macOS 钥匙串凭据", "macOS Keychain credentials")}</span>
-                  <div>
-                    <button type="button" className="text-button" onClick={() => setUseSaved(false)}>{uiText("重新输入", "Enter again")}</button>
-                    <button type="button" className="text-button" onClick={forgetLogin}>{uiText("移除凭据", "Remove credentials")}</button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="form-field">
-                    <span id="auth-label">{uiText("认证方式", "Authentication method")}</span>
-                    <div className="auth-choices" role="group" aria-labelledby="auth-label">
-                      {(["password", "key"] as const).map((choice) => (
-                        <button key={choice} type="button" aria-pressed={auth === choice} onClick={() => {
-                          if (auth === choice) return;
-                          setAuth(choice); setSecret(""); setPassphrase("");
-                        }}>
-                          <KeyRound aria-hidden="true" />{choice === "password" ? uiText("密码", "Password") : uiText("SSH 私钥", "SSH private key")}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  {auth === "password" ? (
-                    <label>{uiText("密码", "Password")}<input required type="password" autoComplete="current-password"
-                      value={secret} onChange={(event) => setSecret(event.target.value)} /></label>
-                  ) : (
-                    <>
-                      <label>{uiText("私钥", "Private key")}<textarea required rows={4} autoCapitalize="none" spellCheck={false}
-                        placeholder={uiText("粘贴 OpenSSH 私钥", "Paste OpenSSH private key")} value={secret} onChange={(event) => setSecret(event.target.value)} /></label>
-                      <label>{uiText("私钥口令（可选）", "Private key passphrase (optional)")}<input type="password" value={passphrase}
-                        onChange={(event) => setPassphrase(event.target.value)} /></label>
-                    </>
-                  )}
-                  {keychain && <label className="remember"><input type="checkbox" checked={remember}
-                    onChange={(event) => setRemember(event.target.checked)} />{mobileClient ? uiText("在此手机保存 SSH 凭据", "Save SSH credentials on this phone") : uiText("记住到 macOS 钥匙串", "Save to macOS Keychain")}</label>}
-                </>
-              )}
-            </fieldset>
-            {machineForm === "add" && <p className="form-hint">{uiText("连接成功后会自动安装该机器缺少的 Agent CLI。", "Missing agent CLIs will be installed automatically after connecting.")}</p>}
-            {pendingKey && (
-              <div className="dialog-notice">
-                <strong>{pendingKey.changed ? uiText("SSH 主机密钥已变更", "SSH host key changed") : uiText("核对 SSH 主机指纹", "Verify SSH host fingerprint")}</strong>
-                <code>{pendingKey.fingerprint}</code>
-                <p>{uiText("请核对这台机器的主机指纹后继续。", "Verify this machine’s host key fingerprint to continue.")}</p>
-              </div>
-            )}
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <footer className="dialog-actions">
-              <button type="button" disabled={busy} onClick={closeDialog}>{uiText("取消", "Cancel")}</button>
-              {pendingKey ? (
-                <button type="button" className="primary" disabled={busy}
-                  onClick={() => saveConnection(undefined, pendingKey.fingerprint)}>
-                  {busy && <LoaderCircle className="spinner" aria-hidden="true" />}
-                  {busy ? uiText("正在连接", "Connecting") : uiText("确认指纹并连接", "Confirm and connect")}
-                </button>
-              ) : (
-                <button className="primary" disabled={busy}>
-                  {busy && <LoaderCircle className="spinner" aria-hidden="true" />}
-                  {busy ? uiText("正在连接", "Connecting") : machineForm === "add" ? uiText("保存并连接", "Save and connect") : uiText("连接", "Connection")}
-                </button>
-              )}
-            </footer>
-          </form>
-        </Dialog>
+        <MachineConnectionForm machineForm={machineForm} busy={busy} endpoint={endpoint} profile={profile}
+          auth={auth} setAuth={setAuth} secret={secret} setSecret={setSecret} passphrase={passphrase} setPassphrase={setPassphrase}
+          remember={remember} setRemember={setRemember} keychain={keychain} usingSavedLogin={usingSavedLogin} pendingKey={pendingKey}
+          error={error} nativeChrome={nativeChrome} profiles={profiles} removed={machineRemovals}
+          challenge={sshChallenge} respondChallenge={respondSshChallenge} closeDialog={closeDialog} changeEndpoint={changeEndpoint}
+          saveConnection={saveConnection} onEnterLogin={() => setUseSaved(false)} forgetLogin={forgetLogin} verified={Boolean(verifiedHost)} />
       )}
 
       {spaceBeingEdited && (
@@ -4372,9 +4393,9 @@ function App() {
                     {sessionMode === "ephemeral" && (
                       <p className="form-hint">
                         {agent === "claude"
-                          ? uiText("匿名临时会话：默认在空 /tmp 目录启动并开启彻底隔离（不加载技能、MCP、个人配置与本地命令，不保存历史），关闭即销毁。", "Anonymous temporary session: starts in an empty /tmp directory with strict isolation (no skills, MCP, personal settings, shell tools, or saved history) and ends when closed.")
+                          ? uiText("匿名临时会话：默认在空 /tmp 目录以受限隔离启动（不加载技能、MCP、个人配置与本地命令）。若弹出信任确认请选择「Yes」；退出后自动清理该临时目录及其会话记录（自定义目录保留原有记录）。", "Anonymous temporary session: starts in an empty /tmp directory with strict isolation (no skills, MCP, personal settings, or shell tools). Choose \"Yes\" if prompted to trust the temp folder; the temp folder and its session state are purged on exit (custom directories keep their own state).")
                           : agent === "codex"
-                            ? uiText("匿名临时会话：默认在空 /tmp 目录与独立临时配置中启动（仅保留登录态，只读沙箱且不加载插件与宿主机技能），关闭即销毁。", "Anonymous temporary session: starts in an empty /tmp directory with an isolated temporary config (auth only, read-only sandbox, no plugins or host skills) and ends when closed.")
+                            ? uiText("匿名临时会话：默认在空 /tmp 目录与独立临时配置中启动（仅共享登录态、只读沙箱；支持 --no-daemon 时关闭插件与宿主机技能，不影响其他 Codex 会话），关闭即清理。", "Anonymous temporary session: starts in an empty /tmp directory with an isolated temporary config (auth shared safely, read-only sandbox; disables plugins and host skills when --no-daemon is supported without affecting other Codex sessions) and cleans up on exit.")
                             : uiText("匿名临时会话：默认在空 /tmp 目录与沙箱中启动，不保留侧栏记录，关闭即结束（注：agy 交互模式暂不支持屏蔽用户级技能）。", "Anonymous temporary session: starts in an empty /tmp directory with sandbox enabled and is not saved (note: interactive agy does not yet disable user-level skills).")}
                       </p>
                     )}
@@ -4415,10 +4436,10 @@ function App() {
             <footer className="dialog-actions">
               <button type="button" disabled={busy} onClick={closeDialog}>{uiText("取消", "Cancel")}</button>
               {showLocalHistory ? (busy && <span className="history-empty" role="status">{uiText("正在继续会话…", "Resuming session…")}</span>) : (
-                <button className="primary" disabled={busy || sessionForm === "agent" && (!agentAvailable(agent, selectedAgents) || sessionMode !== "ephemeral" && tieTarget !== null && !tieCandidates.some((session) => sessionKey(session) === tieTarget))}>
-                  {busy && <LoaderCircle className="spinner" aria-hidden="true" />}
-                  {busy ? uiText("正在启动", "Starting") : sessionForm === "temporary" ? uiText("打开终端", "Open terminal") : (sessionMode === "ephemeral" ? uiText("启动匿名 ", "Start anonymous ") : uiText("启动 ", "Start ")) + agentNames[agent]}
-                </button>
+                <PendingButton className="primary" pending={busy}
+                  disabled={sessionForm === "agent" && (!agentAvailable(agent, selectedAgents) || sessionMode !== "ephemeral" && tieTarget !== null && !tieCandidates.some((session) => sessionKey(session) === tieTarget))}
+                  label={sessionForm === "temporary" ? uiText("打开终端", "Open terminal") : (sessionMode === "ephemeral" ? uiText("启动匿名 ", "Start anonymous ") : uiText("启动 ", "Start ")) + agentNames[agent]}
+                  pendingLabel={uiText("正在启动", "Starting")} />
               )}
             </footer>
           </form>

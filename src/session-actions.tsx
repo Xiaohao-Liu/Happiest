@@ -2,7 +2,7 @@ import { uiText } from "./ui-language";
 import { SessionDirectoryCopy, SessionIdCopy } from "./session-id-copy";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 import type { Agent } from "./agents";
-import {  ArrowRightLeft, Ellipsis, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Bell, BellOff, Ellipsis, Mail, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 import { useId, useRef, type MouseEvent } from "react";
 
 type Props = {
@@ -17,9 +17,12 @@ type Props = {
   onEdit: () => void;
   onEnd: () => void;
   onMove: () => void;
+  onUnread?: () => void;
+  onMute?: () => void;
+  muted?: boolean;
 };
 
-export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied, disabled, onPin, onEdit, onEnd, onMove }: Props) {
+export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied, disabled, onPin, onEdit, onEnd, onMove, onUnread, onMute, muted }: Props) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
 
@@ -41,7 +44,8 @@ export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied
   return (
     <>
       <button type="button" className="icon-button session-more" aria-label={"会话操作 " + title}
-        title={uiText("会话操作", "Session actions")} popoverTarget={id} disabled={disabled} onClick={place}><Ellipsis /></button>
+        title={uiText("会话操作", "Session actions")} popoverTarget={id} disabled={disabled} onClick={place}
+        onContextMenu={(event) => { if (!disabled) { event.preventDefault(); place(event); menu.current?.showPopover(); } }}><Ellipsis /></button>
       <div id={id} ref={menu} popover="auto" className="session-action-menu" role="group" aria-label={uiText("会话操作", "Session actions")}>
         <button type="button" onClick={() => choose(onPin)}>
           {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}{pinned ? uiText("取消置顶", "Unpin") : tied ? uiText("置顶 Tied 组", "Pin tied group") : uiText("置顶会话", "Pin session")}
@@ -52,6 +56,10 @@ export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied
         <button type="button" onClick={() => choose(onMove)}><ArrowRightLeft aria-hidden="true" />{tied ? uiText("移动 Tied 组", "Move tied group") : uiText("移到空间", "Move to space")}</button>
         {cwd && <SessionDirectoryCopy key={cwd} cwd={cwd} />}
         <SessionIdCopy key={agentSessionId ?? "none"} id={agentSessionId} agent={agent} />
+        {onUnread && <button type="button" onClick={() => choose(onUnread)}><Mail aria-hidden="true" />{uiText("标为未读", "Mark as unread")}</button>}
+        {onMute && <button type="button" onClick={() => choose(onMute)}>
+          {muted ? <Bell /> : <BellOff />}{muted ? uiText("取消静音", "Unmute session") : uiText("静音会话", "Mute session")}
+        </button>}
         <button type="button" onClick={() => choose(onEnd)}>
           <Trash2 aria-hidden="true" />{uiText("结束并移除", "End and remove")}
         </button>

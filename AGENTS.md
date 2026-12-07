@@ -1,5 +1,14 @@
 # Happiest
 
+## Development checks
+
+- Keep unit tests for behavior that can fail silently with costly consequences, including parsers, security boundaries, persistence, migrations, concurrency, state machines and cross-platform paths. Test the real entry point with fixed expected outcomes and verify the test fails without the fix. Check UI changes with screenshots or a few critical end-to-end flows.
+- Run `npm run check:rules` (also part of `npm run build`). Split work out of `src/main.tsx` when it reaches its checked line budget. Use existing theme tokens in CSS. Keep the baseline for existing exceptions and lower it as those exceptions are removed.
+- Run the real CLI in an isolated PTY before adding or relying on an option. Record the version, date, platform and observed result in DEVELOPMENT.md. Help output is useful for finding candidates.
+- Keep verification in the background. Use detached tmux or a headless renderer with seeded data and screenshots. Test native focus behavior on an isolated display. Do not raise or focus test windows on the user's desktop.
+
+## Packaging
+
 After each completed application change, run the relevant checks and rebuild the macOS app and the Android APK before reporting completion. Use the next patch version so installed builds can detect the update. Keep the versions in package.json, package-lock.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock, and src-tauri/tauri.conf.json in sync.
 
 1. Build the Mac debug app with `npm run tauri -- build --debug --bundles app`. Ad-hoc sign and verify `src-tauri/target/debug/bundle/macos/Happiest.app` with `codesign`.

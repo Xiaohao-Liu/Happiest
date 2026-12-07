@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 8
+# Happiest Tied helper version: 9
 import hashlib
 import json
 import os
@@ -85,7 +85,7 @@ def context(session):
             "Your session ID: " + session,
             "Members and roles: " + json.dumps(members, ensure_ascii=False),
             "Recipients you can message: " + json.dumps(targets, ensure_ascii=False),
-            "Check the live roster: " + command + " team",
+            "Check reachable recipients: " + command + " team. Add --json for structured results.",
             "Propose a self-contained task with a goal, scope, and acceptance criteria: "
             + command + ' send --to MEMBER_ID --text "task"',
             "Do not ask the recipient to reply or report back. Check their activity with: " + command + " status --of MEMBER_ID",

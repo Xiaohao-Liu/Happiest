@@ -1,3 +1,4 @@
+import { eventShortcut, shortcutAllowed, shortcutAria, shortcutText } from "./workbench-shortcuts";
 import { uiText } from "./ui-language";
 import { useEffect, useRef } from "react";
 import type { Space } from "./spaces";
@@ -54,13 +55,14 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
   return panel;
 }
 
-export function SpaceSwitcher({ spaces, active, activity, preview, select, onPreview }: {
+export function SpaceSwitcher({ spaces, active, activity, preview, select, onPreview, forwardKey, reverseKey }: {
   spaces: Space[];
   active: string;
   activity: { running: ReadonlySet<string>; waiting: ReadonlySet<string>; unseen: ReadonlySet<string> };
   preview: string | null;
   select: (id: string) => void;
   onPreview: (id: string | null) => void;
+  forwardKey?: string | null; reverseKey?: string | null;
 }) {
   const navRef = useRef<HTMLElement>(null);
   const previewRef = useRef<string | null>(null);
@@ -75,6 +77,7 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
   }, [active, preview, spaces.length]);
 
   useEffect(() => {
+    let required = "";
     function clearPreview(commit: boolean) {
       const id = previewRef.current;
       previewRef.current = null;
@@ -89,22 +92,24 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
         clearPreview(false);
         return;
       }
-      if (event.code !== "Tab" || !event.altKey || event.metaKey || event.ctrlKey) return;
-      if (event.target instanceof Element && event.target.closest("input:not(.xterm-helper-textarea), textarea:not(.xterm-helper-textarea), select, [contenteditable='true'], dialog:modal, [aria-modal='true']")) return;
+      if (!shortcutAllowed(event)) return;
+      const chord = eventShortcut(event);
+      if (!chord || (chord !== forwardKey && chord !== reverseKey)) return;
+      required = chord;
       const { spaces, active } = latest.current;
       if (spaces.length < 2) return;
       event.preventDefault();
       event.stopPropagation();
       const currentId = previewRef.current ?? active;
       const index = spaces.findIndex((space) => space.id === currentId);
-      const direction = event.shiftKey ? -1 : 1;
+      const direction = chord === reverseKey ? -1 : 1;
       const next = spaces[(index + direction + spaces.length) % spaces.length];
       previewRef.current = next.id;
       latest.current.onPreview(next.id);
     }
 
     function onKeyUp(event: KeyboardEvent) {
-      if (event.key === "Alt" && !event.altKey && previewRef.current) clearPreview(true);
+      if (previewRef.current && required.split("+").slice(0, -1).includes(event.key)) clearPreview(true);
     }
 
     function onBlur() { clearPreview(false); }
@@ -116,10 +121,10 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, []);
+  }, [forwardKey, reverseKey]);
 
-  return <nav ref={navRef} className="space-switcher" aria-label={uiText("空间", "Spaces")} aria-keyshortcuts="Alt+Tab Alt+Shift+Tab"
-    title={uiText("⌥ Tab 切换空间 · 加 Shift 反向", "⌥ Tab switches spaces · Add Shift to reverse")}>
+  return <nav ref={navRef} className="space-switcher" aria-label={uiText("空间", "Spaces")} aria-keyshortcuts={[shortcutAria(forwardKey), shortcutAria(reverseKey)].filter(Boolean).join(" ") || undefined}
+    title={[forwardKey && shortcutText(forwardKey), reverseKey && shortcutText(reverseKey)].filter(Boolean).join(" · ") || undefined}>
       {spaces.map((space) => {
         const state = activity.waiting.has(space.id) ? "waiting" : activity.running.has(space.id) ? "running"
           : activity.unseen.has(space.id) ? "completed" : undefined;

@@ -157,12 +157,14 @@ pub async fn lan_mac_attach(
     cols: u32,
     rows: u32,
     read_only: bool,
+    slot: Option<u8>,
     events: tauri::ipc::Channel<TerminalEvent>,
 ) -> Result<(), SshError> {
     let link = lan.link()?;
     crate::start_terminal(
         state.terminal.clone(),
         attachment_id,
+        slot.unwrap_or(0),
         read_only,
         Some(TerminalSession {
             id: session_id.clone(),

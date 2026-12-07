@@ -12,6 +12,8 @@ export type WorkbenchDefaults = {
   agentNotices: boolean;
   activityLayout: "expanded" | "collapsed";
   activityAnimation: boolean;
+  insertDroppedPaths?: boolean;
+  allowTerminalClipboard?: boolean;
 };
 
 export function WorkbenchSettings({ theme, setTheme, font, setFont, minFont, maxFont, defaultFont, layout, setLayout,
@@ -49,6 +51,10 @@ export function WorkbenchSettings({ theme, setTheme, font, setFont, minFont, max
       <h3>{uiText("会话", "Sessions")}</h3>
       <ChoiceRow label={uiText("新会话默认 Agent", "Default agent for new sessions")} value={preferences.defaultAgent} options={agentNames}
         change={(defaultAgent) => setPreferences({ ...preferences, defaultAgent })} />
+      <SwitchRow label={uiText("拖入文件后插入路径", "Insert paths after dropping files")} checked={preferences.insertDroppedPaths ?? false}
+        change={(insertDroppedPaths) => setPreferences({ ...preferences, insertDroppedPaths })} />
+      <SwitchRow label={uiText("允许终端写入系统剪贴板", "Allow terminal clipboard writes")} checked={preferences.allowTerminalClipboard !== false}
+        change={(allowTerminalClipboard) => setPreferences({ ...preferences, allowTerminalClipboard })} />
       {allowDockDetails && <SwitchRow label={uiText("宽屏详情默认固定到右侧", "Dock details by default on wide screens")} checked={preferences.dockDetails}
         change={(dockDetails) => setPreferences({ ...preferences, dockDetails })} />}
     </section>

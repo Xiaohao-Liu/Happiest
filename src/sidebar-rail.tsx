@@ -1,4 +1,7 @@
-import { ArrowRightLeft, Check, CheckCheck, Circle, CircleAlert, CircleStop, ClipboardCheck, Ellipsis, Ghost, LayoutGrid, Link2, LoaderCircle, PanelLeftOpen, Pencil, Pin, PinOff, RefreshCw, Server, Settings, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
+import { sessionDragType } from "./terminal-deck";
+import { waitingIcon, waitingLabel, type WaitingReason } from "./agent-attention";
+import type { AgentNotice } from "./agent-completions";
+import { ArrowRightLeft, Bell, BellOff, Check, CheckCheck, Circle, CircleAlert, CircleStop, ClipboardCheck, Ellipsis, Ghost, LayoutGrid, Link2, LoaderCircle, Mail, PanelLeftOpen, Pencil, Pin, PinOff, RefreshCw, Server, Settings, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { AgentLogo } from "./agent-logo";
 import { agentNames, type Agent } from "./agents";
@@ -43,6 +46,10 @@ export type RailCardSession = {
   tags: string[];
   status: RailStatus;
   statusLabel: string;
+  waitingReason?: WaitingReason;
+  muted: boolean;
+  onMute: () => void;
+  onUnread: () => void;
   needsReview: boolean;
   pinned: boolean;
   tied: boolean;
@@ -87,10 +94,11 @@ export type RailCardState = {
   pinned: boolean;
 };
 
-export function RailStatusIcon({ status, animate, label }: {
+export function RailStatusIcon({ status, animate, label, waitingReason }: {
   status: RailStatus;
   animate?: boolean;
   label?: string;
+  waitingReason?: WaitingReason;
 }) {
   const common = label ? { role: "img" as const, "aria-label": label, title: label } : { "aria-hidden": true as const };
   if (status === "running") {
@@ -100,7 +108,8 @@ export function RailStatusIcon({ status, animate, label }: {
     return <span className="rail-status background" {...common}><Circle aria-hidden="true" /></span>;
   }
   if (status === "waiting") {
-    return <span className={"rail-status waiting" + (animate ? " animated" : "")} {...common}><CircleAlert aria-hidden="true" /></span>;
+    const WaitGlyph = waitingIcon(waitingReason);
+    return <span className={"rail-status waiting" + (animate ? " animated" : "")} {...common}><WaitGlyph aria-hidden="true" /></span>;
   }
   if (status === "unavailable") {
     return <span className="rail-status unavailable" {...common}><CircleStop aria-hidden="true" /></span>;
@@ -156,7 +165,7 @@ export function RailSessionTile({
         agentNames[data.agent],
         data.machineLabel,
         data.statusLabel,
-        data.needsReview && uiText("任务完成，待检查", "Task complete, ready for review"),
+        data.needsReview && uiText("未读活动", "Unread activity"),
         data.pinned && uiText("已置顶", "Pinned"),
       ].filter(Boolean).join(" · ")
     : [data.title, data.machineLabel].filter(Boolean).join(" · ");
@@ -211,6 +220,12 @@ export function RailSessionTile({
       type="button"
       className="rail-tile"
       data-session-key={data.key}
+      draggable={data.kind === "session"}
+      onDragStart={(event) => {
+        if (data.kind !== "session") return;
+        event.dataTransfer.setData(sessionDragType, data.key);
+        event.dataTransfer.effectAllowed = "move";
+      }}
       data-status={status}
       data-review={needsReview || undefined}
       data-attention={needsAttention || undefined}
@@ -232,7 +247,7 @@ export function RailSessionTile({
       onKeyDown={handleKeyDown}
     >
       <span className="rail-tile-status" aria-hidden="true">
-        <RailStatusIcon status={status} animate={animate} />
+        <RailStatusIcon status={status} animate={animate} waitingReason={data.kind === "session" ? data.waitingReason : undefined} />
       </span>
       {(needsReview || (isSession && data.pinned) || (!isSession && data.agent)) && (
         <span className="rail-tile-badge" aria-hidden="true">
@@ -380,10 +395,10 @@ export function RailHoverCard({
             aria-label={uiText("关闭卡片", "Close card")} onClick={onClose}><X /></button>}
         </header>
         <div className="rail-card-status">
-          <RailStatusIcon status={data.status} animate={animate} />
+          <RailStatusIcon status={data.status} animate={animate} waitingReason={data.waitingReason} />
           <span>{data.statusLabel}</span>
           {data.needsReview && <span className="rail-card-review">
-            <ClipboardCheck aria-hidden="true" />{uiText("待检查", "Ready for review")}
+            <ClipboardCheck aria-hidden="true" />{uiText("未读活动", "Unread activity")}
           </span>}
         </div>
         <dl className="rail-card-meta">
@@ -414,6 +429,12 @@ export function RailHoverCard({
           </button>
           {data.cwd && <SessionDirectoryCopy key={data.cwd} cwd={data.cwd} />}
           <SessionIdCopy key={data.agentSessionId ?? "none"} id={data.agentSessionId} agent={data.agent} />
+          <button type="button" disabled={data.disabled} onClick={() => runAction(data.onUnread)}>
+            <Mail aria-hidden="true" />{uiText("标为未读", "Mark as unread")}
+          </button>
+          <button type="button" disabled={data.disabled} onClick={() => runAction(data.onMute)}>
+            {data.muted ? <Bell /> : <BellOff />}{data.muted ? uiText("取消静音", "Unmute session") : uiText("静音会话", "Mute session")}
+          </button>
           <button type="button" className="rail-card-danger" disabled={data.disabled} onClick={() => runAction(data.onEnd)}>
             <Trash2 aria-hidden="true" />{uiText("结束并移除", "End and remove")}
           </button>
@@ -484,7 +505,7 @@ export type RailActivityActiveItem = {
   key: string;
   title: string;
   context: string;
-  instruction?: string;
+  instruction?: string; waitingReason?: WaitingReason;
   state: "running" | "background" | "waiting";
 };
 
@@ -494,6 +515,7 @@ export type RailActivityFinishedItem = {
   context: string;
   status: string;
   exited: boolean;
+  notice: AgentNotice;
   available: boolean;
 };
 
@@ -517,9 +539,10 @@ export function RailActivityPopover({
   const id = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const waiting = active.filter((item) => item.state === "waiting");
+  const unread = finished.filter(({ notice }) => !notice.read && notice.kind !== "waiting");
   const running = active.filter((item) => item.state === "running");
   const background = active.filter((item) => item.state === "background");
-  const items: (RailActivityActiveItem | RailActivityFinishedItem)[] = [...waiting, ...finished, ...running, ...background];
+  const items: (RailActivityActiveItem | RailActivityFinishedItem)[] = [...finished, ...waiting, ...running, ...background];
 
   if (waiting.length === 0 && finished.length === 0) return null;
 
@@ -539,8 +562,8 @@ export function RailActivityPopover({
   }
 
   const label = uiText(
-    `会话活动：${waiting.length} 个待确认，${finished.length} 个已结束`,
-    `Session activity: ${waiting.length} need input, ${finished.length} finished`,
+    `会话活动：${waiting.length} 个待确认，${unread.length} 条未读`,
+    `Session activity: ${waiting.length} need input, ${unread.length} unread`,
   );
 
   return (
@@ -551,12 +574,12 @@ export function RailActivityPopover({
         popoverTarget={id}
         onClick={place}>
         {waiting.length > 0 && <span className="running-sessions-waiting"><CircleAlert aria-hidden="true" />{waiting.length}</span>}
-        {finished.length > 0 && <span className="running-sessions-finish"><Check aria-hidden="true" />{finished.length}</span>}
+        {unread.length > 0 && <span className="running-sessions-finish"><Check aria-hidden="true" />{unread.length}</span>}
       </button>
       <div id={id} ref={panelRef} popover="auto" className="rail-activity-popover" role="region" aria-label={uiText("会话活动", "Session activity")}>
         <header className="rail-activity-header">
           <strong>{uiText("会话活动", "Session activity")}</strong>
-          {finished.length > 0 && (
+          {unread.length > 0 && (
             <button type="button" className="text-button" onClick={markRead}>
               <CheckCheck aria-hidden="true" />{uiText("全部已读", "Mark all as read")}
             </button>
@@ -566,17 +589,16 @@ export function RailActivityPopover({
           {items.map((item) => {
             const complete = "status" in item;
             const needsInput = !complete && item.state === "waiting";
+            const WaitGlyph = waitingIcon(complete && item.notice.kind === "waiting" ? item.notice.reason : !complete ? item.waitingReason : undefined);
             const inBackground = !complete && item.state === "background";
             const exited = complete && item.exited;
-            const statusText = complete ? item.status : needsInput ? uiText("待确认", "Needs input")
+            const statusText = complete ? item.status : needsInput ? waitingLabel(item.waitingReason)
               : inBackground ? uiText("后台任务运行中", "Background tasks running") : uiText("运行中", "Running");
-            const detail = complete ? item.status
-              : needsInput || inBackground ? [statusText, item.instruction].filter(Boolean).join(" · ")
-                : item.instruction || uiText("暂无用户指令", "No user instruction");
+            const detail = statusText;
             return (
-              <li key={item.key + (complete ? ":finished" : ":running")}>
+              <li key={item.key + (complete ? ":" + item.notice.kind + ":" + item.notice.at : ":running")}>
                 <button type="button" className="running-session-row"
-                  data-finished={complete || undefined}
+                  data-finished={complete && !item.notice.read || undefined}
                   data-waiting={needsInput || undefined}
                   data-background={inBackground || undefined}
                   data-exited={exited || undefined}
@@ -587,8 +609,9 @@ export function RailActivityPopover({
                   onClick={() => choose(item.key)}>
                   <span className="running-session-status" aria-hidden="true">
                     {exited ? <CircleStop className="running-sessions-exited" />
-                      : complete ? <Check className="running-sessions-finish" />
-                      : needsInput ? <CircleAlert className="running-sessions-waiting" />
+                      : complete && item.notice.kind === "waiting" ? <WaitGlyph />
+                    : complete ? <Check className={!item.notice.read ? "running-sessions-finish" : undefined} />
+                      : needsInput ? <WaitGlyph className="running-sessions-waiting" />
                       : inBackground ? <Circle className="running-sessions-live" />
                       : <LoaderCircle className={"running-sessions-spinner" + (animate ? " rail-activity-spin" : "")} />}
                   </span>

@@ -79,6 +79,8 @@ pub struct Link {
     pub token: Uuid,
     #[serde(default)]
     pub manual_address: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
 }
 
 pub fn manual_target(input: &str) -> Result<(Ipv4Addr, u16), SshError> {

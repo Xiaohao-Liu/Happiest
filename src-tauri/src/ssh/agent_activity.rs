@@ -14,7 +14,7 @@ use tokio_tungstenite::{
 
 use serde_json::{json, Map, Value};
 
-use super::{shell_quote, Agent, HostVerifier, SessionActivity};
+use super::{shell_quote, Agent, HostVerifier, SessionActivity, WaitingReason};
 
 pub(super) fn launch(agent: Agent, id: &str, history: Option<&str>, pick_history: bool) -> String {
     match agent {
@@ -106,6 +106,7 @@ pub(super) fn is_codex_socket(socket: &str) -> bool {
 }
 
 pub(super) struct CodexActivity {
+    pub waiting_reason: Option<WaitingReason>,
     pub activity: SessionActivity,
     pub completion: Option<String>,
     pub thread_id: Option<String>,
@@ -306,6 +307,7 @@ impl<Transport: AsyncRead + AsyncWrite + Unpin> CodexConnection<Transport> {
         let mut best_thread = None::<(u64, String)>;
         let mut known_idle = threads.is_empty();
         let mut waiting = None::<(String, Option<String>)>;
+        let mut reason = None;
         let mut foreground = None::<(String, Option<String>)>;
         let mut background = false;
         for thread in threads {
@@ -334,6 +336,7 @@ impl<Transport: AsyncRead + AsyncWrite + Unpin> CodexConnection<Transport> {
             match state {
                 ThreadState::Waiting => {
                     waiting = Some((id.to_owned(), valid_id));
+                    reason = codex_waiting_reason(status);
                     break;
                 }
                 ThreadState::Running => {
@@ -371,6 +374,7 @@ impl<Transport: AsyncRead + AsyncWrite + Unpin> CodexConnection<Transport> {
         if let Some(((id, valid_id), activity)) = active {
             return Some(CodexActivity {
                 activity,
+                waiting_reason: reason,
                 completion: None,
                 thread_id: valid_id.or_else(|| best_thread.map(|(_, id)| id)),
                 instruction: timeout(Duration::from_millis(650), self.current_instruction(&id))
@@ -389,6 +393,7 @@ impl<Transport: AsyncRead + AsyncWrite + Unpin> CodexConnection<Transport> {
         Some(CodexActivity {
             activity: if background { SessionActivity::Background }
                 else if known_idle { SessionActivity::Idle } else { SessionActivity::Unknown },
+            waiting_reason: None,
             completion: completion_supported.then(|| latest.map(|(_, id, _)| id).unwrap_or_default()),
             thread_id: best_thread.map(|(_, id)| id),
             instruction,
@@ -428,20 +433,28 @@ enum ThreadState {
 
 fn thread_state(status: &Value) -> Option<ThreadState> {
     match status["type"].as_str()? {
-        "active" => {
-            let waiting = status["activeFlags"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|flag| {
-                    matches!(
-                        flag.as_str(),
-                        Some("waitingOnApproval" | "waitingOnUserInput")
-                    )
-                });
-            Some(if waiting { ThreadState::Waiting } else { ThreadState::Running })
-        }
+        "active" => Some(if codex_waiting_reason(status).is_some() { ThreadState::Waiting } else { ThreadState::Running }),
         "idle" => Some(ThreadState::Idle),
+        _ => None,
+    }
+}
+
+fn codex_waiting_reason(status: &Value) -> Option<WaitingReason> {
+    let flags = status["activeFlags"].as_array()?;
+    if flags.iter().any(|flag| flag == "waitingOnApproval") {
+        Some(WaitingReason::Approval)
+    } else if flags.iter().any(|flag| flag == "waitingOnUserInput") {
+        Some(WaitingReason::Answer)
+    } else {
+        None
+    }
+}
+
+pub(super) fn waiting_reason(value: &str) -> Option<WaitingReason> {
+    match value {
+        "approval" => Some(WaitingReason::Approval),
+        "answer" => Some(WaitingReason::Answer),
+        "login" => Some(WaitingReason::Login),
         _ => None,
     }
 }

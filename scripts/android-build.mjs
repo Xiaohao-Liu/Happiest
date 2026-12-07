@@ -60,6 +60,7 @@ const java = join(android, "app/src/main/java/dev/happiest/prototype");
 copyFileSync("src-tauri/android/PhoneUpdatePlugin.kt", join(java, "PhoneUpdatePlugin.kt"));
 copyFileSync("src-tauri/android/SshCredentialsPlugin.kt", join(java, "SshCredentialsPlugin.kt"));
 copyFileSync("src-tauri/android/BackNavigationPlugin.kt", join(java, "BackNavigationPlugin.kt"));
+copyFileSync("src-tauri/android/TerminalClipboardPlugin.kt", join(java, "TerminalClipboardPlugin.kt"));
 
 let settings = readFileSync(gradle, "utf8");
 // API 37 requires a separate runtime permission for private IPv4 connections.

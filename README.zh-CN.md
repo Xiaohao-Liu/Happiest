@@ -58,12 +58,15 @@ flowchart LR
 ## 🚀 快速开始
 
 1. **打开 Happiest。** 本机会自动加入并检测已安装的 CLI。本机会话需要 tmux，不需要开启 macOS「远程登录」。
-2. **新增机器**：在「设置 → 机器 → 新增机器」填入地址、端口、SSH 用户，以及密码或 OpenSSH 私钥。首次连接时核对主机指纹，可选择把登录保存到 macOS 钥匙串。缺少的 CLI（Codex、Claude Code、Antigravity）可以在机器详情里用官方安装器安装。
+2. **新增机器**：在「设置 → 机器 → 新增机器」填写地址、端口和 SSH 用户，Mac 也可从 SSH 配置选择。核对主机指纹后，可以用密码、OpenSSH 私钥或交互认证登录。机器列表可关闭启动重连，连接前侧栏显示已缓存的会话。
 3. **新建会话**：选择机器、Agent 和项目目录，或在「历史会话」中继续已有对话。
 4. **随时分离。** 进程继续在 tmux 里运行，从侧栏重新打开即可；如果另一端正在使用，会先只读打开，可以「接管终端」。
 5. **用完后**在会话的 ⋯ 菜单里「结束并移除」。CLI 自己的对话历史仍会保留，`claude --resume` 或 `codex resume` 仍然可用。
 
 ## 🤝 Tied：让 Agent 协作
+
+- Tied 命令 team、status 和 send 默认显示简短结果及下一步。加 --json 可取得单行结构化结果。
+
 
 <table>
   <tr>
@@ -84,6 +87,10 @@ flowchart LR
 - **协作说明**通过 CLI Hook 注入（Claude Code、Codex、Antigravity），每个成员都知道组内名册、可以向谁提出任务，以及可用的远程主机。
 
 ## 🗂️ 会话、空间与机器
+
+- 在「设置 → 快捷键」可修改新建会话、空间和会话切换等快捷键。Mac 和 Android HD 可按空间记住单个或上下两个会话的排布。
+- 右键或长按终端可复制最近的上下文。「通用」设置可关闭 OSC 52 剪贴板写入。
+
 
 - **空间**用来区分项目。点侧栏顶部的空间标签或左右滑动切换；从 ⋯ 菜单把会话移到其他空间。每个空间记住自己的分组方式（按标签或目录）和筛选。
 - **可折叠窄栏**：点击顶部按钮、按 `⌘\`（非 Mac 为 `Ctrl+\`），或把侧栏分隔线往左拖到最小宽度以下即可吸附为窄栏，向右拖出即可恢复。窄栏卡片用不同形状和颜色区分运行状态、醒目标出待确认与待检查任务，并展示 Agent 图标与短名称（或 Tied 角色）；Mac 悬停或右键、Android HD 长按弹出完整信息卡片与会话操作。
@@ -108,7 +115,8 @@ flowchart LR
 
 - 详情面板的**文件**页可以浏览会话目录或任意有权限的路径，查看会话开始后改动过的文件，并预览 HTML（隔离显示）、PDF、Markdown、图片和文本。支持上传、新建文件夹、重命名，删除前需要确认。
 - **端口转发**把本设备的 `127.0.0.1` 通过 SSH 绑定到机器上的端口。远程终端里打印的 localhost 链接会提示复用或新建转发，再按原路径打开。
-- **网页预览**可以在右侧面板或独立窗口中打开，也能收到侧栏，下次启动时会恢复。双击独立窗口的标题栏可最大化，再双击可恢复之前的大小。
+- **网页预览**可以在右侧面板或独立窗口中打开，也能收到侧栏，下次启动时会恢复。用指针按钮拾取元素后，可复制选择器、HTML 和关键样式，或填入当前 Agent 会话。双击独立窗口标题栏可最大化或恢复大小。
+- 在「设置 → 通用」打开「拖入文件后插入路径」，拖入的文件上传后会把路径填到终端输入行。确认后由你按回车。
 
 ## 🧭 给 Agent 用的 Dia 浏览器
 
@@ -125,6 +133,9 @@ dia-browser fetch https://example.com/export.zip -o export.zip
 - 打开**设置 → 插件**，从列表安装「Dia 浏览器」。点击已安装的插件可查看连接状态和加载说明，然后在 `chrome://extensions` 加载 `~/.local/share/happiest/dia-browser/extension`。Tied 组成员会自动收到命令说明。详见 [extensions/dia-browser](extensions/dia-browser/README.md)。
 
 ## 📱 Android 与局域网同步
+
+- 手机可修改已配对 Mac 的名称和地址。新地址通过原配对身份校验后即重连。
+
 
 <p align="center">
   <img src="docs/images/settings-zh.png" alt="设置：通用偏好，以及已配对手机的局域网同步" width="100%">
@@ -197,7 +208,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib codex_context_survives_cli
 | 文档 | 内容 |
 |---|---|
 | [DESIGN.md](DESIGN.md) | 界面规范、明暗主题，以及**术语表** |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | Mac、Android 与机器之间的架构 |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | 应用架构、工程检查与 CLI 实测记录 |
 | [PERFORMANCE.md](PERFORMANCE.md) | 性能分析记录 |
 | [RELEASES.md](RELEASES.md) | 每个打包版本的改动 |
 

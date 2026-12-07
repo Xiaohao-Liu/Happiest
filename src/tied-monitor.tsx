@@ -56,7 +56,7 @@ export function MonitorFields({ value, change, agents, seedGoal, children }: {
       <textarea rows={2} maxLength={1200} value={value.goal} onChange={(event) => change({ ...value, goal: event.target.value })}
         placeholder={uiText("例如，把实验结果整理成可复现的报告", "e.g. Turn the experiment results into a reproducible report")} />
     </label>}
-    <p className="settings-note">{uiText("看板使用最近回复。生成或更新 Tied 职责时，所选模型会收到组内历史片段。", "The board uses recent replies. Updating Tied duties sends excerpts of group history to the selected model.")}</p>
+    <p className="settings-note">{uiText("更新 Tied 职责时，所选模型会收到组内历史片段。", "Updating Tied duties sends history excerpts to the selected model.")}</p>
     {children}
   </section>;
 }

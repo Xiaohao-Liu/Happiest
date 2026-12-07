@@ -1,5 +1,25 @@
 # Happiest 软件开发文档
 
+## 工程检查与 CLI 实测
+
+单元测试优先覆盖容易悄悄出错的解析、安全边界、持久化、迁移、并发、状态机和跨平台路径。测试调用生产入口，使用固定预期，并能在撤回修复后失败。界面通过截图或少量关键端到端流程验收。验证时用脱离桌面的 tmux、无头渲染器或隔离显示环境，测试应用保持后台运行。
+
+`npm run check:rules` 会对比现有的 `main.tsx` 行数上限和每个 CSS 文件已有的色值，允许已有例外，报告新增超限和硬编码色值。比较以项目基线为准，无需 Git。新增界面使用现有主题变量，清理例外后同步收紧基线。
+
+新增 CLI 参数或依赖行为时，用真实 CLI 在隔离 PTY 中启动并记录结果。记录应区分参数被接受、启动成功、登录后行为和真实状态事件。远端、其他版本或未覆盖能力保持待验证。
+
+| CLI | 版本与日期 | 交互启动与匿名会话 | 恢复入口与状态来源 |
+| --- | --- | --- | --- |
+| Claude Code | 2.1.337，2026-12-07，Mac | 隔离 PTY 中 `--restricted --disable-slash-commands --strict-mcp-config` 进入初次配置界面。0.2.19 发布记录另有已登录交互与临时目录清理的实测。 | `--resume <id>`。Hook 和会话状态文件。需另补带日期的恢复和状态实测。 |
+| Codex | 0.174.0，2026-12-07，Mac | 独立 `CODEX_HOME` 中以 `--no-daemon -s read-only -c features.plugins=false` 启动。0.2.19 发布记录另有已登录交互与临时目录清理的实测。 | `codex resume <id>` 或原生选择器。App Server 线程状态、后台终端和 Hook。需另补带日期的恢复和状态实测。 |
+| Antigravity | 1.5.25，2026-12-07，Mac | `agy --sandbox` 进入登录选择界面。0.2.19 发布记录另有已登录交互的实测。 | 使用原生恢复入口及 Hook。需另补带日期的恢复和状态实测。 |
+
+2026-12-07 在 Mac 实测 Claude Code 2.1.337 直接启动时发送 OSC 7501 探测。tmux 3.8 的原始 pane 流能读到未封装的 7501，普通 attach 下游读不到。开启 `allow-passthrough` 后只有显式使用 tmux DCS 封装的探测到达下游。Happiest 的只读附着、多端接回和未附着会话均依赖 tmux。接入需要独立管理 pane 原始流与探测应答所有权，并验证 Claude 在应答后停止更新窗口标题时的兼容性。目前沿用 CLI、Hook 和现有状态来源。登录状态仅在尚未绑定原生对话时识别 Codex 与 Antigravity 实测过的登录选择界面。
+
+终端输入带附着 ID 发送。SSH 通道和 Mac 配对的 TLS 通道都没有确认字节已进入目标 PTY 的回执。重新附着后的 ID 不同，无法可靠区分断开边界上已收到与未收到的按键。连接中断时界面会提示重新输入，发送结果不确定时提示核对终端中的内容。
+
+Mac 从本机 SSH 配置列出明确的 Host 别名，递归读取 Include，并用系统 OpenSSH 解析连接地址。跳板由本机 OpenSSH 建立临时转发，目标机的主机密钥仍由 Happiest 核对。交互认证按 SSH 服务器给出的提示逐轮提交，回答仅用于本次连接。缓存仅存会话目录、名称、ID 等列表元数据。
+
 ## 1. 产品定义
 
 Happiest 是一个面向 Claude Code、Codex 和 Antigravity 的跨机器终端管理器。用户添加一台常用开发机，保存 SSH 登录方式，选择项目目录，即可从 Mac、iPhone 或 Android 打开机器上的原生 CLI。所有机器的会话汇总在一个侧栏，点击即可回到正在运行的终端，或恢复该会话绑定的历史对话。在 Mac 上启动的会话可以用手机接回，反之亦然。项目文件可在各端的文件面板中查阅和传输。
@@ -141,7 +161,7 @@ CLI 对话历史由远端 CLI 保存，终端画面由 tmux 维持。应用侧�
 - Tauri WebView 只加载打包的本地界面，通过 capabilities 和受限命令提供明确的操作，如 `machine.test`、`machine.save`、`session.open`、`session.detach`、`session.end` 和 `files.list`。Rust 应用层校验调用来源、条目归属和参数，按活动终端通道收发数据。
 - 主机指纹改变时中止连接，展示旧值和新值供用户核对。密码、私钥口令与密文留在凭据链路中，机器列表及诊断日志只显示认证方式、引用与结果。CLI 的账户令牌由远端 CLI 管理。
 - 启动命令由已知 CLI 和固定操作生成。远端路径、CLI 路径和 ID 分别校验并按远端 shell 规则编码，在支持的系统上使用固定的引导方式。文件操作走 SFTP 接口。覆盖空格、引号、Unicode 和前导连字符路径的测试。
-- 终端输出交给 xterm.js 处理。默认关闭终端控制序列写入系统剪贴板和自动打开链接，防止远端输出触发桌面操作。保留用户主动复制、粘贴和 CLI 原生确认。
+- 终端输出交给 xterm.js 处理。OSC 52 默认允许写入 UTF-8 文本（上限 64 KiB，设置可关），查询请求不接触系统剪贴板。链接打开由用户触发。保留用户主动复制、粘贴和 CLI 原生确认。
 - Dia 浏览器不在 Happiest 进程里运行。Happiest 只把插件、连接程序（`src-tauri/src/dia-browser.py`）和本机消息通道登记文件写到用户目录（Dia 从 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts` 读取登记文件，不读自己的配置目录），启动时按内容更新已安装的文件。连接程序由 Dia 启动，在 `~/.local/share/happiest/dia-browser/dia.sock`（权限 0600）上接收 `dia-browser` 命令的请求。插件只接受固定 ID 对应的连接程序，网站授权只在 Dia 弹窗中给出；通过 socket 只能撤销授权，不能扩大授权。插件不读取 Cookie，网页内容按不可信数据返回给 Agent。
 
 [Tauri Capabilities](https://v2.tauri.app/security/capabilities/) · [xterm.js 安全指南](https://xtermjs.org/docs/guides/security/)
@@ -149,6 +169,8 @@ CLI 对话历史由远端 CLI 保存，终端画面由 tmux 维持。应用侧�
 ## 8. 开发顺序与验收
 
 首连前处理平台局域网权限。Apple 平台配置局域网访问说明，并在启用沙盒的 Mac 构建中验证出站连接；Android 按版本及目标 SDK 处理权限，目标 SDK 37 或更高时按 Android 17 指引请求 `ACCESS_LOCAL_NETWORK`。权限被拒绝时，界面提供系统设置入口，避免误报 SSH 认证失败。 [Apple 局域网权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) · [Android 局域网权限](https://developer.android.com/privacy-and-security/local-network-permission)
+
+2026-12-07，macOS 隔离 PTY，tmux 3.8 与 Vim 实测：显式声明剪贴板支持、启用剪贴板写入并关闭查询后，外层终端收到 Vim 的 OSC 52 写入序列。
 
 | 阶段 | 交付与验收 |
 | --- | --- |

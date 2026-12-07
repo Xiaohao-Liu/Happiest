@@ -1,11 +1,12 @@
 {
   "name": "happiest-prototype",
   "private": true,
-  "version": "0.2.18",
+  "version": "0.2.30",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "npm run check:rules && tsc --noEmit && vite build",
+    "check:rules": "node scripts/check-rules.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

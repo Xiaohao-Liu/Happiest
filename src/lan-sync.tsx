@@ -206,7 +206,7 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
         )}
         {used && <p className="settings-note" role="status">{uiText("手机已配对。", "Phone paired.")}</p>}
         {offer && !used && !remaining && <p className="settings-note">{uiText("配对码已过期。", "Pairing code expired.")}</p>}
-        {confirmStop && <p className="settings-note">{uiText("停止同步会断开手机与此 Mac 的连接。已配对设备会保留，重新开启同步后可再次连接。", "Stopping sync disconnects phones from this Mac. Paired devices are kept and can reconnect when you turn sync back on.")}</p>}
+        {confirmStop && <p className="settings-note">{uiText("关闭本机与已配对设备的同步。", "Turn off sync with paired devices.")}</p>}
         <div className="settings-actions">
           {confirmStop ? <>
             <button type="button" className="compact" onClick={() => setConfirmStop(false)} disabled={pending}>{uiText("取消", "Cancel")}</button>
@@ -254,10 +254,12 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
   );
 }
 
-export function PhoneSync({ paired, state, savedAddress, terminalAccess, initialAddress, manualAddress, pair, forget, refresh, android }: {
+export function PhoneSync({ paired, state, savedAddress, displayName, edit, terminalAccess, initialAddress, manualAddress, pair, forget, refresh, android }: {
   paired: boolean;
   state: SyncConnection;
   savedAddress: string;
+  displayName: string;
+  edit: (address: string, displayName: string) => Promise<void>;
   initialAddress: string;
   terminalAccess?: boolean;
   manualAddress: boolean;
@@ -272,14 +274,16 @@ export function PhoneSync({ paired, state, savedAddress, terminalAccess, initial
   const [error, setError] = useState("");
   const [updateNotice, setUpdateNotice] = useState("");
   const [address, setAddress] = useState(initialAddress || savedAddress);
-  const [replacing, setReplacing] = useState(Boolean(initialAddress && paired));
+  const [replacing, setReplacing] = useState(false);
+  const [editing, setEditing] = useState(Boolean(initialAddress && paired));
+  const [nameDraft, setNameDraft] = useState(displayName);
   const [failedAddress, setFailedAddress] = useState("");
 
-  function changeAddress() {
+  function editConnection() {
     setAddress(savedAddress);
-    setFailedAddress("");
+    setNameDraft(displayName);
     setError("");
-    setReplacing(true);
+    setEditing(true);
   }
 
   async function submitPair(value: string) {
@@ -335,13 +339,28 @@ export function PhoneSync({ paired, state, savedAddress, terminalAccess, initial
     <div className="settings-content">
     <section className="sync-panel phone-sync" aria-labelledby="phone-sync-heading">
       <h3 id="phone-sync-heading">{uiText("同步", "Sync")}</h3>
-      {paired && !replacing ? (
+      {paired && editing ? (
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => { await edit(address.trim(), nameDraft.trim()); setEditing(false); });
+        }}>
+          <label>{uiText("显示名称", "Display name")}<input value={nameDraft} maxLength={64} disabled={pending}
+            onChange={(event) => setNameDraft(event.target.value)} /></label>
+          <label>{uiText("Mac 连接地址", "Mac connection address")}<input value={address}
+            placeholder="192.168.1.20:47728" maxLength={22} autoCapitalize="none" spellCheck={false} disabled={pending}
+            onChange={(event) => setAddress(event.target.value)} /></label>
+          <div className="settings-actions">
+            <button type="button" disabled={pending} onClick={() => { setEditing(false); setError(""); }}>{uiText("取消", "Cancel")}</button>
+            <button className="primary" type="submit" disabled={pending}>{uiText("保存并连接", "Save and connect")}</button>
+          </div>
+        </form>
+      ) : paired && !replacing ? (
         <>
           <div className="sync-status" role="status"><span className={"sync-dot " + state} />
             {state === "online" ? uiText("已连接 Mac", "Connected to Mac") : state === "checking" ? uiText("正在连接 Mac…", "Connecting to Mac…") : uiText("Mac 离线", "Mac offline")}
-            <code>{savedAddress || "二维码提供的局域网地址"}</code>
+            {displayName && <strong>{displayName}</strong>}
+            <code>{savedAddress || uiText("配对地址", "Paired address")}</code>
           </div>
-          <p className="settings-note">{uiText("Mac 本机终端使用已配对的连接。同步来的其他机器仍用手机自己保存的 SSH 凭据连接。", "The Mac terminal uses the paired connection. Other synced machines use the SSH credentials saved on this phone.")}</p>
           {manualAddress && terminalAccess === false && <p className="settings-note">{uiText("请用新版 Mac 的 Happiest 生成二维码，再扫码授权本机会话。", "Generate a QR code in the latest Happiest for Mac, then scan it to authorize local sessions.")}</p>}
           {android.update && (
             <section className="sync-update" aria-label={uiText("Happiest 更新", "Happiest update")}>
@@ -357,20 +376,22 @@ export function PhoneSync({ paired, state, savedAddress, terminalAccess, initial
             </section>
           )}
           <div className="sync-actions settings-actions">
-            <button type="button" onClick={changeAddress} disabled={pending}>{manualAddress && terminalAccess === false ? uiText("扫码授权终端或更换地址", "Scan to authorize terminal access or change the address") : uiText("更换连接地址", "Change connection address")}</button>
+            <button type="button" onClick={editConnection} disabled={pending}>{uiText("编辑 Mac 连接", "Edit Mac connection")}</button>
+            {terminalAccess === false && <button type="button" onClick={() => { setReplacing(true); setError(""); }} disabled={pending}>
+              {uiText("扫码授权终端", "Scan to authorize terminal access")}</button>}
             <button type="button" onClick={() => void run(forget)} disabled={pending}><Unplug />{uiText("取消配对", "Unpair")}</button>
             <button type="button" className="primary" onClick={() => void run(refresh)} disabled={pending}><RefreshCw />{uiText("立即同步", "Sync now")}</button>
           </div>
         </>
       ) : (
         <>
-          <p className="settings-note">{uiText("在 Mac 的 Happiest 中打开「设置 → 局域网同步」，生成二维码后用手机扫描。", "In Happiest for Mac, open Settings → LAN sync, generate a QR code, and scan it with your phone.")}</p>
+          <p className="settings-note">{uiText("扫描 Mac 同步页上的配对二维码。", "Scan the pairing code shown in Sync on the Mac.")}</p>
           {manualAddress && <div className="sync-address-fields">
             <label>{uiText("Mac IPv4 地址（可选）", "Mac IPv4 address (optional)")}<input placeholder="例如 203.0.113.8:47728" value={address}
               maxLength={22} autoCapitalize="none" spellCheck={false} disabled={pending}
               onChange={(event) => setAddress(event.target.value)} /></label>
           </div>}
-          {manualAddress && <p className="settings-note">{uiText("输入公网地址后，扫描同一台 Mac 开启公网连接后生成的新二维码。切换成功后继续使用原来的会话和置顶。留空可切回二维码里的局域网地址。", "Enter the public address and scan a fresh code generated with public access enabled on the same Mac. Your sessions and pins carry over. Leave it blank to use the LAN address in the code.")}</p>}
+          {manualAddress && <p className="settings-note">{uiText("使用公网地址配对时，Mac 需要允许公网连接。", "Public pairing requires public access on the Mac.")}</p>}
           {(failedAddress || (!paired && savedAddress && state === "offline")) && <div className="sync-status" role="status">
             <span className="sync-dot offline" />{uiText("Mac 离线 · 未完成配对", "Mac offline · Pairing incomplete")} <code>{failedAddress || savedAddress}</code>
           </div>}

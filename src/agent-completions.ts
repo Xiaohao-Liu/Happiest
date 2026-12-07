@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { readPreference } from "./preferences";
 import type { SessionActivity } from "./machines";
+import type { WaitingReason } from "./agent-attention";
 
 type SessionSample = {
   id: string;
@@ -9,9 +10,10 @@ type SessionSample = {
   activitySource?: "cli" | "terminal" | "unavailable";
   completionToken?: string;
   instruction?: string;
+  waitingReason?: WaitingReason;
 };
 
-type Sample = { token?: string; running: boolean; background: boolean; tracked: boolean; exited: boolean };
+type Sample = { token?: string; running: boolean; background: boolean; tracked: boolean; exited: boolean; waiting?: string };
 type TiedRoles = { sender: string; target: string };
 type TiedDelivery = TiedRoles & {
   deliveredAt: number;
@@ -22,25 +24,38 @@ type TiedDelivery = TiedRoles & {
   sawBusy?: boolean;
   completed?: boolean;
 };
-export type AgentNotice = { key: string } & (
-  { kind: "completed" | "idle" | "exited" } | { kind: "tied"; roles: TiedRoles }
+type NoticeEvent = { key: string } & (
+  { kind: "completed" | "idle" | "exited" | "bell" | "manual" } |
+  { kind: "waiting"; reason?: WaitingReason } | { kind: "tied"; roles: TiedRoles }
 );
+export type AgentNotice = NoticeEvent & { at: number; read?: boolean };
 const noticesKey = "happiest.agentNotices";
 const tiedDeliveriesKey = "happiest.tiedDeliveries";
+
+function machineKeyOf(key: string) {
+  try {
+    const data: unknown = JSON.parse(key);
+    return Array.isArray(data) && typeof data[0] === "string" ? data[0] : "";
+  } catch { return ""; }
+}
 
 type CompletionState = { notices: AgentNotice[]; deliveries: Record<string, TiedDelivery> };
 
 export function useAgentCompletions(
   listings: Record<string, { sessions: SessionSample[] }>,
   enabled: boolean,
+  viewedKey?: string,
 ) {
+  const viewed = useRef(viewedKey);
+  viewed.current = viewedKey;
+  const [mutes, setMutes] = useState<Record<string, boolean>>(() => readPreference("happiest.agentMutes", {}));
   const previous = useRef(new Map<string, Sample>());
   const [state, setState] = useState<CompletionState>(() => {
     const saved = readPreference<(AgentNotice & { read?: boolean })[]>(noticesKey, []);
     return {
-      notices: Array.isArray(saved) ? saved.filter((item) => item && !item.read && typeof item.key === "string" &&
-        (["completed", "idle", "exited"].includes(item.kind) || (item.kind === "tied" &&
-          typeof item.roles?.sender === "string" && typeof item.roles.target === "string"))).slice(0, 50) : [],
+      notices: Array.isArray(saved) ? saved.filter((item) => item && typeof item.key === "string" &&
+        (["completed", "idle", "exited", "manual", "bell", "waiting"].includes(item.kind) || (item.kind === "tied" &&
+          typeof item.roles?.sender === "string" && typeof item.roles.target === "string"))).slice(0, 50).map((item) => ({ ...item, at: item.at || 0 })) : [],
       deliveries: readPreference(tiedDeliveriesKey, {}),
     };
   });
@@ -48,8 +63,7 @@ export function useAgentCompletions(
   useEffect(() => {
     const next = new Map<string, Sample>();
     const observations: { key: string; session: SessionSample }[] = [];
-    const finished: AgentNotice[] = [];
-    const started = new Set<string>();
+    const finished: NoticeEvent[] = [];
     for (const [machine, listing] of Object.entries(listings)) {
       for (const session of listing.sessions) {
         const key = JSON.stringify([machine, session.id]);
@@ -65,10 +79,13 @@ export function useAgentCompletions(
           background: background || (!idle && !session.exited && Boolean(before?.background)),
           tracked: session.completionToken !== undefined || Boolean(before?.tracked),
           exited: session.exited,
+          waiting: cli && session.activity === "waiting" ? session.waitingReason ?? "unknown" : undefined,
         });
         observations.push({ key, session });
-        if ((running || background) && !before?.running && !before?.background) started.add(key);
         if (!enabled || !before) continue;
+        if (!session.exited && cli && session.activity === "waiting" && before.waiting !== (session.waitingReason ?? "unknown")) {
+          finished.push({ key, kind: "waiting", reason: session.waitingReason });
+        }
         if (session.exited) {
           if (!before.exited) finished.push({ key, kind: "exited" });
           continue;
@@ -91,22 +108,17 @@ export function useAgentCompletions(
         const result = tiedProgress(task, session);
         if (result === task) continue;
         if (deliveries === current.deliveries) deliveries = { ...deliveries };
-        if (result) deliveries[key] = result;
+        if (result && !(result.completed && viewed.current === key)) deliveries[key] = result;
         else delete deliveries[key];
         if (enabled && result?.completed) {
           completions.set(key, { key, kind: "tied", roles: { sender: result.sender, target: result.target } });
         }
       }
-      const remaining = enabled ? current.notices.filter((notice) => {
-        const replacement = completions.get(notice.key);
-        if (notice.kind === "tied" && replacement?.kind !== "tied") {
-          completions.delete(notice.key);
-          return true;
-        }
-        return !started.has(notice.key) && !replacement;
-      }) : [];
-      if (deliveries === current.deliveries && !completions.size && remaining.length === current.notices.length) return current;
-      return { deliveries, notices: [...Array.from(completions.values()).reverse(), ...remaining].slice(0, 50) };
+      const added = [...completions.values()].map((event) => ({
+        ...event, at: Date.now(), read: event.key === viewed.current,
+      }));
+      if (deliveries === current.deliveries && !added.length) return current;
+      return { deliveries, notices: [...added.reverse(), ...current.notices].slice(0, 50) };
     });
   }, [listings, enabled]);
 
@@ -116,6 +128,11 @@ export function useAgentCompletions(
   useEffect(() => {
     localStorage.setItem(tiedDeliveriesKey, JSON.stringify(state.deliveries));
   }, [state.deliveries]);
+
+  useEffect(() => { localStorage.setItem("happiest.agentMutes", JSON.stringify(mutes)); }, [mutes]);
+  useEffect(() => {
+    if (viewedKey) markRead(viewedKey);
+  }, [viewedKey]);
 
   function recordDelivery(key: string, roles: TiedRoles, source: string, baseline: Pick<SessionSample, "activity" | "completionToken" | "instruction">) {
     const delivery = {
@@ -128,34 +145,50 @@ export function useAgentCompletions(
     }));
   }
 
-  function dismiss(keys: ReadonlySet<string>, includePending = false) {
+  function markRead(key: string) {
     setState((current) => {
-      const deliveries = Object.entries(current.deliveries).filter(([key, task]) => !keys.has(key) || (!includePending && !task.completed));
-      const notices = current.notices.filter(({ key }) => !keys.has(key));
-      if (deliveries.length === Object.keys(current.deliveries).length && notices.length === current.notices.length) return current;
-      return { deliveries: Object.fromEntries(deliveries), notices };
+      if (!current.notices.some((notice) => notice.key === key && !notice.read) && !current.deliveries[key]?.completed) return current;
+      const deliveries = { ...current.deliveries };
+      if (deliveries[key]?.completed) delete deliveries[key];
+      return { deliveries, notices: current.notices.map((notice) => notice.key === key ? { ...notice, read: true } : notice) };
     });
   }
 
-  function acknowledge(key: string) {
-    setState((current) => {
-      const notices = current.notices.filter((notice) => notice.key !== key || notice.kind === "tied");
-      return notices.length === current.notices.length ? current : { ...current, notices };
+  function flag(key: string, kind: "manual" | "bell") {
+    if (!enabled || (kind === "bell" && key === viewed.current)) return;
+    setState((current) => ({
+      ...current,
+      notices: [{ key, kind, at: Date.now() }, ...current.notices.filter((notice) => notice.key !== key || notice.kind !== kind)].slice(0, 50),
+    }));
+  }
+
+  function isMuted(key: string) { return Boolean(mutes[key]); }
+  function toggleMute(key: string) {
+    setMutes((current) => {
+      const next = { ...current };
+      if (next[key]) delete next[key];
+      else next[key] = true;
+      return next;
     });
   }
-
-  function acknowledgeAll() {
-    setState((current) => current.notices.length ? { ...current, notices: [] } : current);
-  }
-
+  const unreadKeys = new Set(state.notices.filter(({ read }) => !read).map(({ key }) => key));
+  const badgeCount = [...unreadKeys].filter((key) => !mutes[key] && !mutes[machineKeyOf(key)]).length;
   return {
-    notices: state.notices,
-    needsReview: (key: string) => state.deliveries[key]?.completed === true,
+    notices: state.notices, unreadKeys, badgeCount, isMuted, toggleMute, flag,
+    needsReview: (key: string) => unreadKeys.has(key) || state.deliveries[key]?.completed === true,
     recordDelivery,
-    review: (key: string) => dismiss(new Set([key])),
-    discard: (keys: ReadonlySet<string>) => dismiss(keys, true),
-    acknowledge,
-    acknowledgeAll,
+    review: markRead,
+    acknowledge: markRead,
+    discard: (keys: ReadonlySet<string>) => setState((current) => {
+      const notices = current.notices.filter(({ key }) => !keys.has(key));
+      const entries = Object.entries(current.deliveries).filter(([key]) => !keys.has(key));
+      return notices.length === current.notices.length && entries.length === Object.keys(current.deliveries).length
+        ? current : { notices, deliveries: Object.fromEntries(entries) };
+    }),
+    acknowledgeAll: () => setState((current) => ({
+      notices: current.notices.map((item) => ({ ...item, read: true })),
+      deliveries: Object.fromEntries(Object.entries(current.deliveries).filter(([, item]) => !item.completed)),
+    })),
   };
 }
 

@@ -6,7 +6,7 @@ use tauri::{
     AppHandle, Emitter, EventTarget, Manager, Url, Webview, WebviewUrl,
 };
 
-use crate::ssh::SshError;
+use crate::{ssh::SshError, web_preview_element::{self, ElementCapture}};
 
 const WINDOW_PREFIX: &str = "web-preview-window-";
 const CONTENT_PREFIX: &str = "web-preview-content-";
@@ -16,7 +16,7 @@ pub fn allows_app_command(label: &str, command: &str) -> bool {
         return false;
     }
     !label.starts_with(WINDOW_PREFIX)
-        || matches!(command, "web_preview_layout" | "web_preview_action" | "open_web_preview_window")
+        || matches!(command, "web_preview_layout" | "web_preview_action" | "web_preview_picker" | "open_web_preview_window")
 }
 
 fn permitted(app: &AppHandle, url: &Url) -> bool {
@@ -61,7 +61,7 @@ impl PreviewBounds {
     }
 }
 
-fn preview_error(error: tauri::Error) -> SshError {
+pub(super) fn preview_error(error: tauri::Error) -> SshError {
     format!("网页预览操作失败：{error}").into()
 }
 
@@ -275,6 +275,28 @@ pub async fn web_preview_action(
     }
 }
 
+#[tauri::command]
+pub async fn web_preview_picker(
+    app: AppHandle,
+    webview: Webview,
+    id: String,
+    action: String,
+    capture: Option<ElementCapture>,
+) -> Result<Option<ElementCapture>, SshError> {
+    let label = content_label(&webview, &id)?;
+    let view = app.get_webview(&label).ok_or("网页尚未就绪。")?;
+    match action.as_str() {
+        "start" => web_preview_element::evaluate(&view, include_str!("web-preview-picker.js")).await,
+        "read" => web_preview_element::evaluate(&view, "JSON.stringify(globalThis.happiestPicker?.result ?? null)").await,
+        "cancel" => web_preview_element::evaluate(&view, "(globalThis.happiestPicker?.stop(), 'null')").await,
+        "insert" => {
+            web_preview_element::send_to_terminal(&webview, capture.ok_or("没有选中的网页元素。")?)?;
+            Ok(None)
+        }
+        _ => Err("网页元素选择操作无效。".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::allows_app_command;
@@ -282,6 +304,7 @@ mod tests {
     #[test]
     fn isolates_preview_content_from_app_commands() {
         assert!(!allows_app_command("web-preview-content-main-id", "list_sessions"));
+        assert!(!allows_app_command("web-preview-content-main-id", "web_preview_picker"));
         assert!(!allows_app_command("web-preview-window-id", "list_sessions"));
         assert!(!allows_app_command("web-preview-window-id", "manage_web_preview_window"));
         assert!(allows_app_command("web-preview-window-id", "web_preview_layout"));

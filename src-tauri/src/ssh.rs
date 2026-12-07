@@ -2,6 +2,9 @@ mod agent_activity;
 pub mod agent_settings;
 pub mod history;
 mod local;
+pub mod interactive_auth;
+#[cfg(target_os = "macos")]
+pub mod config;
 pub mod provision;
 pub use agent_activity::CodexModel;
 
@@ -70,6 +73,7 @@ fi
     tag = "method"
 )]
 pub enum Login {
+    Interactive,
     Password {
         password: String,
     },
@@ -81,6 +85,7 @@ pub enum Login {
 
 #[derive(Clone)]
 enum Credential {
+    Interactive,
     Password(Zeroizing<String>),
     Key(Arc<PrivateKey>),
 }
@@ -95,6 +100,7 @@ struct RemoteMachine {
     username: String,
     credential: Credential,
     fingerprint: Option<String>,
+    proxy_jump: Option<String>,
     connection: Arc<tokio::sync::Mutex<Option<Arc<ConnectionHandle>>>>,
     provisioning: Arc<tokio::sync::Mutex<()>>,
 }
@@ -124,6 +130,8 @@ impl From<&str> for SshError {
 pub(crate) struct HostVerifier {
     expected: Option<String>,
     observed: Arc<Mutex<Option<String>>>,
+    #[cfg(target_os = "macos")]
+    known_keys: Option<(config::KnownKeys, Arc<Mutex<Option<&'static str>>>)>,
 }
 
 impl client::Handler for HostVerifier {
@@ -137,7 +145,16 @@ impl client::Handler for HostVerifier {
             .public_key()
             .fingerprint(HashAlg::Sha256)
             .to_string();
-        let trusted = self.expected.as_ref() == Some(&fingerprint);
+        #[cfg(target_os = "macos")]
+        let known = if let Some((keys, failure)) = &self.known_keys {
+            match keys.accepts(&identity.public_key().to_openssh().unwrap_or_default()) {
+                Ok(known) => known,
+                Err(message) => { *failure.lock().unwrap() = Some(message); return Ok(false); }
+            }
+        } else { false };
+        #[cfg(not(target_os = "macos"))]
+        let known = false;
+        let trusted = self.expected.as_ref().map_or(known, |expected| expected == &fingerprint);
         *self.observed.lock().unwrap() = Some(fingerprint);
         Ok(trusted)
     }
@@ -241,6 +258,14 @@ pub enum SessionActivity {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WaitingReason {
+    Approval,
+    Answer,
+    Login,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ActivitySource {
@@ -263,6 +288,8 @@ pub struct Session {
     #[serde(rename = "windowCols")]
     pub window_cols: Option<u32>,
     pub activity: SessionActivity,
+    #[serde(rename = "waitingReason", skip_serializing_if = "Option::is_none")]
+    pub waiting_reason: Option<WaitingReason>,
     #[serde(rename = "activitySource")]
     pub activity_source: ActivitySource,
     #[serde(rename = "completionToken", skip_serializing_if = "Option::is_none")]
@@ -349,41 +376,78 @@ fn project_directory_argument(path: &str) -> Result<String, SshError> {
 
 fn ephemeral_agent_command(agent: Agent, cwd: &str) -> Result<String, SshError> {
     let trimmed = cwd.trim();
-    let dir_setup = if trimmed.is_empty() {
-        "_happiest_wd=$(mktemp -d /tmp/happiest-anon-XXXXXX) || exit 1; cd \"$_happiest_wd\""
-            .to_owned()
+    let (dir_setup, auto_temp_dir) = if trimmed.is_empty() {
+        (
+            "_happiest_wd=$(mktemp -d /tmp/happiest-anon-XXXXXX) || exit 1; \
+             _happiest_wd=$(cd \"$_happiest_wd\" && pwd -P); \
+             cd \"$_happiest_wd\""
+                .to_owned(),
+            true,
+        )
     } else {
         let directory = project_directory_argument(trimmed)?;
-        format!("cd {directory}")
+        (format!("cd {directory}"), false)
     };
     let launch = match agent {
         Agent::Claude => {
-            "_happiest_help=$(claude --help 2>/dev/null || :); set --; \
-             if printf '%s' \"$_happiest_help\" | grep -q -- '--restricted'; then \
-               set -- \"$@\" --restricted; \
-             elif printf '%s' \"$_happiest_help\" | grep -q -- '--setting-sources'; then \
-               set -- \"$@\" --setting-sources ''; \
-             fi; \
-             printf '%s' \"$_happiest_help\" | grep -q -- '--disable-slash-commands' && set -- \"$@\" --disable-slash-commands; \
-             printf '%s' \"$_happiest_help\" | grep -q -- '--strict-mcp-config' && set -- \"$@\" --strict-mcp-config; \
-             printf '%s' \"$_happiest_help\" | grep -q -- '--no-session-persistence' && set -- \"$@\" --no-session-persistence; \
-             claude \"$@\""
+            let purge_flag = if auto_temp_dir {
+                "_happiest_purge_claude=1; "
+            } else {
+                ""
+            };
+            format!(
+                "{purge_flag}_happiest_help=$(claude --help 2>/dev/null || :); set --; \
+                 if printf '%s' \"$_happiest_help\" | grep -q -- '--restricted'; then \
+                   set -- \"$@\" --restricted; \
+                 elif printf '%s' \"$_happiest_help\" | grep -q -- '--setting-sources'; then \
+                   set -- \"$@\" --setting-sources ''; \
+                 fi; \
+                 printf '%s' \"$_happiest_help\" | grep -q -- '--disable-slash-commands' && set -- \"$@\" --disable-slash-commands; \
+                 printf '%s' \"$_happiest_help\" | grep -q -- '--strict-mcp-config' && set -- \"$@\" --strict-mcp-config; \
+                 claude \"$@\""
+            )
         }
         Agent::Codex => {
-            "_happiest_ch=$(mktemp -d /tmp/happiest-anon-codex-XXXXXX) || exit 1; chmod 700 \"$_happiest_ch\"; \
-             if [ -f \"${CODEX_HOME:-$HOME/.codex}/auth.json\" ]; then cp -p \"${CODEX_HOME:-$HOME/.codex}/auth.json\" \"$_happiest_ch/auth.json\"; fi; \
-             set -- -s read-only -c features.plugins=false; \
-             if codex features list 2>/dev/null | grep -q 'skip_host_skill_discovery'; then set -- \"$@\" -c features.skip_host_skill_discovery=true; fi; \
+            "_happiest_orig_ch=\"${CODEX_HOME:-$HOME/.codex}\"; \
+             _happiest_ch=$(mktemp -d /tmp/happiest-anon-codex-XXXXXX) || exit 1; chmod 700 \"$_happiest_ch\"; \
+             if [ -f \"$_happiest_orig_ch/auth.json\" ]; then ln -s \"$_happiest_orig_ch/auth.json\" \"$_happiest_ch/auth.json\"; fi; \
+             set -- -s read-only; \
+             if codex --help 2>/dev/null | grep -q -- '--no-daemon'; then \
+               set -- \"$@\" --no-daemon -c features.plugins=false; \
+               if codex features list 2>/dev/null | grep -q 'skip_host_skill_discovery'; then set -- \"$@\" -c features.skip_host_skill_discovery=true; fi; \
+             fi; \
              CODEX_HOME=\"$_happiest_ch\" codex \"$@\""
+                .to_owned()
         }
         Agent::Antigravity => {
             "unset HAPPIEST_AGY_SESSION_ID; \
              if agy --help 2>/dev/null | grep -q -- '--sandbox'; then agy --sandbox; else agy; fi"
+                .to_owned()
         }
     };
     Ok(format!(
-        "{REMOTE_PATH}_happiest_wd=''; _happiest_ch=''; \
-         trap '[ -n \"$_happiest_wd\" ] && rm -rf \"$_happiest_wd\"; [ -n \"$_happiest_ch\" ] && rm -rf \"$_happiest_ch\"' EXIT HUP INT TERM; \
+        "{REMOTE_PATH}_happiest_wd=''; _happiest_ch=''; _happiest_orig_ch=''; _happiest_purge_claude=''; _happiest_cleaned=''; \
+         _happiest_cleanup() {{ \
+           [ -n \"$_happiest_cleaned\" ] && return; _happiest_cleaned=1; \
+           trap '' HUP INT TERM; \
+           wait 2>/dev/null || :; \
+           if [ -n \"$_happiest_ch\" ] && [ -n \"$_happiest_orig_ch\" ] && [ ! -L \"$_happiest_ch/auth.json\" ] && [ -f \"$_happiest_ch/auth.json\" ] && [ -s \"$_happiest_ch/auth.json\" ]; then \
+             _happiest_lock=\"$_happiest_orig_ch/.happiest-auth.lock\"; _happiest_i=0; \
+             while ! mkdir \"$_happiest_lock\" 2>/dev/null && [ \"$_happiest_i\" -lt 30 ]; do sleep 0.1; _happiest_i=$((_happiest_i + 1)); done; \
+             if [ -d \"$_happiest_lock\" ]; then \
+               _happiest_tmp=$(umask 077; mktemp \"$_happiest_orig_ch/.auth.json.XXXXXX\") && \
+                 cp \"$_happiest_ch/auth.json\" \"$_happiest_tmp\" && chmod 600 \"$_happiest_tmp\" && \
+                 mv -f \"$_happiest_tmp\" \"$_happiest_orig_ch/auth.json\" || rm -f \"$_happiest_tmp\"; \
+               rmdir \"$_happiest_lock\" 2>/dev/null || :; \
+             fi; \
+           fi; \
+           if [ -n \"$_happiest_purge_claude\" ] && [ -n \"$_happiest_wd\" ]; then \
+             claude purge -y \"$_happiest_wd\" >/dev/null 2>&1 || :; \
+           fi; \
+           [ -n \"$_happiest_wd\" ] && rm -rf \"$_happiest_wd\"; \
+           [ -n \"$_happiest_ch\" ] && rm -rf \"$_happiest_ch\"; \
+         }}; \
+         trap _happiest_cleanup EXIT HUP INT TERM; \
          {dir_setup} && {{ {launch}; }}"
     ))
 }
@@ -399,17 +463,23 @@ mod ephemeral_tests {
         assert!(claude.contains("--restricted"));
         assert!(claude.contains("--disable-slash-commands"));
         assert!(claude.contains("--strict-mcp-config"));
-        assert!(claude.contains("--no-session-persistence"));
+        assert!(!claude.contains("--no-session-persistence"));
+        assert!(claude.contains("_happiest_purge_claude=1"));
+        assert!(claude.contains("claude purge -y"));
         assert!(!claude.contains("tmux"));
         assert!(!claude.contains("cd \"$HOME\""));
 
         let claude_custom = ephemeral_agent_command(Agent::Claude, "~/proj").unwrap();
         assert!(claude_custom.contains("cd \"$HOME\"'/proj'"));
         assert!(!claude_custom.contains("mktemp -d /tmp/happiest-anon-XXXXXX"));
+        assert!(!claude_custom.contains("_happiest_purge_claude=1"));
+        assert!(!claude_custom.contains("--no-session-persistence"));
 
         let codex = ephemeral_agent_command(Agent::Codex, "").unwrap();
         assert!(codex.contains("mktemp -d /tmp/happiest-anon-XXXXXX"));
         assert!(codex.contains("mktemp -d /tmp/happiest-anon-codex-XXXXXX"));
+        assert!(codex.contains("ln -s \"$_happiest_orig_ch/auth.json\" \"$_happiest_ch/auth.json\""));
+        assert!(codex.contains("--no-daemon"));
         assert!(codex.contains("CODEX_HOME=\"$_happiest_ch\" codex \"$@\""));
         assert!(codex.contains("-s read-only"));
         assert!(codex.contains("features.plugins=false"));
@@ -440,6 +510,7 @@ impl Machine {
         }
 
         let credential = match login {
+            Login::Interactive => Credential::Interactive,
             Login::Password { password } => Credential::Password(Zeroizing::new(password)),
             Login::Key {
                 private_key,
@@ -462,6 +533,7 @@ impl Machine {
             username: username.to_owned(),
             credential,
             fingerprint,
+            proxy_jump: None,
             connection: Default::default(),
             provisioning: Default::default(),
         })))
@@ -505,51 +577,32 @@ impl Machine {
         Ok((handle, channel.into_stream()))
     }
 
+    pub fn with_proxy_jump(mut self, jump: Option<String>) -> Self {
+        if let Some(remote) = self.0.as_mut() { remote.proxy_jump = jump; }
+        self
+    }
+
+    pub async fn interactive_connect(&self, challenges: &interactive_auth::Challenges, channel: &tauri::ipc::Channel<interactive_auth::Challenge>) -> Result<(), SshError> {
+        self.open_with_challenge(Some((challenges, channel))).await.map(|_| ())
+    }
+
     async fn open(&self) -> Result<Arc<ConnectionHandle>, SshError> {
+        self.open_with_challenge(None).await
+    }
+
+    async fn open_with_challenge(
+        &self,
+        interactive: Option<(&interactive_auth::Challenges, &tauri::ipc::Channel<interactive_auth::Challenge>)>,
+    ) -> Result<Arc<ConnectionHandle>, SshError> {
         let remote = self.0.as_ref().ok_or("本机无需 SSH。")?;
         let mut connection = remote.connection.lock().await;
         if let Some(handle) = connection.as_ref().filter(|handle| !handle.is_closed()) {
             return Ok(handle.clone());
         }
-        let observed = Arc::new(Mutex::new(None));
-        let verifier = HostVerifier {
-            expected: remote.fingerprint.clone(),
-            observed: observed.clone(),
-        };
-        let config = client::Config {
-            nodelay: true,
-            keepalive_interval: Some(Duration::from_secs(10)),
-            keepalive_max: 3,
-            ..Default::default()
-        };
-        let handle = timeout(
-            SSH_TIMEOUT,
-            client::connect(
-                Arc::new(config),
-                (remote.host.as_str(), remote.port),
-                verifier,
-            ),
-        )
-        .await
-        .map_err(|_| "SSH 连接超时，请检查局域网权限、地址和端口。")?;
-
-        let mut handle = match handle {
-            Ok(handle) => handle,
-            Err(error) => {
-                if let Some(fingerprint) = observed.lock().unwrap().take() {
-                    if remote.fingerprint.as_ref() != Some(&fingerprint) {
-                        return Err(SshError::HostKey {
-                            fingerprint,
-                            changed: remote.fingerprint.is_some(),
-                        });
-                    }
-                }
-                return Err(format!("SSH 连接失败：{error}").into());
-            }
-        };
-
+        let mut handle = Self::dial(remote).await?;
         let authenticated = timeout(SSH_TIMEOUT, async {
             match &remote.credential {
+                Credential::Interactive => return Ok(false),
                 Credential::Password(password) => {
                     handle
                         .authenticate_password(remote.username.as_str(), password.as_str())
@@ -564,16 +617,78 @@ impl Machine {
                         )
                         .await
                 }
-            }
+            }.map(|result| result.success())
         })
         .await
         .map_err(|_| "SSH 认证超时。")?
         .map_err(|error| format!("SSH 认证出错：{error}"))?;
-        if !authenticated.success() {
+        let authenticated = if let Some((challenges, channel)) = interactive.filter(|_| !authenticated) {
+            challenges.authenticate(&mut handle, &remote.username, channel).await?
+        } else { authenticated };
+        if !authenticated {
             return Err("SSH 登录被拒绝，请检查用户名、密码或私钥授权。".into());
         }
         let handle = Arc::new(handle);
         *connection = Some(handle.clone());
+        Ok(handle)
+    }
+
+    pub async fn verify_host(&self) -> Result<(), SshError> {
+        let remote = self.0.as_ref().ok_or("本机无需 SSH。")?;
+        Self::dial(remote).await.map(|_| ())
+    }
+
+    async fn dial(remote: &RemoteMachine) -> Result<ConnectionHandle, SshError> {
+        let observed = Arc::new(Mutex::new(None));
+        #[cfg(target_os = "macos")]
+        let failure = Arc::new(Mutex::new(None));
+        let verifier = HostVerifier {
+            expected: remote.fingerprint.clone(),
+            observed: observed.clone(),
+            #[cfg(target_os = "macos")]
+            known_keys: Some((config::KnownKeys::lookup(&remote.host, remote.port).await?, failure.clone())),
+        };
+        let config = client::Config {
+            nodelay: true,
+            keepalive_interval: Some(Duration::from_secs(10)),
+            keepalive_max: 3,
+            ..Default::default()
+        };
+        #[cfg(target_os = "macos")]
+        let proxy = match remote.proxy_jump.as_deref() {
+            Some(jump) => Some(config::proxy_stream(jump, &remote.host, remote.port).await?),
+            None => None,
+        };
+        #[cfg(not(target_os = "macos"))]
+        if remote.proxy_jump.is_some() { return Err("此设备无法使用本机 SSH 跳板配置。".into()); }
+
+        let handle = timeout(SSH_TIMEOUT, async {
+            #[cfg(target_os = "macos")]
+            if let Some(stream) = proxy {
+                return client::connect_stream(Arc::new(config), stream, verifier).await;
+            }
+            client::connect(Arc::new(config), (remote.host.as_str(), remote.port), verifier).await
+        }).await.map_err(|_| "SSH 连接超时，请检查局域网权限、地址和端口。")?;
+
+        let handle = match handle {
+            Ok(handle) => handle,
+            Err(error) => {
+                #[cfg(target_os = "macos")]
+                if let Some(message) = failure.lock().unwrap().take() {
+                    return Err(message.into());
+                }
+                if let Some(fingerprint) = observed.lock().unwrap().take() {
+                    if remote.fingerprint.as_ref() != Some(&fingerprint) {
+                        return Err(SshError::HostKey {
+                            fingerprint,
+                            changed: remote.fingerprint.is_some(),
+                        });
+                    }
+                }
+                return Err(format!("SSH 连接失败：{error}").into());
+            }
+        };
+
         Ok(handle)
     }
 
@@ -669,7 +784,7 @@ impl Machine {
             printf 'happiest:agy-cache '; tr -d '\\r\\n' < \"$HOME/.gemini/antigravity-cli/cache/last_conversations.json\" | head -c 65536; printf '\\n'; fi; ";
         let claude_probe = shell_quote(include_str!("ssh/agent_activity/claude-status.py"));
         let command = format!(
-                "{agent_probe}{agy_probe}{TMUX_PROBE}report=$({TMUX} list-sessions -F '#{{session_name}}\x1f#{{session_attached}}\x1f#{{pane_dead}}\x1f#{{pane_pid}}\x1f#{{host}}\x1f#{{host_short}}\x1f#{{pane_title}}\x1f#{{session_created}}\x1f#{{@happiest-agent-activity}}\x1f#{{@happiest-codex-socket}}\x1f#{{window_width}}\x1f#{{@happiest-agent-completion}}\x1f#{{@happiest-agent-session-id}}\x1f#{{@happiest-codex-hook-session-id}}\x1f#{{?pane_current_path,#{{pane_current_path}},#{{pane_start_path}}}}\x1f#{{?pane_dead,,#{{@happiest-agent-instruction}}}}' 2>&1) \
+                "{agent_probe}{agy_probe}{TMUX_PROBE}report=$({TMUX} list-sessions -F '#{{session_name}}\x1f#{{session_attached}}\x1f#{{pane_dead}}\x1f#{{pane_pid}}\x1f#{{host}}\x1f#{{host_short}}\x1f#{{pane_title}}\x1f#{{session_created}}\x1f#{{@happiest-agent-activity}}\x1f#{{@happiest-codex-socket}}\x1f#{{window_width}}\x1f#{{@happiest-agent-completion}}\x1f#{{@happiest-agent-session-id}}\x1f#{{@happiest-codex-hook-session-id}}\x1f#{{?pane_current_path,#{{pane_current_path}},#{{pane_start_path}}}}\x1f#{{?pane_dead,,#{{@happiest-agent-instruction}}}}\x1f#{{@happiest-agent-wait-reason}}' 2>&1) \
                  || case \"$report\" in *'no server running'*|*'No such file or directory'*) exit 0;; \
                  *) printf '%s\\n' \"$report\" >&2; exit 1;; esac; printf '%s\\n' \"$report\"; \
                  case \"$report\" in *claude-*) if command -v python3 >/dev/null; then printf '%s\\n' \"$report\" | python3 -c {claude_probe} 2>/dev/null || :; fi;; esac"
@@ -735,7 +850,8 @@ impl Machine {
                 } else {
                     agent_session_id
                 };
-                let (cwd, instruction) = fields.next()?.rsplit_once('\x1f')?;
+                let (metadata, wait_reason) = fields.next()?.rsplit_once('\x1f')?;
+                let (cwd, instruction) = metadata.rsplit_once('\x1f')?;
                 let instruction = serde_json::from_str::<String>(instruction)
                     .ok()
                     .and_then(|value| agent_activity::instruction_preview(&value));
@@ -765,6 +881,7 @@ impl Machine {
                     exited,
                     window_cols,
                     activity,
+                    waiting_reason: (activity == SessionActivity::Waiting).then(|| agent_activity::waiting_reason(wait_reason)).flatten(),
                     activity_source,
                     completion_token,
                     instruction,
@@ -802,6 +919,7 @@ impl Machine {
             let prior_id = session.agent_session_id.clone();
             if let Some(activity) = reported.remove(session.id.as_str()) {
                 session.activity = activity.activity;
+                session.waiting_reason = activity.waiting_reason;
                 session.activity_source = if session.activity == SessionActivity::Unknown {
                     ActivitySource::Unavailable
                 } else {
@@ -870,6 +988,37 @@ impl Machine {
                 }
             }
         }
+        // Login flows run before a native thread exists, so no Hook can report them.
+        let onboarding: Vec<_> = sessions.iter_mut().filter(|session|
+            !session.exited && session.agent_session_id.is_none() && valid_session(&session.id)
+            && matches!(session.agent, Agent::Codex | Agent::Antigravity)
+            && matches!(session.activity, SessionActivity::Idle | SessionActivity::Unknown)
+        ).take(8).collect();
+        if !onboarding.is_empty() {
+            let mut command = String::new();
+            for session in &onboarding {
+                let target = shell_quote(&format!("{}:", session.id));
+                let matches_login = match session.agent {
+                    Agent::Codex => "printf '%s' \"$pane\" | grep -Fq 'Welcome to Codex' && printf '%s' \"$pane\" | grep -Fq 'Sign in with ChatGPT'",
+                    _ => "printf '%s' \"$pane\" | grep -Fq 'You are currently not signed in.' && printf '%s' \"$pane\" | grep -Fq 'Select login method:'",
+                };
+                command.push_str(&format!(
+                    "pane=$({TMUX} capture-pane -p -t {target} 2>/dev/null) && {{ {matches_login}; }} && printf '%s\\n' {target}; "
+                ));
+            }
+            command.push(':');
+            let login = match ssh {
+                Some(handle) => Self::capture_on(handle, command, Duration::from_secs(2)).await,
+                None => local::capture(command, Duration::from_secs(2)).await,
+            }.unwrap_or_default();
+            for session in onboarding {
+                if login.lines().any(|target| target.strip_suffix(':') == Some(session.id.as_str())) {
+                    session.activity = SessionActivity::Waiting;
+                    session.waiting_reason = Some(WaitingReason::Login);
+                    session.activity_source = ActivitySource::Cli;
+                }
+            }
+        }
         // Mirror changed Codex probe results for the read-only Tied status helper.
         // Also keep the native thread ID so a dead pane can resume its conversation.
         if !updates.is_empty() {
@@ -895,7 +1044,7 @@ impl Machine {
         const SOURCE: &str = include_str!("ssh/tied-exchange.py");
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
-        const VERSION: u64 = 8;
+        const VERSION: u64 = 9;
         const BOARD_REVISION: u64 = 14;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
@@ -1357,9 +1506,11 @@ impl Machine {
         let command = format!(
             "{REMOTE_PATH}stty iutf8 2>/dev/null || :; \
              {TMUX} set-environment -g LANG \"$LANG\" \\; set-environment -g LC_CTYPE \"$LC_CTYPE\" >/dev/null 2>&1 || :; \
+             {TMUX} set-option -s set-clipboard on >/dev/null 2>&1 || :; \
+             {TMUX} set-option -s get-clipboard off >/dev/null 2>&1 || :; \
              case \"$(tmux -V)\" in \
              'tmux 1.'*|'tmux 2.'*|'tmux 3.'[0-3]|'tmux 3.'[0-3][a-z]*) exec {TMUX} {attach} ;; \
-             *) exec {TMUX} -T hyperlinks {attach} ;; esac"
+             *) exec {TMUX} -T clipboard,hyperlinks {attach} ;; esac"
         );
         self.open_terminal(cols, rows, Some(command)).await
     }

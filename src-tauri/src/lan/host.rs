@@ -1125,6 +1125,16 @@ mod tests {
         };
         assert_eq!(workspace(legacy).await["mac"]["terminalAccess"], false);
         assert_eq!(workspace(phone).await["mac"]["terminalAccess"], true);
+        let mut relocated = protocol::Link {
+            addresses: vec![Ipv4Addr::LOCALHOST], port, certificate: cert.clone(), token: phone,
+            manual_address: None, display_name: Some("My Mac".into()),
+        };
+        assert!(relocated.verify_paired_endpoint().await.is_ok());
+        relocated.token = uuid::Uuid::new_v4();
+        assert!(relocated.verify_paired_endpoint().await.is_err());
+        relocated.token = phone;
+        relocated.certificate = Identity::generate().unwrap().certificate;
+        assert!(relocated.verify_paired_endpoint().await.is_err());
         assert!(open(legacy, MacTerminalAction::List { background_activity: true }).await.is_err());
 
         let background = format!("claude-{}", uuid::Uuid::new_v4());
@@ -1233,6 +1243,10 @@ mod tests {
         let mut terminal = attach(false).await;
         terminal.input(b"relay-typed\r".to_vec()).await.unwrap();
         read_until(&mut terminal, "relay-typed").await;
+        let copy_script = folder.path().join("copy.sh");
+        std::fs::write(&copy_script, "sleep 0.3\nprintf '\\033]52;c;cmVsYXktb3NjNTI=\\007'\nsleep 0.2\n").unwrap();
+        machine.capture(format!("{TMUX} new-window -t '{id}:' /bin/sh '{}'", copy_script.display())).await.unwrap();
+        read_until(&mut terminal, "cmVsYXktb3NjNTI=").await;
         terminal.stage_tied("[Tied from Audit test]\nrelay-staged".to_owned()).await.unwrap();
         read_until(&mut terminal, "relay-staged").await;
         terminal.resize(100, 30).await.unwrap();

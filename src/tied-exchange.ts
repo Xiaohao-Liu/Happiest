@@ -58,7 +58,7 @@ export function tiedBrief(path: string, session: string, targets: string[]) {
   return [
     "This is my Happiest Tied session. Use the project worktree and approved messages to coordinate.",
     "Recipients you can message: " + targets.join(", "),
-    "Read member IDs, roles and routes with: " + command + " team",
+    "List reachable member IDs with: " + command + " team. Add --json for structured results.",
     "Propose a self-contained task with a goal, scope, and acceptance criteria: " + command + ' send --to MEMBER_ID --text "task"',
     "Do not ask the recipient to reply or report back. Check their activity with: " + command + " status --of MEMBER_ID",
     "Once they are idle, verify the result in the shared worktree, git log, or artifact path, or let me review it.",

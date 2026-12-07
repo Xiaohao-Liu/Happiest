@@ -16,7 +16,7 @@ export function AddContextFile({ disabled, uploading, onOpen }: {
 
 export function ContextFilePicker({ area, nativeOver, disabled, uploading, error, onPickLocal, onBrowse, onFiles }: {
   area: RefObject<HTMLDivElement | null>; nativeOver: boolean; disabled: boolean; uploading: boolean; error: string;
-  onPickLocal: () => void; onBrowse: () => void; onFiles: (files: File[], clipboard?: boolean) => void;
+  onPickLocal: () => void; onBrowse: () => void; onFiles: (files: File[], clipboard?: boolean, dropped?: boolean) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -33,6 +33,12 @@ export function ContextFilePicker({ area, nativeOver, disabled, uploading, error
     if (!disabled && images.length) onFiles(images, true);
   }}>
     <div ref={area} className="context-file-drop-zone" data-over={!disabled && (nativeOver || over)}
+      onDragEnter={(event) => {
+        event.preventDefault();
+        const acceptsFiles = !disabled && event.dataTransfer.types.includes("Files");
+        event.dataTransfer.dropEffect = acceptsFiles ? "copy" : "none";
+        setOver(acceptsFiles);
+      }}
       onDragOver={(event) => {
         event.preventDefault();
         const acceptsFiles = !disabled && event.dataTransfer.types.includes("Files");
@@ -45,7 +51,7 @@ export function ContextFilePicker({ area, nativeOver, disabled, uploading, error
       onDrop={(event) => {
         event.preventDefault();
         setOver(false);
-        if (!disabled && event.dataTransfer.files.length) onFiles(Array.from(event.dataTransfer.files));
+        if (!disabled && event.dataTransfer.files.length) onFiles(Array.from(event.dataTransfer.files), false, true);
       }}>
       <Upload aria-hidden="true" />
       <strong>{uiText("将文件拖到这里", "Drop files here")}</strong>
