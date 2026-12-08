@@ -58,6 +58,10 @@ function failure(error: unknown) {
   return uiText("无法打开网页预览。", "Could not open the web preview.");
 }
 
+function overlaps(a: DOMRect, b: DOMRect) {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
 export type WebPreviewEntry = {
   key: string;
   url: string;
@@ -179,6 +183,7 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
     let frame = 0;
     let lastLayout = "";
     let pending: Promise<void> | undefined;
+    const todosSelector = ".todos-island, .todos-panel";
     function schedule() {
       if (disposed || frame) return;
       frame = requestAnimationFrame(update);
@@ -187,11 +192,15 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
       frame = 0;
       if (disposed || pending || !surface) return;
       const rect = surface.getBoundingClientRect();
+      // The native child WebView is above the app's HTML, including the popover top layer.
+      const island = !standalone ? document.querySelector(".todos-island")?.getBoundingClientRect() : undefined;
+      const panel = !standalone ? document.querySelector(".todos-panel:popover-open")?.getBoundingClientRect() : undefined;
       const x = Math.max(0, Math.round(rect.left));
-      const y = Math.max(0, Math.round(rect.top));
+      const y = Math.max(0, Math.round(rect.top), island && overlaps(rect, island) ? Math.ceil(island.bottom) : 0);
       const width = Math.min(window.innerWidth, Math.round(rect.right)) - x;
       const height = Math.min(window.innerHeight, Math.round(rect.bottom)) - y;
-      const bounds = width > 0 && height > 0 && !document.hidden && !document.querySelector("dialog:modal")
+      const bounds = width > 0 && height > 0 && !document.hidden && !document.querySelector("dialog:modal") &&
+        !(panel && overlaps(rect, panel))
         ? { x, y, width, height } : null;
       const layout = JSON.stringify(bounds);
       if (layout === lastLayout) return;
@@ -207,19 +216,39 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
     }
     const resize = new ResizeObserver(schedule);
     resize.observe(surface);
-    const dialogs = new MutationObserver((changes) => {
+    if (!standalone) document.querySelectorAll(todosSelector).forEach((node) => resize.observe(node));
+    function onToggle(event: Event) {
+      if (event.target instanceof HTMLElement && event.target.matches(".todos-panel")) schedule();
+    }
+    const overlays = new MutationObserver((changes) => {
       // Terminal output and sidebar renders do not affect the native preview's stacking.
-      const dialogChanged = changes.some((change) => {
+      let todosChanged = false;
+      const dialogChanged = changes.map((change) => {
         if (change.type === "attributes") {
           return change.target instanceof HTMLElement &&
             (change.attributeName === "open" ? change.target instanceof HTMLDialogElement : change.target.contains(surface));
         }
+        if (!standalone) {
+          for (const node of change.addedNodes) {
+            if (node instanceof Element && node.matches(todosSelector)) {
+              resize.observe(node);
+              todosChanged = true;
+            }
+          }
+          for (const node of change.removedNodes) {
+            if (node instanceof Element && node.matches(todosSelector)) {
+              resize.unobserve(node);
+              todosChanged = true;
+            }
+          }
+        }
         return [...change.addedNodes, ...change.removedNodes].some((node) =>
           node instanceof Element && (node.matches("dialog[open]") || node.querySelector("dialog[open]")));
-      });
-      if (dialogChanged) schedule();
+      }).some(Boolean);
+      if (dialogChanged || todosChanged) schedule();
     });
-    dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden"] });
+    overlays.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden"] });
+    if (!standalone) document.addEventListener("toggle", onToggle, true);
     window.addEventListener("resize", schedule);
     document.addEventListener("visibilitychange", schedule);
     schedule();
@@ -227,12 +256,13 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
       disposed = true;
       cancelAnimationFrame(frame);
       resize.disconnect();
-      dialogs.disconnect();
+      overlays.disconnect();
+      if (!standalone) document.removeEventListener("toggle", onToggle, true);
       window.removeEventListener("resize", schedule);
       document.removeEventListener("visibilitychange", schedule);
       void Promise.resolve(pending).then(() => invoke("web_preview_action", { id, action: "dispose" })).catch(() => {});
     };
-  }, [id, url]);
+  }, [id, url, standalone]);
 
   async function act(action: "refresh" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
     if (busy) return;

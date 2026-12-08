@@ -35,7 +35,8 @@ import { mergeTiedTags, readTiedGroups, type TiedGroup } from "./tied-sessions";
 import { TiedBranches, TiedMemberStrip, TiedMonitorSummary, TiedMonitorTime, useTiedBoardClock, type TiedBoardSession } from "./tied-board";
 import { initialMonitor, MonitorFields, type MonitorConfig, type ProjectMemory, type ProjectMemoryState } from "./tied-monitor";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
-import { DiaBrowserSettings } from "./dia-browser";
+import { PluginsSettings, TodosIsland } from "./todos";
+import { useTodos } from "./todos-controller";
 import { readTiedInbox, tiedExchange, type HostOperation, type MemoryOperation, type TiedHost, type TiedHostCandidate, type TiedInbox, type TiedMessage, type TiedObservation, type TiedRegistration } from "./tied-exchange";
 import { SpaceSettings } from "./space-settings";
 import { SpaceQuotas, type SpaceQuotaTarget } from "./space-quotas";
@@ -58,7 +59,7 @@ import {
   type ListedWebPreview, type WebDestination, type WebPreviewEntry, type WebPreviewSource, type WebWindow,
 } from "./web-preview";
 import { sessionIsLive, useViewedSession, waitingIcon, waitingLabel } from "./agent-attention";
-import { useAgentCompletions, type AgentNotice } from "./agent-completions";
+import { isUnreadActivityNotice, useAgentCompletions, type AgentNotice } from "./agent-completions";
 import { WorkbenchSettings, type WorkbenchDefaults } from "./workbench-settings";
 import { androidClient, invoke, macTerminal, mobileClient } from "./native";
 import { useAndroidBackNavigation } from "./back-navigation";
@@ -2331,10 +2332,12 @@ function App() {
     };
   };
   const noticeItems = defaults.agentNotices
-    ? agentCompletions.notices.filter(({ key }) => !removedKeys.has(key)).map(noticeItem)
+    ? agentCompletions.notices.filter((notice) => isUnreadActivityNotice(notice) && !removedKeys.has(notice.key)).map(noticeItem)
     : [];
   const currentSession = selected && (sessions.find((session) => sessionKey(session) === sessionKey(selected)) ?? selected);
   const highlightedKey = currentSession ? sessionKey(currentSession) : undefined;
+  const otherPaneSession = splitTerminals ? panes[focusedSlot === 0 ? 1 : 0].state.current.selected : null;
+  const otherPaneKey = otherPaneSession ? sessionKey(otherPaneSession) : undefined;
   const activeTieId = highlightedKey ? tiedByKey.get(highlightedKey)?.id : undefined;
   const [foldedActiveTie, setFoldedActiveTie] = useState<string>();
   const tiedClock = useTiedBoardClock(Boolean(activeTieId));
@@ -3039,7 +3042,6 @@ function App() {
     ) ?? null;
     if (spacePreview && !hasTerminal) animateTerminalSpaceChange(100);
   }, [sidebarSpaceId]);
-
   function focusTerminalPane(slot: Slot, typing = false) {
     const pane = panes[slot];
     if (pane !== focusedPaneRef.current) {
@@ -3050,21 +3052,24 @@ function App() {
     }
     if (typing) typeInTerminal(pane);
   }
-
-  const restoredTerminalSpace = useRef("");
+  const restoredTerminalSpace = useRef(""), pendingTodoJump = useRef<WorkspaceSession | undefined>(undefined);
   useEffect(() => {
     const id = spaces.active;
     if (controlBusy.current || !removalsReady) return;
     const changed = restoredTerminalSpace.current !== id;
     const wanted = deckLayout.read(id);
+    const jump = pendingTodoJump.current;
+    const requested = jump && sessionSpace(spaces, sessionKey(jump)) === id ? jump : undefined;
+    if (requested) pendingTodoJump.current = undefined;
     const visible = splitTerminals ? slots : [focusedSlot];
     const targets = visible.flatMap((slot) => {
+      if (requested && slot === focusedSlot) return [{ slot, session: requested }];
       const pane = panes[slot];
       if (pane.state.current.space === id && pane.state.current.link !== "idle") return [];
       const saved = wanted.sessions[slot] ?? (changed && slot === focusedSlot ? lastSpaceSession.current.get(id) : undefined);
       const session = sessions.find((entry) => sessionKey(entry) === saved && sessionSpace(spaces, sessionKey(entry)) === id &&
         !entry.exited && !entry.needsConnection && !unreachable.has(entry.machineId));
-      return session ? [{ slot, session }] : [];
+      return session && (!requested || sessionKey(requested) !== sessionKey(session)) ? [{ slot, session }] : [];
     });
     if (!changed && !targets.length) return;
     restoredTerminalSpace.current = id;
@@ -3074,10 +3079,9 @@ function App() {
     void run(async () => {
       if (changed) animateTerminalSpaceChange();
       for (const pane of old) await detachTerminal(true, true, pane);
-      for (const { slot, session } of targets) await selectSession(session, undefined, slot);
+      for (const { slot, session } of targets) await selectSession(session, undefined, slot, session === requested);
     });
   }, [spaces.active, busy, removalsReady, splitTerminals, focusedSlot, listings]);
-
   function saveSpace(value: string, id?: string) {
     const name = value.trim();
     if (!name) return false;
@@ -3092,7 +3096,6 @@ function App() {
       : [...current.items, { id: created, name }] }));
     return true;
   }
-
   function reorderSpace(id: string, destination: string) {
     updateSpaces((current) => {
       const from = current.items.findIndex((space) => space.id === id);
@@ -3312,17 +3315,26 @@ function App() {
   });
   const railShortcut = shortcutText(shortcutBinding(shortcuts, "sidebar"));
   const previewAccelerator = shortcutAccelerator(shortcutBinding(shortcuts, "refresh"));
+  const todos = useTodos({ phone: mobileClient ? { paired: syncPaired, online: syncConnection === "online", revision: syncRevision.current } : undefined,
+    sessions: sessions.map((s) => ({ key: sessionKey(s), id: s.id, nativeId: s.agentSessionId, machineId: s.machineId,
+    machineLabel: machineName(s.machine), paired: Boolean(s.machine.syncMac), title: titleOf(s), tags: tagsOf(s), exited: s.exited, agent: s.agent,
+    spaceLabel: spaces.items.find(({ id }) => id === sessionSpace(spaces, sessionKey(s)))?.name,
+    online: !s.needsConnection && !unreachable.has(s.machineId),
+    ready: s.activitySource === "cli" && (s.activity === "idle" || s.activity === "background") })),
+    ties: spaces.ties ?? [], jump: (key, group) => {
+      const session = sessions.find((s) => sessionKey(s) === key), destination = sessionSpace(spaces, key);
+      if (!session || controlBusy.current) return;
+      if (group) revealTiedMember(session);
+      if (destination !== spaces.active) { pendingTodoJump.current = session; focusSpace(destination); }
+      else void run(() => selectSession(session, undefined, focusedSlot, true)); } });
   useEffect(() => {
     if (nativeChrome) void invoke("set_preview_accelerator", { accelerator: previewAccelerator ?? null }).catch(() => {});
   }, [previewAccelerator]);
-
-
   const dimensions = {
     "--sidebar-preferred": sidebarWidths.left === undefined ? undefined : sidebarWidths.left + "px",
     "--inspector-preferred": ((webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) === undefined
       ? undefined : ((webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) + "px",
   } as CSSProperties;
-
   const machineManagement = (
         <div className="settings-content">
         <section className="machine-settings" aria-labelledby="machines-title">
@@ -3388,9 +3400,8 @@ function App() {
         </section>
         </div>
   );
-
   return (
-    <main style={dimensions} data-space-color={previewSpaceColor} className={"app" + (railMode ? " sidebar-rail" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
+    <main style={dimensions} data-space-color={previewSpaceColor} className={"app" + (railMode ? " sidebar-rail" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}><TodosIsland todo={todos} alignRight={hdAndroid && landscapeAndroid} />
       <aside ref={sidebarPanel} className={"sidebar" + (railMode ? " is-rail" : "")} aria-label={railMode ? uiText("会话窄栏", "Session rail") : uiText("会话侧栏", "Session sidebar")}>
         <header className="brand" data-tauri-drag-region={windowDrag}>
           {railMode ? (
@@ -3552,6 +3563,7 @@ function App() {
                                     data-attention={(!expanded && (groupRailStatus === "waiting" || groupHasReview)) || undefined}
                                     aria-expanded={expanded} aria-controls={groupId}
                                     aria-current={!expanded && groupHasCurrent || undefined}
+                                    data-pane-open={!expanded && !groupHasCurrent && groupSessions.some((session) => sessionKey(session) === otherPaneKey) || undefined}
                                     aria-label={[
                                       expanded ? uiText("折叠分组", "Collapse group") : uiText("展开分组", "Expand group"),
                                       group.description ?? group.title,
@@ -3642,6 +3654,7 @@ function App() {
                                             data-attention={(blockRailStatus === "waiting" || blockReview || blockApprovals > 0) || undefined}
                                             aria-expanded={false} aria-controls={membersId}
                                             aria-current={blockHasCurrent || undefined}
+                                            data-pane-open={!blockHasCurrent && block.sessions.some((session) => sessionKey(session) === otherPaneKey) || undefined}
                                             aria-label={[uiText("展开 Tied 组", "Expand Tied group"), blockLabel, uiText(`${block.sessions.length} 名成员`, `${block.sessions.length} members`), blockReview && uiText("待检查", "Ready for review")].filter(Boolean).join(" · ")}
                                             onClick={() => {
                                               if (activeTie) setFoldedActiveTie(undefined);
@@ -3745,7 +3758,7 @@ function App() {
                                                 data={tileData}
                                                 shortLabel={shortLabel}
                                                 disambig={disambig}
-                                                current={Boolean(currentSession && sessionKey(currentSession) === key)}
+                                                current={highlightedKey === key} paneOpen={otherPaneKey === key}
                                                 animate={railAnimate}
                                                 onSelect={tileData.onSelect}
                                                 onHoverOpen={scheduleRailHoverOpen}
@@ -3826,6 +3839,7 @@ function App() {
                                 <button type="button" className={folded ? "nav-row session-row tied-folded-row" : "tied-group-meta"}
                                 aria-expanded={!folded} aria-controls={membersId}
                                 aria-current={folded && Boolean(currentSession && tiedByKey.get(sessionKey(currentSession))?.id === tied.id) || undefined}
+                                data-pane-open={folded && !activeTie && block.sessions.some((session) => sessionKey(session) === otherPaneKey) || undefined}
                                 aria-label={[folded ? uiText("展开 Tied 组", "Expand Tied group") : uiText("收起 Tied 组", "Collapse Tied group"),
                                   foldedTitle, label, machineLabel, folded && stateLabel, review && uiText("待检查", "Ready for review")].filter(Boolean).join(" · ")}
                                 title={[foldedTitle, label, machineLabel, ...tied.tags, folded && stateLabel].filter(Boolean).join(" · ")}
@@ -3895,8 +3909,8 @@ function App() {
                                 const tooltip = roleLabel ? [roleLabel, description].join("\n") : description;
                                 return (
                                   <div className="machine-item session-item" key={key} title={roleLabel ? tooltip : undefined}>
-                                    <button className="nav-row session-row" data-session-key={key}
-                                      onContextMenu={(event) => { const actions = event.currentTarget.parentElement?.querySelector(".session-more"); if (actions instanceof HTMLElement && !busy) { event.preventDefault(); actions.click(); } }} aria-current={currentSession ? sessionKey(currentSession) === key : false} draggable={splitTerminals}
+                                    <button className="nav-row session-row" data-session-key={key} data-pane-open={otherPaneKey === key || undefined}
+                                      onContextMenu={(event) => { const actions = event.currentTarget.parentElement?.querySelector(".session-more"); if (actions instanceof HTMLElement && !busy) { event.preventDefault(); actions.click(); } }} aria-current={highlightedKey === key} draggable={splitTerminals}
                                       onDragStart={(event) => { event.dataTransfer.setData(sessionDragType, key); event.dataTransfer.effectAllowed = "move"; }}
                                       disabled={busy || (session.exited && !resumable)} onClick={() => void run(() => selectSession(session))} title={tooltip}>
                                       {status === "waiting" ? <WaitGlyph className="session-wait-glyph" role="img" aria-label={statusLabel}><title>{statusLabel}</title></WaitGlyph>
@@ -3954,14 +3968,7 @@ function App() {
                 waitingReason: session.waitingReason, instruction: session.instruction,
                 state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running",
               }))}
-              finished={noticeItems.map((item) => ({
-                key: item.key,
-                title: item.title,
-                context: item.context,
-                status: item.status, notice: item.notice,
-                exited: item.notice.kind === "exited",
-                available: item.available,
-              }))}
+              finished={noticeItems}
               viewedKey={viewedKey}
               busy={busy}
               animate={railAnimate}
@@ -4221,7 +4228,7 @@ function App() {
             <button type="button" aria-pressed={settingsTab === "sync"} onClick={() => setSettingsTab("sync")}>
               {uiText("局域网同步", "LAN sync")}{androidUpdate.update && <span className="completion-dot" aria-label={uiText("有可用更新", "Update available")} />}
             </button>
-            {nativeChrome && <button type="button" aria-pressed={settingsTab === "plugins"} onClick={() => setSettingsTab("plugins")}>{uiText("插件", "Plugins")}</button>}
+            <button type="button" aria-pressed={settingsTab === "plugins"} onClick={() => setSettingsTab("plugins")}>{uiText("插件", "Plugins")}</button>
             <button type="button" aria-pressed={settingsTab === "shortcuts"} onClick={() => setSettingsTab("shortcuts")}>{uiText("快捷键", "Shortcuts")}</button>
             <button type="button" aria-pressed={settingsTab === "about"} onClick={() => setSettingsTab("about")}>{uiText("关于", "About")}</button>
           </nav>
@@ -4250,7 +4257,7 @@ function App() {
                 })}
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
             : settingsTab === "machines" ? machineManagement
-            : settingsTab === "plugins" && nativeChrome ? <DiaBrowserSettings />
+            : settingsTab === "plugins" ? <PluginsSettings todo={todos} dia={nativeChrome} openSync={() => setSettingsTab("sync")} />
             : settingsTab === "shortcuts" ? <ShortcutSettings settings={shortcuts} change={setShortcuts} split={layoutSupported} />
             : settingsTab === "about" ? (
               <section className="about-panel" aria-label={uiText("关于 Happiest", "About Happiest")}>

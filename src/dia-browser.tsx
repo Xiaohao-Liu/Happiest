@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, ChevronRight, Copy, FolderOpen, LoaderCircle, PackageCheck, Puzzle, Unplug } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Copy, FolderOpen, LoaderCircle, PackageCheck, Puzzle, Unplug } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { pollWhileVisible } from "./activity-state";
 import { keepUnchanged } from "./polling-value";
+import { PluginDetail, PluginEntry, PluginList } from "./plugin-settings";
 import { uiText } from "./ui-language";
 
 type Site = { host: string; grantedAt: string; by: string };
@@ -51,7 +52,7 @@ const agentNote = (command: string) => uiText(
   `Use the ${command} command to read web pages through my Dia browser with my logins. Run ${command} --help first. I approve each new site in Dia.`,
 );
 
-export function DiaBrowserSettings() {
+export function DiaBrowserSettings({ listPrefix }: { listPrefix?: ReactNode }) {
   const [status, setStatus] = useState<DiaBrowserStatus | null>(null);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
@@ -61,12 +62,9 @@ export function DiaBrowserSettings() {
   const busy = useRef(false);
   const revision = useRef(0);
   const entry = useRef<HTMLButtonElement>(null);
-  const back = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
-
   useLayoutEffect(() => {
-    if (details) back.current?.focus();
-    else if (restoreFocus.current) {
+    if (!details && restoreFocus.current) {
       restoreFocus.current = false;
       entry.current?.focus();
     }
@@ -110,10 +108,9 @@ export function DiaBrowserSettings() {
     void navigator.clipboard.writeText(text).then(() => setCopied(key), () => setError(uiText("无法复制到剪贴板。", "Could not copy to the clipboard.")));
   }
 
-  if (!status) return <div className="settings-content"><section>
-    <h3>{uiText("Dia 浏览器", "Dia browser")}</h3>
-    <p className="settings-note" role="status">{uiText("正在读取 Dia 浏览器状态…", "Checking the Dia browser…")}</p>
-  </section></div>;
+  if (!status) return <PluginList>{listPrefix}
+    <PluginEntry name={uiText("Dia 浏览器", "Dia browser")} icon={Puzzle} status={uiText("正在读取状态…", "Checking status…")} />
+  </PluginList>;
 
   const installed = status.installedVersion != null;
   const name = uiText("Dia 浏览器", "Dia browser");
@@ -125,24 +122,16 @@ export function DiaBrowserSettings() {
   }
 
   if (!details || !installed) {
-    const summary = <><Puzzle className="plugin-entry-icon" aria-hidden="true" />
-      <span className="plugin-entry-name"><strong>{name}</strong>
-        <small>{installed ? uiText("已安装", "Installed") : uiText("未安装", "Not installed")}</small></span></>;
-    return <div className="settings-content">
-      <section aria-label={uiText("插件管理", "Manage plugins")}>
-        <div className="plugin-entry">
-          {installed ? <button ref={entry} type="button" className="plugin-entry-info"
-            disabled={Boolean(pending)} onClick={() => { setConfirmUninstall(false); setError(""); setDetails(true); }}>
-            {summary}<ChevronRight className="plugin-entry-arrow" aria-hidden="true" />
-          </button> : <div className="plugin-entry-info">{summary}</div>}
-          {installed ? <button type="button" className="compact" disabled={Boolean(pending)}
-            onClick={() => { setError(""); setConfirmUninstall(true); }}>
-            {uiText("卸载", "Uninstall")}
-          </button> : <button type="button" className="compact primary" disabled={Boolean(pending)}
-            onClick={() => void run("install", () => invoke<DiaBrowserStatus>("dia_browser_install"))}>
-            {pending === "install" && <LoaderCircle className="spinner" aria-hidden="true" />}{uiText("安装", "Install")}
-          </button>}
-        </div>
+    return <PluginList>{listPrefix}
+        <PluginEntry name={name} icon={Puzzle} status={installed ? uiText("已安装", "Installed") : uiText("未安装", "Not installed")}
+          entry={entry} disabled={Boolean(pending)}
+          open={installed ? () => { setConfirmUninstall(false); setError(""); setDetails(true); } : undefined}
+          action={installed ? <button type="button" className="compact" disabled={Boolean(pending)}
+            onClick={() => { setError(""); setConfirmUninstall(true); }}>{uiText("卸载", "Uninstall")}</button>
+            : <button type="button" className="compact primary" disabled={Boolean(pending)}
+              onClick={() => void run("install", () => invoke<DiaBrowserStatus>("dia_browser_install"))}>
+                {pending === "install" && <LoaderCircle className="spinner" aria-hidden="true" />}{uiText("安装", "Install")}
+              </button>} />
         {installed && confirmUninstall && <>
           <p className="settings-note">{uiText("如需清除 Dia 中的插件条目，请打开 Dia 的扩展页。",
             "To remove the extension entry from Dia, open Dia’s extensions page.")}</p>
@@ -155,9 +144,8 @@ export function DiaBrowserSettings() {
             </button>
           </div>
         </>}
-      </section>
       {error && <p className="form-error" role="alert">{error}</p>}
-    </div>;
+    </PluginList>;
   }
 
   const extension = status.extension;
@@ -166,17 +154,7 @@ export function DiaBrowserSettings() {
     : uiText("未连接 · 打开 Dia 并启用 Dia Browser 插件", "Not connected · open Dia and enable the Dia Browser extension");
 
   return (
-    <div className="settings-content" onKeyDown={(event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeDetails();
-      }
-    }}>
-      <div className="plugin-detail-nav">
-        <button ref={back} type="button" className="text-button" onClick={closeDetails}>
-          <ArrowLeft aria-hidden="true" />{uiText("返回插件列表", "Back to plugins")}
-        </button>
-      </div>
+    <PluginDetail close={closeDetails}>
       <section className="dia-browser-settings" aria-labelledby="dia-browser-heading">
         <h3 id="dia-browser-heading">{name}</h3>
         <div className="settings-row">
@@ -267,6 +245,6 @@ export function DiaBrowserSettings() {
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
       </section>
-    </div>
+    </PluginDetail>
   );
 }

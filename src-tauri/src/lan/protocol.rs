@@ -200,6 +200,14 @@ pub enum Request {
         session_id: String,
         action: MacFileAction,
     },
+    MacTodos { action: crate::todos::Action },
+    WatchMacTodos,
+    WatchSharedTodos,
+    SendSharedTodo {
+        writer_key: String,
+        today: String,
+        instruction: Option<String>,
+    },
     AndroidReport {
         device: AndroidDevice,
         ready: Option<Uuid>,

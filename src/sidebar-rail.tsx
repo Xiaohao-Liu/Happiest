@@ -1,6 +1,6 @@
 import { sessionDragType } from "./terminal-deck";
 import { waitingIcon, waitingLabel, type WaitingReason } from "./agent-attention";
-import type { AgentNotice } from "./agent-completions";
+import { isUnreadActivityNotice, type AgentNotice } from "./agent-completions";
 import { ArrowRightLeft, Bell, BellOff, Check, CheckCheck, Circle, CircleAlert, CircleStop, ClipboardCheck, Ellipsis, Ghost, LayoutGrid, Link2, LoaderCircle, Mail, PanelLeftOpen, Pencil, Pin, PinOff, RefreshCw, Server, Settings, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { AgentLogo } from "./agent-logo";
@@ -125,6 +125,7 @@ export function RailSessionTile({
   shortLabel,
   disambig,
   current,
+  paneOpen,
   animate,
   onSelect,
   onHoverOpen,
@@ -135,6 +136,7 @@ export function RailSessionTile({
   shortLabel: string;
   disambig?: string;
   current: boolean;
+  paneOpen?: boolean;
   animate: boolean;
   onSelect: () => void;
   onHoverOpen: (anchor: HTMLElement, data: RailCardData) => void;
@@ -230,6 +232,7 @@ export function RailSessionTile({
       data-review={needsReview || undefined}
       data-attention={needsAttention || undefined}
       aria-current={current || undefined}
+      data-pane-open={paneOpen || undefined}
       aria-label={accessibleName}
       disabled={data.disabled}
       onClick={handleClick}
@@ -514,7 +517,6 @@ export type RailActivityFinishedItem = {
   title: string;
   context: string;
   status: string;
-  exited: boolean;
   notice: AgentNotice;
   available: boolean;
 };
@@ -539,12 +541,12 @@ export function RailActivityPopover({
   const id = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const waiting = active.filter((item) => item.state === "waiting");
-  const unread = finished.filter(({ notice }) => !notice.read && notice.kind !== "waiting");
+  const unread = finished.filter(({ notice }) => isUnreadActivityNotice(notice));
   const running = active.filter((item) => item.state === "running");
   const background = active.filter((item) => item.state === "background");
-  const items: (RailActivityActiveItem | RailActivityFinishedItem)[] = [...finished, ...waiting, ...running, ...background];
+  const items = [...unread, ...waiting, ...running, ...background];
 
-  if (waiting.length === 0 && finished.length === 0) return null;
+  if (!items.length) return null;
 
   function place(event: MouseEvent<HTMLButtonElement>) {
     const panel = panelRef.current;
@@ -562,8 +564,8 @@ export function RailActivityPopover({
   }
 
   const label = uiText(
-    `会话活动：${waiting.length} 个待确认，${unread.length} 条未读`,
-    `Session activity: ${waiting.length} need input, ${unread.length} unread`,
+    `会话活动：${waiting.length} 个待确认，${running.length} 个运行中，${background.length} 个后台，${unread.length} 条未读`,
+    `Session activity: ${waiting.length} need input, ${running.length} running, ${background.length} in the background, ${unread.length} unread`,
   );
 
   return (
@@ -574,6 +576,8 @@ export function RailActivityPopover({
         popoverTarget={id}
         onClick={place}>
         {waiting.length > 0 && <span className="running-sessions-waiting"><CircleAlert aria-hidden="true" />{waiting.length}</span>}
+        {running.length > 0 && <span className="running-sessions-live"><LoaderCircle className={animate ? "rail-activity-spin" : undefined} aria-hidden="true" />{running.length}</span>}
+        {background.length > 0 && <span className="running-sessions-live"><Circle aria-hidden="true" />{background.length}</span>}
         {unread.length > 0 && <span className="running-sessions-finish"><Check aria-hidden="true" />{unread.length}</span>}
       </button>
       <div id={id} ref={panelRef} popover="auto" className="rail-activity-popover" role="region" aria-label={uiText("会话活动", "Session activity")}>
@@ -589,16 +593,16 @@ export function RailActivityPopover({
           {items.map((item) => {
             const complete = "status" in item;
             const needsInput = !complete && item.state === "waiting";
-            const WaitGlyph = waitingIcon(complete && item.notice.kind === "waiting" ? item.notice.reason : !complete ? item.waitingReason : undefined);
+            const WaitGlyph = waitingIcon(complete ? undefined : item.waitingReason);
             const inBackground = !complete && item.state === "background";
-            const exited = complete && item.exited;
+            const exited = complete && item.notice.kind === "exited";
             const statusText = complete ? item.status : needsInput ? waitingLabel(item.waitingReason)
               : inBackground ? uiText("后台任务运行中", "Background tasks running") : uiText("运行中", "Running");
             const detail = statusText;
             return (
               <li key={item.key + (complete ? ":" + item.notice.kind + ":" + item.notice.at : ":running")}>
                 <button type="button" className="running-session-row"
-                  data-finished={complete && !item.notice.read || undefined}
+                  data-finished={complete || undefined}
                   data-waiting={needsInput || undefined}
                   data-background={inBackground || undefined}
                   data-exited={exited || undefined}
@@ -609,8 +613,7 @@ export function RailActivityPopover({
                   onClick={() => choose(item.key)}>
                   <span className="running-session-status" aria-hidden="true">
                     {exited ? <CircleStop className="running-sessions-exited" />
-                      : complete && item.notice.kind === "waiting" ? <WaitGlyph />
-                    : complete ? <Check className={!item.notice.read ? "running-sessions-finish" : undefined} />
+                      : complete ? <Check className="running-sessions-finish" />
                       : needsInput ? <WaitGlyph className="running-sessions-waiting" />
                       : inBackground ? <Circle className="running-sessions-live" />
                       : <LoaderCircle className={"running-sessions-spinner" + (animate ? " rail-activity-spin" : "")} />}

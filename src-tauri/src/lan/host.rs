@@ -166,6 +166,7 @@ struct HostShared {
     workspace_path: PathBuf,
     published: Arc<Mutex<Published>>,
     removals: Arc<crate::session_removal::Removals>,
+    machines: Arc<Mutex<HashMap<String, crate::ssh::Machine>>>,
     devices: Devices,
     terminal_slots: Semaphore,
     guard: Guard,
@@ -265,6 +266,7 @@ impl Host {
             workspace_path: storage(app, WORKSPACE_RECORD)?,
             published: app.state::<LanState>().published.clone(),
             removals: app.state::<AppState>().removals.clone(),
+            machines: app.state::<AppState>().machines.clone(),
             devices: Devices::default(),
             terminal_slots: Semaphore::new(12),
             guard: Guard::default(),
@@ -470,6 +472,23 @@ async fn serve(
 }
 
 impl HostShared {
+    fn todo_writer(&self, expected: &str) -> Result<(crate::ssh::Machine, String), SshError> {
+        let [machine, session] = {
+            let published = self.published.lock().unwrap();
+            let current = published.todos.borrow();
+            let writer = current.as_ref().filter(|board| board.enabled && board.accepts_instructions)
+                .and_then(|board| board.writer_key.as_deref()).ok_or("Mac 上的 Todos 尚未配置写入会话。")?;
+            if expected != writer {
+                return Err("Mac 上的 Todos 写入会话已更换，请同步后重试。".into());
+            }
+            crate::session_removal::parse_key(writer).ok_or("无效的 Todos 写入会话。")?
+        };
+        if self.removals.contains(&machine, &session) {
+            return Err("Todos 写入会话已移除。".into());
+        }
+        Ok((crate::machine_for(&self.machines, &machine)?, session))
+    }
+
     fn allowed(&self, token: Option<uuid::Uuid>) -> bool {
         let auth = self.authorization.lock().unwrap();
         !auth.stopped && token.is_some_and(|token| auth.identity.devices.contains(&token))
@@ -603,7 +622,8 @@ async fn handle(
             protocol::send(&mut stream, &shared.report(token, device, ready)).await
         }
         Request::AndroidDownload { id } => shared.devices.download(&mut stream, token, id).await,
-        Request::MacTerminal { .. } | Request::MacFiles { .. } if !terminal_allowed => {
+        Request::MacTerminal { .. } | Request::MacFiles { .. } | Request::MacTodos { .. }
+            | Request::WatchMacTodos | Request::WatchSharedTodos | Request::SendSharedTodo { .. } if !terminal_allowed => {
             protocol::send(
                 &mut stream,
                 &Reply::Err("请重新扫描 Mac 二维码，授权访问本机终端。".into()),
@@ -635,6 +655,32 @@ async fn handle(
         Request::MacFiles { session_id, action } => {
             stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
             super::terminal::serve_files(&mut stream, &session_id, action).await
+        }
+        Request::MacTodos { action } => {
+            let reply = crate::ssh::Machine::local().todos_action(action).await;
+            protocol::send(&mut stream, &reply).await
+        }
+        Request::WatchMacTodos => {
+            let Ok(_permit) = shared.terminal_slots.try_acquire() else {
+                return protocol::send(&mut stream, &Reply::Err("Mac 的连接数已满。".into())).await;
+            };
+            super::todos::serve(&mut stream, || shared.allowed(Some(token))).await
+        }
+        Request::WatchSharedTodos => {
+            let Ok(_permit) = shared.terminal_slots.try_acquire() else {
+                return protocol::send(&mut stream, &Reply::Err("Mac 的连接数已满。".into())).await;
+            };
+            let board = shared.published.lock().unwrap().todos.subscribe();
+            super::todos::serve_shared(&mut stream, board, || shared.allowed(Some(token))).await
+        }
+        Request::SendSharedTodo { writer_key, today, instruction } => {
+            let reply = match shared.todo_writer(&writer_key) {
+                Ok((machine, session_id)) => machine.todos_action(crate::todos::Action::RequestUpdate {
+                    session_id, today: Some(today), instruction,
+                }).await,
+                Err(error) => Err(error),
+            };
+            protocol::send(&mut stream, &reply).await
         }
         request => {
             let reply = shared.dispatch(request, terminal_allowed).map(|mut value| {
@@ -717,6 +763,7 @@ mod tests {
         let shared = Arc::new(HostShared {
             path: folder.path().join("host.json"),
             removals: Default::default(),
+            machines: Default::default(),
             authorization: Mutex::new(Authorization {
                 identity,
                 offer: None,
@@ -898,6 +945,7 @@ mod tests {
             }),
             published: Arc::new(Mutex::new(published)),
             removals: Default::default(),
+            machines: Default::default(),
             devices: Devices::default(),
             terminal_slots: Semaphore::new(12),
             guard: Guard::default(),
@@ -954,6 +1002,36 @@ mod tests {
         assert_eq!(first["mac"]["username"], "developer");
         assert_eq!(first["mac"]["sessions"][0]["id"], mac_session_id);
         assert_eq!(first["mac"]["terminalAccess"], true);
+
+        // A paired reader follows the Mac's published board, even when the
+        // configured writer and its files live on an SSH machine.
+        let state = LanState { published: shared.published.clone(), ..LanState::default() };
+        let board = crate::todos::SharedTodos {
+            enabled: true,
+            writer_key: Some(crate::session_removal::key("dev@server", &mac_session_id)),
+            accepts_instructions: true,
+            snapshot: Some(json!({"content":{"version":2,"date":"2026-12-07","items":[],
+                "plans":[{"date":"2026-12-08","summary":"Review"}]},"done":[],"updatedAt":7})),
+        };
+        assert!(open(None, Request::WatchSharedTodos).await.is_err());
+        super::super::publish_todos(&state, board.clone());
+        let send_todo = |writer_key| Request::SendSharedTodo {
+            writer_key, today: "2026-12-08".into(), instruction: Some("调整下午的行程".into()),
+        };
+        let writer_key = board.writer_key.clone().unwrap();
+        assert!(open(None, send_todo(writer_key.clone())).await.is_err());
+        let stale = open(Some(token), send_todo(crate::session_removal::key("local", &mac_session_id))).await.err().unwrap();
+        assert!(matches!(stale, SshError::Message { message } if message.contains("写入会话已更换")));
+        let offline = open(Some(token), send_todo(writer_key)).await.err().unwrap();
+        assert!(matches!(offline, SshError::Message { message } if message.contains("请先连接 SSH")));
+        let (mut stream, _) = open(Some(token), Request::WatchSharedTodos).await.unwrap();
+        let read_board = |reply: Reply| serde_json::from_value::<crate::todos::SharedTodos>(reply.unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(read_board(protocol::receive(&mut stream).await.unwrap())).unwrap(),
+            serde_json::to_value(&board).unwrap());
+        super::super::publish_todos(&state, crate::todos::SharedTodos { enabled: false, ..board });
+        let disabled = read_board(timeout(Duration::from_secs(2), protocol::receive(&mut stream)).await.unwrap().unwrap());
+        assert!(!disabled.enabled && disabled.writer_key.is_none() && disabled.snapshot.is_none());
+        drop(stream);
 
         let profile = Profile {
             host: "phone-server.local".into(),
@@ -1076,6 +1154,7 @@ mod tests {
         let shared = Arc::new(HostShared {
             path: folder.path().join("host.json"),
             removals: Default::default(),
+            machines: Default::default(),
             authorization: Mutex::new(Authorization {
                 identity,
                 offer: None,
@@ -1309,6 +1388,7 @@ mod tests {
         let shared = Arc::new(HostShared {
             path: folder.path().join("host.json"),
             removals: Default::default(),
+            machines: Default::default(),
             authorization: Mutex::new(Authorization {
                 identity,
                 offer: None,

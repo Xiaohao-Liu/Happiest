@@ -338,6 +338,7 @@ pub struct Published {
     pub details: HashMap<String, SessionDetails>,
     pub mac: Option<LocalMac>,
     pub session_catalog: HashMap<String, Vec<SessionRecord>>,
+    pub todos: tokio::sync::watch::Sender<Option<crate::todos::SharedTodos>>,
 }
 
 #[cfg(desktop)]

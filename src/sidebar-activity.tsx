@@ -1,7 +1,7 @@
 import { waitingIcon, waitingLabel, type WaitingReason } from "./agent-attention";
 import { Check, CheckCheck, ChevronUp, Circle, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import type { AgentNotice } from "./agent-completions";
+import { isUnreadActivityNotice, type AgentNotice } from "./agent-completions";
 import { useActivity } from "./activity-state";
 import { uiText } from "./ui-language";
 
@@ -31,10 +31,10 @@ export function SidebarActivity({ active, finished, viewedKey, busy, defaultExpa
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const waiting = active.filter((item) => item.state === "waiting");
-  const unread = finished.filter(({ notice }) => !notice.read && notice.kind !== "waiting");
+  const unread = finished.filter(({ notice }) => isUnreadActivityNotice(notice));
   const running = active.filter((item) => item.state === "running");
   const background = active.filter((item) => item.state === "background");
-  const items = [...finished, ...waiting, ...running, ...background];
+  const items = [...unread, ...waiting, ...running, ...background];
   const previews = [...waiting, ...unread, ...running, ...background];
   const next = previews.length ? previews[index % previews.length] : undefined;
   const latestFinish = unread[0]?.notice;
@@ -95,21 +95,20 @@ export function SidebarActivity({ active, finished, viewedKey, busy, defaultExpa
           {items.map((item) => {
             const complete = "notice" in item;
             const needsInput = !complete && item.state === "waiting";
-            const WaitGlyph = waitingIcon(complete && item.notice.kind === "waiting" ? item.notice.reason : !complete ? item.waitingReason : undefined);
+            const WaitGlyph = waitingIcon(complete ? undefined : item.waitingReason);
             const inBackground = !complete && item.state === "background";
             const exited = complete && item.notice.kind === "exited";
             const status = complete ? item.status : needsInput ? waitingLabel(item.waitingReason)
               : inBackground ? backgroundLabel : uiText("运行中", "Running");
             const detail = status;
             return <li key={item.key + (complete ? ":" + item.notice.kind + ":" + item.notice.at : ":running")}>
-              <button type="button" className="running-session-row" data-finished={complete && !item.notice.read} data-waiting={needsInput || undefined} data-background={inBackground || undefined} data-exited={exited || undefined}
+              <button type="button" className="running-session-row" data-finished={complete || undefined} data-waiting={needsInput || undefined} data-background={inBackground || undefined} data-exited={exited || undefined}
                 disabled={busy || (complete && !item.available)} aria-current={item.key === viewedKey}
                 aria-label={[item.title, status, !complete && item.instruction].filter(Boolean).join(" · ")}
                 title={[item.title, item.context, detail].filter(Boolean).join(" · ")} onClick={() => onSelect(item.key)}>
                 <span className="running-session-status" aria-hidden="true">
                   {exited ? <CircleStop className="running-sessions-exited" />
-                    : complete && item.notice.kind === "waiting" ? <WaitGlyph />
-                    : complete ? <Check className={!item.notice.read ? "running-sessions-finish" : undefined} />
+                    : complete ? <Check className="running-sessions-finish" />
                     : needsInput ? <WaitGlyph className="running-sessions-waiting" aria-hidden="true" />
                     : inBackground ? <Circle className="running-sessions-live" />
                     : <LoaderCircle className="running-sessions-spinner" />}

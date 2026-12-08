@@ -2,28 +2,151 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.30 — 2026-12-07
+## 0.2.48 — 2026-12-08
+
+- The Todos composer shows the refresh icon while empty or whitespace-only and the paper plane when there is a message to send.
+- Inline session links in mobile Todos fit within the text line height. Long names truncate, and tapping the link still opens the session.
+- Checks: `npm run build` and `cargo test --lib` (52 passed, 20 ignored). Headless checks covered both composer actions, whitespace, clearing and failed sends, and inline link sizing, truncation and navigation in Android phone and HD layouts. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.48/Happiest.app`, `dist-mobile/releases/0.2.48/Happiest-Android-arm64.apk`.
+
+## 0.2.47 — 2026-12-08
+
+- The Todos island fades and resizes smoothly between the time range and the task title. It follows the system's reduced-motion setting.
+- The empty input line at the bottom of the Todos panel shows a caret. Click to type and send with the paper plane at the right or Enter. Android sends through its paired Mac to the Mac's current Todos writer.
+- Checks: `npm run build` and `cargo test --lib` (52 passed, 20 ignored). Headless checks covered the transition, idle and focused caret, Mac and Android sending, and Android compatibility with an older Mac. LAN tests covered unauthorized devices and stale writer selections. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.47/Happiest.app`, `dist-mobile/releases/0.2.47/Happiest-Android-arm64.apk`.
+
+## 0.2.46 — 2026-12-08
+
+- The Todos island shows the current or next item's time range and reveals its title on hover or keyboard focus.
+- The Mac Todos panel has a one-line composer and a paper-plane button. Send a plan instruction or leave the field empty to request a regular update. Failed sends preserve the draft. The composer can also request the first plan.
+- Checks: `npm run build`, `cargo test --lib` (52 passed, 20 ignored), and eight frontend unit tests passed. Headless checks verified the island, composer, keyboard submission and Android layouts. The local and loopback SSH integration test verified that the configured writer received the exact Chinese instruction and published a plan. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.46/Happiest.app`, `dist-mobile/releases/0.2.46/Happiest-Android-arm64.apk`.
+
+## 0.2.45 — 2026-12-08
+
+- Fixed a false sign-in prompt in Todos when the Codex wrapper could not find Homebrew's Node.js in a Finder-launched app. Login checks and model calls now use the same CLI search path, and settings distinguish launch failures from a signed-out CLI.
+- Checks: `npm run build` and `cargo test --lib` (52 passed, 20 ignored). Verified Codex 0.174.0 in an isolated PTY with a Finder-style PATH, and checked all four availability states in the settings UI. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.45/Happiest.app`, `dist-mobile/releases/0.2.45/Happiest-Android-arm64.apk`.
+
+## 0.2.44 — 2026-12-08
+
+- Restored the 0.2.41 preview behavior. An overlapping docked page temporarily hides and returns in place when Todos closes.
+- The Mac Todos panel again has a refresh button next to the date picker. It asks the configured Agent to update and reports whether the request was sent. The existing Todos icon is retained.
+- Checks: `npm run build` and `cargo test --lib` (51 passed, 20 ignored). Headless checks verified update routing, pending and error states, preview restoration, standalone pinning, and desktop and Android layouts. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.44/Happiest.app`, `dist-mobile/releases/0.2.44/Happiest-Android-arm64.apk`.
+
+## 0.2.43 — 2026-12-08
+
+- Todos opens in its usual position above the docked macOS web preview. Only the overlapping portion of the webpage is masked. The rest of the page stays visible and interactive, and pinned standalone browser windows keep their ordering.
+- Checks: `npm run build` and `cargo test --lib` (51 passed, 20 ignored). Headless frontend checks covered overlay geometry, resizing, date navigation and Android layouts. An isolated macOS WebKit check verified the rounded native mask, click routing above and outside it, and clearing the mask. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.43/Happiest.app`, `dist-mobile/releases/0.2.43/Happiest-Android-arm64.apk`.
+
+## 0.2.42 — 2026-12-07
+
+- The Todos panel moves left as needed to fit beside the right-hand web preview. Both remain visible and usable, including in narrow windows. Pinned standalone windows keep their ordering.
+- Checks: `npm run build` and `cargo test --lib` (51 passed, 20 ignored). Headless checks verified narrow and wide windows, live resizing, date switching without a native preview hide or reload, Android layouts, and the standalone pin action. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.42/Happiest.app`, `dist-mobile/releases/0.2.42/Happiest-Android-arm64.apk`.
+
+## 0.2.41 — 2026-12-07
+
+- Todos stays above the docked web preview. An overlapping page is temporarily hidden and returns in place when Todos closes. Pinned standalone browser windows keep their native ordering.
+- Checks: `npm run build` and `cargo test --lib` (51 passed, 20 ignored). A headless app fixture verified clickable Todos controls, preview hiding and restoration with the same view ID, resizing, date switching, and the standalone pin action. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.41/Happiest.app`, `dist-mobile/releases/0.2.41/Happiest-Android-arm64.apk`.
+
+## 0.2.40 — 2026-12-07
+
+- The top Todos island now uses pure black in dark mode and pure white in light mode, including on hover.
+- Checks: `npm run build` and `cargo test --lib` (51 passed, 20 ignored). Headless checks verified exact island and panel colors, desktop hover, and the existing desktop and Android layouts. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.40/Happiest.app`, `dist-mobile/releases/0.2.40/Happiest-Android-arm64.apk`.
+
+## 0.2.39 — 2026-12-07
+
+- Todos opens at the lower right in Android HD landscape for easier right-handed use. It stays centered in portrait and follows rotation while open.
+- The Todos panel uses a pure black background in dark mode and pure white in light mode.
+- Checks: `npm run build`, `cargo test --lib` (51 passed, 20 ignored), and five Todos frontend tests passed. Headless checks verified both backgrounds, HD rotation, placement at 80% scale, and date navigation and dismissal. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.39/Happiest.app`, `dist-mobile/releases/0.2.39/Happiest-Android-arm64.apk`.
+
+## 0.2.38 — 2026-12-07
+
+- Todos opens directly to the plan, with Today, Tomorrow and 2 weeks as its only top controls. Click outside or press Escape to dismiss it.
+- Date changes slide in sequence and respect reduced motion. The full preface and afterword scroll with the plan. Use the Todos plugin settings to request an update.
+- Checks: `npm run build`, `cargo test --lib` (51 passed, 20 ignored), the paired-phone terminal integration test, and eight frontend tests. Headless checks covered date transitions, reduced motion, full notes, date drilldown and dismissal across desktop, Android phone and HD layouts. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.38/Happiest.app`, `dist-mobile/releases/0.2.38/Happiest-Android-arm64.apk`.
+
+## 0.2.37 — 2026-12-07
+
+- Android automatically follows Todos from its paired Mac, including plans collected from a writer session on an SSH machine. The Mac manages the writer and update settings.
+- Android keeps the last synced plan while offline. The cache belongs to the pairing and is cleared on unpair. Turning off Todos on the Mac hides its entry on the phone.
+- Checks: `npm run build`, `cargo test --lib` (51 passed, 20 ignored), including the paired TLS stream, disabled-state publication, and cache identity tests. Eight frontend tests passed. On the signed Android APK, a headless emulator and TLS Mac fixture verified first sync, live changes, disabling, reconnect and cached viewing after an offline restart. Mac app and Android signatures verified.
+- Artifacts: `dist-mobile/releases/0.2.37/Happiest.app`, `dist-mobile/releases/0.2.37/Happiest-Android-arm64.apk`.
+
+## 0.2.36 — 2026-12-07
+
+- Todos adds Today, Tomorrow and a rolling 14-day view. Tomorrow opens with its first task expanded. The overview shows daily summaries and opens dated details with a return to the previous scroll position.
+- `happiest-todos` v2 writes dated plans and receives the app's local date and preview range in update prompts. Legacy day-only writes preserve other dates and stable completion IDs.
+- Checks: `npm run build`, `cargo test --lib` (50 passed, 20 ignored), 8 frontend tests and 5 helper tests. Verified the helper in an isolated PTY, the update date range in local and loopback SSH writer tests, and the date views, drilldown, saved legacy plan and future Tied links in headless desktop, Android phone and HD layouts.
+- Artifacts: `dist-mobile/releases/0.2.36/Happiest.app`, `dist-mobile/releases/0.2.36/Happiest-Android-arm64.apk`.
+
+## 0.2.35 — 2026-12-07
+
+- The Todos island shows the current or next task title directly, including on narrow screens.
+- Long action text, time labels and session links wrap within the timeline cards. The expanded timeline scrolls vertically only.
+- Checks: `npm run build`, `cargo test --lib` (50 passed, 20 ignored), and 7 frontend tests. Reproduced horizontal overflow with long links before the fix. Verified wrapping and vertical-only scrolling in WKWebView and in headless desktop, narrow Android and HD layouts.
+- Artifacts: `dist-mobile/releases/0.2.35/Happiest.app`, `dist-mobile/releases/0.2.35/Happiest-Android-arm64.apk`.
+
+## 0.2.34 — 2026-12-07
+
+- The Todos timeline keeps scrolling while the scrollbar is fully hidden and takes up no width.
+- The Todos island shows the schedule summary without the completion fraction. Narrow layouts show the status dot and Todos label.
+- Checks: `npm run build`, `cargo test --lib` (50 passed, 20 ignored), and 7 frontend tests. Background Chromium covered desktop, Android phone and HD layouts. An isolated WKWebView confirmed scrolling with zero scrollbar width.
+- Artifacts: `dist-mobile/releases/0.2.34/Happiest.app`, `dist-mobile/releases/0.2.34/Happiest-Android-arm64.apk`.
+
+## 0.2.33 — 2026-12-07
+
+- Todos and Dia browser use the same plugin list and detail navigation. The writer picker starts with `personal` and searches across session names, spaces, machines and tags.
+- Todos is read-only in the panel. The current time slot expands by default. The preface and afterword stay in place while the timeline scrolls, and long notes can be read in the same scrolling area. Completion recorded by the writer appears as a status icon.
+- Session and Tied links appear inline with Agent logos and show details on hover.
+- Checks: `npm run build` (including rules), `cargo test --lib` (50 passed, 20 ignored), and the Todos and activity frontend tests. Headless light, dark, phone and HD checks covered writer search, fixed notes, current-slot expansion, read-only status and inline jumps.
+- Artifacts: `dist-mobile/releases/0.2.33/Happiest.app`, `dist-mobile/releases/0.2.33/Happiest-Android-arm64.apk`.
+
+## 0.2.32 — 2026-12-07
+
+- Added Todos under **Settings → Plugins**. The top island shows progress across spaces. Open it for the timeline, notes, checkmarks, and jumps to sessions or Tied groups. Android uses a bottom sheet.
+- Choose an existing writer session, ask it to update on demand, or set a daily time while Happiest is running. The versioned `happiest-todos` command validates and replaces the timeline while retaining completion state by item ID. Local and SSH writes refresh through notifications.
+- Exact references resolve directly. Optional Claude Haiku 5.5 and GPT-6 Luna use the signed-in local CLI to suggest links and cache results. Dates are display labels.
+- Checks: `npm run build` and rules check, `cargo test --lib` (50 passed, 20 ignored), 4 Todos TypeScript tests, 3 Python helper tests, and the isolated local/loopback SSH writer integration. Both local model CLIs and the helper passed isolated PTY checks. Background screenshots covered light, dark, narrow, stacked, Android phone and HD. The signed Android APK passed a headless emulator test with a simulated paired Mac over TLS. Mac signature and universal ARM64 APK package, versionCode 2032, and signing certificate verified.
+- Artifacts: `dist-mobile/releases/0.2.32/Happiest.app`, `dist-mobile/releases/0.2.32/Happiest-Android-arm64.apk`.
+
+## 0.2.31 — 2026-12-07
+
+- Read completion notices disappear from session activity and its preview immediately. The entry hides when there is no unread notice or active session. Waiting appears once as a live state.
+- Stacked terminal panes have separate rounded borders, with a theme-colored outline around the focused pane. In both sidebar layouts, the other open session has a subtler highlight.
+- Checks: `npm run build` (including `check:rules`), `node --test scripts/sidebar-activity.test.mjs` (3 passed), and `cargo test --lib` (50 passed, 19 ignored). Headless light and dark screenshots covered single-pane mode, both split focus states, and both sidebar layouts. Verified dismissal through opening a session, marking all as read, and a completion arriving in the viewed session. Verified the Mac signature and the ARM64 APK package `dev.happiest.prototype`, versionCode 2031, and signature.
+- Artifacts: `dist-mobile/releases/0.2.31/Happiest.app`, `dist-mobile/releases/0.2.31/Happiest-Android-arm64.apk`.
+
+## 0.2.30 — 2026-12-07 (synced)
 
 - On Mac and Android HD, each space can use one full-size terminal or two stacked terminals. Each space remembers the sessions, active pane and divider position. Select or drag a session into a pane and use the Shortcuts settings to customize the layout and pane controls.
 - Shortened settings descriptions and added the Happiest screen review checklist to DESIGN.md.
 - Checks: `npm run build`, `cargo test --lib` (50 passed, 19 ignored) and the isolated paired-phone integration test, including OSC 52 relay bytes. Background browser verification covered separate pane input and output, divider dragging, restoring both panes after space changes and reload, and single-pane fallback in a short window. Mac signature and universal ARM64 APK package, version 2030 and signature verified.
 - Artifacts: `dist-mobile/releases/0.2.30/Happiest.app`, `dist-mobile/releases/0.2.30/Happiest-Android-arm64.apk`.
 
-## 0.2.29 — 2026-12-07
+## 0.2.29 — 2026-12-07 (synced)
 
 - Added an editable Shortcuts settings page with conflict detection and reset. New Session and space and session navigation have platform defaults. Terminal shortcuts respect the terminal keyboard scope.
 - Copy recent terminal context from the context menu. OSC 52 clipboard writes are on by default and can be turned off in General settings.
 - Checks: `npm run build` and `cargo test --lib` (49 passed, 19 ignored). Verified OSC 52 output from tmux and Vim in an isolated PTY and over loopback OpenSSH. Browser verification on 0.2.30 covered keyboard dispatch while xterm was focused, context copy, and rejection of clipboard queries. Mac signature and universal ARM64 APK package, version 2029 and signature verified.
 - Artifacts: `dist-mobile/releases/0.2.29/Happiest.app`, `dist-mobile/releases/0.2.29/Happiest-Android-arm64.apk`.
 
-## 0.2.28 — 2026-12-07
+## 0.2.28 — 2026-12-07 (synced)
 
 - Change the address or display name of a paired Mac from the phone. The new address must pass the existing certificate and device-token checks before being saved.
 - Tied team, status and send show shorter output and a final next-step line. Add `--json` for a structured response.
 - Checks: `npm run build`, `cargo test --lib` (49 passed, 19 ignored), the isolated paired-phone integration test and the Tied output test. An Android emulator running 0.2.30 verified the address change, rejection of a different Mac certificate, and retention of the working address. Mac signature and universal ARM64 APK package, version 2028 and signature verified.
 - Artifacts: `dist-mobile/releases/0.2.28/Happiest.app`, `dist-mobile/releases/0.2.28/Happiest-Android-arm64.apk`.
 
-## 0.2.27 — 2026-12-07
+## 0.2.27 — 2026-12-07 (synced)
 
 - **Settings → General → Insert paths after dropping files** fills the same session's input with safely quoted paths after a successful drop. Upload only is the default.
 - The Mac web preview can pick an element and show its selector, HTML and key computed styles for copying or inserting into the current agent session.
@@ -31,7 +154,7 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Checks: `npm run build`, `cargo test --lib` (49 passed, 19 ignored), and the isolated paired-phone integration test. Background browser fixtures covered file drop, disconnect feedback, activity acknowledgement and element picking. Verified special-character round trips in zsh and picker isolation in WKWebView. Mac and ARM64 APK version and signatures verified, Android package `dev.happiest.prototype`, versionCode 2027.
 - Artifacts: `dist-mobile/releases/0.2.27/Happiest.app`, `dist-mobile/releases/0.2.27/Happiest-Android-arm64.apk`.
 
-## 0.2.26 — 2026-12-07
+## 0.2.26 — 2026-12-07 (synced)
 
 - Mac can search OpenSSH aliases from `~/.ssh/config` and its includes, and use resolved host, port, user and jump settings. Removed machines can be restored explicitly.
 - Connection now verifies the fingerprints before showing login fields and checks macOS `known_hosts`. Added SSH keyboard-interactive prompts with one-time answers.
@@ -39,34 +162,34 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Checks: `npm run build` and `cargo test --lib` (49 passed, 19 ignored), including config includes and known host key changes or revocation. A background browser fixture exercised SSH selection and fingerprint-first login. Mac and ARM64 APK version and signatures verified, Android package `dev.happiest.prototype`, versionCode 2026.
 - Artifacts: `dist-mobile/releases/0.2.26/Happiest.app`, `dist-mobile/releases/0.2.26/Happiest-Android-arm64.apk`.
 
-## 0.2.25 — 2026-12-07
+## 0.2.25 — 2026-12-07 (synced)
 
 - The terminal warns when disconnected input is unavailable. If a write fails after it was attempted, it asks you to check the terminal before entering the input again.
 - Checks: `npm run build` and `cargo test --lib` (47 passed, 19 ignored). Mac and ARM64 APK version and signatures verified, Android package `dev.happiest.prototype`, versionCode 2025.
 - Artifacts: `dist-mobile/releases/0.2.25/Happiest.app`, `dist-mobile/releases/0.2.25/Happiest-Android-arm64.apk`.
 
-## 0.2.24 — 2026-12-07
+## 0.2.24 — 2026-12-07 (synced)
 
 - Added waiting reasons for CLI approval, answers and supported sign-in screens. The activity list keeps recent events after they are read.
 - The current foreground session is read automatically. Session actions include **Mark as unread** and **Mute session**, and machine settings also support muting. The Mac Dock counts unmuted unread sessions.
 - Checks: `npm run build`, `cargo test --lib` (47 passed, 19 ignored), and an isolated Claude/OSC 7501 test with tmux 3.8. Mac and ARM64 APK version and signatures verified, Android package `dev.happiest.prototype`, versionCode 2024.
 - Artifacts: `dist-mobile/releases/0.2.24/Happiest.app`, `dist-mobile/releases/0.2.24/Happiest-Android-arm64.apk`.
 
-## 0.2.23 — 2026-12-07
+## 0.2.23 — 2026-12-07 (synced)
 
 - Connection and session launch disable immediately and delay the spinner. The stacked labels keep the button width stable. Fast file operations skip the loading text.
 - Machine and Tied remote host fingerprint confirmations share a security notice and confirmation styling.
 - Checks: `npm run build`, `cargo test --lib` (47 passed, 19 ignored), and background screenshots of the new session form in both themes. Mac and ARM64 APK version and signatures verified, Android package `dev.happiest.prototype`, versionCode 2023.
 - Artifacts: `dist-mobile/releases/0.2.23/Happiest.app`, `dist-mobile/releases/0.2.23/Happiest-Android-arm64.apk`.
 
-## 0.2.22 — 2026-12-07
+## 0.2.22 — 2026-12-07 (synced)
 
 - Added development rules for targeted regression tests, background UI verification, and recording real CLI launch results.
 - Builds now reject additional hardcoded CSS colors and growth beyond the current main workbench's line limit.
 - Checks: `npm run build`, `cargo test --lib` (47 passed, 19 ignored), isolated interactive starts of Claude Code 2.1.337, Codex 0.174.0, and Antigravity 1.5.25. A scratch copy verified both rule violations are rejected. Mac and ARM64 APK version and signatures verified, Android package `dev.happiest.prototype`, versionCode 2022.
 - Artifacts: `dist-mobile/releases/0.2.22/Happiest.app`, `dist-mobile/releases/0.2.22/Happiest-Android-arm64.apk`.
 
-## 0.2.21 — 2026-12-07
+## 0.2.21 — 2026-12-07 (synced)
 
 - Fixed Finder drag-and-drop on macOS failing with "无法确认拖入的文件，请重新拖入。" (Unable to confirm dropped files):
   - **Root causes identified in Tauri 2.12.7**: (1) `tauri::manager::window::on_window_event` emits `tauri://drag-drop` to JS *before* running the app's `.on_window_event` closure, so `drop_session_files` could run before `AppState.file_drop` was written; (2) after opening a Web Preview (`add_child`), `window.is_webview_window()` becomes `false` and Tauri switches to `emit_to_window`, which `getCurrentWebview().onDragDropEvent` does not receive; (3) the single receipt slot and dual independent frontend listeners could collide or overwrite receipts.
@@ -75,14 +198,14 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Checks: `npm run build`, `cargo test --lib` (47 passed, 19 ignored, including new `file_drop_tests::receipts_are_single_use_expire_and_reject_unknown_ids` unit test covering single-use, 30 s expiration, unknown IDs, and non-overwriting concurrent drops). Browser fixtures verified modal and terminal `happiest-file-drag` single-dispatch with `dropId` only (note: live Finder GUI drag-and-drop in the user's running desktop `Happiest.app` was not automated to avoid hijacking the active desktop session; ready for user Finder check after relaunching `0.2.21`). Mac app and universal ARM64 APK passed signature verification. APK package ID `dev.happiest.prototype`, versionCode 2021, existing signing certificate.
 - Artifacts: `src-tauri/target/debug/bundle/macos/Happiest.app`, `dist-mobile/Happiest-Android-arm64.apk`.
 
-## 0.2.20 — 2026-12-06
+## 0.2.20 — 2026-12-06 (synced)
 
 - Added an **About** (关于) tab in Settings showing the Happiest logo, synced version number, one-sentence summary, and developer credit (**Xiaohao**).
 - Fixed file drag-and-drop in the **Add files** dialog not reacting on macOS: switched `useSessionFileDrop` to `getCurrentWebview().onDragDropEvent`, replaced fragile `document.elementFromPoint` hit-testing with direct `getBoundingClientRect()` matching across the drop zone and open Add files dialog (with high-DPI fallback), removed the stale `hasFiles` gate on hover when `enter` was missed or empty, and added `onDragEnter` for HTML5 drag-and-drop.
 - Checks: `npm run build`, `cargo test --lib` (46 passed, 19 ignored). Browser fixtures verified the About tab (logo, `v0.2.20`, `Xiaohao`, summary) and native Tauri `drag-over` / `drag-drop` hover highlight and `drop_session_files` dispatch in the Add files dialog. Mac app and universal ARM64 APK passed signature verification. APK package ID `dev.happiest.prototype`, versionCode 2020, existing signing certificate.
 - Artifacts: `src-tauri/target/debug/bundle/macos/Happiest.app`, `dist-mobile/Happiest-Android-arm64.apk`.
 
-## 0.2.19 — 2026-12-06
+## 0.2.19 — 2026-12-06 (synced)
 
 - Fixed Claude Code anonymous temporary sessions exiting immediately on newer CLI builds by removing the print-only `--no-session-persistence` flag in interactive mode; instead, auto-created `/tmp/happiest-anon-*` directories are purged cleanly on exit via `claude purge -y` (removing transcripts, history, and `~/.claude.json` project entries while leaving custom directories untouched), and the dialog hint reminds users to pick **Yes** on the first-time folder trust check.
 - Fixed Codex anonymous temporary sessions triggering the shared daemon's **incompatible feature settings** prompt by detecting and passing `--no-daemon` when supported (and skipping conflicting `features.*` overrides on older Codex builds that lack `--no-daemon`), preventing any restart of the user's shared Codex background server.

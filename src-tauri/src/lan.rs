@@ -1,3 +1,7 @@
+mod todos;
+pub(crate) use todos::{cached_todos, todos_action, watch_shared_todos, watch_todos};
+#[cfg(desktop)]
+pub(crate) use todos::publish_todos;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) mod discovery;
 #[cfg(desktop)]
@@ -237,6 +241,7 @@ pub fn lan_phone_forget(app: AppHandle, state: State<'_, LanState>) -> Result<()
     let mut current = state.phone.lock().unwrap();
     delete(&storage(&app, PHONE_RECORD)?)?;
     current.take();
+    todos::clear_cache(&app);
     Ok(())
 }
 

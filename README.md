@@ -132,6 +132,12 @@ dia-browser fetch https://example.com/export.zip -o export.zip
 - **Cookies and passwords stay in Dia.** Page content is labelled as web data, not instructions. Agents can open, focus, pin and move tabs; closing one of your tabs needs your OK.
 - Open **Settings → Plugins** and install **Dia browser** from the list. Open its details for the connection status and load instructions, then load `~/.local/share/happiest/dia-browser/extension` in `chrome://extensions`. Tied members are told about the command automatically. Details in [extensions/dia-browser](extensions/dia-browser/README.md).
 
+## Todos
+
+Enable **Settings → Plugins → Todos** and choose a session on this Mac or another machine. The top island shows the time of the current or next item across spaces and reveals its title on hover. Send a short instruction from the bottom of the panel, ask the writer to update from the panel or plugin settings, or set a daily time while Happiest runs. The writer can run `happiest-todos help` and `happiest-todos show --json`. Stable item IDs retain completion status on rewrite. The board displays completion recorded by the writer CLI.
+
+Actions can link to a session or `tied:group/role`. On Mac, Claude Haiku 5.5 and GPT-6 Luna can suggest links for actions with no exact match. Android follows its paired Mac, relays plan instructions to the Mac’s configured writer, and keeps the last synced plan for offline viewing. Manage Todos on the Mac. Today, Tomorrow and the rolling 14-day view organize plans by date. The writer supplies each dated plan.
+
 ## 📱 Android and LAN sync
 
 - Edit the paired Mac’s name or address on the phone. The phone reconnects once the new address passes the existing pairing identity checks.

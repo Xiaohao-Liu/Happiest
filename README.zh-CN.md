@@ -132,6 +132,12 @@ dia-browser fetch https://example.com/export.zip -o export.zip
 - **Cookie 和密码始终留在 Dia 里。** Agent 拿到的网页内容会标注为网页数据，不当作指令。Agent 可以打开、切换、固定和移动标签页；关闭你自己的标签页需要你确认。
 - 打开**设置 → 插件**，从列表安装「Dia 浏览器」。点击已安装的插件可查看连接状态和加载说明，然后在 `chrome://extensions` 加载 `~/.local/share/happiest/dia-browser/extension`。Tied 组成员会自动收到命令说明。详见 [extensions/dia-browser](extensions/dia-browser/README.md)。
 
+## Todos
+
+在「设置 → 插件 → Todos」启用并选一个已有会话作为写入者。本机和 SSH 机器均可。窗口顶部跨空间显示当前或下一项的时间，悬停显示任务名称。可在浮窗底部向 Agent 发送简短行程指令，也可从浮窗或插件设置请求更新，也可设定 App 运行时的每日更新时间。写入者通过 `happiest-todos help` 查看格式，通过 `happiest-todos show --json` 查看完整内容。重写时沿用条目 ID 可保留完成状态。看板展示写入命令记录的完成状态。
+
+动作可引用会话或 `tied:组/角色`。Mac 上可用 Claude Haiku 5.5 或 GPT-6 Luna 建议关联。Android 自动跟随已配对的 Mac，也可经 Mac 向已配置的写入会话发送指令。离线时可查看最后同步的计划。Todos 在 Mac 上管理。「今天 / 明天 / 两周」按日期查看计划，两周从今天起共 14 天。日期对应的内容由写入会话提供。
+
 ## 📱 Android 与局域网同步
 
 - 手机可修改已配对 Mac 的名称和地址。新地址通过原配对身份校验后即重连。

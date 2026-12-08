@@ -14,6 +14,8 @@
 | Codex | 0.174.0，2026-12-07，Mac | 独立 `CODEX_HOME` 中以 `--no-daemon -s read-only -c features.plugins=false` 启动。0.2.19 发布记录另有已登录交互与临时目录清理的实测。 | `codex resume <id>` 或原生选择器。App Server 线程状态、后台终端和 Hook。需另补带日期的恢复和状态实测。 |
 | Antigravity | 1.5.25，2026-12-07，Mac | `agy --sandbox` 进入登录选择界面。0.2.19 发布记录另有已登录交互的实测。 | 使用原生恢复入口及 Hook。需另补带日期的恢复和状态实测。 |
 
+2026-12-08 在 Mac 的隔离 PTY 实测 Codex 0.174.0 的 `login status`。只使用 Finder 的系统 PATH 时，Homebrew 安装的 Codex 包装脚本因找不到 `node` 以 127 退出。补充 Homebrew 路径后，当前 ChatGPT 登录返回 0，空白认证配置返回 1 和 `Not logged in`。Todos 为探测与模型调用共用 CLI 搜索路径，并区分未登录与探测失败。
+
 2026-12-07 在 Mac 实测 Claude Code 2.1.337 直接启动时发送 OSC 7501 探测。tmux 3.8 的原始 pane 流能读到未封装的 7501，普通 attach 下游读不到。开启 `allow-passthrough` 后只有显式使用 tmux DCS 封装的探测到达下游。Happiest 的只读附着、多端接回和未附着会话均依赖 tmux。接入需要独立管理 pane 原始流与探测应答所有权，并验证 Claude 在应答后停止更新窗口标题时的兼容性。目前沿用 CLI、Hook 和现有状态来源。登录状态仅在尚未绑定原生对话时识别 Codex 与 Antigravity 实测过的登录选择界面。
 
 终端输入带附着 ID 发送。SSH 通道和 Mac 配对的 TLS 通道都没有确认字节已进入目标 PTY 的回执。重新附着后的 ID 不同，无法可靠区分断开边界上已收到与未收到的按键。连接中断时界面会提示重新输入，发送结果不确定时提示核对终端中的内容。
@@ -199,3 +201,17 @@ CLI 对话历史由远端 CLI 保存，终端画面由 tmux 维持。应用侧�
 3. **三端共用客户端方案。** 按第 8 节先验证 Tauri 的 SSH/SFTP、终端输入和设备接回，再投入侧栏和文件面板开发。Tabby 只作为桌面交互参考。
 
 以上比较基于项目文档和源码说明。适配器的历史兼容性、hook 对当前安装版本的支持，以及 Tauri 三端的连接和原生终端体验需要在实际设备与开发机上验证。
+
+## Todos CLI 实测
+
+2026-12-07，macOS ARM64，隔离 PTY 与临时工作目录。
+
+| CLI | 版本 | 实测选项与结果 |
+| --- | --- | --- |
+| happiest-todos | 1 | 用临时 HOME 执行 `help`、`show`、`write FILE`、`write -`、`done`、`undone` 与 `--json`。重写保留同 ID 的勾选。 |
+| Claude Code | 2.1.337 | `--print --safe-mode --no-session-persistence --model claude-haiku-5-5`，关闭工具和 MCP。经 stdin 提交 Todos 提示词，返回可校验的关联 JSON。 |
+| Codex | 0.174.0 | `--no-daemon -a never exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --sandbox read-only --model gpt-6-luna`。临时 Codex 目录引用现有 CLI 登录，关闭命令工具、应用、插件、Hooks、MCP 和网页搜索。stdin 输入产生关联 JSON，临时目录没有新增会话记录。 |
+
+后端集成测试在隔离 tmux 与回环 OpenSSH 上各运行一次固定的测试 Agent。验证更新指令进入空提示框、写入后推送新快照，以及勾选变化返回。无界面 Chromium 使用合成数据验证界面层，包括切换空间、跳转到 Tied 成员及关闭浮窗。
+
+2026-12-07，隔离 PTY 实测 `happiest-todos` v2 的多日写入、未来条目完成状态、v1 更新保留其他日期，以及 `show --json` 完整返回未来计划。

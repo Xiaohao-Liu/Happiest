@@ -2,6 +2,7 @@ mod agent_activity;
 pub mod agent_settings;
 pub mod history;
 mod local;
+mod todos;
 pub mod interactive_auth;
 #[cfg(target_os = "macos")]
 pub mod config;

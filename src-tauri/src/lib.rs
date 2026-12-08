@@ -14,6 +14,8 @@ mod remote_status;
 mod session_removal;
 mod ssh;
 mod terminal_clipboard;
+mod todos;
+mod todos_model;
 #[cfg(target_os = "macos")]
 mod trackpad;
 #[cfg(target_os = "macos")]
@@ -981,7 +983,7 @@ pub fn run() {
         .plugin(android_back::plugin())
         .plugin(credentials::plugin())
         .plugin(terminal_clipboard::plugin());
-    let builder = builder.manage(forwarding::Tunnels::default());
+    let builder = builder.manage(forwarding::Tunnels::default()).manage(todos::Watch::default()).manage(todos_model::Monitor::default());
     builder
         .manage(lan::LanState::default())
         .setup(|app| {
@@ -1100,6 +1102,14 @@ pub fn run() {
             lan::lan_phone_edit,
             lan::lan_phone_forget,
             lan::lan_phone_call,
+            todos::todos_action,
+            todos::todos_watch,
+            todos::todos_unwatch,
+            todos::todos_publish,
+            todos::todos_phone_cache,
+            todos::todos_phone_watch,
+            todos_model::todos_models,
+            todos_model::todos_associate,
             lan::lan_mac_file_preview,
             lan::terminal::lan_mac_attach,
             #[cfg(target_os = "android")]

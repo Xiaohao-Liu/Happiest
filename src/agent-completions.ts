@@ -29,6 +29,7 @@ type NoticeEvent = { key: string } & (
   { kind: "waiting"; reason?: WaitingReason } | { kind: "tied"; roles: TiedRoles }
 );
 export type AgentNotice = NoticeEvent & { at: number; read?: boolean };
+export const isUnreadActivityNotice = (notice: AgentNotice) => !notice.read && notice.kind !== "waiting";
 const noticesKey = "happiest.agentNotices";
 const tiedDeliveriesKey = "happiest.tiedDeliveries";
 
