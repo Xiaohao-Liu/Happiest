@@ -5,8 +5,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Download, ExternalLink, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { ImagePreview, MarkdownPreview, imageMime, readPreviewBytes } from "./markdown-preview";
 import { PortForwards } from "./port-forwards";
 import type { Forward } from "./port-links";
 import { shortcutAria, shortcutText, usePreviewBinding } from "./workbench-shortcuts";
@@ -41,9 +40,16 @@ function pairedFiles<T>(sessionId: string, action: MacFileQuery) {
 }
 
 type SessionInfo = { id: string; cwd: string; createdAt: number | null };
+type GpuProcess = {
+  pid: number;
+  memory: number | null;
+  name: string;
+  sessionId: string | null;
+};
 type Gpu = {
   name: string; index: number | null; utilization: number | null; cores: number | null;
   memoryUsed: number | null; memoryTotal: number | null; temperature: number | null;
+  mine?: GpuProcess[]; mineMemory?: number; othersCount?: number; othersMemory?: number;
 };
 type MachineStatus = {
   os: string; arch: string; cores: number | null; uptime: number | null; load: number | null;
@@ -71,6 +77,8 @@ type DetailsProps = {
   pairedMac?: boolean;
   sessionStats?: SessionStats;
   browsing?: SessionFileBrowsing;
+  sessionTitles?: Record<string, string>;
+  onSelectSession?: (sessionId: string) => void;
 };
 
 type DetailsTab = "status" | "files" | "recent" | "forwarding" | "link";
@@ -187,12 +195,19 @@ function FleetVitals({ machineId, pairedMac }: { machineId: string; pairedMac?: 
   }, [machineId, pairedMac]);
 
   if (!status) return <p className="fleet-vitals">{failed ? uiText("硬件指标暂不可读", "Hardware metrics unavailable") : uiText("正在读取硬件指标…", "Loading hardware metrics…")}</p>;
+  const hasNvidia = status.gpus.some((gpu) => gpu.index !== null);
+  const mineGpus = status.gpus.filter((gpu) => (gpu.mine?.length ?? 0) > 0).length;
   return (
     <div className="fleet-vitals">
       {status.os && <span>{status.os}</span>}
       {status.cores != null && <span>CPU {status.cores} 核</span>}
       {status.memoryTotal != null && <span>{uiText("内存", "Memory")} {formatCapacity(status.memoryUsed, status.memoryTotal)}</span>}
-      {status.gpus.length > 0 && <span>{status.gpus.length} 块 GPU</span>}
+      {status.gpus.length > 0 && !hasNvidia && <span>{status.gpus.length} 块 GPU</span>}
+      {hasNvidia && (
+        <span className={mineGpus > 0 ? "fleet-gpu-mine" : undefined}>
+          {uiText(`我占用 ${mineGpus}/${status.gpus.length} 块 GPU`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
+        </span>
+      )}
     </div>
   );
 }
@@ -225,7 +240,12 @@ export function MachineFleet({ machines, onDetails, onInstall }: {
   );
 }
 
-function MachineOverview({ machineId, pairedMac }: { machineId: string; pairedMac?: boolean }) {
+function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession }: {
+  machineId: string;
+  pairedMac?: boolean;
+  sessionTitles?: Record<string, string>;
+  onSelectSession?: (sessionId: string) => void;
+}) {
   const [status, setStatus] = useState<MachineStatus | null>(null);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -261,7 +281,10 @@ function MachineOverview({ machineId, pairedMac }: { machineId: string; pairedMa
       </div>
       {error && <p className="detail-inline-error" role="alert">{error}</p>}
       {loading && !status && <p className="detail-empty">{uiText("正在读取机器状态…", "Loading machine status…")}</p>}
-      {status && (
+      {status && (() => {
+        const hasNvidia = status.gpus.some((gpu) => gpu.index !== null);
+        const mineGpus = status.gpus.filter((gpu) => (gpu.mine?.length ?? 0) > 0).length;
+        return (
         <>
           <dl className="machine-metrics">
             <div><dt>{uiText("系统", "System")}</dt><dd>{[status.os, status.arch].filter(Boolean).join(" · ") || "—"}</dd></div>
@@ -269,12 +292,27 @@ function MachineOverview({ machineId, pairedMac }: { machineId: string; pairedMa
             <div><dt>{uiText("1 分钟负载", "1-minute load")}</dt><dd>{status.load ?? "—"}</dd></div>
             <div><dt>{uiText("内存", "Memory")}</dt><dd>{formatCapacity(status.memoryUsed, status.memoryTotal)}</dd></div>
             <div><dt>{uiText("在线", "Online")}</dt><dd>{status.uptime == null ? "—" : formatUptime(status.uptime)}</dd></div>
+            {hasNvidia && (
+              <div>
+                <dt>{uiText("GPU 占用", "GPU usage")}</dt>
+                <dd className={mineGpus > 0 ? "gpu-mine-summary" : undefined}>
+                  {uiText(`我占用 ${mineGpus}/${status.gpus.length} 块 GPU`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
+                </dd>
+              </div>
+            )}
           </dl>
           {status.gpus.length > 0 && (
             <div className="gpu-grid" aria-label="GPU">
-              {status.gpus.map((gpu, index) => (
-                <article className="gpu-card" key={gpu.index ?? index}>
-                  <h4 title={gpu.name}>{gpu.index === null ? "" : "#" + gpu.index + " · "}{gpu.name}</h4>
+              {status.gpus.map((gpu, index) => {
+                const mine = gpu.mine ?? [];
+                const othersCount = gpu.othersCount ?? 0;
+                const othersMemory = gpu.othersMemory ?? 0;
+                return (
+                <article className="gpu-card" data-mine={mine.length > 0 ? "true" : undefined} key={gpu.index ?? index}>
+                  <div className="gpu-card-head">
+                    <h4 title={gpu.name}>{gpu.index === null ? "" : "#" + gpu.index + " · "}{gpu.name}</h4>
+                    {mine.length > 0 && <span className="gpu-mine-badge">{uiText("我的占用", "Mine")}</span>}
+                  </div>
                   <div className="gpu-util-label">
                     <span>{uiText("利用率", "Utilization")}</span><strong>{gpu.utilization === null ? "—" : gpu.utilization + "%"}</strong>
                   </div>
@@ -288,26 +326,55 @@ function MachineOverview({ machineId, pairedMac }: { machineId: string; pairedMa
                     {gpu.temperature !== null && <div><dt>{uiText("温度", "Temperature")}</dt><dd>{gpu.temperature + " °C"}</dd></div>}
                     {gpu.cores !== null && <div><dt>{uiText("核心", "Cores")}</dt><dd>{gpu.cores}</dd></div>}
                   </dl>
+                  {mine.length > 0 && (
+                    <ul className="gpu-proc-list" aria-label={uiText("我的 GPU 进程", "My GPU processes")}>
+                      {mine.map((proc) => {
+                        const sessionLabel = proc.sessionId ? (sessionTitles?.[proc.sessionId] || proc.sessionId) : null;
+                        return (
+                          <li key={proc.pid} className="gpu-proc-item">
+                            <span className="gpu-proc-name" title={proc.name}>{proc.name}</span>
+                            <span className="gpu-proc-meta">
+                              <span>PID {proc.pid}</span>
+                              <span>{proc.memory === null ? "—" : formatSize(proc.memory * 1024 ** 2)}</span>
+                            </span>
+                            {proc.sessionId && (onSelectSession ? (
+                              <button type="button" className="gpu-proc-session" title={uiText("跳转到会话：", "Jump to session: ") + sessionLabel}
+                                onClick={() => onSelectSession(proc.sessionId!)}>
+                                <span>{sessionLabel}</span><ArrowRight aria-hidden="true" />
+                              </button>
+                            ) : (
+                              <span className="gpu-proc-session-label">{sessionLabel}</span>
+                            ))}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  {othersCount > 0 && (
+                    <p className="gpu-others-summary">
+                      {uiText(
+                        `其他 ${othersCount} 个进程 · ${formatSize(othersMemory * 1024 ** 2)}`,
+                        `${othersCount} other ${othersCount === 1 ? "process" : "processes"} · ${formatSize(othersMemory * 1024 ** 2)}`,
+                      )}
+                    </p>
+                  )}
                 </article>
-              ))}
+                );
+              })}
             </div>
           )}
           {(status.gpuNote || !status.gpus.length) &&
             <p className="file-origin">{status.gpuNote ?? "驱动未报告可用 GPU。"}</p>}
         </>
-      )}
+        );
+      })()}
     </section>
   );
 }
 
-const imageTypes: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-  webp: "image/webp", avif: "image/avif", bmp: "image/bmp", svg: "image/svg+xml",
-};
-
 function fileFormat(name: string) {
   const extension = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "";
-  const imageType = imageTypes[extension];
+  const imageType = imageMime(name);
   if (imageType) return { kind: "image", imageType } as const;
   if (["md", "markdown", "mdx"].includes(extension)) return { kind: "markdown" } as const;
   if (["html", "htm"].includes(extension)) return { kind: "html" } as const;
@@ -315,12 +382,6 @@ function fileFormat(name: string) {
   if (["txt", "csv", "tsv", "log", "json", "yaml", "yml", "toml", "xml", "css", "js", "ts", "py", "sh", "rs", "sql"].includes(extension)
     || ["readme", "license", "makefile", "dockerfile"].includes(name.toLowerCase())) return { kind: "text" } as const;
   return { kind: "unsupported" } as const;
-}
-
-function ImagePreview({ bytes, mime, name }: { bytes: Uint8Array<ArrayBuffer>; mime: string; name: string }) {
-  const url = useMemo(() => URL.createObjectURL(new Blob([bytes], { type: mime })), [bytes, mime]);
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
-  return <img className="preview-image" src={url} alt={name} />;
 }
 
 function StaticHtmlPreview({ bytes }: { bytes: Uint8Array }) {
@@ -372,13 +433,9 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
   useEffect(() => {
     if (!supported || tooLarge || html) return;
     let active = true;
-    const request = macSessionId
-      ? invoke<ArrayBuffer | number[]>("lan_mac_file_preview", { sessionId: macSessionId, path: entry.path })
-      : invoke<ArrayBuffer | number[]>("remote_preview", { machineId, path: entry.path, root });
-    void request
-      .then((payload) => {
+    void readPreviewBytes({ machineId, root, macSessionId }, entry.path)
+      .then((data) => {
         if (!active) return;
-        const data = Array.isArray(payload) ? Uint8Array.from(payload) : new Uint8Array(payload);
         if (textPreview && data.byteLength > 2 * 1024 ** 2) setError(uiText("文本文件超过 2 MiB，可下载查看。", "This text file is larger than 2 MiB. Download it to view it."));
         else setBytes(data);
       }).catch((error) => { if (active) setError(message(error)); });
@@ -394,14 +451,7 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
     case "image": return <ImagePreview bytes={bytes} mime={format.imageType} name={entry.name} />;
     case "html": return <StaticHtmlPreview bytes={bytes} />;
     case "pdf": return <Suspense fallback={<p className="detail-empty">{uiText("正在加载 PDF…", "Loading PDF…")}</p>}><PdfPreview bytes={bytes} /></Suspense>;
-    case "markdown": return (
-      <article className="preview-markdown">
-        <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
-          a: ({ children }) => <span>{children}</span>,
-          img: ({ alt }) => <span>{alt || "图片"}</span>,
-        }}>{new TextDecoder().decode(bytes)}</Markdown>
-      </article>
-    );
+    case "markdown": return <MarkdownPreview text={new TextDecoder().decode(bytes)} path={entry.path} source={{ machineId, root, macSessionId }} />;
     case "text": return <pre className="preview-text">{new TextDecoder().decode(bytes)}</pre>;
   }
 }
@@ -921,7 +971,7 @@ function FileExplorer({ machineId, session, macSessionId, recent, readOnly, brow
   );
 }
 
-export default function RemoteDetails({ machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, chooseFile, onReferenceFile, allowForwarding, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing }: DetailsProps) {
+export default function RemoteDetails({ machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, chooseFile, onReferenceFile, allowForwarding, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing, sessionTitles, onSelectSession }: DetailsProps) {
   const macSessionId = pairedMac ? session?.id : undefined;
   const [tab, setTab] = useState<DetailsTab>(() => {
     if (chooseFile !== undefined) return "files";
@@ -966,7 +1016,7 @@ export default function RemoteDetails({ machineId, host, connected, session, onC
         </div>
       ) : tab === "status" ? <>
         {machineInfo && <AgentSetup machine={machineInfo} onInstall={onInstallAgents} />}
-        <MachineOverview machineId={machineId} pairedMac={pairedMac} />
+        <MachineOverview machineId={machineId} pairedMac={pairedMac} sessionTitles={sessionTitles} onSelectSession={onSelectSession} />
         <AgentUsage key={machineId} machineId={machineId} pairedMac={pairedMac} />
       </> : tab === "recent" && !macSessionId && !session?.createdAt ? (
         <p className="detail-empty">{uiText("还未取得会话开始时间。可先打开「文件」查看目录。", "Session start time is unavailable. Open Files to browse the directory.")}</p>

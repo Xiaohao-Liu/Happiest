@@ -18,6 +18,18 @@
 
 2026-12-07 在 Mac 实测 Claude Code 2.1.337 直接启动时发送 OSC 7501 探测。tmux 3.8 的原始 pane 流能读到未封装的 7501，普通 attach 下游读不到。开启 `allow-passthrough` 后只有显式使用 tmux DCS 封装的探测到达下游。Happiest 的只读附着、多端接回和未附着会话均依赖 tmux。接入需要独立管理 pane 原始流与探测应答所有权，并验证 Claude 在应答后停止更新窗口标题时的兼容性。目前沿用 CLI、Hook 和现有状态来源。登录状态仅在尚未绑定原生对话时识别 Codex 与 Antigravity 实测过的登录选择界面。
 
+2026-12-09 在 macOS arm64 的隔离 tmux 套接字上实测 3.0a、3.4 和 3.8。旧分隔符在 3.4 上输出四个字面字符 `\037`，另两版输出字节 `0x1f`。三个版本的新格式都保留 `✳`，并转义标题、目录和指令中的竖线。用 3.4 和本机回环 SSH 验证活跃、空闲、已退出会话识别，以及两个客户端向同一个测试会话发送文本、重新附着后保持同一 pane PID。Tied 的成员状态、简报探测、看板状态、批准及向测试 pane 投递均通过。交互使用隔离测试进程和合成状态，未调用在线 Claude/Codex 模型，也未连接用户的 WSL2 PC。缺失 UTF-8 locale 时改用已安装的 locale，另测了只提供 `C.utf8` 的配置。
+
+### 用户级 Skills（2026-12-09，macOS arm64）
+
+| CLI | 用户级目录 | 实测 |
+| --- | --- | --- |
+| Claude Code 2.1.337 | `~/.claude/skills` | 隔离 PTY 启动到首次设置流程。独立 Skill 目录不属于 `plugin validate` 的插件校验范围。目录、frontmatter 和会话内重载以官方文档为准。 |
+| Codex 0.174.0 | `~/.agents/skills` | 隔离 App Server 的 `skills/list` 识别 `name`、`description`，接受未知字段并跟随目录链接。运行中增加文件后，`forceReload` 无需重启可重新发现。真实 CLI 也识别了通过 Happiest 回环 SSH 安装的 Skill。 |
+| Antigravity 1.5.26 | `~/.gemini/config/skills` | 隔离 PTY 到达登录页。CLI 二进制包含共享 Skills 路径，目录与官方说明一致。登录后的未知字段、链接和重载行为尚未实测。 |
+
+同步保留完整的 YAML frontmatter。常用可移植字段为 `name` 和 `description`。此外，Agents 可解释各自的扩展字段，Happiest 读取说明用于列表显示。库与目标使用目录副本，顶层导入链接仅可解析到已知用户级 Skills 目录中的实际 Skill，包内禁止符号链接。 [Claude Code Skills](https://code.claude.com/docs/en/skills) · [Codex Skills](https://learn.chatgpt.com/docs/build-skills) · [Antigravity Skills](https://antigravity.google/docs/skills/)
+
 终端输入带附着 ID 发送。SSH 通道和 Mac 配对的 TLS 通道都没有确认字节已进入目标 PTY 的回执。重新附着后的 ID 不同，无法可靠区分断开边界上已收到与未收到的按键。连接中断时界面会提示重新输入，发送结果不确定时提示核对终端中的内容。
 
 Mac 从本机 SSH 配置列出明确的 Host 别名，递归读取 Include，并用系统 OpenSSH 解析连接地址。跳板由本机 OpenSSH 建立临时转发，目标机的主机密钥仍由 Happiest 核对。交互认证按 SSH 服务器给出的提示逐轮提交，回答仅用于本次连接。缓存仅存会话目录、名称、ID 等列表元数据。

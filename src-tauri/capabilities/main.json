@@ -1,6 +1,6 @@
 {
   "identifier": "main",
   "description": "Happiest local workbench",
-  "webviews": ["main"],
+  "webviews": ["main", "workbench-*"],
   "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-set-badge-count"]
 }

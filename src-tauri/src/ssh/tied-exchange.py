@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 9
+# Happiest Tied helper version: 10
 import argparse
 import concurrent.futures
 import fcntl
@@ -19,8 +19,8 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 9
-BOARD_REVISION = 14
+VERSION = 10
+BOARD_REVISION = 15
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
@@ -428,21 +428,30 @@ def monitor(root, action, *args):
         return None
 
 
+def tmux_fields(line):
+    fields = [[]]
+    for token in re.findall(r"""\\[|&;<>()$`\\"'*?\[# =%]|.""", line):
+        if token == "|":
+            fields.append([])
+        else:
+            fields[-1].append(token[-1])
+    return ["".join(field) for field in fields]
+
+
 def briefing_states(base, members):
     states = {session: "unloaded" for session in members}
     probes = {}
     try:
         context = runpy.run_path(str(base / "context.approval.py"))["context"]
-        fields = "\x1f".join(("#{session_name}", "#{pane_dead}", "#{@happiest-tied-launch}",
-                               "#{@happiest-tied-codex-hook}", "#{@happiest-codex-socket}", "#{pane_current_path}"))
+        fields = "#{q:session_name}|#{q:pane_dead}|#{q:@happiest-tied-launch}|#{q:@happiest-tied-codex-hook}|#{q:@happiest-codex-socket}|#{q:pane_current_path}"
         panes = subprocess.check_output(
             ["tmux", "-L", "happiest-prototype", "list-panes", "-a", "-F", fields],
             encoding="utf-8", stderr=subprocess.DEVNULL, timeout=1,
         )
     except (OSError, KeyError, subprocess.SubprocessError):
         return states, probes
-    for line in panes.splitlines():
-        fields = line.split("\x1f", 5)
+    for line in panes.split("\n"):
+        fields = tmux_fields(line)
         if len(fields) != 6:
             continue
         session, dead, launch, configured, socket, cwd = fields
@@ -709,8 +718,7 @@ def member_status(member):
     agent, _, identity = member.partition("-")
     if agent not in ("claude", "codex", "agy") or str(uuid.UUID(identity)) != identity:
         raise ValueError("Invalid Tied session.")
-    fields = "\x1f".join(("#{pane_dead}", "#{@happiest-agent-activity}",
-                            "#{@happiest-agent-instruction}", "#{pane_current_path}"))
+    fields = "#{q:pane_dead}|#{q:@happiest-agent-activity}|#{q:@happiest-agent-instruction}|#{q:pane_current_path}"
     try:
         result = subprocess.run(
             ["tmux", "-L", "happiest-prototype", "display-message", "-p", "-t", "=" + member + ":", fields],
@@ -721,7 +729,7 @@ def member_status(member):
     response = {"activity": "unknown", "instruction": None, "cwd": None}
     if result is None or result.returncode != 0:
         return response
-    parts = result.stdout.rstrip("\n").split("\x1f", 3)
+    parts = tmux_fields(result.stdout.rstrip("\n"))
     if len(parts) != 4 or parts[0] == "1":
         return response
     _, activity, instruction, cwd = parts

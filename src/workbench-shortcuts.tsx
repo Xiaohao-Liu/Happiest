@@ -12,6 +12,7 @@ type Entry = { id: string; zh: string; en: string; default: string; group: "gene
 
 export const shortcutEntries: Entry[] = [
   { id: "new", zh: "新建会话", en: "New session", default: primary + "+KeyN", group: "general" },
+  { id: "newWindow", zh: "新建窗口", en: "New window", default: "Meta+Shift+KeyN", group: "general", macOnly: true },
   { id: "sidebar", zh: "收起或展开侧栏", en: "Toggle sidebar", default: primary + "+Backslash", group: "general" },
   { id: "spacePrevious", zh: "上一个空间", en: "Previous space", default: primary + "+Alt+ArrowLeft", group: "spaces" },
   { id: "spaceNext", zh: "下一个空间", en: "Next space", default: primary + "+Alt+ArrowRight", group: "spaces" },

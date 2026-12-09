@@ -15,3 +15,5 @@ After each completed application change, run the relevant checks and rebuild the
 2. Build the universal Android ARM64 debug APK with `node scripts/android-build.mjs`. There is one APK for phones and tablets; the layout is chosen at runtime. Verify its version, package ID (`dev.happiest.prototype`), and signature. Keep the existing Android signing key for upgrades.
 3. Link the verified Mac app and the APK in the completion message. The APK is `dist-mobile/Happiest-Android-arm64.apk`. If a build fails, identify the failed platform and report the build error.
 4. Record each packaged version locally: add an entry at the top of `RELEASES.md` with the version, date, a short summary of the changes, the checks run, and the artifact paths. Do not run `git commit`, `git tag`, `git push`, or `gh release`; the user syncs to GitHub centrally through the Git Sync session.
+
+After a successful Mac or Android build, `scripts/prune-build-cache.mjs` keeps the newest three Happiest cache entries per category and the latest five release archives. Cleanup is skipped while Cargo or rustc is using the target directory.

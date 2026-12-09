@@ -113,7 +113,7 @@ flowchart LR
 
 ## 📁 Files, ports and previews
 
-- **Files** in the details pane browse the session folder or any path you can access, show files changed since the session started, and preview HTML (sandboxed), PDF, Markdown, images and text. Upload, create folders, rename and delete with confirmation.
+- **Files** in the details pane browse the session folder or any path you can access, show files changed since the session started, and preview HTML (sandboxed), PDF, Markdown, images and text. Markdown previews load relative image paths from the machine hosting the document. Upload, create folders, rename and delete with confirmation.
 - **Port forwarding** binds `127.0.0.1` on this device to a port on the machine over SSH. Localhost links printed in a remote terminal offer to reuse or create a forward and then open with the original path.
 - **Web previews** open in the right pane or a separate window, can be minimised to the sidebar, and are restored on the next launch. Use the pointer button to pick an element and copy its selector, HTML and key styles, or insert them into the current agent's input. Double-click the separate window's title bar to toggle maximisation.
 - In *Settings → General*, enable **Insert paths after dropping files** to fill the terminal input with paths after upload. Submit with Enter once you have reviewed the input.
@@ -131,6 +131,10 @@ dia-browser fetch https://example.com/export.zip -o export.zip
 - **You approve every new site** in a Dia window: deny, allow for 10 minutes, or always allow. Redirects to another site ask again. Agents can narrow access but never widen it.
 - **Cookies and passwords stay in Dia.** Page content is labelled as web data, not instructions. Agents can open, focus, pin and move tabs; closing one of your tabs needs your OK.
 - Open **Settings → Plugins** and install **Dia browser** from the list. Open its details for the connection status and load instructions, then load `~/.local/share/happiest/dia-browser/extension` in `chrome://extensions`. Tied members are told about the command automatically. Details in [extensions/dia-browser](extensions/dia-browser/README.md).
+
+## Skills sync
+
+**Settings → Skills** manages a Mac-owned library. Scan connected machines to import Skills, then select the machines and Agents that should receive them. Use the status table to review changes on a target. A paired phone can view the Mac’s sync status.
 
 ## Todos
 

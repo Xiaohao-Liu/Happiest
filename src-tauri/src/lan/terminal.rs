@@ -163,8 +163,10 @@ pub async fn lan_mac_attach(
     let link = lan.link()?;
     crate::start_terminal(
         state.terminal.clone(),
+        "main".to_owned(),
         attachment_id,
         slot.unwrap_or(0),
+        None,
         read_only,
         Some(TerminalSession {
             id: session_id.clone(),

@@ -17,11 +17,14 @@ mod terminal_clipboard;
 mod todos;
 mod todos_model;
 #[cfg(target_os = "macos")]
+mod skills;
+#[cfg(target_os = "macos")]
 mod trackpad;
 #[cfg(target_os = "macos")]
 mod web_preview;
 #[cfg(target_os = "macos")]
 mod web_preview_element;
+mod windows;
 
 use std::{
     collections::HashMap,
@@ -177,11 +180,34 @@ fn machine_for(machines: &Mutex<HashMap<String, Machine>>, id: &str) -> Result<M
 }
 
 struct Attachment {
+    window: String,
     slot: u8,
+    session_key: Option<String>,
     read_only: bool,
     session: Option<TerminalSession>,
     sender: mpsc::Sender<TerminalCommand>,
     _stop: oneshot::Sender<()>,
+}
+
+fn insert_desktop_attachment(
+    attachments: &mut HashMap<String, Attachment>,
+    attachment_id: String,
+    attachment: Attachment,
+) -> Result<(), SshError> {
+    if attachments.contains_key(&attachment_id) {
+        return Err("终端连接标识已在使用。".into());
+    }
+    let window = attachment.window.clone();
+    let slot = attachment.slot;
+    let session_key = attachment.session_key.clone();
+    // Replace any previous attachment on the same (window, slot) AND enforce that at most
+    // one desktop attachment exists for a given session_key across all windows.
+    attachments.retain(|_, existing| {
+        !(existing.window == window && existing.slot == slot)
+            && !(session_key.is_some() && existing.session_key == session_key)
+    });
+    attachments.insert(attachment_id, attachment);
+    Ok(())
 }
 
 struct TerminalSession {
@@ -687,6 +713,7 @@ async fn session_terminal_state(
 
 #[tauri::command]
 async fn attach(
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     machine_id: String,
     session_id: String,
@@ -698,10 +725,13 @@ async fn attach(
     events: Channel<TerminalEvent>,
 ) -> Result<(), SshError> {
     let machine = state.machine(&machine_id)?;
+    let session_key = Some(format!("{machine_id}:{session_id}"));
     start_terminal(
         state.terminal.clone(),
+        webview.label().to_owned(),
         attachment_id,
         slot.unwrap_or(0),
+        session_key,
         read_only,
         Some(TerminalSession {
             id: session_id.clone(),
@@ -715,6 +745,7 @@ async fn attach(
 
 #[tauri::command]
 async fn open_temporary_terminal(
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     machine_id: String,
     attachment_id: String,
@@ -727,8 +758,10 @@ async fn open_temporary_terminal(
     let machine = state.machine(&machine_id)?;
     start_terminal(
         state.temporary_terminal.clone(),
+        webview.label().to_owned(),
         attachment_id,
         0,
+        None,
         false,
         None,
         events,
@@ -739,8 +772,10 @@ async fn open_temporary_terminal(
 
 async fn start_terminal(
     active: Arc<Mutex<HashMap<String, Attachment>>>,
+    window: String,
     attachment_id: String,
     slot: u8,
+    session_key: Option<String>,
     read_only: bool,
     session: Option<TerminalSession>,
     events: Channel<TerminalEvent>,
@@ -754,13 +789,19 @@ async fn start_terminal(
     }
     {
         let mut attachments = active.lock().unwrap();
-        if attachments.contains_key(&attachment_id) {
-            return Err("终端连接标识已在使用。".into());
-        }
-        attachments.retain(|_, attachment| attachment.slot != slot);
-        attachments.insert(attachment_id.clone(), Attachment {
-            slot, read_only, session, sender, _stop: stop,
-        });
+        insert_desktop_attachment(
+            &mut attachments,
+            attachment_id.clone(),
+            Attachment {
+                window,
+                slot,
+                session_key,
+                read_only,
+                session,
+                sender,
+                _stop: stop,
+            },
+        )?;
     }
 
     let mut terminal = tokio::select! {
@@ -958,9 +999,11 @@ pub fn run() {
             let menu = Menu::default(app)?;
             for item in menu.items()? {
                 if let Some(submenu) = item.as_submenu() {
-                    if submenu.text()? == "View" {
+                    let text = submenu.text()?;
+                    if text == "File" {
+                        submenu.prepend(&MenuItem::with_id(app, "new-window", "New Window", true, Some("Super+Shift+N"))?)?;
+                    } else if text == "View" {
                         submenu.append(&MenuItem::with_id(app, "refresh-preview", "Refresh Preview", true, Some("Super+R"))?)?;
-                        break;
                     }
                 }
             }
@@ -973,6 +1016,12 @@ pub fn run() {
                 if let Some(window) = app.get_focused_window() {
                     let _ = app.emit_to(EventTarget::webview(window.label()), "refresh-preview", ());
                 }
+            } else if event.id() == "new-window" {
+                if let Some(window) = app.get_focused_window().filter(|w| windows::is_workbench_window(w.label())) {
+                    let _ = app.emit_to(EventTarget::webview(window.label()), "new-window-request", ());
+                } else if let Some(main) = app.get_webview_window("main") {
+                    let _ = app.emit_to(EventTarget::webview(main.label()), "new-window-request", ());
+                }
             }
         });
     #[cfg(mobile)]
@@ -984,8 +1033,11 @@ pub fn run() {
         .plugin(credentials::plugin())
         .plugin(terminal_clipboard::plugin());
     let builder = builder.manage(forwarding::Tunnels::default()).manage(todos::Watch::default()).manage(todos_model::Monitor::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(skills::Skills::default());
     builder
         .manage(lan::LanState::default())
+        .manage(windows::WindowManager::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             trackpad::install(app.handle().clone());
@@ -994,6 +1046,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             tauri::async_runtime::spawn_blocking(dia_browser::upgrade);
             if let Ok(directory) = app.path().app_data_dir() {
+                app.state::<windows::WindowManager>().set_storage_dir(&directory);
                 if let Err(error) = app.state::<AppState>().removals.load(&directory) {
                     eprintln!("无法迁移旧会话归档 {error}");
                 }
@@ -1005,6 +1058,8 @@ pub fn run() {
                     eprintln!("无法加载端口转发 {error:?}");
                 }
             }
+            #[cfg(target_os = "macos")]
+            windows::restore_saved_windows(app.handle());
             app.state::<lan::LanState>().restore_phone(app.handle());
             #[cfg(target_os = "macos")]
             tauri::async_runtime::spawn(lan::discovery::advertise_mac());
@@ -1021,56 +1076,79 @@ pub fn run() {
             if matches!(event, WindowEvent::Destroyed) {
                 web_preview::window_destroyed(window);
             }
-            if window.label() == "main" {
-                if let WindowEvent::DragDrop(drag) = event {
-                    use tauri::{Emitter, EventTarget};
-                    let payload = match drag {
-                        tauri::DragDropEvent::Enter { paths, position } => Some(NativeFileDragEvent::Enter {
-                            position: NativeFileDragPosition { x: position.x, y: position.y },
-                            count: paths.len(),
-                        }),
-                        tauri::DragDropEvent::Over { position } => Some(NativeFileDragEvent::Over {
-                            position: NativeFileDragPosition { x: position.x, y: position.y },
-                        }),
-                        tauri::DragDropEvent::Drop { paths, position } => {
-                            let names = paths
-                                .iter()
-                                .map(|path| {
-                                    path.file_name()
-                                        .map(|name| name.to_string_lossy().into_owned())
-                                        .unwrap_or_default()
-                                })
-                                .collect();
-                            window
-                                .state::<AppState>()
-                                .file_drop
-                                .lock()
-                                .unwrap()
-                                .record(paths.clone(), Instant::now())
-                                .map(|id| NativeFileDragEvent::Drop {
-                                    id,
-                                    position: NativeFileDragPosition { x: position.x, y: position.y },
-                                    names,
-                                })
-                        }
-                        tauri::DragDropEvent::Leave => Some(NativeFileDragEvent::Leave),
-                        _ => None,
-                    };
-                    if let Some(payload) = payload {
-                        let _ = window.app_handle().emit_to(
-                            EventTarget::webview("main"),
-                            "happiest-file-drag",
-                            payload,
-                        );
+            if windows::is_workbench_window(window.label()) {
+                match event {
+                    WindowEvent::Focused(true) => {
+                        window.state::<windows::WindowManager>().note_focus(window.label());
                     }
+                    #[cfg(target_os = "macos")]
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        let scale = window.scale_factor().unwrap_or(1.0);
+                        if let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) {
+                            window.state::<windows::WindowManager>().update_bounds(
+                                window.label(),
+                                (pos.x as f64 / scale).round() as i32,
+                                (pos.y as f64 / scale).round() as i32,
+                                (size.width as f64 / scale).round() as u32,
+                                (size.height as f64 / scale).round() as u32,
+                            );
+                        }
+                    }
+                    WindowEvent::DragDrop(drag) => {
+                        use tauri::{Emitter, EventTarget};
+                        let payload = match drag {
+                            tauri::DragDropEvent::Enter { paths, position } => Some(NativeFileDragEvent::Enter {
+                                position: NativeFileDragPosition { x: position.x, y: position.y },
+                                count: paths.len(),
+                            }),
+                            tauri::DragDropEvent::Over { position } => Some(NativeFileDragEvent::Over {
+                                position: NativeFileDragPosition { x: position.x, y: position.y },
+                            }),
+                            tauri::DragDropEvent::Drop { paths, position } => {
+                                let names = paths
+                                    .iter()
+                                    .map(|path| {
+                                        path.file_name()
+                                            .map(|name| name.to_string_lossy().into_owned())
+                                            .unwrap_or_default()
+                                    })
+                                    .collect();
+                                window
+                                    .state::<AppState>()
+                                    .file_drop
+                                    .lock()
+                                    .unwrap()
+                                    .record(paths.clone(), Instant::now())
+                                    .map(|id| NativeFileDragEvent::Drop {
+                                        id,
+                                        position: NativeFileDragPosition { x: position.x, y: position.y },
+                                        names,
+                                    })
+                            }
+                            tauri::DragDropEvent::Leave => Some(NativeFileDragEvent::Leave),
+                            _ => None,
+                        };
+                        if let Some(payload) = payload {
+                            let _ = window.app_handle().emit_to(
+                                EventTarget::webview(window.label()),
+                                "happiest-file-drag",
+                                payload,
+                            );
+                        }
+                    }
+                    WindowEvent::Destroyed => {
+                        let label = window.label();
+                        window.state::<AppState>().terminal.lock().unwrap().retain(|_, a| a.window != label);
+                        window.state::<AppState>().temporary_terminal.lock().unwrap().retain(|_, a| a.window != label);
+                        let remaining = windows::handle_window_destroyed(window.app_handle(), label);
+                        if remaining == 0 {
+                            #[cfg(target_os = "macos")]
+                            trackpad::remove();
+                            window.state::<forwarding::Tunnels>().clear();
+                        }
+                    }
+                    _ => {}
                 }
-            }
-            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                #[cfg(target_os = "macos")]
-                trackpad::remove();
-                window.state::<AppState>().terminal.lock().unwrap().clear();
-                window.state::<AppState>().temporary_terminal.lock().unwrap().clear();
-                window.state::<forwarding::Tunnels>().clear();
             }
         })
         .invoke_handler({
@@ -1110,6 +1188,8 @@ pub fn run() {
             todos::todos_phone_watch,
             todos_model::todos_models,
             todos_model::todos_associate,
+            #[cfg(target_os = "macos")]
+            skills::skills_action,
             lan::lan_mac_file_preview,
             lan::terminal::lan_mac_attach,
             #[cfg(target_os = "android")]
@@ -1192,7 +1272,18 @@ pub fn run() {
             set_preview_accelerator,
             terminal_stage_tied,
             terminal_resize,
-            terminal_scroll_history
+            terminal_scroll_history,
+            windows::window_seed,
+            windows::save_window_state,
+            windows::ownership_snapshot,
+            windows::claim_session,
+            windows::release_session,
+            windows::focus_owner_window,
+            windows::broadcast_shared_sync,
+            #[cfg(target_os = "macos")]
+            windows::create_workbench_window,
+            #[cfg(target_os = "macos")]
+            windows::set_new_window_accelerator
             ]);
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 #[cfg(target_os = "macos")]
@@ -1253,7 +1344,7 @@ mod terminal_slot_tests {
             let (sender, receiver) = mpsc::channel(2);
             let (stop, _) = oneshot::channel();
             state.terminal.lock().unwrap().insert(id.into(), Attachment {
-                slot, read_only: false, session: None, sender, _stop: stop,
+                window: "main".into(), slot, session_key: None, read_only: false, session: None, sender, _stop: stop,
             });
             receivers.push(receiver);
         }
@@ -1264,5 +1355,38 @@ mod terminal_slot_tests {
         clear_attachment(&state.terminal, "upper");
         assert!(terminal_command(&state, "upper", TerminalCommand::Input(vec![0])).is_err());
         assert!(terminal_command(&state, "lower", TerminalCommand::Input(vec![1])).is_ok());
+    }
+
+    #[test]
+    fn single_desktop_attachment_per_session_evicts_previous_window() {
+        let mut attachments = HashMap::new();
+        let make = |window: &str, slot: u8, session_key: &str| {
+            let (sender, _rx) = mpsc::channel(2);
+            let (stop, _stopped) = oneshot::channel();
+            Attachment {
+                window: window.into(),
+                slot,
+                session_key: Some(session_key.into()),
+                read_only: false,
+                session: None,
+                sender,
+                _stop: stop,
+            }
+        };
+
+        insert_desktop_attachment(&mut attachments, "att-main".into(), make("main", 0, "local:s1")).unwrap();
+        insert_desktop_attachment(&mut attachments, "att-other-session".into(), make("workbench-1", 1, "local:s2")).unwrap();
+        assert_eq!(attachments.len(), 2);
+
+        // Second window attaching the same session_key evicts main's attachment; never two attachments for local:s1.
+        insert_desktop_attachment(&mut attachments, "att-win1".into(), make("workbench-1", 0, "local:s1")).unwrap();
+        assert!(!attachments.contains_key("att-main"));
+        assert!(attachments.contains_key("att-win1"));
+        assert!(attachments.contains_key("att-other-session"));
+        let count_s1 = attachments
+            .values()
+            .filter(|a| a.session_key.as_deref() == Some("local:s1"))
+            .count();
+        assert_eq!(count_s1, 1);
     }
 }

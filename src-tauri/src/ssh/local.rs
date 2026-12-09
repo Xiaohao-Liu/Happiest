@@ -28,6 +28,12 @@ pub(super) async fn capture(command: String, limit: Duration) -> Result<String, 
 pub(super) async fn capture_with_input(
     command: String, limit: Duration, input: Option<&[u8]>,
 ) -> Result<String, SshError> {
+    capture_bounded(command, limit, input, 262_144).await
+}
+
+pub(super) async fn capture_bounded(
+    command: String, limit: Duration, input: Option<&[u8]>, max_output: usize,
+) -> Result<String, SshError> {
     let mut child = Command::new("/bin/sh");
     child
         .args(["-c", &format!("{REMOTE_PATH}{command}")])
@@ -65,7 +71,7 @@ pub(super) async fn capture_with_input(
         }
         .into());
     }
-    if output.stdout.len() >= 262_144 {
+    if output.stdout.len() >= max_output {
         return Err("本机命令输出过大。".into());
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())

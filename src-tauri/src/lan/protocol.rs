@@ -203,6 +203,7 @@ pub enum Request {
     MacTodos { action: crate::todos::Action },
     WatchMacTodos,
     WatchSharedTodos,
+    ReadSkills,
     SendSharedTodo {
         writer_key: String,
         today: String,

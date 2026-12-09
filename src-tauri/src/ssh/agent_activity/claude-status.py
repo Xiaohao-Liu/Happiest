@@ -5,7 +5,7 @@ import sys
 
 directory = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "sessions"
 for line in sys.stdin:
-    fields = line.split("\x1f", 4)
+    fields = line.split("|", 4)
     if len(fields) < 4 or not fields[0].startswith("claude-") or fields[2] == "1":
         continue
     pid = fields[3]

@@ -40,6 +40,23 @@ pub struct LanState {
     published: std::sync::Arc<Mutex<Published>>,
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn publish_skills(state: &LanState, board: &Value) {
+    // The phone needs only status projections, not the files or the import catalog.
+    let mut shared = board.clone();
+    if let Some(library) = shared["library"].as_array_mut() {
+        for item in library { item["files"] = Value::Null; }
+    }
+    if let Some(remotes) = shared["remotes"].as_object_mut() {
+        for remote in remotes.values_mut() {
+            if let Some(rows) = remote["rows"].as_array_mut() {
+                rows.retain(|row| board["library"].as_array().is_some_and(|library| library.iter().any(|item| item["name"] == row["name"])));
+            }
+        }
+    }
+    state.published.lock().unwrap().skills = shared;
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhoneStatus {

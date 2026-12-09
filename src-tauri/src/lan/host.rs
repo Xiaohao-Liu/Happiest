@@ -623,7 +623,8 @@ async fn handle(
         }
         Request::AndroidDownload { id } => shared.devices.download(&mut stream, token, id).await,
         Request::MacTerminal { .. } | Request::MacFiles { .. } | Request::MacTodos { .. }
-            | Request::WatchMacTodos | Request::WatchSharedTodos | Request::SendSharedTodo { .. } if !terminal_allowed => {
+            | Request::WatchMacTodos | Request::WatchSharedTodos | Request::SendSharedTodo { .. }
+            | Request::ReadSkills if !terminal_allowed => {
             protocol::send(
                 &mut stream,
                 &Reply::Err("请重新扫描 Mac 二维码，授权访问本机终端。".into()),
@@ -681,6 +682,11 @@ async fn handle(
                 Err(error) => Err(error),
             };
             protocol::send(&mut stream, &reply).await
+        }
+        Request::ReadSkills => {
+            let preview = shared.published.lock().unwrap().skills.clone();
+            stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
+            protocol::send(&mut stream, &Reply::Ok(preview)).await
         }
         request => {
             let reply = shared.dispatch(request, terminal_allowed).map(|mut value| {

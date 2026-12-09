@@ -775,3 +775,40 @@ async fn applies_native_agent_settings() {
         machine.end_session(&id).await.unwrap();
     }
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires an isolated loopback SSH host and temporary local HOME"]
+async fn skills_archives_round_trip_over_ssh() {
+    use serde_json::json;
+    let machine = test_machine(Some(std::env::var("HAPPIEST_TEST_HOST_KEY").unwrap()));
+    let local = Machine::local();
+    let owner = "loopback-library";
+    let name = "portable-fixture";
+    let home = std::env::var_os("HOME").expect("temporary HOME");
+    let path = std::path::PathBuf::from(home).join(".claude/skills").join(name);
+    assert!(std::env::var_os("HAPPIEST_TEST_ISOLATED_SKILLS").is_some());
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("SKILL.md"), "---\nname: portable-fixture\ndescription: An isolated sync fixture\n---\nFixture\n").unwrap();
+    assert!(std::process::Command::new("/bin/dd").arg("if=/dev/urandom")
+        .arg(format!("of={}", path.join("fixture.bin").display())).args(["bs=1024", "count=512"])
+        .output().unwrap().status.success());
+    let read = |agent| json!({"action":"read","agent":agent,"name":name,"owner":owner});
+    let archive = local.skills_helper(read("claude")).await.unwrap();
+    assert!(archive["archive"].as_str().unwrap().len() > 262_144);
+    local.skills_helper(json!({"action":"write","agent":"library","name":name,"owner":owner,
+        "archive":archive["archive"]})).await.unwrap();
+    let install = json!({"action":"write","agent":"codex","name":name,"owner":owner,
+        "hash":archive["hash"],"archive":archive["archive"]});
+    machine.skills_helper(install).await.unwrap();
+    let scan = || json!({"action":"scan","owner":owner,"hashes":{(name):archive["hash"]}});
+    let current = machine.skills_helper(scan()).await.unwrap();
+    assert!(current["rows"].as_array().unwrap().iter().any(|row| row["name"] == name && row["state"] == "synced"));
+    machine.capture("printf '\\nSSH change\\n' >> \"$HOME/.agents/skills/portable-fixture/SKILL.md\"".into()).await.unwrap();
+    let current = machine.skills_helper(scan()).await.unwrap();
+    assert!(current["rows"].as_array().unwrap().iter().any(|row| row["name"] == name && row["state"] == "modified"));
+    let pull = machine.skills_helper(read("codex")).await.unwrap();
+    local.skills_helper(json!({"action":"write","agent":"library","name":name,"owner":owner,
+        "archive":pull["archive"],"overwrite":true})).await.unwrap();
+    assert_eq!(local.skills_helper(read("library")).await.unwrap()["hash"], pull["hash"]);
+}

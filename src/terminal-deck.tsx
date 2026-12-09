@@ -10,6 +10,7 @@ import { bindTerminalGestures } from "./terminal-gestures";
 import { bindMacTerminalIme } from "./terminal-ime";
 import { bindTerminalLinks } from "./terminal-links";
 import { readPreference, terminalThemes } from "./preferences";
+import { windowStorageKey } from "./multi-window";
 import { uiText } from "./ui-language";
 
 export type Slot = 0 | 1;
@@ -146,12 +147,12 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
 
 export const sessionDragType = "application/x-happiest-session";
 export type TerminalLayout = { split: boolean; focus: Slot; ratio: number; sessions: [string | null, string | null] };
-const layoutKey = "happiest.terminalLayouts";
+const layoutKey = () => windowStorageKey("happiest.terminalLayouts");
 const defaults: TerminalLayout = { split: false, focus: 0, ratio: 0.5, sessions: [null, null] };
 const clampRatio = (value: number) => Math.min(0.72, Math.max(0.28, value));
 
 function readLayouts() {
-  const raw = readPreference<Record<string, Partial<TerminalLayout>>>(layoutKey, {});
+  const raw = readPreference<Record<string, Partial<TerminalLayout>>>(layoutKey(), {});
   return Object.fromEntries(Object.entries(raw ?? {}).filter(([, value]) => value && typeof value === "object").map(([id, value]) => {
     const upper = typeof value.sessions?.[0] === "string" ? value.sessions[0] : null;
     const lower = typeof value.sessions?.[1] === "string" && value.sessions[1] !== upper ? value.sessions[1] : null;
@@ -164,7 +165,7 @@ export function useTerminalLayout(space: string) {
   const [layouts, setLayouts] = useState(readLayouts);
   const current = useRef(layouts);
   current.current = layouts;
-  useEffect(() => { localStorage.setItem(layoutKey, JSON.stringify(layouts)); }, [layouts]);
+  useEffect(() => { localStorage.setItem(layoutKey(), JSON.stringify(layouts)); }, [layouts]);
   function update(change: (layout: TerminalLayout) => TerminalLayout, id = space) {
     const previous = current.current[id] ?? defaults;
     const next = change(previous);

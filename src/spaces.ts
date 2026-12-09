@@ -1,4 +1,5 @@
 import { readPreference } from "./preferences";
+import { readPerWindowActiveSpace } from "./shared-sync";
 import { readTiedGroups, type TiedGroup } from "./tied-sessions";
 
 export const defaultSpace = "default";
@@ -44,7 +45,7 @@ export function readSpaces<T>(): Spaces<T> {
   }));
   return pruneRemovedSessions<T, Spaces<T>>({
     items,
-    active: items.some((item) => item.id === saved.active) ? saved.active! : defaultSpace,
+    active: readPerWindowActiveSpace(items, saved.active, defaultSpace),
     assignments: saved.assignments ?? {},
     views,
     ties: readTiedGroups(saved.ties),
@@ -112,14 +113,15 @@ export function mergeWorkspaceTies<T, S extends Spaces<T>>(current: S, incoming:
       const records = keys.map((key) => base.assignments[key] ?? other.assignments[key]);
       if (records.some((record) => !record)) return false;
       const candidate = records[0].space;
-      const space = validSpaces.has(candidate) ? candidate : base.active;
+      const space = validSpaces.has(candidate) ? candidate : defaultSpace;
       keys.forEach((key, index) => {
         assignments[key] = { ...records[index], space };
         used.add(key);
       });
       return true;
     });
-  return { ...base, assignments, ties, tieEdits, tieRemovals };
+  const active = validSpaces.has(current.active) ? current.active : defaultSpace;
+  return { ...base, active, assignments, ties, tieEdits, tieRemovals };
 }
 
 export function noteTieEdits<T>(previous: Spaces<T>, changed: Spaces<T>, revision: number) {

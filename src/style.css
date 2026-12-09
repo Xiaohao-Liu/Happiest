@@ -909,8 +909,47 @@ button.session-more { width: 28px; min-height: 28px; }
 .machine-metrics > div { display: flex; align-items: baseline; min-width: 0; gap: 6px; }
 .machine-metrics dt { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .machine-metrics dd { min-width: 0; margin: 0; font-size: 12px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.gpu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 192px), 1fr)); gap: 8px; }
+.gpu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 212px), 1fr)); gap: 8px; }
 .gpu-card { min-width: 0; padding: 9px 10px; border: 1px solid var(--edge); border-radius: var(--control-radius); background: var(--input); }
+.gpu-card[data-mine="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--edge));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.gpu-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.gpu-card-head h4 { margin: 0; font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
+.gpu-mine-badge {
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: var(--selected-bg); color: var(--accent);
+  font-size: 10px; font-weight: 620; white-space: nowrap;
+}
+.gpu-mine-summary, .fleet-gpu-mine { color: var(--accent); font-weight: 600; }
+.gpu-proc-list {
+  list-style: none; margin: 8px 0 0; padding: 7px 0 0;
+  border-top: 1px solid var(--edge); display: grid; gap: 6px;
+}
+.gpu-proc-item { display: grid; gap: 2px; min-width: 0; font-size: 11px; }
+.gpu-proc-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--fg); font-family: var(--mono); font-size: 11px;
+}
+.gpu-proc-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums;
+}
+.gpu-proc-session {
+  justify-self: start; max-width: 100%; display: inline-flex; align-items: center; gap: 4px;
+  margin-top: 2px; padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--edge));
+  border-radius: 999px; background: var(--selected-bg); color: var(--accent);
+  font-size: 11px; font-weight: 560; line-height: 1.3;
+}
+.gpu-proc-session span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gpu-proc-session svg { flex: none; width: 11px; height: 11px; }
+.gpu-proc-session:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.gpu-proc-session-label { color: var(--accent); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gpu-others-summary {
+  margin: 7px 0 0; padding-top: 6px; border-top: 1px solid var(--edge);
+  color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums;
+}
 .gpu-card h4 { margin: 0 0 6px; font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
 .gpu-util-label { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--muted); }
 .gpu-util-label strong { color: var(--fg); font-variant-numeric: tabular-nums; }
@@ -1011,6 +1050,8 @@ button.session-more { width: 28px; min-height: 28px; }
 .preview-image { display: block; max-width: 100%; max-height: 330px; margin: 9px auto 0; object-fit: contain; }
 .preview-html { display: block; width: 100%; flex: 1; min-height: 0; margin-top: 8px; border: 1px solid var(--edge); background: white; border-radius: 5px; }
 .preview-markdown { padding: 6px 2px; overflow-wrap: anywhere; font-family: "Times New Roman", "Songti SC", SimSun, "Noto Serif CJK SC", serif; }
+.preview-markdown img { display: inline-block; max-width: 100%; height: auto; vertical-align: middle; }
+.markdown-image-placeholder { color: var(--muted); }
 .preview-markdown :is(code, pre) { font-family: var(--mono); }
 .preview-markdown p, .preview-markdown h1, .preview-markdown h2 { margin: 8px 0; }
 .preview-markdown pre, .preview-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
@@ -1408,6 +1449,9 @@ dialog.detail-drawer,
 }
 .settings-nav button { min-height: 27px; padding: 2px 4px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; }
 .settings-nav button[aria-pressed="true"] { background: var(--surface); border-color: var(--edge); color: var(--fg); }
+@media (max-width: 560px) {
+  .settings-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-flow: row; }
+}
 .settings-content { display: grid; gap: 9px; padding: 10px 12px 12px; }
 .settings-content section { display: grid; border: 1px solid var(--edge); border-radius: var(--control-radius); }
 .settings-content h3 { margin: 0; padding: 5px 9px 2px; color: var(--muted); font-size: 11px; }
@@ -1848,6 +1892,27 @@ button.tied-graph-host > svg { width: 13px; height: 13px; flex: none; color: var
   font-size: 13px; font-weight: 600; pointer-events: none;
 }
 .terminal-file-drop svg { width: 17px; height: 17px; }
+
+.session-taken-overlay {
+  position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; padding: 16px;
+  background: color-mix(in srgb, var(--dialog) 76%, transparent);
+  backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+}
+.session-taken-card {
+  display: grid; justify-items: center; gap: 10px; max-width: 320px; padding: 16px 18px;
+  border: 1px solid var(--edge); border-radius: var(--control-radius);
+  background: var(--dialog); color: var(--fg); text-align: center;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--fg) 14%, transparent);
+}
+.session-taken-icon { width: 20px; height: 20px; color: var(--accent); }
+.session-taken-card p { margin: 0; font-size: 13px; color: var(--fg); line-height: 1.45; }
+.session-taken-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.session-taken-actions button { display: inline-flex; align-items: center; gap: 5px; }
+.session-taken-actions button svg { width: 13px; height: 13px; }
+.session-other-window-badge {
+  flex: none; padding: 1px 5px; border: 1px solid var(--edge); border-radius: 999px;
+  background: var(--toolbar); color: var(--muted); font-size: 10px; line-height: 1.35; white-space: nowrap;
+}
 
 .tied-inbox-row .tied-message-draft {
   width: 100%;

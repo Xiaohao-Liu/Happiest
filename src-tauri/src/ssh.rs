@@ -3,6 +3,7 @@ pub mod agent_settings;
 pub mod history;
 mod local;
 mod todos;
+mod tmux_fields;
 pub mod interactive_auth;
 #[cfg(target_os = "macos")]
 pub mod config;
@@ -38,11 +39,16 @@ _happiest_i=0; while kill -0 $_happiest_pid 2>/dev/null && [ $_happiest_i -lt 40
 kill $_happiest_pid 2>/dev/null; sed -n 's/^__happiest_path=//p' \"$_happiest_lp.$$\" 2>/dev/null | tail -n 1 >\"$_happiest_lp\"; \
 rm -f \"$_happiest_lp.$$\"; unset _happiest_sh _happiest_pid _happiest_i; fi; \
 [ -s \"$_happiest_lp\" ] && PATH=\"$PATH:$(cat \"$_happiest_lp\")\"; unset _happiest_lp; \
-case \"${LC_ALL:-${LC_CTYPE:-${LANG:-}}}\" in *[Uu][Tt][Ff]-8|*[Uu][Tt][Ff]8) ;; *) \
-unset LC_ALL; _happiest_utf8=en_US.UTF-8; \
+_happiest_locale=\"${LC_ALL:-${LC_CTYPE:-${LANG:-}}}\"; _happiest_locales=$(LC_ALL=C locale -a 2>/dev/null); \
+case \"$_happiest_locale\" in *[Uu][Tt][Ff]-8|*[Uu][Tt][Ff]8) \
+printf '%s\\n' \"$_happiest_locales\" | grep -Fixq \"$_happiest_locale\" || _happiest_locale= ;; *) _happiest_locale= ;; esac; \
+if [ -z \"$_happiest_locale\" ]; then \
+unset LC_ALL; \
 for _happiest_loc in en_US.UTF-8 C.UTF-8 UTF-8 zh_CN.UTF-8 en_US.utf8 C.utf8; do \
-if locale -a 2>/dev/null | grep -Fixq \"$_happiest_loc\"; then _happiest_utf8=\"$_happiest_loc\"; break; fi; \
-done; export LANG=\"$_happiest_utf8\" LC_CTYPE=\"$_happiest_utf8\"; unset _happiest_loc _happiest_utf8 ;; esac; ";
+if printf '%s\\n' \"$_happiest_locales\" | grep -Fixq \"$_happiest_loc\"; then _happiest_locale=\"$_happiest_loc\"; break; fi; \
+done; \
+[ -n \"$_happiest_locale\" ] || _happiest_locale=$(printf '%s\\n' \"$_happiest_locales\" | grep -iE '(^|[._])utf-?8(@.*)?$' | head -n 1); \
+fi; export LANG=\"${_happiest_locale:-C}\" LC_CTYPE=\"${_happiest_locale:-C}\"; unset _happiest_loc _happiest_locale _happiest_locales; ";
 const TMUX: &str = "tmux -u -L happiest-prototype -f /dev/null";
 const SSH_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -727,6 +733,16 @@ impl Machine {
         limit: Duration,
         input: Option<&[u8]>,
     ) -> Result<String, SshError> {
+        Self::capture_bounded(handle, command, limit, input, 262_144).await
+    }
+
+    async fn capture_bounded(
+        handle: &client::Handle<HostVerifier>,
+        command: String,
+        limit: Duration,
+        input: Option<&[u8]>,
+        max_output: usize,
+    ) -> Result<String, SshError> {
         let output = timeout(limit, async {
             let mut channel = handle.channel_open_session().await?;
             channel
@@ -741,7 +757,7 @@ impl Machine {
             let mut status = None;
             while let Some(message) = channel.wait().await {
                 match message {
-                    ChannelMsg::Data { data } if stdout.len() < 262_144 => {
+                    ChannelMsg::Data { data } if stdout.len() < max_output => {
                         stdout.extend_from_slice(&data);
                     }
                     ChannelMsg::ExtendedData { data, .. } if stderr.len() < 8192 => {
@@ -768,10 +784,25 @@ impl Machine {
                 message.to_owned().into()
             });
         }
-        if stdout.len() >= 262_144 {
+        if stdout.len() >= max_output {
             return Err("远端会话列表过大。".into());
         }
         Ok(String::from_utf8_lossy(&stdout).into_owned())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn skills_helper(&self, payload: serde_json::Value) -> Result<serde_json::Value, SshError> {
+        let command = format!("exec python3 -c {}", shell_quote(include_str!("ssh/skills.py")));
+        let input = serde_json::to_vec(&payload).map_err(|_| "无法准备 Skills 操作。")?;
+        let limit = Duration::from_secs(45);
+        let max_output = 34 * 1024 * 1024;
+        let output = if self.is_local() {
+            local::capture_bounded(command, limit, Some(&input), max_output).await?
+        } else {
+            let ssh = self.open().await?;
+            Self::capture_bounded(&ssh, command, limit, Some(&input), max_output).await?
+        };
+        serde_json::from_str(&output).map_err(|_| "无法读取 Skills 响应。".into())
     }
 
     pub async fn sessions(&self) -> Result<SessionListing, SshError> {
@@ -784,8 +815,27 @@ impl Machine {
         let agy_probe = "if [ -r \"$HOME/.gemini/antigravity-cli/cache/last_conversations.json\" ]; then \
             printf 'happiest:agy-cache '; tr -d '\\r\\n' < \"$HOME/.gemini/antigravity-cli/cache/last_conversations.json\" | head -c 65536; printf '\\n'; fi; ";
         let claude_probe = shell_quote(include_str!("ssh/agent_activity/claude-status.py"));
+        let fields = tmux_fields::format(&[
+            "session_name",
+            "session_attached",
+            "pane_dead",
+            "pane_pid",
+            "host",
+            "host_short",
+            "pane_title",
+            "session_created",
+            "@happiest-agent-activity",
+            "@happiest-codex-socket",
+            "window_width",
+            "@happiest-agent-completion",
+            "@happiest-agent-session-id",
+            "@happiest-codex-hook-session-id",
+            "#{?pane_current_path,#{q:pane_current_path},#{q:pane_start_path}}",
+            "#{?pane_dead,,#{q:@happiest-agent-instruction}}",
+            "@happiest-agent-wait-reason",
+        ]);
         let command = format!(
-                "{agent_probe}{agy_probe}{TMUX_PROBE}report=$({TMUX} list-sessions -F '#{{session_name}}\x1f#{{session_attached}}\x1f#{{pane_dead}}\x1f#{{pane_pid}}\x1f#{{host}}\x1f#{{host_short}}\x1f#{{pane_title}}\x1f#{{session_created}}\x1f#{{@happiest-agent-activity}}\x1f#{{@happiest-codex-socket}}\x1f#{{window_width}}\x1f#{{@happiest-agent-completion}}\x1f#{{@happiest-agent-session-id}}\x1f#{{@happiest-codex-hook-session-id}}\x1f#{{?pane_current_path,#{{pane_current_path}},#{{pane_start_path}}}}\x1f#{{?pane_dead,,#{{@happiest-agent-instruction}}}}\x1f#{{@happiest-agent-wait-reason}}' 2>&1) \
+                "{agent_probe}{agy_probe}{TMUX_PROBE}report=$({TMUX} list-sessions -F '{fields}' 2>&1) \
                  || case \"$report\" in *'no server running'*|*'No such file or directory'*) exit 0;; \
                  *) printf '%s\\n' \"$report\" >&2; exit 1;; esac; printf '%s\\n' \"$report\"; \
                  case \"$report\" in *claude-*) if command -v python3 >/dev/null; then printf '%s\\n' \"$report\" | python3 -c {claude_probe} 2>/dev/null || :; fi;; esac"
@@ -809,10 +859,11 @@ impl Machine {
         let mut sockets = Vec::new();
         let mut codex_status = HashMap::new();
         let mut codex_hook_ids = std::collections::HashSet::new();
-        let mut sessions: Vec<_> = output
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.splitn(15, '\x1f');
+        let rows: Vec<_> = output.lines().map(tmux_fields::session_row)
+            .collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
+        let mut sessions: Vec<_> = rows.iter()
+            .filter_map(|row| {
+                let mut fields = row.iter().map(String::as_str);
                 let id = fields.next()?;
                 let agent = Agent::from_session(id)?;
                 let attached = fields.next()?.parse::<u32>().ok()? > 0;
@@ -851,8 +902,9 @@ impl Machine {
                 } else {
                     agent_session_id
                 };
-                let (metadata, wait_reason) = fields.next()?.rsplit_once('\x1f')?;
-                let (cwd, instruction) = metadata.rsplit_once('\x1f')?;
+                let cwd = fields.next()?;
+                let instruction = fields.next()?;
+                let wait_reason = fields.next()?;
                 let instruction = serde_json::from_str::<String>(instruction)
                     .ok()
                     .and_then(|value| agent_activity::instruction_preview(&value));
@@ -1045,8 +1097,8 @@ impl Machine {
         const SOURCE: &str = include_str!("ssh/tied-exchange.py");
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
-        const VERSION: u64 = 9;
-        const BOARD_REVISION: u64 = 14;
+        const VERSION: u64 = 10;
+        const BOARD_REVISION: u64 = 15;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
@@ -1453,15 +1505,14 @@ impl Machine {
         if !valid_session(id) {
             return Err("无效的会话标识。".into());
         }
-        let output = self.capture(format!(
-            "{TMUX} display-message -p -t '={id}:' '#{{session_created}}\x1f#{{?pane_current_path,#{{pane_current_path}},#{{pane_start_path}}}}'"
-        )).await?;
-        let output = output.strip_suffix('\n').unwrap_or(&output);
-        let (since, root) = output.split_once('\x1f').ok_or("找不到会话目录。")?;
+        let format = tmux_fields::format(&["session_created", "#{?pane_current_path,#{q:pane_current_path},#{q:pane_start_path}}"]);
+        let output = self.capture(format!("{TMUX} display-message -p -t '={id}:' '{format}'")).await?;
+        let [since, root]: [String; 2] = tmux_fields::split(output.trim_end_matches('\n'), 2)
+            .and_then(|fields| fields.try_into().ok()).ok_or("找不到会话目录。")?;
         if !root.starts_with('/') || root.len() > 4096 {
             return Err("找不到会话目录。".into());
         }
-        Ok((root.to_owned(), since.parse().map_err(|_| "无法读取会话开始时间。")?))
+        Ok((root, since.parse().map_err(|_| "无法读取会话开始时间。")?))
     }
 
     pub async fn sftp(&self) -> Result<FileConnection, SshError> {
@@ -1569,6 +1620,11 @@ impl Machine {
                 .map(|terminal| Terminal(TerminalTransport::Local(terminal)));
         }
         let handle = self.open().await?;
+        let shell_locale = if command.is_none() {
+            Self::capture_on(&handle, "printf '%s' \"$LC_CTYPE\"".into(), SSH_TIMEOUT).await.ok()
+                .filter(|locale| !locale.is_empty() && locale.len() < 64 && locale.bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.@-".contains(&byte)))
+        } else { None };
         let channel = timeout(SSH_TIMEOUT, async {
             let mut channel = handle
                 .channel_open_session()
@@ -1588,8 +1644,10 @@ impl Machine {
                     .map_err(|error| format!("无法发送 SSH 终端命令：{error}"))?;
                 wait_for_request_reply(&mut channel, "执行 tmux 接回命令").await?;
             } else {
-                let _ = channel.set_env(false, "LANG", "en_US.UTF-8").await;
-                let _ = channel.set_env(false, "LC_CTYPE", "en_US.UTF-8").await;
+                if let Some(locale) = shell_locale {
+                    let _ = channel.set_env(false, "LANG", &locale).await;
+                    let _ = channel.set_env(false, "LC_CTYPE", &locale).await;
+                }
                 channel
                     .request_shell(true)
                     .await

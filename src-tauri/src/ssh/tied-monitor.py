@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 14
+# Happiest Tied helper version: 15
 """Event-driven, read-only Tied board on the development machine."""
 import concurrent.futures
 import fcntl
@@ -908,10 +908,10 @@ def last_turn_events(events):
 
 
 def activity(root_members, events, pending, previous, now, finished, remote=None):
-    fmt = "#{session_name}\x1f#{pane_dead}\x1f#{pane_pid}\x1f#{@happiest-agent-activity}"
+    fmt = "#{session_name}|#{pane_dead}|#{pane_pid}|#{@happiest-agent-activity}"
     panes = {}
     for line in (sh(["tmux", "-L", SOCK, "list-panes", "-a", "-F", fmt], timeout=2) or "").splitlines():
-        member, *data = line.split("\x1f", 3)
+        member, *data = line.split("|")
         if member in root_members and len(data) == 3:
             if member not in panes or panes[member][0] != "0":
                 panes[member] = data

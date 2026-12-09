@@ -25,7 +25,13 @@ pub fn install(app: AppHandle) {
                 None
             };
             if let Some(stage) = stage {
-                let _ = app.emit_to("main", "trackpad-scroll-phase", stage);
+                use tauri::Manager;
+                let target = app
+                    .get_focused_window()
+                    .map(|win| win.label().to_owned())
+                    .filter(|label| crate::windows::is_workbench_window(label))
+                    .unwrap_or_else(|| "main".to_owned());
+                let _ = app.emit_to(target, "trackpad-scroll-phase", stage);
             }
         }
         event.as_ptr()

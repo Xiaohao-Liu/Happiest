@@ -107,7 +107,8 @@ pub struct TiedGroup {
 #[serde(default, rename_all = "camelCase")]
 pub struct SharedSpaces {
     pub items: Vec<SpaceItem>,
-    pub active: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active: Option<String>,
     pub assignments: HashMap<String, SpaceAssignment>,
     pub views: HashMap<String, SpaceView>,
     pub collapsed_groups: Vec<String>,
@@ -125,6 +126,7 @@ impl SharedSpaces {
         let (base, other) = if new_spaces { (&incoming, self) } else { (self, &incoming) };
         let mut groups: HashMap<_, _> = self.ties.iter().map(|group| (group.id.as_str(), group)).collect();
         let mut merged = base.clone();
+        merged.active = None;
         merged.tie_edits = self.tie_edits.clone();
         merged.tie_removals = self.tie_removals.clone();
         for (id, revision) in &incoming.tie_removals {
@@ -169,11 +171,12 @@ impl SharedSpaces {
                 || records.iter().any(|record| record.session.machine_id != anchor.session.machine_id) {
                 continue;
             }
-            let space = if spaces.contains(anchor.space.as_str()) { &anchor.space } else { &base.active };
+            let fallback = base.items.first().map(|item| item.id.as_str()).unwrap_or("default");
+            let space = if spaces.contains(anchor.space.as_str()) { anchor.space.as_str() } else { fallback };
             for (member, record) in group.members.iter().zip(records) {
                 used.insert(member.key.clone());
                 let mut assignment = record.clone();
-                assignment.space.clone_from(space);
+                assignment.space = space.to_owned();
                 merged.assignments.insert(member.key.clone(), assignment);
             }
             merged.ties.push(group.clone());
@@ -228,9 +231,6 @@ impl SharedSpaces {
             {
                 return false;
             }
-        }
-        if !ids.contains(self.active.as_str()) {
-            return false;
         }
         for (key, assignment) in &self.assignments {
             let session = &assignment.session;
@@ -339,6 +339,7 @@ pub struct Published {
     pub mac: Option<LocalMac>,
     pub session_catalog: HashMap<String, Vec<SessionRecord>>,
     pub todos: tokio::sync::watch::Sender<Option<crate::todos::SharedTodos>>,
+    pub skills: serde_json::Value,
 }
 
 #[cfg(desktop)]
@@ -496,12 +497,14 @@ impl Published {
             return Err("同步置顶记录已满。".into());
         }
         next.pins = pins.into_values().collect();
-        if let Some(spaces) = incoming.spaces.filter(SharedSpaces::valid) {
+        if let Some(mut spaces) = incoming.spaces.filter(SharedSpaces::valid) {
+            spaces.active = None;
             let merged = match &next.spaces {
                 Some(current) => current.merge_ties(spaces),
                 None => Some(spaces),
             };
-            if let Some(spaces) = merged {
+            if let Some(mut spaces) = merged {
+                spaces.active = None;
                 next.spaces = Some(spaces);
                 changed = true;
             }
@@ -584,12 +587,12 @@ mod tied_sync_tests {
         let mac = state();
         let mut phone = mac.clone();
         phone.updated_at = 21;
-        phone.active = "work".to_owned();
+        phone.active = Some("work".to_owned());
         phone.ties.clear();
         phone.tie_edits.clear();
         phone.assignments.remove(&mac.ties[0].members[1].key);
         let merged = mac.merge_ties(phone).unwrap();
-        assert_eq!(merged.active, "work");
+        assert_eq!(merged.active, None);
         assert_eq!(merged.updated_at, 21);
         assert_eq!(merged.tie_edits[GROUP], 10);
         assert!(merged.ties == mac.ties);
@@ -606,6 +609,7 @@ mod tied_sync_tests {
         let mut host = Published::default();
         host.merge(&path, Metadata { spaces: Some(phone.clone()), ..Metadata::default() }).unwrap();
         assert_eq!(host.snapshot(true)["spaces"]["collapsedGroups"], json!([&key, "pinned"]));
+        assert!(host.snapshot(true)["spaces"].get("active").is_none());
 
         let mut restarted = Published { metadata: super::super::load(&path).unwrap(), ..Published::default() };
         phone.updated_at += 1;

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, copyFi
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pruneBuildCache } from "./prune-build-cache.mjs";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 // A single universal APK (package dev.happiest.prototype). The layout is chosen at runtime from the
@@ -97,3 +98,4 @@ run(["android", "build", "--debug", "--apk", "--target", "aarch64"]);
 mkdirSync(dirname(artifacts), { recursive: true });
 copyFileSync(apk, artifacts);
 console.log(artifacts);
+pruneBuildCache();

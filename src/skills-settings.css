@@ -1,0 +1,31 @@
+.skills-settings .settings-heading-actions { flex-wrap: wrap; }
+.skills-settings .detail-inline-error { white-space: pre-wrap; }
+.skills-grid {
+  display: grid;
+  grid-template-columns: minmax(115px, .75fr) minmax(0, 2fr);
+  gap: 12px;
+  min-width: 0;
+  padding: 8px;
+}
+.skills-list { display: grid; align-content: start; max-height: 390px; overflow: auto; border-inline-end: 1px solid var(--edge); }
+.skills-list button { display: grid; justify-content: stretch; gap: 1px; text-align: start; border-color: transparent; background: transparent; margin-inline-end: 6px; }
+.skills-list button[aria-current="true"] { color: var(--accent); background: var(--selected-bg); }
+.skills-list button :is(strong, small), .skills-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-detail { min-width: 0; }
+.skills-file-list { overflow: auto; max-height: 100px; padding-inline-start: 18px; overflow-wrap: anywhere; }
+.skills-table-wrap { overflow: auto; }
+.skills-table { width: 100%; border-collapse: collapse; text-align: start; font-size: 11px; }
+.skills-table :is(td, th) { vertical-align: top; text-align: start; padding: 5px; border-bottom: 1px solid var(--edge); }
+.skills-table td > :is(small, button) { display: block; white-space: normal; }
+.skills-table td[data-skill-state="synced"] small { color: var(--online); }
+.skills-table td:is([data-skill-state="modified"], [data-skill-state="pending"], [data-skill-state="conflict"]) small { color: var(--warning); }
+.skills-import, .skills-review { padding: 8px; border: 1px solid var(--edge); border-radius: var(--control-radius); margin-bottom: 8px; }
+.skills-import label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.skills-import-results { max-height: 170px; overflow-y: auto; display: grid; gap: 3px; margin-block: 6px; }
+.skills-import-results button { justify-content: space-between; }
+.skills-import-results button small { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.skills-import form { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 560px) {
+  .skills-grid { grid-template-columns: minmax(0, 1fr); }
+  .skills-list { max-height: 130px; border-inline-end: 0; border-bottom: 1px solid var(--edge); }
+}

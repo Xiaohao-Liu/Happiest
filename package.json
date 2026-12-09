@@ -1,13 +1,13 @@
 {
   "name": "happiest-prototype",
   "private": true,
-  "version": "0.2.48",
+  "version": "0.2.56",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "npm run check:rules && tsc --noEmit && vite build",
     "check:rules": "node scripts/check-rules.mjs",
-    "tauri": "tauri"
+    "tauri": "node scripts/tauri.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",
