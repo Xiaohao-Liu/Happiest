@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="public/happiest.svg" alt="Happiest" width="88">
+  <img src="docs/images/readme-hero-en.png" alt="Happiest: your agents, one team, every handoff your call" width="100%">
 </p>
-<h1 align="center">Happiest</h1>
-<p align="center"><strong>Your agents. One team. Every handoff, your call.</strong></p>
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center">
   <img alt="Platforms: macOS and Android" src="https://img.shields.io/badge/macOS%20%2B%20Android-1f1d2b?style=flat-square">

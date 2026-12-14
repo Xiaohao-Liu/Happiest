@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="public/happiest.svg" alt="Happiest" width="88">
+  <img src="docs/images/readme-hero-zh.png" alt="Happiest：让 Agent 组队协作，每次交接由你决定" width="100%">
 </p>
-<h1 align="center">Happiest</h1>
-<p align="center"><strong>让 Agent 跨边界协作，每次交接由你决定。</strong></p>
 <p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
 <p align="center">
   <img alt="平台：macOS 和 Android" src="https://img.shields.io/badge/macOS%20%2B%20Android-1f1d2b?style=flat-square">
