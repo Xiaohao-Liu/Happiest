@@ -16,6 +16,18 @@
 
 居中标语配孤立截图看不出终端在等谁。改用左文右图，细线汇聚到实际会话，叠放同一任务的审批窗口。交接段落让读者自己决定流程何时前进。手机单列，主要操作优先。
 
+## 线上地址
+
+- English: https://happiest-two.vercel.app/
+- 简体中文: https://happiest-two.vercel.app/zh.html
+
+托管在 Vercel 项目 happiest，作为纯静态站点发布，没有构建命令。build.mjs 默认的 SITE_URL 仍是 GitHub Pages 地址，因此更新线上版本时用 Vercel 地址重新构建，再在 site/ 目录发布：
+
+```sh
+SITE_URL=https://happiest-two.vercel.app/ node site/build.mjs
+cd site && npx vercel@latest deploy --prod
+```
+
 ## 构建和预览
 
 在仓库根目录运行，无需安装网站依赖。已用 Node 23.11.0 验证。
