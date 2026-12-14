@@ -1,0 +1,65 @@
+import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { pollWhileVisible } from "./activity-state";
+import { endpointId, type Profile, type SessionListing } from "./machines";
+import { keepUnchanged } from "./polling-value";
+import { readTiedInbox, type TiedInbox, type TiedObservation, type TiedRegistration } from "./tied-exchange";
+import type { TiedGroup } from "./tied-sessions";
+
+type Assignments = Record<string, { session: { id: string; machineId: string } }>;
+
+export function tiedRegistration(group: TiedGroup, assignments: Assignments): TiedRegistration | undefined {
+    const ids = new Map(group.members.map(({ key }) => [key, assignments[key]?.session.id]));
+    if ([...ids.values()].some((id) => !id)) return;
+    const members = Object.fromEntries(group.members.map(({ key, role }) => [ids.get(key)!, role]));
+    const routes = group.routes?.map(({ from, to }) => ({ from: ids.get(from)!, to: ids.get(to)! })) ?? null;
+    return { members, routes };
+  }
+export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSettingsId, tiedInboxes, tiedInboxRevision, currentListings, setTiedInboxes, useMacRelay }: {
+  ties: TiedGroup[]; assignments: Assignments; connectedProfiles: Profile[]; tiedSettingsId: string | null;
+  tiedInboxes: Record<string, TiedInbox>; tiedInboxRevision: RefObject<number>;
+  useMacRelay: boolean; currentListings: RefObject<Record<string, SessionListing>>; setTiedInboxes: Dispatch<SetStateAction<Record<string, TiedInbox>>>;
+}) {
+  const exchangeTargets = JSON.stringify(ties.flatMap((group) => {
+    const machineId = assignments[group.members[0]!.key]?.session.machineId;
+    const machine = connectedProfiles.find((profile) => endpointId(profile) === machineId);
+    const registration = tiedRegistration(group, assignments);
+    const throughMac = !machine && useMacRelay;
+    return machineId && registration && (machine || throughMac) ? [{ machine, machineId, id: group.id, registration, throughMac }] : [];
+  }));
+  const dutiesUpdating = Boolean(tiedSettingsId && tiedInboxes[tiedSettingsId]?.projectMemory?.pending);
+  useEffect(() => {
+    let mounted = true;
+    let pending = false;
+    const targets = JSON.parse(exchangeTargets) as { machine?: Profile; machineId: string; id: string; registration: TiedRegistration; throughMac: boolean }[];
+    if (targets.length === 0) return;
+    async function refresh(editedOnly = false) {
+      if (!mounted || pending || document.visibilityState !== "visible") return;
+      pending = true;
+      const revision = tiedInboxRevision.current;
+      try {
+        const requested = editedOnly ? targets.filter(({ id }) => id === tiedSettingsId) : targets;
+        const inboxes = await Promise.allSettled(requested.map(async ({ machine, machineId, id, registration, throughMac }) => {
+          const observed: Record<string, TiedObservation> = {};
+          const listing = currentListings.current[machineId];
+          if (listing) {
+            const sessions = new Map(listing.sessions.map((session) => [session.id, session]));
+            for (const member of Object.keys(registration.members)) {
+              const session = sessions.get(member);
+              if (!session || session.exited) observed[member] = ["offline"];
+              else if (session.activitySource === "cli" && session.activity && session.activity !== "unknown") {
+                observed[member] = [session.activity, session.completionToken];
+              }
+            }
+          }
+          return [id, await readTiedInbox(machine, machineId, id, registration, id === tiedSettingsId, observed, throughMac)] as const;
+        }));
+        if (mounted && revision === tiedInboxRevision.current) setTiedInboxes((current) => keepUnchanged(current, {
+          ...current, ...Object.fromEntries(inboxes.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])),
+        }));
+      } finally { pending = false; }
+    }
+    const stop = pollWhileVisible(() => refresh(), 8_000);
+    const stopProgress = dutiesUpdating ? pollWhileVisible(() => refresh(true), 2_000) : undefined;
+    return () => { mounted = false; stop(); stopProgress?.(); };
+  }, [exchangeTargets, tiedSettingsId, dutiesUpdating]);
+}

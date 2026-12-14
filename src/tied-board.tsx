@@ -308,8 +308,8 @@ export function TiedMemberStrip({ board, session, monitor, now, hidden, openMemb
 
 const order: Record<State, number> = { waiting: 0, approval: 0, decision: 0, collaboration: 0, blocked: 0, running: 1, background: 2, idle: 3, exited: 3, offline: 3, unknown: 3 };
 
-export function TiedMonitorSummary({ board, sessions, approvals, openMember, openInbox, mainline, hidden }: {
-  board?: TiedBoard; sessions: TiedBoardSession[]; approvals: number; mainline?: string; hidden?: boolean;
+export function TiedMonitorSummary({ board, sessions, approvals, openMember, openInbox, mainline, hidden, bridge }: {
+  board?: TiedBoard; sessions: TiedBoardSession[]; approvals: number; mainline?: string; hidden?: boolean; bridge?: { sent: number; completed: number; received: number };
   openMember: (id: string) => void; openInbox: () => void;
 }) {
   const popup = usePopup(400, hidden);
@@ -326,7 +326,8 @@ export function TiedMonitorSummary({ board, sessions, approvals, openMember, ope
     blocked.length && uiText(`${blocked.length} 阻塞`, `${blocked.length} blocked`),
     offline.length && uiText(`${offline.length} 离线或已退出`, `${offline.length} unavailable`)].filter(Boolean).join(" · ");
   const updated = board?.updatedAt ? relative(now, board.updatedAt) : "";
-  const overhead = 67 + (notice ? 26 : 0) + (line ? 40 : 0);
+  const bridged = bridge && (bridge.sent > 0 || bridge.received > 0);
+  const overhead = 67 + (notice ? 26 : 0) + (line ? 40 : 0) + (bridged ? 20 : 0);
   const rowsHeight = views.reduce((sum, view) => sum + (order[view.state] < 3 ? 42 : 27), 0);
   const compact = overhead + rowsHeight > popup.height;
   const visible = compact && overhead + views.length * 27 > popup.height
@@ -359,6 +360,9 @@ export function TiedMonitorSummary({ board, sessions, approvals, openMember, ope
           {line && <p className={compact ? "tied-ellipsis tied-summary-line" : "tied-two-lines tied-summary-line"} title={line}>
             <strong>{uiText("主线", "Mainline")}</strong> {line}
           </p>}
+          {bridged && <p className="tied-summary-line tied-ellipsis">{uiText(
+            `跨组：发出 ${bridge.sent}（${bridge.completed} 完成）· 收到 ${bridge.received}`,
+            `Cross-group: ${bridge.sent} sent (${bridge.completed} complete) · ${bridge.received} received`)}</p>}
           <div className="tied-summary-members">
             {visible.map((view) => {
               const single = compact || order[view.state] >= 3;

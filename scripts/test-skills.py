@@ -127,6 +127,25 @@ class Skills(unittest.TestCase):
             MODULE["replace"](self.library, [("SKILL.md", False, b"replacement")])
         self.assertEqual((self.library / "SKILL.md").read_bytes(), DOC)
 
+    def test_versions_are_scanned_and_automatic_writes_check_the_saved_hash(self):
+        self.fixture(self.library)
+        manifest = self.library / "SKILL.md"
+        manifest.write_bytes(DOC.replace(b"---\nUse", b'metadata:\n  version: "1.10.0-rc.2" # release candidate\n---\nUse'))
+        old = self.call("read", "library")
+        self.assertEqual(old["version"], "1.10.0-rc.2")
+        self.call("write", archive=old["archive"])
+        self.assertEqual(self.call("scan", hashes={NAME: old["hash"]})["rows"][0]["version"], old["version"])
+        manifest.write_bytes(DOC.replace(b"---\nUse", b"version: '1.10.0'\n---\nUse").replace(b"\n", b"\r\n"))
+        new = self.call("read", "library")
+        self.assertEqual(new["version"], "1.10.0")
+        (self.target / "local-note.md").write_text("Changed after the scan")
+        with self.assertRaises(ValueError):
+            self.call("write", archive=new["archive"], expected=old["hash"], overwrite=True, automatic=True)
+        self.assertEqual((self.target / "local-note.md").read_text(), "Changed after the scan")
+        with self.assertRaises(ValueError):
+            self.call("write", "library", archive=old["archive"], expected=old["hash"], overwrite=True, automatic=True)
+        self.assertEqual(self.call("read", "library")["version"], new["version"])
+
 
 if __name__ == "__main__":
     unittest.main()

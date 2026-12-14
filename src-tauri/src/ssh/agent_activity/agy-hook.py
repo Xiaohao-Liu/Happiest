@@ -13,9 +13,11 @@ try:
         raise ValueError("Not a Happiest Antigravity session")
     event = sys.argv[1]
     payload = json.load(sys.stdin)
-    running = event == "PreInvocation" or (event == "Stop" and payload.get("fullyIdle") is False)
+    background = event == "Stop" and payload.get("fullyIdle") is False
+    running = event == "PreInvocation"
+    activity = "running" if running else "background" if background else "idle"
     command = ["tmux", "-L", "happiest-prototype", "set-option", "-t", session,
-               "@happiest-agent-activity", "running" if running else "idle"]
+               "@happiest-agent-activity", activity]
     prompt = payload.get("lastUserInput")
     if event == "SessionStart" or (event == "PreInvocation" and isinstance(prompt, str)):
         preview = " ".join(prompt.split())[:180] if event == "PreInvocation" else ""
@@ -30,10 +32,10 @@ try:
         command += [";", "set-option", "-t", session, "@happiest-agent-session-id", conversation]
     if event == "SessionStart":
         command += [";", "set-option", "-t", session, "@happiest-agent-completion", "pending"]
-    elif event == "Stop" and not running and payload.get("terminationReason") == "model_stop":
+    elif event == "Stop" and not background and payload.get("terminationReason") == "model_stop":
         command += [";", "set-option", "-t", session, "@happiest-agent-completion", uuid.uuid4().hex]
     subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
-    if event in ("SessionStart", "PreInvocation") or (event == "Stop" and not running):
+    if event in ("SessionStart", "PreInvocation") or (event == "Stop" and not background):
         helper = Path.home() / ".local/share/happiest/tied/context.approval.py"
         if helper.is_file():
             keys = ("lastUserInput", "transcript_path", "transcriptPath", "last_assistant_message")

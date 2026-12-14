@@ -36,9 +36,10 @@ function matchingForward(list: Forward[], link: LoopbackLink) {
       : undefined);
 }
 
-export function PortLinkPrompt({ machineId, machineName, link, onBusy, close, onOpen }: {
+export function PortLinkPrompt({ machineId, machineName, link, onBusy, close, onOpen, onOpened }: {
   machineId: string; machineName: string; link: LoopbackLink; onBusy: (busy: boolean) => void; close: () => void;
   onOpen?: OpenWebLink;
+  onOpened?: () => void;
 }) {
   const [existing, setExisting] = useState<Forward>();
   const [loading, setLoading] = useState(true);
@@ -74,6 +75,7 @@ export function PortLinkPrompt({ machineId, machineName, link, onBusy, close, on
       if (onOpen) await onOpen(url, submitter instanceof HTMLButtonElement && submitter.value === "window" ? "window" : "preview",
         { machineId, machineName, forward });
       else await invoke("open_web_link", { url });
+      onOpened?.();
       close();
     } catch (error) {
       setError(typeof error === "string" ? error : error && typeof error === "object" && "message" in error

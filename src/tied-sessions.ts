@@ -2,7 +2,9 @@ import { parseTags } from "./preferences";
 
 export type TiedMember = { key: string; role: string };
 export type TiedRoute = { from: string; to: string };
-export type TiedGroup = { id: string; members: TiedMember[]; tags: string[]; pinned: boolean; routes?: TiedRoute[] };
+export type TiedExternal = { name: string; description: string; liaison: string; targets: string[] };
+export type TiedGroup = { id: string; members: TiedMember[]; tags: string[]; pinned: boolean; routes?: TiedRoute[]; external?: TiedExternal };
+export const validBridgeName = (name: string) => /^[\p{L}\p{N}_-]{1,32}$/u.test(name);
 
 export function readTiedGroups(value: unknown): TiedGroup[] {
   if (!Array.isArray(value)) return [];
@@ -22,7 +24,13 @@ export function readTiedGroups(value: unknown): TiedGroup[] {
     members.forEach(({ key }) => used.add(key));
     ids.add(group.id);
     const tags = Array.isArray(group.tags) ? group.tags.filter((tag: unknown) => typeof tag === "string") : [];
-    groups.push({ id: group.id, members, tags: mergeTiedTags(tags), pinned: group.pinned === true, routes: readTiedRoutes(group.routes, members) });
+    const data = group.external;
+    const external: TiedExternal | undefined = data && typeof data.name === "string" && (data.name === "" || validBridgeName(data.name)) &&
+      typeof data.description === "string" && typeof data.liaison === "string" && Array.isArray(data.targets)
+      ? { name: data.name, description: data.description.slice(0, 80), liaison: data.liaison,
+          targets: [...new Set<string>(data.targets.filter((target: unknown) => typeof target === "string" && target !== group.id))].slice(0, 32) }
+      : undefined;
+    groups.push({ id: group.id, members, tags: mergeTiedTags(tags), pinned: group.pinned === true, routes: readTiedRoutes(group.routes, members), external });
   }
   return groups;
 }

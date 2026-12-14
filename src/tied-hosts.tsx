@@ -18,7 +18,9 @@ function quote(value: string) {
 }
 
 function copyIdCommand(host: TiedHost) {
-  return ["ssh-copy-id", ...(host.port ? ["-p", String(host.port)] : []),
+  const direct = host.automatic ? ["-o", "HostName=" + host.destination.split("@").at(-1)!.replace(/^\[|\]$/g, ""),
+    "-o", "ProxyJump=none", "-o", "ProxyCommand=none", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no", "-o", "ControlPath=none"] : [];
+  return ["ssh-copy-id", ...direct, ...(host.port ? ["-p", String(host.port)] : []),
     ...(host.jump ? ["-o", "ProxyJump=" + host.jump] : []), host.destination].map(quote).join(" ");
 }
 
@@ -41,12 +43,15 @@ export function TiedHosts({ hosts, ready, action }: { hosts: TiedHost[]; ready: 
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
-  const [adding, setAdding] = useState<"config" | "manual" | null>(null);
+  const [adding, setAdding] = useState<"config" | "manual" | "registered" | null>(null);
   const [candidates, setCandidates] = useState<TiedHostCandidate[]>();
   const [chosen, setChosen] = useState<string[]>([]);
   const [manual, setManual] = useState({ name: "", destination: "", port: "", jump: "", note: "", password: "" });
   const [passwords, setPasswords] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<{ name: string; note: string }>();
+
+  const manualHosts = hosts.filter((host) => !host.automatic);
+  const availableSlots = 16 - manualHosts.length;
 
   async function perform(label: string, operation: HostOperation, payload?: Record<string, unknown>) {
     if (busy) return undefined;
@@ -74,11 +79,13 @@ export function TiedHosts({ hosts, ready, action }: { hosts: TiedHost[]; ready: 
     return result;
   }
 
-  async function openAdding(mode: "config" | "manual") {
+  async function openAdding(mode: "config" | "manual" | "registered") {
+    if (busy) return;
     setAdding(mode);
     setChosen([]);
-    if (mode === "config" && !candidates) {
-      const result = await perform(uiText("正在读取 ssh 配置…", "Reading ssh config…"), "hosts_discover");
+    if (mode !== "manual") {
+      setCandidates(undefined);
+      const result = await perform(mode === "registered" ? uiText("正在从当前机器检测连通性…", "Testing reachability from this machine…") : uiText("正在读取 ssh 配置…", "Reading ssh config…"), mode === "registered" ? "hosts_registered" : "hosts_discover");
       setCandidates(result?.candidates ?? []);
     }
   }
@@ -94,18 +101,31 @@ export function TiedHosts({ hosts, ready, action }: { hosts: TiedHost[]; ready: 
     const added: TiedHostSpec = { name: manual.name.trim(), destination: manual.destination.trim(), port,
       jump: manual.jump.trim() || null, note: manual.note.trim() };
     const password = manual.password;
-    const result = await saveHosts([...hosts.map(spec), added]);
+    const result = await saveHosts([...manualHosts.map(spec), added]);
     if (!result) return;
     setManual({ name: "", destination: "", port: "", jump: "", note: "", password: "" });
     setAdding(null);
     if (password && result.hosts?.find(({ name }) => name === added.name)?.status === "auth") await installKey(added.name, password);
   }
 
+  function candidateExists(candidate: TiedHostCandidate) {
+    return hosts.some((host) => host.name === candidate.name || (host.destination === candidate.destination
+      && (host.port ?? 22) === (candidate.port ?? 22) && (host.jump ?? null) === candidate.jump));
+  }
+
+  function selectGroup(id: string) {
+    const members = (candidates ?? []).filter((candidate) => candidate.groupId === id && candidate.reachable && !candidateExists(candidate));
+    members.sort((first, second) => Number(Boolean(first.jump)) - Number(Boolean(second.jump)));
+    setChosen(members.slice(0, availableSlots).map(({ name }) => name));
+  }
+
   async function addChosen() {
     // Jump hosts from ssh config stay in the config; ssh applies them when it resolves the alias.
     const picked = (candidates ?? []).filter(({ name }) => chosen.includes(name))
-      .map(({ name, destination }): TiedHostSpec => ({ name, destination, port: null, jump: null, note: "" }));
-    if (picked.length && await saveHosts([...hosts.map(spec), ...picked].slice(0, 16))) setAdding(null);
+      .map(({ name, destination, port, jump }): TiedHostSpec => ({
+        name, destination, port: adding === "registered" ? port ?? null : null, jump: adding === "registered" ? jump : null, note: "",
+      }));
+    if (picked.length && await saveHosts([...manualHosts.map(spec), ...picked].slice(0, 16))) setAdding(null);
   }
 
 
@@ -116,7 +136,7 @@ export function TiedHosts({ hosts, ready, action }: { hosts: TiedHost[]; ready: 
         {hosts.length > 0 && <button type="button" className="compact" disabled={Boolean(busy) || !ready}
           onClick={() => void perform(uiText("正在检测远程主机…", "Testing remote hosts…"), "hosts_probe")}>
           <RefreshCw aria-hidden="true" />{uiText("重新检测", "Test again")}</button>}
-        {hosts.length < 16 && <button type="button" className="compact" disabled={Boolean(busy) || !ready} aria-expanded={adding !== null}
+        {availableSlots > 0 && <button type="button" className="compact" disabled={Boolean(busy) || !ready} aria-expanded={adding !== null}
           onClick={() => adding ? setAdding(null) : void openAdding("config")}>
           <Plus aria-hidden="true" />{uiText("添加远程主机", "Add remote host")}</button>}
       </span>
@@ -127,33 +147,43 @@ export function TiedHosts({ hosts, ready, action }: { hosts: TiedHost[]; ready: 
 
     {adding && <div className="tied-host-add">
       <div className="settings-choices" role="group" aria-label={uiText("添加方式", "How to add")}>
-        {(["config", "manual"] as const).map((mode) => <label key={mode}>
-          <input type="radio" name="tied-host-mode" checked={adding === mode} onChange={() => void openAdding(mode)} />
-          <span>{mode === "config" ? uiText("从 ssh config 选择", "From ssh config") : uiText("手动输入", "Enter manually")}</span>
+        {(["config", "registered", "manual"] as const).map((mode) => <label key={mode}>
+          <input type="radio" disabled={Boolean(busy)} name="tied-host-mode" checked={adding === mode} onChange={() => void openAdding(mode)} />
+          <span>{mode === "config" ? uiText("从 ssh config 选择", "From ssh config") : mode === "registered" ? uiText("从已注册机器导入", "Registered machines") : uiText("手动输入", "Enter manually")}</span>
         </label>)}
       </div>
-      {adding === "config" ? <>
+      {adding !== "manual" ? <>
+        {adding === "registered" && <>
+          <p className="settings-note">{uiText("按登记的 SSH 路径检测。机器组成员经代理机器连接。",
+            "Tests each registered SSH route. Group members connect through their gateway.")}</p>
+          {[...new Map((candidates ?? []).flatMap(({ groupId, group }) => groupId && group ? [[groupId, group] as const] : []))]
+            .map(([id, group]) => <button type="button" className="compact" key={id}
+              disabled={Boolean(busy)} onClick={() => selectGroup(id)}>
+              {uiText("选择机器组：", "Select group: ")}{group}</button>)}
+        </>}
         {candidates === undefined ? null : candidates.length === 0
-          ? <p className="tied-settings-note">{uiText("这台机器的 ~/.ssh/config 里没有可用的 Host 别名，可以改用手动输入。",
-            "No concrete Host aliases in ~/.ssh/config on this machine. Enter one manually.")}</p>
+          ? <p className="tied-settings-note">{uiText("没有可导入的机器，可以切换添加方式。",
+            "No machines available to import. Try another source.")}</p>
           : <ul className="tied-host-candidates">
             {candidates.map((candidate) => {
-              const exists = hosts.some(({ name }) => name === candidate.name);
+              const exists = candidateExists(candidate);
+              const unavailable = adding === "registered" && !candidate.reachable;
               const destination = candidate.resolved + (candidate.jump ? uiText(" · 经 ", " · via ") + candidate.jump : "");
               return <li key={candidate.name}><label>
-                <input type="checkbox" disabled={exists} checked={exists || chosen.includes(candidate.name)}
+                <input type="checkbox" disabled={exists || unavailable || !chosen.includes(candidate.name) && chosen.length >= availableSlots} checked={exists || chosen.includes(candidate.name)}
                   onChange={(event) => setChosen(event.target.checked ? [...chosen, candidate.name] : chosen.filter((name) => name !== candidate.name))} />
                 <span className="tied-host-candidate-address">
-                  <strong>{candidate.name}</strong>
+                  <strong>{candidate.name}{candidate.group ? " · " + candidate.group : ""}</strong>
                   <span>{destination}</span>
                 </span>
-                {exists && <small>{uiText("已添加", "Added")}</small>}
+                {exists && <small>{uiText("已添加", "Added")}</small>}{unavailable && <small>{uiText("从当前机器不可达", "Unreachable from here")}</small>}
+                {!exists && !unavailable && candidate.routeStatus && candidate.routeStatus !== "ok" && <small>{uiText("需核对 SSH 路径", "SSH route needs attention")}</small>}
               </label></li>;
             })}
           </ul>}
         <div className="tied-message-actions">
           <button type="button" className="compact" onClick={() => setAdding(null)}>{uiText("取消", "Cancel")}</button>
-          <button type="button" className="primary compact" disabled={!chosen.length || Boolean(busy)} onClick={() => void addChosen()}>
+          <button type="button" className="primary compact" disabled={!chosen.length || chosen.length > availableSlots || Boolean(busy)} onClick={() => void addChosen()}>
             {uiText(`添加所选 (${chosen.length})`, `Add selected (${chosen.length})`)}</button>
         </div>
       </> : <>
@@ -187,12 +217,13 @@ export function TiedHosts({ hosts, ready, action }: { hosts: TiedHost[]; ready: 
         <div className="tied-host-title">
           <strong>{host.name}</strong>
           <span className="tied-host-state">{hostStatusText(host.status)}</span>
-          <span className="tied-host-tools">
+          {host.automatic && <span className="tied-host-state">{uiText("来自机器组", "Machine group")}</span>}
+          {!host.automatic && <span className="tied-host-tools">
             <button type="button" className="icon-button" disabled={Boolean(busy)} aria-label={uiText("编辑用途 · ", "Edit purpose · ") + host.name}
               title={uiText("编辑用途", "Edit purpose")} onClick={() => setEditing({ name: host.name, note: host.note })}><Pencil aria-hidden="true" /></button>
             <button type="button" className="icon-button" disabled={Boolean(busy)} aria-label={uiText("移除 · ", "Remove · ") + host.name}
-              title={uiText("移除", "Remove")} onClick={() => void saveHosts(hosts.filter(({ name }) => name !== host.name).map(spec))}><Trash2 aria-hidden="true" /></button>
-          </span>
+              title={uiText("移除", "Remove")} onClick={() => void saveHosts(manualHosts.filter(({ name }) => name !== host.name).map(spec))}><Trash2 aria-hidden="true" /></button>
+          </span>}
         </div>
         <code title={host.resolved}>{host.command}{host.resolved && host.resolved !== host.destination ? "  →  " + host.resolved : ""}</code>
         {editing?.name === host.name
@@ -200,7 +231,7 @@ export function TiedHosts({ hosts, ready, action }: { hosts: TiedHost[]; ready: 
             <input autoFocus value={editing.note} maxLength={200} aria-label={uiText("用途", "Purpose")}
               onChange={(event) => setEditing({ ...editing, note: event.target.value })} />
             <button type="button" className="compact" onClick={() => setEditing(undefined)}>{uiText("取消", "Cancel")}</button>
-            <button type="button" className="primary compact" disabled={Boolean(busy)} onClick={() => void saveHosts(hosts.map((item) =>
+            <button type="button" className="primary compact" disabled={Boolean(busy)} onClick={() => void saveHosts(manualHosts.map((item) =>
               item.name === host.name ? { ...spec(item), note: editing.note.trim() } : spec(item))).then((saved) => { if (saved) setEditing(undefined); })}>
               {uiText("保存", "Save")}</button>
           </div>

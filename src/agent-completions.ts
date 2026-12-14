@@ -46,6 +46,7 @@ export function useAgentCompletions(
   listings: Record<string, { sessions: SessionSample[] }>,
   enabled: boolean,
   viewedKey?: string,
+  hiddenMachines: ReadonlySet<string> = new Set(),
 ) {
   const viewed = useRef(viewedKey);
   viewed.current = viewedKey;
@@ -172,10 +173,11 @@ export function useAgentCompletions(
       return next;
     });
   }
-  const unreadKeys = new Set(state.notices.filter(({ read }) => !read).map(({ key }) => key));
+  const notices = state.notices.filter(({ key }) => !hiddenMachines.has(machineKeyOf(key)));
+  const unreadKeys = new Set(notices.filter(({ read }) => !read).map(({ key }) => key));
   const badgeCount = [...unreadKeys].filter((key) => !mutes[key] && !mutes[machineKeyOf(key)]).length;
   return {
-    notices: state.notices, unreadKeys, badgeCount, isMuted, toggleMute, flag,
+    notices, unreadKeys, badgeCount, isMuted, toggleMute, flag,
     needsReview: (key: string) => unreadKeys.has(key) || state.deliveries[key]?.completed === true,
     recordDelivery,
     review: markRead,

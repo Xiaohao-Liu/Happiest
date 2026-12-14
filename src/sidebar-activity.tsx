@@ -11,7 +11,7 @@ type ActivitySession = {
   context: string;
 };
 
-type ActiveSession = ActivitySession & { instruction?: string; waitingReason?: WaitingReason; state: "running" | "background" | "waiting" };
+type ActiveSession = ActivitySession & { instruction?: string; approvalLabel?: string; waitingReason?: WaitingReason; state: "running" | "background" | "waiting" };
 type FinishedSession = ActivitySession & { notice: AgentNotice; status: string; available: boolean };
 
 export function SidebarActivity({ active, finished, viewedKey, busy, defaultExpanded, animateStatus, onSelect, markRead }: {
@@ -55,7 +55,7 @@ export function SidebarActivity({ active, finished, viewedKey, busy, defaultExpa
   const isBackground = next && !isFinished && next.state === "background";
   const backgroundLabel = uiText("后台任务运行中", "Background tasks running");
   const preview = !next ? "" : isFinished ? next.status + " · " + next.title
-    : isWaiting ? waitingLabel(next.waitingReason) + " · " + next.title
+    : isWaiting ? (next.approvalLabel ?? waitingLabel(next.waitingReason)) + " · " + next.title
     : isBackground ? backgroundLabel + " · " + next.title
       : next.instruction || uiText("暂无用户指令", "No user instruction");
   const categories = [
@@ -98,7 +98,7 @@ export function SidebarActivity({ active, finished, viewedKey, busy, defaultExpa
             const WaitGlyph = waitingIcon(complete ? undefined : item.waitingReason);
             const inBackground = !complete && item.state === "background";
             const exited = complete && item.notice.kind === "exited";
-            const status = complete ? item.status : needsInput ? waitingLabel(item.waitingReason)
+            const status = complete ? item.status : needsInput ? (item.approvalLabel ?? waitingLabel(item.waitingReason))
               : inBackground ? backgroundLabel : uiText("运行中", "Running");
             const detail = status;
             return <li key={item.key + (complete ? ":" + item.notice.kind + ":" + item.notice.at : ":running")}>

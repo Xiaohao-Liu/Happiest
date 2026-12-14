@@ -279,6 +279,61 @@ pub async fn lan_phone_call(
 }
 
 #[tauri::command]
+pub fn tied_claim_bridge_relay(state: State<'_, LanState>, window: tauri::Window) -> bool {
+    #[cfg(desktop)]
+    {
+        let mut published = state.published.lock().unwrap();
+        let now = std::time::Instant::now();
+        if published.tied_bridge_relay.as_ref().is_some_and(|(owner, last)| {
+            owner != window.label() && now.duration_since(*last) < std::time::Duration::from_secs(20)
+        }) {
+            return false;
+        }
+        published.tied_bridge_relay = Some((window.label().to_owned(), now));
+        true
+    }
+    #[cfg(not(desktop))]
+    { let _ = (state, window); false }
+}
+
+#[tauri::command]
+pub fn tied_publish_bridges(state: State<'_, LanState>, window: tauri::Window, snapshot: Value) -> Result<(), SshError> {
+    #[cfg(desktop)]
+    {
+        if snapshot.to_string().len() > 192 * 1024 {
+            return Err("跨组收件箱数据过大。".into());
+        }
+        let mut published = state.published.lock().unwrap();
+        if published.tied_bridge_relay.as_ref().is_some_and(|(owner, _)| owner == window.label()) {
+            published.tied_bridges = snapshot;
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (state, window, snapshot);
+    Ok(())
+}
+
+pub(crate) fn release_bridge_relay(state: &LanState, window: &str) {
+    #[cfg(desktop)]
+    {
+        let mut published = state.published.lock().unwrap();
+        if published.tied_bridge_relay.as_ref().is_some_and(|(owner, _)| owner == window) {
+            published.tied_bridge_relay = None;
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (state, window);
+}
+
+#[tauri::command]
+pub fn tied_read_bridges(state: State<'_, LanState>) -> Value {
+    #[cfg(desktop)]
+    return state.published.lock().unwrap().tied_bridges.clone();
+    #[cfg(not(desktop))]
+    { let _ = state; Value::Null }
+}
+
+#[tauri::command]
 pub async fn lan_mac_file_preview(
     state: State<'_, LanState>, session_id: String, path: String,
 ) -> Result<tauri::ipc::Response, SshError> {

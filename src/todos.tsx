@@ -1,9 +1,10 @@
 import { ArrowLeft, Bookmark, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Dot, Link2, RefreshCw, Send } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AgentLogo } from "./agent-logo";
 import { PluginDetail, PluginEntry, PluginList } from "./plugin-settings";
 import { TodosWriterPicker } from "./todos-writer";
+import { OverleafEntry, OverleafSettings } from "./overleaf-settings";
 import { DiaBrowserSettings } from "./dia-browser";
 import { SelectField } from "./select-field";
 import { SwitchRow } from "./setting-controls";
@@ -39,19 +40,14 @@ function SettingsDetails({ todo, close }: { todo: TodosController; close: () => 
       <SwitchRow label={uiText("启用 Todos", "Enable Todos")} checked={settings.enabled} change={(enabled) => setSettings({ ...settings, enabled })} />
       <TodosWriterPicker sessions={todo.sessions} writer={writer} stale={Boolean(settings.writer)} change={(key) => setSettings({ ...settings, writer: key })} />
       {writer && <p className="settings-note"><code>happiest-todos help</code>{todo.working === "install" && <> · {uiText("正在准备写入命令…", "Preparing writer command…")}</>}</p>}
-      <label className="settings-row">
+      <div className="settings-row">
         <span>{uiText("关联模型", "Association model")}</span>
-        <SelectField value={settings.model} onChange={(event) => setSettings({ ...settings, model: event.target.value as TodosProvider })}>
-          <option value="off">{uiText("关", models.off)}</option>
-          {(["claude", "codex"] as const).map((provider) => <option key={provider} value={provider} disabled={availability?.[provider] !== "ready"}>
-            {models[provider]}{modelStatus(provider) && " · " + modelStatus(provider)}
-          </option>)}
-        </SelectField>
-      </label>
-      {(["claude", "codex"] as const).some((provider) => modelStatus(provider)) &&
-        <p className="settings-note" role="status">
-          {(["claude", "codex"] as const).flatMap((provider) => modelStatus(provider) ? [models[provider] + " " + modelStatus(provider)] : []).join(" · ")}
-        </p>}
+        <SelectField label={uiText("关联模型", "Association model")} value={settings.model}
+          onChange={(value) => setSettings({ ...settings, model: value as TodosProvider })}
+          options={[{ value: "off", label: uiText("关", models.off) }, ...(["claude", "codex"] as const).map((provider) => ({
+            value: provider, label: models[provider], description: modelStatus(provider), disabled: availability?.[provider] !== "ready",
+          }))]} />
+      </div>
       <SwitchRow label={uiText("定时让 Agent 更新", "Schedule an Agent update")} checked={settings.scheduled}
         change={(scheduled) => setSettings({ ...settings, scheduled })} />
       {settings.scheduled && <label className="settings-row">
@@ -83,12 +79,14 @@ function sharedStatus(shared: NonNullable<TodosController["shared"]>) {
 
 export function PluginsSettings({ todo, dia, openSync }: { todo: TodosController; dia: boolean; openSync: () => void }) {
   const [showTodos, setShowTodos] = useState(false);
+  const [showOverleaf, setShowOverleaf] = useState(false);
   const entry = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   useEffect(() => {
     if (!showTodos && restoreFocus.current) { restoreFocus.current = false; entry.current?.focus(); }
   }, [showTodos]);
   const close = () => { restoreFocus.current = true; setShowTodos(false); };
+  if (showOverleaf) return <OverleafSettings close={() => setShowOverleaf(false)} />;
   if (showTodos && todo.shared) return <PluginDetail close={close}>
     <section aria-label="Todos">
       <h3>Todos</h3>
@@ -105,7 +103,7 @@ export function PluginsSettings({ todo, dia, openSync }: { todo: TodosController
     action={!todo.shared && <button type="button" className="compact" onClick={() => todo.setSettings({ ...todo.settings, enabled: !todo.settings.enabled })}>
       {todo.settings.enabled ? uiText("关闭", "Turn off") : uiText("启用", "Enable")}
     </button>} />;
-  return dia ? <DiaBrowserSettings listPrefix={todos} /> : <PluginList>{todos}</PluginList>;
+  return dia ? <DiaBrowserSettings listPrefix={<>{todos}<OverleafEntry open={() => setShowOverleaf(true)} /></>} /> : <PluginList>{todos}</PluginList>;
 }
 
 function UpdateButton({ todo }: { todo: TodosController }) {
@@ -218,7 +216,9 @@ function ActionTags({ action, open }: { action?: ResolvedAction; open: TodosCont
   </span>;
 }
 
-export function TodosIsland({ todo, alignRight }: { todo: TodosController; alignRight: boolean }) {
+export function TodosIsland({ todo, alignRight, leftRegion }: {
+  todo: TodosController; alignRight: boolean; leftRegion?: RefObject<HTMLElement | null>;
+}) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -228,6 +228,20 @@ export function TodosIsland({ todo, alignRight }: { todo: TodosController; align
   const [detailDate, setDetailDate] = useState<string>();
   const [direction, setDirection] = useState<"forward" | "back">();
   const [opened, setOpened] = useState(new Set<string>());
+  const [center, setCenter] = useState<number>();
+  useEffect(() => {
+    const workspace = leftRegion?.current;
+    if (!workspace || !todo.settings.enabled) { setCenter(undefined); return; }
+    const measure = () => {
+      const right = workspace.getBoundingClientRect().right;
+      setCenter(right > 0 && window.innerWidth ? Math.min(50, 50 * right / window.innerWidth) : undefined);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(workspace);
+    if (workspace.parentElement) observer.observe(workspace.parentElement);
+    return () => observer.disconnect();
+  }, [leftRegion, todo.settings.enabled]);
   const { content, position, done, today, now } = todo;
   const tomorrow = todosLocalDate(now, 1);
   const dayDate = detailDate ?? (view === "tomorrow" ? tomorrow : view === "today" ? today : undefined);
@@ -275,14 +289,15 @@ export function TodosIsland({ todo, alignRight }: { todo: TodosController; align
       else if (returnDate) list.querySelector<HTMLButtonElement>(`[data-plan-date="${CSS.escape(returnDate)}"]`)?.focus({ preventScroll: true });
     });
   }
+  const placement = leftRegion && center !== undefined ? { "--todos-center": center + "%" } as CSSProperties : undefined;
   return createPortal(<>
-    <button ref={trigger} type="button" className="todos-island" popoverTarget={id} data-mobile={mobileClient || undefined}
+    <button ref={trigger} type="button" className="todos-island" style={placement} popoverTarget={id} data-mobile={mobileClient || undefined}
       aria-label={["Todos", timeLabel === heading ? "" : timeLabel, heading].filter(Boolean).join(" · ")}
       title={[heading, todo.shared && !todo.shared.live && sharedStatus(todo.shared)].filter(Boolean).join(" · ")} data-status={status}>
       <span className="todos-status-dot" aria-hidden="true" />
       <TodosIslandLabels key={timeLabel === heading ? "one" : "two"} time={timeLabel} title={heading} />
     </button>
-    <div id={id} className="todos-panel" popover="auto" role="region" aria-label="Todos" ref={panel}
+    <div id={id} className="todos-panel" style={placement} popover="auto" role="region" aria-label="Todos" ref={panel}
       data-mobile={mobileClient || undefined} data-align-right={alignRight || undefined}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); } }}
       onToggle={(event) => {

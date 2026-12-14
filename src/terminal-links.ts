@@ -1,7 +1,7 @@
 import type { IBufferRange, Terminal } from "@xterm/xterm";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 
-const fileToken = /(?<![^\s([{"'`<])(?:file:\/\/[^\s<>"'`]+|"(?:\.{1,2}\/|~\/|\/)[^"\n]+"|'(?:\.{1,2}\/|~\/|\/)[^'\n]+'|`(?:\.{1,2}\/|~\/|\/)[^`\n]+`|(?:\.{1,2}\/|\/)?[\p{L}\p{N}_.@%+~-]+(?:\/[\p{L}\p{N}_.@%+~-]+)*(?:\.[a-zA-Z][a-zA-Z0-9]{0,11}|\/[\p{L}\p{N}_.@%+~-]+)(?:(?::\d+){1,2}|#L\d+(?:-L\d+)?)?)/gu;
+const fileToken = /(?<![^\s([{"'`<])(?:file:\/\/[^\s<>"'`]+|"(?:\.{1,2}\/|~\/|\/)[^"\n]+"|'(?:\.{1,2}\/|~\/|\/)[^'\n]+'|`(?:\.{1,2}\/|~\/|\/)[^`\n]+`|(?:\.{1,2}\/|\/)?[\p{L}\p{N}_.@%+~-]+(?:\/[\p{L}\p{N}_.@%+~-]+)*(?:\.[a-zA-Z][a-zA-Z0-9]{0,11}|\/[\p{L}\p{N}_.@%+~-]+)(?:\/|(?::\d+){1,2}|#L\d+(?:-L\d+)?)?|(?:\.{1,2}\/|~\/|\/)[\p{L}\p{N}_.@%+~-]+(?:\/[\p{L}\p{N}_.@%+~-]+)*\/?)/gu;
 
 export function terminalFilePath(text: string, root: string) {
   if (!text || text.length > 4096) return;
@@ -19,8 +19,8 @@ export function terminalFilePath(text: string, root: string) {
     path = path.replace(/(?::\d+){1,2}$|#L\d+(?:-L\d+)?$/, "");
     if (/^[a-z][a-z\d+.-]*:/i.test(path)) return;
   }
-  if (!path || path.endsWith("/") || /[\u0000-\u001f\u007f]/u.test(path)) return;
-  if (path.startsWith("~/")) return path.slice(2);
+  if (!path || /[\u0000-\u001f\u007f]/u.test(path)) return;
+  if (path.startsWith("~/")) return path;
   if (path.startsWith("/")) return path;
   if (root.startsWith("/")) return root.replace(/\/$/, "") + "/" + path;
 }

@@ -21,6 +21,7 @@ fn parse_snapshot(text: &[u8]) -> Result<Value, SshError> {
 
 impl Machine {
     async fn todos_command(&self, arguments: &str, input: Option<&[u8]>) -> Result<String, SshError> {
+        self.require_agent_machine()?;
         let command = app_command(arguments);
         if self.is_local() {
             local::capture_with_input(command, SSH_TIMEOUT, input).await
@@ -78,6 +79,7 @@ impl Machine {
     }
 
     pub(crate) async fn watch_todos(&self, send: mpsc::Sender<Value>) -> Result<(), SshError> {
+        self.require_agent_machine()?;
         if self.is_local() {
             #[cfg(desktop)]
             return crate::todos::watch_local(send).await;

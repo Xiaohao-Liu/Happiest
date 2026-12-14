@@ -20,6 +20,16 @@
 
 2026-12-09 在 macOS arm64 的隔离 tmux 套接字上实测 3.0a、3.4 和 3.8。旧分隔符在 3.4 上输出四个字面字符 `\037`，另两版输出字节 `0x1f`。三个版本的新格式都保留 `✳`，并转义标题、目录和指令中的竖线。用 3.4 和本机回环 SSH 验证活跃、空闲、已退出会话识别，以及两个客户端向同一个测试会话发送文本、重新附着后保持同一 pane PID。Tied 的成员状态、简报探测、看板状态、批准及向测试 pane 投递均通过。交互使用隔离测试进程和合成状态，未调用在线 Claude/Codex 模型，也未连接用户的 WSL2 PC。缺失 UTF-8 locale 时改用已安装的 locale，另测了只提供 `C.utf8` 的配置。
 
+2026-12-10 在 macOS arm64 隔离 PTY 启动 Antigravity 1.5.28 与 tmux 3.8，确认 CLI 进入界面后设定 `bracket_paste_flag=1`。独立 tmux 回归测试用同样的粘贴模式验证了多行 UTF-8 原样填入、无提交按键，以及任务运行中和已退出时拒绝粘贴。实测期间未提交模型请求。
+
+2026-12-12 在 macOS arm64 用 Antigravity 1.5.29 与 tmux 3.8 的隔离 PTY，核对了空白输入框、首次打开的输入占位语和目录信任界面的区别。Tied 只在明确识别到 Antigravity 输入框、光标、空闲提示和括号粘贴模式时填入。内置 Hook 的状态可滞后，Stop 的 `fullyIdle=false` 代表还有后台工作。 [Antigravity Hooks](https://antigravity.google/docs/hooks/)
+
+### Codex 双指滚动（2026-12-13，macOS arm64）
+
+隔离 PTY 中实测 Codex CLI 0.177.3 与 tmux 3.8，使用临时 CODEX_HOME 和工作目录，`--no-daemon -s read-only` 进入全屏输入界面，未提交模型请求。观察到 `alternate_on=1`、`mouse_sgr_flag=1`，tmux 历史为 0；进入 copy-mode 后对话历史仍属于 Codex。Happiest 的旧路由仅在 `pane_in_mode=0` 时转发鼠标滚动，因此残留 copy-mode 会持续吞掉后续滚动。现在全屏且启用 SGR 鼠标的应用会先退出残留 copy-mode，再接收滚动；其他 tmux 模式保持不动，普通终端仍使用 tmux 历史。真实入口隔离测试覆盖上下滚动的精确输入字节、残留模式恢复、普通历史浏览与回到底部；残留模式测试在撤回修复时超时失败。此实测未覆盖所有远端 Codex 版本或所有最初触发 copy-mode 的时机。
+
+2026-12-13 补充 PhysicalAI PC 实测：Linux x86_64、Codex 0.177.3、tmux 3.4。目标会话全屏但 `mouse=0`、`mouse_sgr_flag=0`、`history_size=0`；0.2.102 仅覆盖鼠标捕获已开启的残留 copy-mode，未覆盖此状态。先在 PC 的独立 tmux 服务器和附着 PTY 中启动真实 Codex，无模型请求；仅设置该 session 的 `mouse on` 后，Codex 自行恢复 SGR 捕获。随后同样设置应用到用户指定的会话，观察到 SGR 从 0 变 1、原 pane PID 不变、全局 mouse 仍为 off。0.2.103 在 Codex 启动、接回和滚动时设置 session 级鼠标支持；全屏且捕获尚未恢复时不再进入空历史或注入鼠标字节。新增原生入口回归先显式设置 session mouse off，再验证接回恢复捕获且不改变全局设置；该测试在 0.2.102 上超时失败。额外测试覆盖没有开启捕获的全屏 Codex 不进入 copy-mode。 对用户指定的真实 PC 会话再以无前台窗口的只读附着 PTY 验证 SGR 向上/向下滚动：对话内容确实移动，反向滚动恢复原浏览位置，输入框保持为空；未提交模型请求。
+
 ### 用户级 Skills（2026-12-09，macOS arm64）
 
 | CLI | 用户级目录 | 实测 |
@@ -227,3 +237,73 @@ CLI 对话历史由远端 CLI 保存，终端画面由 tmux 维持。应用侧�
 后端集成测试在隔离 tmux 与回环 OpenSSH 上各运行一次固定的测试 Agent。验证更新指令进入空提示框、写入后推送新快照，以及勾选变化返回。无界面 Chromium 使用合成数据验证界面层，包括切换空间、跳转到 Tied 成员及关闭浮窗。
 
 2026-12-07，隔离 PTY 实测 `happiest-todos` v2 的多日写入、未来条目完成状态、v1 更新保留其他日期，以及 `show --json` 完整返回未来计划。
+
+## Overleaf
+
+Overleaf 使用登录后的网页 Cookie 连接本机 macOS 会话。参考 [Overleaf Workshop 的协作接口](https://github.com/overleaf-workshop/Overleaf-Workshop/blob/master/src/api/socketio.ts)，Rust 通过 Socket.IO 0.9 维持按项目复用的连接，使用 ShareJS 或 History OT 的 UTF-16 位置。TeX 编辑器使用 CodeMirror 6 的 sTeX 模式，差分使用 Rust similar 和前端 jsdiff，PDF 使用 PDF.js。
+
+后端验证网页会话所属账号，凭据从本机钥匙串读取。HTTPS 请求禁用重定向，编译输出 CDN 不带会话 Cookie。本机 Unix socket 按连接对端 PID 和 tmux pane 进程树核验授权。Agent 可读取、编译和提交文档建议，批准入口仅在 Happiest 工作台。建议和审批状态位于应用进程。撤销会话授权后无法调用建议或写入命令。远程会话与 Android 无 Overleaf 控件或 Agent socket。
+
+建议固定为一个文档版本，下发后保存差分与审批修订。修改待审段落会轮换审批修订。提交批准前重读线上文件，发送的范围限定为已确认的段落。服务器可通过 OT 合并传输期间到达的并发操作。仅在收到匹配版本的回执并读取到完整预期内容时记录为已应用。如果回执不确定，核对操作只读文档并对照预期内容。撤销上一批写入同样检查线上版本。跟踪更改的文档保持只读。上传和删除在 Happiest 内审批，其他结构操作在 Overleaf 网页中完成。
+
+项目连接不可用时通过 ZIP 提供只读源码。ZIP 缓存 30 秒，显式编译前后重新获取。编译请求包含独立的编辑器 UUID，选项目默认主文档时省略 `rootResourcePath`。CDN 下载保留服务端路径前缀，必要时尝试同一 build ID 的网页下载端点。取消编译停止在 Happiest 等待结果。PDF 以设备像素密度渲染，并限制画布像素数。
+
+2026-12-11，macOS arm64、Python 3.12.1、tmux 3.8。隔离终端实跑 `happiest-overleaf.py --json tree`、`read main.tex` 与 `propose <id> <读取版本> <说明> replace main.tex`（完整建议稿从 stdin 读取）。验证使用隔离 TLS、WebSocket 和 tmux 环境。覆盖登录、项目树、Unicode 差分、逐段批准、全批批准、撤销、并发版本、结果核对及会话撤销。实际 Overleaf 项目兼容性仍需在测试项目上确认。
+
+在 0.2.77 的相同隔离环境中实跑 `happiest-overleaf.py --json context`。已授权会话返回当前项目和命令，授权前和撤销后均报错。请求无法指定另一个项目。编辑器截图验证单个源码行的折行布局，前端流程覆盖关闭相邻标签页、关闭最后一个标签页后的轮询、保留断线草稿与复制 Agent 说明。
+
+0.2.78 的 Overleaf 阅读区在一个滚动容器内按页绘制。PDF.js 使用独立 Worker，可见页面及附近页面才生成画布，离开区域会释放画布。位置按页号、页内比例和缩放记录，滚动时按帧更新阅读状态，持久化采用 300 ms 防抖。编译响应区分源码版本与 PDF 产物标识，重复查询只返回状态。新版 PDF 读取成功后替换旧文档，失败保留上一份。隔离的多页 PDF 流程覆盖纵向滚动、缩放和编译更新后阅读位置、Retina 画布、自动编译与撤销权限。
+
+0.2.79 的 Overleaf 批量上传先把本地文件快照和 SHA-256 放入会话审批队列。审批检查当前账号、项目权限、父目录 ID 和审批修订。Overleaf 的文件上传接口使用覆盖语义，因此每批先建立一个经审批的新目录，再通过带 Cookie 和 CSRF 的 multipart 请求逐个写入。失败结果保留每个文件的回执状态，结果不明时不重传该批。新版文件树在写入后重新读取。参考 [Overleaf 上传控制器](https://github.com/overleaf/overleaf/blob/main/services/web/app/src/Features/Uploads/ProjectUploadController.mjs)。
+
+2026-12-11，macOS arm64、Python 3.12.1、tmux 3.8。用隔离会话实跑 `happiest-overleaf.py --json upload <id> '<说明>' <file1> <file2>`，验证两份文件进入待审批状态。独立 TLS 测试验证 multipart 内容、部分成功和未重试的文件。PDF 使用 AppKit Magnify 事件接入本机触控板，其他 WebView 可走浏览器手势事件。手势期间缩放现有画布，结束后按设备像素密度重新绘制。
+
+
+0.2.80 的上传在用户指定的现有目录内发送 multipart，始终先使用唯一临时文件名，并保留原扩展名，再用 Overleaf 的重命名接口提交用户批准的最终名称。Overleaf 在重命名时检查同名实体，从而避免上传接口的覆盖语义。重命名回执不明确时会保留状态和临时名供核对，防止重复提交或误删。验证参考 [Overleaf 项目实体重命名实现](https://github.com/overleaf/overleaf/blob/main/services/web/app/src/Features/Project/ProjectEntityMongoUpdateHandler.mjs)。
+
+PDF 双击按 PDF.js 的页面视口转换为 SyncTeX 坐标。后端把原编译的 build ID、editor ID 和 CLSI 路由与具体 PDF 版本绑定。定位只接受项目树里的可编辑文件，输入坐标和线上返回路径都校验。旧的或替换中的 PDF 无法误用新编译的定位数据。协议参考 [Overleaf Workshop 的 PDF 反向定位](https://github.com/overleaf-workshop/Overleaf-Workshop/blob/master/views/pdf-viewer/index.js) 和 [Overleaf 的 SyncTeX 路由](https://github.com/overleaf/overleaf/blob/main/services/web/app/src/Features/Compile/CompileController.mjs)。
+
+0.2.81 将 Overleaf 写作协作规范放入一份中英双语资源。文件树和连接菜单的复制入口使用当前界面语言。会话授权后的 `context` 文本输出附上英文规范，JSON 输出提供双语 `writingGuide`。规范借鉴专业编辑如何维持作者意图、控制修改幅度、减少作者查询，以及如何处理依据和归属。[Editors Canada 编辑基本规范](https://editors.ca/publications/professional-editorial-standards/fundamentals-editing/)、[文风编辑规范](https://editors.ca/publications/professional-editorial-standards/stylistic-editing/)、[ICMJE 论文写作中的 AI 使用建议](https://www.icmje.org/recommendations/browse/artificial-intelligence/ai-use-by-authors.html)
+
+2026-12-11，macOS arm64、Python 3.12.1、tmux 3.8。隔离会话中的 `happiest-overleaf.py context` 和 `--json context` 均返回写作协作规范。无头验证两个复制入口会按当前界面语言返回同一份规范。审批编辑复用 TeX CodeMirror 实例，原文只读，建议稿上的保存快捷键只刷新待审批的差分。双语界面测试覆盖两列编辑、长行软换行及独立批准。
+
+2026-12-12，macOS arm64、Python 3.12、tmux 3.8。隔离终端验证 `happiest-overleaf.py delete <id> <project-path> <reason>` 的会话授权，以及 Agent 请求文件夹和撤销授权后的拒绝。模拟 HTTPS 服务验证删除实体使用已绑定项目、实体 ID 和 CSRF，内容变更会让审批失效。文件管理器的本地选择和拖放共用上传审批。Overleaf 删除接口不提供原子的版本前置条件，应用在发出请求前检查目录和文件内容，连接异常时保留待核对状态并避免重发。 [Overleaf 删除接口实现](https://github.com/overleaf/overleaf/blob/main/services/web/app/src/Features/Editor/EditorHttpController.mjs)
+
+2026-12-12，macOS arm64、Python 3.12.1、tmux 3.8。隔离终端验证 `happiest-overleaf.py delete <id> --file <path> '<reason>' --file <path> '<reason>'` 可以提交每个文件的理由，服务端拒绝重复路径和空白理由。旧的单文件用法仍可使用。模拟 HTTPS 服务验证第二个文件内容变化时整批停止，以及请求中断后分别记录已删除、待核对和未执行的文件。
+
+## Machine groups — 2026-12-13
+
+Registered gateway routing is stored as `gatewayId` on each child profile; `machineGroup` names an entry's group. Machine store and LAN profile serialization retain both. `Machine::with_gateway` wraps an authenticated registered machine and dials a separate SSH connection over its direct-tcpip stream, preserving independent target pinning and authentication on both Mac and Android. No SSH credentials are copied to gateways or Tied remote hosts. Frontend and native checks reject cycles and routes deeper than eight gateways; missing gateways never fall back to a direct connection.
+
+Tied helper version 12 adds the UI-only `hosts_registered` discovery action. It tests candidates on the Tied machine, trying SSH TCP then bounded Ping, and returns reachability before any host record is written. Candidates are validated, probes run with bounded subprocess deadlines and 32 workers, and import retains the existing 16-host limit and key-login/trust flow. `scripts/test-registered-hosts.py` exercises the real helper entry; `scripts/machine-groups.test.mjs` covers source/Mac exclusions and graph handling. Rust loopback SSH fixtures test actual forwarded transport, independent target authentication, unknown/changed host keys, and cycles; persistence and LAN serialization have fixed round-trip expectations.
+
+CLI observation: 2026-12-13, macOS 27.0.1 arm64, isolated PTY, system `/sbin/ping -n -c 1 127.0.0.1` returned exit 0 with one reply and 0% packet loss. The bundled system ping has no standalone version output recorded; OS version identifies this implementation. The source helper enforces its own timeout for platform-independent bounds.
+
+Version 0.2.98 scopes member connections to hardware status, connection management and ordinary SSH terminals. Rust rejects managed Agent operations for registered members and routed connections. Existing Agent attachments are released when the machine becomes a member. The loopback fixture checks create, resume, read-only and writable attach, anonymous Agent launch, and ordinary PTY startup through the gateway.
+
+The Tied helper derives direct host records from the native profile store or the Mac relay's synced profiles. Python tests cover manual precedence including resolved aliases, destination deduplication, the 16-host cap, topology changes and strict host-key checking. Automatic entries share the regular trust and key-login flow.
+
+2026-12-13，macOS 27.0.1 arm64、OpenSSH 10.3p1。使用隔离 PTY 检查 ssh -G 直连参数和 2200 端口，并在回环环境启用实际的 ssh-agent 和 ssh-add。Rust 连接入口实测本地身份文件、仅使用 SSH agent、匹配指定公钥及按已保存方式重连。未知和变化的指纹均被拒绝。
+
+## Password-to-key migration — 2026-12-13
+
+Password connections install the public half of a usable device identity over verified SSH. The install script reads a single normalized public key from stdin and preserves existing authorized_keys entries. A second, independent connection must authenticate with a key before the saved credential changes. The native SSH build enables RSA authentication for existing OpenSSH RSA identities. An isolated real SSH transport test with an RSA key generated by OpenSSH verified that a changed host key prevents changes, existing content without a newline survives, a repeated attempt adds no duplicate, and the fresh key connection works.
+
+On macOS, running the personally signed Happiest executable with --migrate-ssh-key-login explicitly processes the current native machine store in gateway order. It uses Keychain with interaction disabled and reports machines that need fingerprint confirmation or login. It leaves existing credentials in place until a fresh key connection succeeds.
+
+## Tied registered group routes — 2026-12-13
+
+The registered-machine picker derives each route from gatewayId, preserves the custom port of every hop, and groups nested members under their root gateway. If the Tied source is already a hop in that chain, the route begins at the next hop. The helper probes routed candidates over SSH and never retries them over direct TCP or Ping. A host-key or authentication prompt can be reviewed after import. A connection timeout stays unavailable. Changes to a saved manual route require reimporting it.
+
+macOS 27.0.1 arm64, OpenSSH 10.3p1. In an isolated PTY, ssh -G retained a two-hop ProxyJump route with non-default ports, including an IPv6 hop. The helper fixture verified the actual arguments sent to SSH and the absence of direct fallback. Headless light and dark flows checked GPU models, VRAM, CPU and RAM, the route displayed by the picker, and the route in the saved request.
+
+### Overleaf 查找界面（2026-12-13）
+
+CodeMirror 搜索使用独立的主题面板，复用原生 SearchQuery 与查找、替换命令。匹配计数最多缓存 1000 处，更多时显示加号，避免每次选择变化扫描整个文档。替换默认收起，只读时隐藏并禁用；所有字段和按钮有中英文标签。`node scripts/test-overleaf-search.mjs` 在无头浏览器中渲染真实 TexEditor 和项目样式，验证 Cmd+F、Enter/Shift+Enter、大小写与全字匹配、单次替换、原生撤销、全部替换、无匹配、无效正则、只读切换和 Esc 返回编辑器。深浅主题与 260px 窄栏截图位于 `dist-mobile/reviews/overleaf-search/`，验证未打开用户桌面窗口。
+
+
+### Retained Space workspaces — 2026-12-14
+
+Visited Space views stay mounted under hidden/inert containers. Each Space owns its terminal pair and layout refs, while native attachment and ownership addresses increase independently of visual slots. Hidden terminals stop forwarding input and blinking; deleting a Space disposes its panes and releases ownership. Automatic restoration does not take ownership from another window. Explicit session moves detach the old Space attachment. Overleaf document state follows session/project identity, while view dimensions belong to the Space, preserving unsaved drafts when a Space is deleted.
+
+`node scripts/test-space-workspaces.mjs` exercises the real App with seeded native commands in an isolated headless browser. It checks terminal DOM and attachment identity, split layout, details input, independent same-project TeX drafts/undo/search, PDF bitmap/zoom/size, visible-only input, ownership transfer, Space deletion and bounded endpoint gestures. Screenshots are in `dist-mobile/reviews/space-workspaces/`. Native tests cover retained addresses through `start_terminal` and ownership transfers; restoring the previous visual-slot limit made the entry-point regression fail. Rust: 97 passed, 27 ignored. Existing Space shortcut, multi-window and Overleaf search flows passed. No new CLI options were introduced.

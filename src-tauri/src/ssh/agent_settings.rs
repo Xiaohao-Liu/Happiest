@@ -99,6 +99,7 @@ fn setting_action(agent: Agent, selection: Selection) -> Result<Action, SshError
 
 impl Machine {
     pub async fn codex_models(&self, id: &str) -> Result<Vec<CodexModel>, SshError> {
+        self.require_agent_machine()?;
         if !valid_session(id) || !id.starts_with("codex-") {
             return Err("无效的 Codex 会话。".into());
         }
@@ -128,6 +129,7 @@ impl Machine {
         id: &str,
         selection: Selection,
     ) -> Result<(), SshError> {
+        self.require_agent_machine()?;
         let agent = match Agent::from_session(id) {
             Some(agent @ (Agent::Claude | Agent::Codex)) => agent,
             _ => return Err("此终端没有可调整的 Agent 会话。".into()),
@@ -179,7 +181,7 @@ impl Machine {
     }
 }
 
-fn plain(line: &str) -> String {
+pub(super) fn plain(line: &str) -> String {
     let mut result = String::new();
     let mut chars = line.chars();
     while let Some(ch) = chars.next() {

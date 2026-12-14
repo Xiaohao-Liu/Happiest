@@ -2,7 +2,349 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.56 — 2026-12-09
+## 0.2.105 — 2026-12-14
+
+- Visited Spaces retain independent terminal panes, split layout, right-side details, Overleaf drafts, editor history and PDF views. Switching changes visibility without reconnecting terminals; deleting a Space releases its resources and preserves moved sessions' drafts. Hidden views cannot send terminal input, and ownership remains independent across Spaces and windows.
+- Trackpad switching bounds endpoint overscroll and keeps preview labels fixed in size. Space navigation scrolls only its own strip; workspace horizontal scrolling remains available.
+- Checks. 97 Rust tests passed (27 ignored); the retained-address regression failed with the old slot limit. Headless full-App flows verified repeated switching without extra attach/detach, independent drafts/undo/find/PDF layout, active-only input, ownership transfer, deletion and endpoint gestures. Shortcut, multi-window and Overleaf search flows passed. Screenshots: `dist-mobile/reviews/space-workspaces/`.
+- Frontend/type/rule builds passed. Artifacts: `dist-mobile/releases/0.2.105/Happiest.app` and `dist-mobile/releases/0.2.105/Happiest-Android-arm64.apk`. Ad-hoc archive and separate personal Mac signatures verified. Android package `dev.happiest.prototype`, version 0.2.105, code 2105, ARM64 ABI and retained upgrade signer verified.
+
+## 0.2.104 — 2026-12-13
+
+- Overleaf find/replace uses a compact themed toolbar with match counts, previous/next icons, pressed-state search options and a collapsible replacement row. Narrow panes wrap controls without clipping. Invalid patterns and read-only editors disable replacement.
+- Checks. Frontend/type/rule builds and headless real-editor flows passed in Chinese and English, with light, dark and 260px narrow screenshots. Verified Cmd+F, forward/reverse Enter, match options, single/all replacement, undo, invalid patterns, no results, read-only changes and Escape focus restoration. Screenshots: `dist-mobile/reviews/overleaf-search/`.
+- Artifacts `dist-mobile/releases/0.2.104/Happiest.app` and `dist-mobile/releases/0.2.104/Happiest-Android-arm64.apk`. Ad-hoc archive and separate personal Mac signatures verified. Android package `dev.happiest.prototype`, version 0.2.104, code 2104, ARM64 ABI and retained upgrade signer verified.
+
+## 0.2.103 — 2026-12-13
+
+- Managed Codex sessions enable their own tmux mouse policy at launch, attachment and scroll. This addresses the PhysicalAI PC case where Codex disables mouse capture because tmux mouse is off; fullscreen scroll no longer falls into empty history while capture refreshes. Server-wide settings remain unchanged.
+- Checks. 95 Rust tests, five isolated native scroll regressions, and frontend/type/rule builds passed. The mouse-off attachment regression failed on 0.2.102. Reproduced on Linux x86_64 with Codex 0.177.3 and tmux 3.4; verified actual PhysicalAI transcript scrolls and returns to its prior position with an unchanged composer and process.
+- Artifacts `dist-mobile/releases/0.2.103/Happiest.app` and `dist-mobile/releases/0.2.103/Happiest-Android-arm64.apk`. Ad-hoc archive and separate personal Mac signatures verified. Android package `dev.happiest.prototype`, version 0.2.103, code 2103, ARM64 ABI and retained upgrade signer verified.
+
+## 0.2.102 — 2026-12-13
+
+- Fullscreen mouse-enabled CLIs recover from stale tmux copy mode on the next scroll, instead of remaining in an empty or one-line history buffer. Plain terminal history scrolling remains available.
+- Checks. 95 Rust tests and three isolated tmux scroll regressions passed, including a stale-copy-mode test that failed without the fix. Frontend build, types and rule checks passed. Codex CLI 0.177.3 was exercised in an isolated PTY without submitting a model request.
+- Artifacts `dist-mobile/releases/0.2.102/Happiest.app` and `dist-mobile/releases/0.2.102/Happiest-Android-arm64.apk`. Ad-hoc archive and separate personal Mac signatures verified. Android package `dev.happiest.prototype`, version 0.2.102, code 2102, ARM64 ABI and existing upgrade signer verified.
+
+## 0.2.101 — 2026-12-13
+
+- Selecting a registered machine group for Tied includes the gateway alongside its routed members when the gateway is a remote target.
+- Member cards start collapsed with basic connection information. Expanding an online member requests its hardware details on demand. The open details panel reuses completed and in-flight requests.
+- Checks. Frontend and rules builds and 95 Rust tests passed. The headless test reproduced eager polling in 0.2.100 and passed in both themes on 0.2.101, including gateway selection. Verified both Mac signatures and Android version 0.2.101, package ID, version code 2101, and the retained signer.
+- Artifacts `dist-mobile/releases/0.2.101/Happiest.app` and `dist-mobile/releases/0.2.101/Happiest-Android-arm64.apk`.
+
+## 0.2.100 — 2026-12-13
+
+- Machine group details show GPU models and per-card VRAM, operating system, architecture, CPU core count, and RAM.
+- Importing a machine group into Tied probes and saves the registered SSH proxy route, including nested hops and custom ports. If Tied is already running on a hop, the route begins there. Unavailable proxy routes are never retried directly.
+- Checks. Frontend and rules builds and 95 Rust tests passed. Registered host, Tied bridge and helper tests passed. Isolated OpenSSH configuration checks and headless light and dark flows verified proxy arguments, hardware cards and the saved route.
+- Artifacts `dist-mobile/releases/0.2.100/Happiest.app` and `dist-mobile/releases/0.2.100/Happiest-Android-arm64.apk`. Both Mac signatures and Android package ID, version 0.2.100, code 2100, and retained signer were verified.
+
+## 0.2.99 — 2026-12-13
+
+- Password login now installs the device’s SSH public key after host verification and confirms a fresh key-only connection before changing a saved login. The separate key-login choice has been removed. Reconnect tries key authentication first and supports existing OpenSSH RSA identities.
+- Checks. Frontend, type and rule builds, 95 Rust tests, and headless light and dark password-flow checks passed. A loopback SSH test exercised RSA installation, duplicate prevention and changed-key refusal. The locally signed Mac migration verified and saved seven machine logins. Three targets remained unchanged pending host fingerprint confirmation.
+- Artifacts `dist-mobile/releases/0.2.99/Happiest.app` and `dist-mobile/releases/0.2.99/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures and Android package ID, version 0.2.99, code 2099, and retained signer verified.
+
+## 0.2.98 — 2026-12-13
+
+- Machine-group members appear in the gateway details with their SSH address, GPU count, connection controls, and a temporary terminal action. Happiest blocks Agent creation, resume, and attachment on group members while preserving existing session records.
+- Tied groups on a gateway automatically list its direct members as remote hosts. Manual records take precedence. Automatic entries follow the machine group, share the 16-host limit, and use the gateway’s existing host-key verification and key-login setup.
+- SSH key login supports a local SSH agent, default keys, or an explicit identity file. Remembered login uses the device’s existing secure storage, and host-key checks still apply on reconnect.
+- Checks. Frontend, type and rule builds passed. 94 Rust tests passed, with the isolated Mac/phone integration test run separately. Real loopback SSH and SSH agent fixtures passed, as did the registered-host, Tied bridge, Tied helper, and headless light and dark UI checks. Verified both Mac signatures and the Android APK’s retained signer, package ID and version 0.2.98, code 2098.
+- Artifacts `dist-mobile/releases/0.2.98/Happiest.app` and `dist-mobile/releases/0.2.98/Happiest-Android-arm64.apk`. Separate personal Mac copy `~/Library/Application Support/Happiest Local Builds/0.2.98/Happiest.app`.
+
+## 0.2.97 — 2026-12-13
+
+- Added machine groups with a registered SSH gateway, editable group name, member list and “Add group machine” action in machine details. The connection form can select or change a gateway. Native SSH forwarding works independently of local OpenSSH configuration, including Android; each destination retains its own host-key verification and credentials. Groups persist and sync without credentials; cycles, missing gateways and depth over eight are rejected.
+- Tied remote hosts can import registered machines or select a machine group. Reachability is checked from the Tied machine via SSH TCP / Ping; unreachable targets cannot be selected. Mac/current-machine entries are excluded, custom ports are preserved, and imports keep the existing trust/key-login setup without copying credentials or local aliases.
+- Checks: frontend/rules/TypeScript build; 92 Rust tests passed (23 ignored), including actual loopback SSH gateway transport and target pin/authentication, machine-store restart and LAN profile round-trip. Three registered-host helper tests, the machine-group frontend model test, Tied CLI/bridge/join regression checks and a headless end-to-end group creation/import flow with screenshots. No production machines were modified.
+- Packaging: Mac debug app ad-hoc signature and separate personal-signature copy verified. Android universal ARM64 APK verified as dev.happiest.prototype, version 0.2.97/code 2097, with the existing upgrade signer. Both platform builds passed frontend/rules/TypeScript checks.
+- Artifacts: `dist-mobile/releases/0.2.97/Happiest.app`, `dist-mobile/releases/0.2.97/Happiest-Android-arm64.apk`, `dist-mobile/Happiest-Android-arm64.apk`. Personal Mac copy: `~/Library/Application Support/Happiest Local Builds/0.2.97/Happiest.app`; excluded from release archives.
+
+## 0.2.96 — 2026-12-12
+
+- Overleaf highlights the focused CLI or lower editor region with a subtle 1 px inset outline, using existing accent and edge tokens. The outline follows actual input focus, includes lower file-tree/toolbar controls, clears when focus leaves both regions, and does not resize the panels.
+- Checks: frontend build, rules and TypeScript passed. Isolated headless light/dark fixtures verified exclusive CLI/editor focus, file toolbar focus, clearing on outside focus, and unchanged panel dimensions; captured four screenshots.
+- Packaging: Mac debug app ad-hoc signature and separate personal-signature copy verified; Android universal ARM64 APK version 0.2.96/code 2096, package dev.happiest.prototype, and existing signing certificate verified. Archived the ad-hoc Mac app and APK for Git Sync; personal signing stays outside the repository.
+- Artifacts: `dist-mobile/releases/0.2.96/Happiest.app`, `dist-mobile/releases/0.2.96/Happiest-Android-arm64.apk`, `dist-mobile/Happiest-Android-arm64.apk`. Personal Mac app: `~/Library/Application Support/Happiest Local Builds/0.2.96/Happiest.app`.
+
+## 0.2.95 — 2026-12-12
+
+- Added a persistent “Undo last approved edit” entry to the Overleaf file-tree toolbar. Reopen the current session's latest approved text edit after closing its review, then explicitly undo its last approved write. The backend records approval order separately from pending proposals; other sessions cannot inspect this entry.
+- Undo keeps the existing exact online version/content checks, rejects stale repeated decisions, and stops on collaborator changes. A failed undo now reports a conflict even when all paragraphs were previously applied. The editor blocks undo while its target has unsaved or in-flight changes. Uploads and deletions are outside this text-edit undo action.
+- Checks: frontend build/rules/TypeScript passed; all five Rust review tests passed, including reopening a completed approval, isolation, pending proposals, single-use undo, and collaborator conflict. Headless UI verified persistent entry, close/reopen without writes, explicit undo, and entry removal. The old UI fails the same entry test.
+- Packaging completed on 2026-12-12 at the user's request. This build also includes the 0.2.94 Space shortcut fix. Both platform builds ran frontend/rules/TypeScript checks. The Mac debug app passed ad-hoc signing verification and its binary has no Homebrew/local-library dependencies. `npm run mac:local` produced and verified a separate personal-signature copy outside the repository. Android ARM64 APK verified as `dev.happiest.prototype`, version `0.2.95` / code `2095`, with the existing upgrade signer retained.
+- Artifacts: `dist-mobile/releases/0.2.95/Happiest.app`, `dist-mobile/releases/0.2.95/Happiest-Android-arm64.apk`, and `dist-mobile/Happiest-Android-arm64.apk`. Personal Mac copy: `~/Library/Application Support/Happiest Local Builds/0.2.95/Happiest.app`; excluded from the release archive.
+
+## 0.2.94 — 2026-12-12
+
+- Fixed Space shortcuts being ignored while an Agent terminal or text editor has focus. The input guard previously accepted only Command chords inside terminals, blocking the default Option+Tab preview and Control+number navigation. Configured Space bindings now work from those surfaces while ordinary terminal keys, input composition, and modal interactions retain their behavior.
+- Checks: `npm run build` (includes rules and TypeScript checks); `node scripts/test-space-shortcuts.mjs` in an isolated headless browser with Mac keyboard bindings. Covered terminal/editor forward and reverse preview, modifier-release commit, Escape/blur cancellation, numbered and previous-space navigation, composition, modal blocking, and ordinary Tab input. Restoring the old filter in memory made the test fail at terminal preview.
+- Artifacts: 未打包 (not packaged), following the user's instruction to update versions and checks without rebuilding the Mac app or APK.
+
+## 0.2.93 — 2026-12-12
+
+- Overleaf Agents can submit up to 20 files for deletion in one approval. The review shows every project path and its required reason. If execution stops partway, the review distinguishes deleted files, files to verify, and files the app did not attempt to delete.
+- Checks. Frontend build and rule checks, 88 Rust tests, and the isolated Agent CLI test passed. The headless review test reproduced the missing batch view on 0.2.92 and passed in both themes on 0.2.93. The Mac signatures and universal Android APK version, package ID, and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.93/Happiest.app` and `dist-mobile/releases/0.2.93/Happiest-Android-arm64.apk`.
+
+## 0.2.92 — 2026-12-12
+
+- Agents can propose deleting a project file for approval. Happiest checks the approved target against the live project tree and file contents before sending the delete request.
+- The expanded Overleaf file manager supports browsing folders, deleting files and folders, and uploading local files by selecting or dropping them into the current folder. Uploads and deletions require confirmation. The empty editor shows Happiest × Overleaf branding.
+- Checks. Frontend build and rules checks, 88 Rust tests, and the isolated Overleaf Agent CLI test passed. HTTPS and headless light and dark fixtures covered approval, changed targets, file selection, native drops, and the empty editor. Both Mac signatures and the universal ARM64 APK version, package ID, and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.92/Happiest.app` and `dist-mobile/releases/0.2.92/Happiest-Android-arm64.apk`.
+
+## 0.2.91 — 2026-12-12
+
+- Overleaf's project instruction buttons use the system clipboard when copying from the file tree or the Overleaf menu, with a browser clipboard fallback.
+- Checks. Frontend build and rules checks passed. Headless tests verified both copy entry points, successful copying when the WebView denies writes, and browser fallback and retry. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.91/Happiest.app` and `dist-mobile/releases/0.2.91/Happiest-Android-arm64.apk`.
+
+## 0.2.90 — 2026-12-12
+
+- The hidden Mac sidebar slides out during keyboard space preview and hides again on commit or cancel. The terminal switches when the shortcut is released.
+- The collapsed title bar raises the session activity badge slightly beneath the window controls.
+- Checks. Frontend build and rules checks passed. Headless light and dark fixtures verified title-bar spacing, keyboard preview, commit and cancel, and mouse reveal. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.90/Happiest.app` and `dist-mobile/releases/0.2.90/Happiest-Android-arm64.apk`.
+
+## 0.2.89 — 2026-12-12
+
+- When the Mac sidebar is hidden, the terminal title clears the native window controls. The compact session activity badge appears underneath them in the existing title bar. The sliding sidebar casts a shadow until pinned.
+- Overleaf project search, Todos and Tied model settings, and the app's other single-select fields use a shared menu. The menus show selection and unavailable choices consistently and support keyboard navigation and touch.
+- Checks. Frontend build and rules checks passed. Headless light and dark fixtures verified title-bar clearance, activity, sidebar shadow, project search, model selection and focus. An Android phone fixture verified menu fit and touch target height. Native button geometry was checked with AppKit in a background process. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.89/Happiest.app` and `dist-mobile/releases/0.2.89/Happiest-Android-arm64.apk`.
+
+## 0.2.88 — 2026-12-12
+
+- Tied checks the live Antigravity composer before staging an approved draft, so an unavailable or stale Hook state no longer blocks an empty, ready input. A busy pane or confirmation screen keeps the task queued. A staged task still waits for Enter. Antigravity Stop Hooks distinguish background work from foreground activity.
+- On Mac the sidebar toggle hides the whole sidebar. Hovering at the left edge reveals the full sidebar over the terminal. Move away to hide it or pin it open. Resizing still supports the narrow rail. Android keeps its responsive sidebar and omits folding controls.
+- Checks. Frontend build and rules checks, 86 Rust tests and isolated Mac–phone pairing passed. An isolated tmux fixture verified guarded staging with stale or missing activity and refusal while busy or waiting. Antigravity 1.5.29 accepted a staged draft in an isolated PTY without a model request. Headless desktop and Android HD fixtures verified the sidebar, and the Tied approval fixture verified staging and requeuing. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.88/Happiest.app` and `dist-mobile/releases/0.2.88/Happiest-Android-arm64.apk`.
+
+## 0.2.87 — 2026-12-11
+
+- Overleaf word diffs use stronger red and green highlights in the review and the side-by-side editor.
+- Opening a machine from Machine overview shows its status and files in the same dialog. Back returns to the machine list and restores focus to the card. The session detail pane stays in place.
+- Checks. Frontend build and rules checks and 85 Rust tests passed. Headless light and dark fixtures verified diff colors, same-dialog machine navigation, file browsing, Back, Escape and preservation of an open session detail pane. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.87/Happiest.app` and `dist-mobile/releases/0.2.87/Happiest-Android-arm64.apk`.
+
+## 0.2.86 — 2026-12-11
+
+- Overleaf review highlights individual changed words in both the diff and the side-by-side editor. The editor updates the highlights as the proposal changes.
+- During PDF compilation, the compile button becomes a disabled spinner. Failure and previous-PDF notices are shown when compilation ends.
+- The Todos island centers in the area to the left of an open right pane and returns to the middle of the window when the active session has no right pane.
+- Checks. Frontend build and rules checks and 85 Rust tests passed. Headless light and dark fixtures verified English and Chinese word highlights, live proposal editing, the compile spinner and Todos positioning across session switches. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.86/Happiest.app` and `dist-mobile/releases/0.2.86/Happiest-Android-arm64.apk`.
+
+## 0.2.85 — 2026-12-11
+
+- Overleaf pane boundaries use the same subtle 1 px line as docked session details. Hovering, dragging, or keyboard focus highlights the line.
+- Checks. Frontend build and rules checks passed. Headless tests in both themes verified divider color and width against the session detail panel and checked pointer and keyboard resizing. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.85/Happiest.app` and `dist-mobile/releases/0.2.85/Happiest-Android-arm64.apk`.
+
+## 0.2.84 — 2026-12-11
+
+- The Overleaf file tree and editor and the compiled PDF pane now use square corners and sit flush with the workbench. The workspace canvas fills the exposed area.
+- The resize lines appear on hover, keyboard focus or during a drag. The invisible resize handles still respond to the mouse and arrow keys.
+- Checks. Frontend build and rules checks and 85 Rust tests passed. Headless tests in both themes verified flush panels, the hover and drag indicators, keyboard resizing, and PDF/PNG previews. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.84/Happiest.app` and `dist-mobile/releases/0.2.84/Happiest-Android-arm64.apk`.
+
+## 0.2.83 — 2026-12-11
+
+- The Overleaf file tree opens project PDFs and PNGs in read-only tabs. PDFs support scrolling, page navigation and zoom alongside the compiled PDF. PNGs fit the available space.
+- The file tree and editor share a rounded panel with the same radius as the compiled PDF pane.
+- Checks. Frontend build and rules checks, 85 Rust tests, and isolated Mac–phone pairing passed. A TLS fixture verified authenticated file downloads. Headless light and dark tests verified both preview formats, independent PDF zoom, retry, file switching and matching corners. These tests used fixtures. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.83/Happiest.app` and `dist-mobile/releases/0.2.83/Happiest-Android-arm64.apk`.
+
+## 0.2.82 — 2026-12-11
+
+- The Overleaf file editor and editable proposal pane support Tab and Shift+Tab for indentation, plus Command+B, Command+I and Command+U for bold, emphasis and underline. With no selection, formatting shortcuts insert a LaTeX command with the cursor inside. The Shortcuts settings list the editor keys.
+- Checks. Frontend build and rules checks, 84 Rust tests, and isolated Mac–phone pairing passed. Headless editor checks covered indent/outdent, formatting, undo, line comments, keyboard focus, and the read-only original in the proposal review. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.82/Happiest.app` and `dist-mobile/releases/0.2.82/Happiest-Android-arm64.apk`.
+
+## 0.2.81 — 2026-12-11
+
+- Overleaf project instructions and the Agent CLI context include a writing collaboration guide. It favors reading the surrounding draft, preserving the author's voice, starting with focused edits, and grouping consequential questions with a recommendation.
+- Editing a proposed change opens two TeX editor panes. The original is read-only and the proposal is editable. Both soft-wrap long lines and use the same selection highlighting as the file editor. Fixed the active-line fill covering selected text. Ctrl+S or Command+S refreshes the review diff, which can then be approved separately.
+- Checks. Frontend build and rules checks, 84 Rust tests, and isolated Agent CLI and Mac–phone pairing passed. Headless Chinese and English tests verified both clipboard entry points, wrapping, selection contrast, read-only behavior, proposal editing, and explicit approval. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.81/Happiest.app` and `dist-mobile/releases/0.2.81/Happiest-Android-arm64.apk`.
+
+## 0.2.80 — 2026-12-11
+
+- Approved Overleaf uploads now go into the chosen folder. Uploads use temporary filenames in that folder and publish the approved names through Overleaf's conflict-checked rename operation. The report identifies a temporary file if finalizing its name could not be confirmed.
+- Double-click rendered PDF content to jump to its source file, line and column. SyncTeX coordinates account for zoom and are sent with the identifiers of the displayed build.
+- Checks. Frontend build and rules checks, 84 Rust tests, isolated Agent CLI and Mac–phone pairing passed. TLS fixtures verified target-folder multipart uploads, rename collisions, and build-specific SyncTeX requests. Headless light and dark flows verified an editor jump at multiple zoom levels. A live Overleaf account was not used. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.80/Happiest.app` and `dist-mobile/releases/0.2.80/Happiest-Android-arm64.apk`.
+
+## 0.2.79 — 2026-12-11
+
+- App scrollbars are transparent and occupy no layout space. The Overleaf PDF fits the full reader width and supports cursor-centered trackpad pinch zoom, with high-resolution redraw after the gesture.
+- An Agent can propose up to 20 files in one Overleaf upload approval, with a 20 MiB batch limit. The dialog lists the destination, files and sizes. Approved files go into a new folder under the requested location, with per-file results if an upload is interrupted.
+- Checks. Frontend build and rules checks, 84 Rust tests, and isolated Agent CLI and Mac–phone pairing passed. Headless checks verified full-width PDF rendering, zero-width scrollbars, pinch anchoring, and approving or rejecting a batch. Local TLS tests covered multipart bytes and partial failure. A physical trackpad and live Overleaf account were not used. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.79/Happiest.app` and `dist-mobile/releases/0.2.79/Happiest-Android-arm64.apk`.
+
+## 0.2.78 — 2026-12-11
+
+- Overleaf PDF uses a rounded continuous reader with floating controls for compilation, logs, paging and zoom. It preserves the current page and offset across zoom, resizing and PDF replacement, and keeps the previous PDF when compilation fails.
+- The reader renders visible and nearby pages at display density. Automatic compilation batches confirmed source changes, and status checks reuse unchanged PDF output.
+- The Overleaf menu labels its session-level action “Exit and revoke access”. Signing out of the plugin account revokes that account's grants.
+- Checks. Frontend build and rules checks, 83 Rust tests, and isolated Agent CLI and Mac–phone pairing passed. Headless light and dark tests verified continuous scrolling, bounded page rendering, Retina canvas, position retention, automatic compilation, failure recovery, and exit. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.78/Happiest.app` and `dist-mobile/releases/0.2.78/Happiest-Android-arm64.apk`.
+
+## 0.2.77 — 2026-12-11
+
+- The Overleaf editor wraps long lines visually. Tabs have close buttons, closing the last tab keeps the editor empty across refreshes, and closing a tab preserves its draft in the current app.
+- Copy project instructions from the file tree or the connected Overleaf menu and paste them into the Agent conversation. The new `context` command shows the session's authorized project, capabilities and approval requirement.
+- Checks. Frontend build and rules checks, 83 Rust tests, the isolated Agent CLI and Mac–phone pairing passed. Headless checks verified wrapping, tab closure, draft recovery and copying Agent instructions. The wrap regression reproduced on 0.2.76. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.77/Happiest.app` and `dist-mobile/releases/0.2.77/Happiest-Android-arm64.apk`.
+
+## 0.2.76 — 2026-12-11
+
+- Overleaf uses the existing Cookie connection for both live editing and approved Agent text changes. Removed the Git write integration, token setting and native Git dependency.
+- The approval dialog shows the Agent's explanation and paragraph diffs. Edit a paragraph to update its diff, then confirm it individually or confirm all remaining paragraphs. Approval checks the live version, and uncertain results can be verified without sending the change again. File creation, deletion, renaming and uploads use the Overleaf website.
+- Checks. Frontend build and rules checks, 83 Rust tests, the isolated Agent CLI and Mac–phone pairing passed. Local TLS and WebSocket tests verified partial approval, stale-version protection, undo, uncertain receipts and UTF-16 edits. Headless light and dark workflows verified edited and partial approvals, plus Ctrl+S and Retina PDF rendering. The approval regression test reproduced on 0.2.75. A live Overleaf account was not used. Both Mac signatures and the universal ARM64 APK version, package ID and retained signer were verified.
+- Artifacts `dist-mobile/releases/0.2.76/Happiest.app` and `dist-mobile/releases/0.2.76/Happiest-Android-arm64.apk`.
+
+## 0.2.75 — 2026-12-11
+
+- Overleaf now supports live editing and collaborator cursors with Cookie access. Local edits sync automatically. Press Ctrl+S or Command+S to confirm pending edits and recompile the PDF. Overlapping edits keep the draft for review. Documents with tracked changes stay read-only in live mode, and Agent approval writes continue to use Git.
+- PDF previews render at the display's pixel density while keeping their on-screen size, zoom and reading position.
+- Checks. Frontend and rules checks, 85 Rust tests, the isolated Agent CLI test and Mac–phone pairing passed. Local TLS and WebSocket fixtures covered Cookie handshake, Unicode edits, collaborator updates, stale revisions and revocation. Headless checks verified typing sync, cursor markers, save-before-compile and a 2× PDF canvas. The Mac bundles and universal Android APK passed version and signature checks. Live Overleaf Cloud collaboration was not tested with a real account.
+- Artifacts `dist-mobile/releases/0.2.75/Happiest.app` and `dist-mobile/releases/0.2.75/Happiest-Android-arm64.apk`.
+
+## 0.2.74 — 2026-12-11
+
+- Overleaf's file tree shows nested folders and supports expanding and collapsing all folders. Empty folders are shown when present in the project export. The TeX editor now uses the active light or dark theme for syntax, selections, line numbers and search.
+- Fixed Overleaf compile request validation and PDF build downloads. The app preserves the Cloud compile URL prefix and retries the same build through Overleaf when the PDF URL is unavailable. Compile and PDF download errors are identified separately.
+- Checks. Frontend and rules checks, 83 Rust tests and the isolated Mac–phone pairing test passed. Headless checks covered both editor themes, the nested tree and PDF rendering. A TLS fixture verified the compile payload and recovery from two PDF 404 responses. Both Mac bundles and the Android ARM64 APK passed version and signature verification.
+- Artifacts `dist-mobile/releases/0.2.74/Happiest.app` and `dist-mobile/releases/0.2.74/Happiest-Android-arm64.apk`.
+
+## 0.2.73 — 2026-12-11
+
+- Connect to Overleaf with a browser session cookie. Cookie access supports reading source, compiling, viewing PDF and opening the original project for editing. An optional Overleaf Git token enables in-app approved writes when Git is available.
+- Git uses the project's advertised default branch. Projects using `main` can open and receive approved writes. If Git cannot connect, Happiest opens the project using Cookie access.
+- The project chooser filters by name or project ID and supports keyboard selection. A single connected account is selected automatically.
+- Checks. Frontend and rule checks, 82 Rust tests, and the isolated Agent CLI test passed. A TLS fixture verified Cookie source download. An isolated Git repository verified writes to `main`. Headless checks covered Cookie connection, searching, keyboard selection and opening the read-only project in the browser. The Mac bundles and Android ARM64 APK passed version and signature verification.
+- Artifacts `dist-mobile/releases/0.2.73/Happiest.app` and `dist-mobile/releases/0.2.73/Happiest-Android-arm64.apk`.
+
+## 0.2.72 — 2026-12-11
+
+- Opening a page in the external browser closes the corresponding Happiest preview after the system accepts the link. This applies to the right panel and standalone windows. If opening fails, the preview stays open and shows the error.
+- The Mac bundle includes the Overleaf plugin from 0.2.71 and links OpenSSL statically, so it does not need Homebrew libraries at runtime.
+- Checks. The frontend build, 80 Rust tests, and isolated Mac–phone pairing passed. Headless regression checks covered both preview modes, successful and failed handoff, and keeping other previews available. Both Mac signatures and the universal Android ARM64 APK version, package ID and existing signature were verified.
+- Artifacts `dist-mobile/releases/0.2.72/Happiest.app` and `dist-mobile/releases/0.2.72/Happiest-Android-arm64.apk`.
+
+## 0.2.71 — 2026-12-11
+
+- Added Overleaf mode for local Mac sessions. Manually authorize a project, then use the Agent terminal, TeX file tree and editor, and PDF side by side. Same-project session switches preserve the draft and reading position.
+- Agent suggestions require approval before any online write. The app checks the reviewed revision and online version, tracks unconfirmed writes, and protects undo against later collaborator changes. Account credentials stay in macOS Keychain.
+- The first release uses Overleaf Git integration and an authenticated web session for online compilation. Overleaf Cloud and Server Pro compatibility still needs verification with an isolated real project.
+- Checks. The frontend build and rules check, 80 Rust tests, isolated tmux CLI and Mac–phone pairing tests passed. An isolated Git project and HTTPS fixture covered version races, retry, shared compilation and stale PDF handling. The Git race regression fails without the exact-reference check. Headless verification covered both themes, layout resizing, approval rejection, same-project and different-project switches, and PDF position.
+- Artifacts 未打包
+
+## 0.2.70 — 2026-12-10
+
+- Docked web previews follow their Space. Returning to a Space restores its page. Floating windows remain available across Spaces. Docking one replaces the visible page in the focused Space, where the previous page remains available in Open Pages.
+- Tied approvals for Antigravity check the target tmux pane and fill the task without submitting it. If the pane cannot accept a paste, the task remains in the inbox.
+- Mac restores the workbenches that were open at exit. Upgrading also removes the obsolete blank main window that could appear alongside the only saved workbench.
+- Checks. The frontend build, 72 Rust unit tests, and isolated tmux and paired-phone tests passed. Headless checks covered Space swipes, docking, and Tied approval with and without a ready Antigravity pane. The personal Mac app, ad-hoc release app, and universal Android ARM64 APK passed version and signature verification.
+- Artifacts `dist-mobile/releases/0.2.70/Happiest.app` and `dist-mobile/releases/0.2.70/Happiest-Android-arm64.apk`.
+
+## 0.2.69 — 2026-12-10
+
+- Fixed reopening links from Open Pages. Saved forwarded pages recover their tunnel and refresh the local port. A missing native preview can be reopened in the right panel.
+- Floating browser windows can be restored from any workbench. Moving one to the right targets the focused or most recently focused workbench.
+- Fixed Mac sidebar horizontal Space swipes by routing native gesture phases to the workbench receiving the gesture. The sidebar can also complete a swipe when native phases are unavailable.
+- Session Outputs entries can be removed without changing the original files or pages.
+- Checks. The frontend build, 69 Rust tests, six Skills helper tests and the multi-window sync suite passed. Headless checks covered web recovery, renewed forwards, two workbenches, both swipe paths, Android touch switching, and history removal on Mac and Android. The personal Mac app, ad-hoc release bundle and universal Android APK passed signature verification.
+- Artifacts `dist-mobile/releases/0.2.69/Happiest.app` and `dist-mobile/releases/0.2.69/Happiest-Android-arm64.apk`.
+
+## 0.2.68 — 2026-12-10
+
+- Skills shows the library and target versions from `SKILL.md`. Sync keeps the clearly newest managed copy and leaves ambiguous changes for review.
+- Session Outputs shows the page title after a Happiest preview obtains it, with the address underneath. Existing entries gain a title the next time the page is previewed.
+- Checks. Frontend build, 69 Rust tests, six Skills helper tests, and the multi-window sync suite passed. Headless checks covered the Skills version and conflict UI, title persistence, and both right-side and floating preview title events. Offscreen WebKit returned the title with non-ASCII text.
+- Artifacts 未打包
+
+## 0.2.67 — 2026-12-10
+
+- Fixed right-side web previews in secondary Mac windows. A floating preview now returns to the workbench that opened it, another open workbench if that one closed, or a new workbench if none are open. Open pages are saved per workbench.
+- Checks. The frontend build and 68 Rust tests passed. The secondary-window regression failed before the fix. A headless workbench exercised opening and docking in both windows, and opening a new workbench with a docked page. The personal Mac app, ad-hoc Mac release bundle and universal Android APK passed signature verification.
+- Artifacts `dist-mobile/releases/0.2.67/Happiest.app` and `dist-mobile/releases/0.2.67/Happiest-Android-arm64.apk`.
+
+## 0.2.66 — 2026-12-10
+
+- Session Outputs lists the web pages, files and folders opened in Happiest on this device. Switch between the current session and its Tied group. Group entries identify the member who opened them. Icons distinguish web pages, folders and file types.
+- Open a history entry to return to its preview. Forwarded links reuse the machine and original address. The file check removes paths confirmed missing and keeps records when checks fail.
+- Checks. The frontend build, 66 Rust tests, and the isolated Mac–Android pairing integration passed. Desktop and Android headless checks covered recording, reopening, reloading, Tied scope and removal of missing files. The personal Mac app, ad-hoc Mac release bundle and universal Android APK passed signature verification.
+- Artifacts `dist-mobile/releases/0.2.66/Happiest.app` and `dist-mobile/releases/0.2.66/Happiest-Android-arm64.apk`.
+
+## 0.2.65 — 2026-12-10
+
+- Fixed Antigravity Tied approval delivery failures and wrong-session jumping on Tied approval:
+  - Root cause: (1) During Tied approval (`src/main.tsx`), `selectSession` opened the target with `verify=true` and `viewOnly=latest.attached`; when the target session was attached in another window (async eviction) or previously viewed read-only, approval opened read-only and failed with "请先取得目标终端的输入权限". (2) `openTerminal` recorded `paneSpace` from stale `sharedSpacesRef.current.active` instead of the session's actual space, so approving a Tied task across spaces wrote the target into the old space's `deckLayout`, left the target space pointing at its previous session, and the space-restore effect immediately switched the pane away from the approved target to the previous session in that Tied group.
+  - Fix: `openTerminal` now derives `paneSpace` from `sessionSpace(sharedSpacesRef.current, key)` for sessions; `selectSession` accepts `takeControl` so Tied approval always acquires writable control (`viewOnly=false, verify=false, forceClaim=true`) and targets the destination space's focused slot while preserving the previous space's saved layout; raised `canPaste` wait deadline from 1.8 s to 3.5 s.
+- Fixed bottom-left **Session Activity** (`openSidebarActivity`) jumping to the wrong session and losing the previous space's active session:
+  - Non-exited cross-space jumps now expand the Tied group and route through `pendingTodoJump` + `focusSpace`, preserving the departing space's `deckLayout` and `lastSpaceSession` so switching back restores it identically. Exited sessions preserve existing behavior (open details) without clobbering the old space's layout.
+- Removed the **Resume conversation** (继续历史会话) and **Detach session** (分离会话) buttons from the terminal header (`src/main.tsx`), deleted the unused `src/mac-terminal-shortcuts.tsx`, and removed the unused `resume` shortcut from `src/workbench-shortcuts.tsx`.
+- Checks: `npm run build` (including `check:rules`), `cargo test --lib` (65 passed, 21 ignored), isolated `agy` tmux/PTY + `@xterm/xterm` probes verifying `\e[?2004h` (~8–22 ms) and multi-line Chinese `tied_paste` before and after a full turn, headless Playwright E2E verifying header button/shortcut removal, cross-space activity jump into a collapsed Tied group, and Space A session restoration, with dark and light screenshots in `dist-mobile/releases/0.2.65/screenshots/`. Both Mac app (ad-hoc signed) and universal ARM64 APK (`dev.happiest.prototype`, versionCode 2065, existing signing certificate) passed signature verification.
+- Artifacts: `dist-mobile/releases/0.2.65/Happiest.app`, `dist-mobile/releases/0.2.65/Happiest-Android-arm64.apk`.
+
+## 0.2.64 — 2026-12-10
+
+- Separated personal Mac signing from Git Sync packaging. Personal builds retain the same signing identity across updates. Git Sync continues to publish the ad-hoc Mac bundle.
+- Checks. The frontend build and 65 Rust tests passed. Two personal versions shared the same designated requirement. The public Mac bundle verified as ad-hoc and the universal Android APK retained its existing package ID and signing key.
+- Artifacts `dist-mobile/releases/0.2.64/Happiest.app` and `dist-mobile/releases/0.2.64/Happiest-Android-arm64.apk`.
+
+## 0.2.63 — 2026-12-10
+
+- Recovered missing Tied → External settings during Mac and Android sync. Older snapshots could have the same Tied group revision as the Mac while omitting its public name, description, liaison and bridges. Both sides now fill the missing profile at that revision. An explicitly cleared profile stays cleared.
+- Checks. The Rust and frontend regressions failed on 0.2.62 and passed with the fix. A redacted replay of the affected snapshots and a headless Android settings view showed the restored profile. Frontend build, 65 Rust tests, the isolated paired-phone integration, and both package signatures passed. A physical Android device was outside this verification.
+- Artifacts `dist-mobile/releases/0.2.63/Happiest.app` and `dist-mobile/releases/0.2.63/Happiest-Android-arm64.apk`.
+
+## 0.2.62 — 2026-12-10
+
+- Mac and Android now sync Tied membership, roles, routes, shared tags, pinning and bridge settings from every Mac window. Previously only the main window published the workspace, and a legacy phone edit could drop the bridge profile. Open settings refresh while preserving fields being edited.
+- Monitor, Tied duties and remote hosts use the settings stored on the group's machine. A phone can read and edit them through the paired Mac when the Mac has the connection.
+- Checks: frontend build, 64 Rust tests, the isolated paired phone/Mac integration, multi-window sync and bridge tests passed. A headless settings test covered secondary-window publication, the phone relay and retained edits. The Mac and Android package signatures were verified. A physical Android device was outside this verification.
+- Artifacts: `dist-mobile/releases/0.2.62/Happiest.app`, `dist-mobile/releases/0.2.62/Happiest-Android-arm64.apk`.
+
+## 0.2.61 — 2026-12-10
+
+- Added Tied → External with a public group name and description, a liaison, and directional bridges. Tied settings use the same tabs, cards, and actions throughout. The collaboration canvas shows bridged groups with dashed nodes.
+- Agents can send a task to `@group` and check delivery and completion. Happiest on Mac relays requests to the existing inbox. Each hop requires approval before filling the liaison's terminal, and the user presses Enter to submit. The inbox highlights possible paths, machine addresses, and credentials. Forwarding is limited to two hops after the initial delivery.
+- Checks: frontend build, `cargo test --lib` (63 passed, 21 ignored), and the isolated Mac/phone terminal integration passed. Same-machine and loopback SSH fixtures covered direction, privacy, delivery and completion records, forwarding limits, revocation and helper upgrade. Risk and completion unit tests passed. Headless workbench checks exercised Mac and Android approval and captured light and dark settings, canvas, and inbox screenshots. The SSH fixture ran on macOS with a separate HOME. A standalone Linux machine and a physical Android device were outside this verification. Both package signatures passed.
+- Artifacts: `dist-mobile/releases/0.2.61/Happiest.app`, `dist-mobile/releases/0.2.61/Happiest-Android-arm64.apk`. UI screenshots are in the same release's `screenshots/` directory.
+
+## 0.2.60 — 2026-12-09
+
+- Markdown previews now render inline and block LaTeX with bundled KaTeX and fenced Mermaid diagrams in both themes. Mermaid previews are static and fall back to the source if rendering fails.
+- Checks: frontend build and `cargo test --lib` (63 passed, 21 ignored) passed. Offscreen WKWebView and headless Chromium rendered equations, flowcharts and sequence diagrams. Chromium also verified fallback, narrow layout, theme changes, and preservation of ordinary code fences, tables and images. The Mac app and universal Android APK passed signature verification.
+- Artifacts: `dist-mobile/releases/0.2.60/Happiest.app`, `dist-mobile/releases/0.2.60/Happiest-Android-arm64.apk`.
+
+## 0.2.59 — 2026-12-09
+
+- When starting a session from a Tied member, enable **Join current Tied group** in the new session form and enter an optional role. Existing routes, membership and Monitor settings are retained. Joining a group through a paired Mac requires the Mac to be updated as well.
+- Checks: frontend build and `cargo test --lib` (63 passed, 21 ignored) passed. A headless workbench verified that the switch starts off, submits the existing group and role, and saves the new member. An isolated helper test verified registration and cleanup after startup failure. The Mac app and universal Android APK passed signature verification.
+- Artifacts: `dist-mobile/releases/0.2.59/Happiest.app`, `dist-mobile/releases/0.2.59/Happiest-Android-arm64.apk`.
+
+## 0.2.58 — 2026-12-09
+
+- Fixed Todos plans disappearing on Mac. The native watcher previously stored only one subscription for the whole app, so a secondary window could cancel the main window's stream. Local plan reads also waited for the writer to appear in that window's session list. Each window now owns its subscription and can load the saved local plan before session discovery. A window awaiting its first snapshot leaves the current phone snapshot available.
+- Checks: the native subscription and headless UI regressions reproduced the failure on 0.2.56 and passed after the fix. Using a copy of the reported data, the island, all nine items for today, and future calendar plans rendered in single-window and multi-window tests. The main watcher also kept receiving updates after the secondary subscription closed. Frontend build, five Todos data tests, and `cargo test --lib` (63 passed, 21 ignored) passed. The Mac and Android signatures were verified.
+- Artifacts: `dist-mobile/releases/0.2.58/Happiest.app`, `dist-mobile/releases/0.2.58/Happiest-Android-arm64.apk`.
+
+## 0.2.57 — 2026-12-09
+
+- Linked folders open in the file browser. On a Mac, a local folder can be opened directly in Finder. File links retain their previews and external app action.
+- Terminal links support directory paths with trailing slashes and resolve `~/` on the session's machine.
+- Checks: frontend build, `cargo test --lib` (62 passed, 21 ignored), and the local SFTP path integration test passed. Headless checks covered directory link parsing, Finder command routing, file previews, and SSH and paired Android browsing. The Mac app and Android APK signatures passed verification.
+- Artifacts: `dist-mobile/releases/0.2.57/Happiest.app`, `dist-mobile/releases/0.2.57/Happiest-Android-arm64.apk`.
+
+## 0.2.56 — 2026-12-09 (synced)
 
 - Fixed the Mac multi-window infinite sync loop (high idle CPU in 0.2.54) and isolated the active space per window and per device:
   - Added a loop-proof cross-window sync guard (`src/shared-sync.ts`) so remote updates applied from another window never write back to `localStorage` or re-broadcast, and identical serialized state never triggers `setState` or redundant writes. Removed the duplicate `window.addEventListener("storage")` listener in `src/multi-window.tsx` so cross-window sync uses only Tauri's `"shared-state-changed"` channel.
@@ -11,13 +353,13 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Checks: `node scripts/test-multi-window-sync.mjs` (all 5 suites passed: zero echo on remote sync, no-op on identical writes/receives, `active` excluded from shared spaces & LAN sync, legacy migration & deleted-space fallback, `mergeWorkspaceTies` preserves local `active`), `npm run build` (including `check:rules`), `cargo test --lib` (62 passed, 21 ignored, including updated `lan::workspace` tests verifying `active` is omitted from serialized snapshots). Headless 2-window Playwright E2E verified 0 idle broadcasts, independent per-window active spaces, and immediate session rename sync with 0 echoes. Real 2-window 60 s idle CPU measurement on `Happiest.app` 0.2.56 dropped from ~105% (`happiest`) / ~110% + ~110% (`WebContent` ×2) in 0.2.54 to **avg 0.88%** (`happiest`, max 2.40%) / **avg 0.98%** (`WebContent-1`, max 5.00%) / **avg 2.10%** (`WebContent-2`, max 8.60%). Mac app and universal ARM64 APK passed signature verification (`dev.happiest.prototype`, versionCode 2056, existing signing certificate).
 - Artifacts: `src-tauri/target/debug/bundle/macos/Happiest.app`, `dist-mobile/Happiest-Android-arm64.apk`.
 
-## 0.2.55 — 2026-12-09
+## 0.2.55 — 2026-12-09 (synced)
 
 - Successful Mac and Android builds now keep the latest three Happiest cache directories per category and the latest five local release archives. Dependency caches stay in place. Cleanup skips a target that Cargo or rustc is using.
 - Checks passed for the frontend build and `cargo test --lib` (62 passed, 21 ignored). Temporary-directory tests verified retention, preservation of dependency caches and symlinks, and skipping while a Cargo lock is held. A separate process check verified skipping when a compiler process has the target open. Both packaging hooks ran and the Mac app and Android APK signatures passed verification. The first cleanup increased available disk space by about 59 GiB.
 - Artifacts: `dist-mobile/releases/0.2.55/Happiest.app`, `dist-mobile/releases/0.2.55/Happiest-Android-arm64.apk`.
 
-## 0.2.54 — 2026-12-09
+## 0.2.54 — 2026-12-09 (synced)
 
 - Added **Mac Multi-Window** support (Arc-style; Android layout and behavior unchanged):
   - Open new windows via **File → New Window** (`⌘⇧N`, customizable in Settings → Shortcuts). Each window independently manages its active space, selected sessions, split-pane layout/ratio, and sidebar collapsed/width state while sharing spaces, session titles/tags, pins, tied groups, todos, settings, and machines in real time.
@@ -26,7 +368,7 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Checks: `npm run build` (including `check:rules` with `src/main.tsx` within its line budget), `cargo test --lib` (62 passed, 21 ignored, including 4 new `windows::tests` ownership/handoff/restore tests and `single_desktop_attachment_per_session_evicts_previous_window`). Two-window headless Playwright E2E verified the **Other window** sidebar badge, preemption overlay, **Go to that window**, **Show here** swap, auto-takeover on owner close, and captured both dark and light overlay screenshots. Mac app and universal ARM64 APK passed signature verification. APK package ID `dev.happiest.prototype`, versionCode 2054, existing signing certificate.
 - Artifacts: `src-tauri/target/debug/bundle/macos/Happiest.app`, `dist-mobile/Happiest-Android-arm64.apk`.
 
-## 0.2.53 — 2026-12-09
+## 0.2.53 — 2026-12-09 (synced)
 
 - Fixed GPU ownership display on PID-isolated container hosts (such as `IDS`):
   - Detected when `nvidia-smi --query-compute-apps` returns host PIDs absent from the container's `/proc`, and added a `/proc/<pid>/fd` (`/dev/nvidia<N>`) fallback over only the signed-in user's processes so active user GPU processes and their Happiest tmux sessions are still identified even across PID namespaces, with a clear status note explaining container PID isolation.
@@ -34,7 +376,7 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Checks: `npm run build` (including `check:rules`), `cargo test --lib` (57 passed, 21 ignored, including updated `remote_status` container PID-isolation fallback test). Verified read-only snapshot collection on real servers `ids` (detected `gpu-pid-isolated=1`) and `ids_3` (0.73 s, matched active user training process). Headless Playwright checks passed. Mac app and universal ARM64 APK passed signature verification. APK package ID `dev.happiest.prototype`, versionCode 2053, existing signing certificate.
 - Artifacts: `src-tauri/target/debug/bundle/macos/Happiest.app`, `dist-mobile/Happiest-Android-arm64.apk`.
 
-## 0.2.52 — 2026-12-09
+## 0.2.52 — 2026-12-09 (synced)
 
 - Machine status now shows which NVIDIA GPUs are currently occupied by the signed-in user: highlights those GPU cards with an accent indicator and lists each of the user's processes (sanitized & shortened command name, PID, and VRAM), while summarizing other users' or hidden processes as a count and total VRAM without exposing other usernames or command lines.
 - Processes spawned inside a Happiest tmux session are matched via a single `tmux -L happiest-prototype list-panes` and `ps -eo user:64=,pid=,ppid=,args=` query in the existing SSH snapshot, showing the session name as a clickable pill that jumps directly to that session.
@@ -42,21 +384,21 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Checks: `npm run build` (including `check:rules`), `cargo test --lib` (57 passed, 21 ignored, including 3 `remote_status` unit tests covering my processes, others/hidden owners, Happiest session linking, unsupported compute-apps, container PID namespace isolation, and no-GPU hosts). Verified read-only snapshot collection on real 8-GPU servers `ids` (8× H100, 0.73 s) and `ids_3` (8× A100, 0.61 s, matched user GPU process + Happiest tmux panes). Headless Playwright checks verified fleet & overview summaries, session jump dispatch, and captured desktop dark, desktop light, and mobile screenshots. Mac app and universal ARM64 APK passed signature verification. APK package ID `dev.happiest.prototype`, versionCode 2052, existing signing certificate.
 - Artifacts: `src-tauri/target/debug/bundle/macos/Happiest.app`, `dist-mobile/Happiest-Android-arm64.apk`.
 
-## 0.2.51 — 2026-12-09
+## 0.2.51 — 2026-12-09 (synced)
 
 - Added Settings → Skills. Keep a single library on the Mac, import existing Skills, and pick which machines and Agents receive each Skill over the existing SSH connection.
 - Sync runs when a machine connects and can also be started manually. Happiest leaves unmanaged copies alone and lets the user resolve changes to managed copies by pulling them into the library or replacing them. Paired Android devices show the sync status.
 - Checks: `npm run build`, `cargo test --lib` (55 passed, 21 ignored), and five Python checks passed. A separate loopback SSH test transferred and pulled back a Skill, and real Codex recognized the installed copy. Headless checks covered both Mac themes, narrow windows, and both Android layouts. The Mac app and Android APK signatures passed verification. A separate Linux target and logged-in Claude Code and Antigravity Skill loading remain unverified.
 - Artifacts: `dist-mobile/releases/0.2.51/Happiest.app`, `dist-mobile/releases/0.2.51/Happiest-Android-arm64.apk`.
 
-## 0.2.50 — 2026-12-09
+## 0.2.50 — 2026-12-09 (synced)
 
 - Fixed live sessions being marked as exited on tmux 3.4. Session and file-context reads use printable, escaped fields, and a malformed Happiest row is reported as an error.
 - Tied status and briefings use the compatible format. SSH now checks the remote machine's installed locales before selecting a UTF-8 locale.
 - Checks: `npm run build` and `cargo test --lib` (55 passed, 20 ignored). Verified real tmux 3.0a, 3.4 and 3.8 output, loopback SSH discovery and reattachment on 3.4, Tied approval and delivery to an isolated pane, and missing-locale fallback. Model chats on WSL2 were outside this verification. Mac app and Android signatures verified.
 - Artifacts: `dist-mobile/releases/0.2.50/Happiest.app`, `dist-mobile/releases/0.2.50/Happiest-Android-arm64.apk`.
 
-## 0.2.49 — 2026-12-08
+## 0.2.49 — 2026-12-08 (synced)
 
 - Markdown previews render images, including relative paths on the document's machine, web URLs, embedded image data, and HTML image tags. Unavailable images retain their alternative text.
 - Checks: `npm run build` and `cargo test --lib` (52 passed, 20 ignored). A headless check verified rendering and file routing for local, SSH and paired Mac previews, including encoded paths and unavailable images. Mac app and Android signatures verified.

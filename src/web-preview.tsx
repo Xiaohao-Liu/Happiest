@@ -13,21 +13,23 @@ const nativePreviewShortcut = !mobileClient && isTauri() && navigator.platform.s
 export type WebPreviewSource = {
   machineId: string;
   machineName: string;
+  session?: string;
+  originalUrl?: string;
+  forwardedUrl?: string;
   forward?: { id: string; name: string | null; remotePort: number };
 };
 export type OpenWebLink = (url: string, destination: WebDestination, source: WebPreviewSource) => Promise<void>;
-export type WebWindow = { label: string; url: string };
-type WebWindowEvent = ({ kind: "navigated" | "minimized" | "docked" } & WebWindow) | { kind: "closed"; label: string };
+export type FloatingPreview = { label: string; url: string; source?: WebPreviewSource; minimized: boolean };
 
 export function useWebElementInsert(receive: (capture: ElementCapture) => void, enabled: boolean) {
   usePreviewEvents<ElementCapture>("web-preview-insert-element", receive, enabled);
 }
 
-export function openWebPreviewWindow(url: string, id?: string) {
-  return invoke<WebWindow>("open_web_preview_window", { url, id, language: getUiLanguage() });
+export function openWebPreviewWindow(url: string, source?: WebPreviewSource, id?: string) {
+  return invoke<FloatingPreview>("open_web_preview_window", { url, id, source, language: getUiLanguage() });
 }
 
-function usePreviewEvents<T>(event: string, callback: (payload: T) => void, enabled = true) {
+export function usePreviewEvents<T>(event: string, callback: (payload: T) => void, enabled = true) {
   const latest = useRef(callback);
   latest.current = callback;
   useEffect(() => {
@@ -38,10 +40,6 @@ function usePreviewEvents<T>(event: string, callback: (payload: T) => void, enab
     void stop.catch(() => {});
     return () => { disposed = true; void stop.then((remove) => remove()).catch(() => {}); };
   }, [event, enabled]);
-}
-
-export function useWebWindowEvents(enabled: boolean, receive: (event: WebWindowEvent) => void) {
-  usePreviewEvents("web-preview-window", receive, enabled);
 }
 
 export function usePreviewRefreshShortcut(enabled: boolean) {
@@ -65,12 +63,21 @@ function overlaps(a: DOMRect, b: DOMRect) {
 export type WebPreviewEntry = {
   key: string;
   url: string;
+  space?: string;
   address?: string;
   source: WebPreviewSource;
-  window?: { label: string; minimized: boolean };
   // Restored from the previous launch; the page loads only when the user reopens it.
   dormant?: boolean;
 };
+
+export function dockedWebPreview(url: string, key: string): WebPreviewEntry {
+  return { key, url, source: { machineId: "local", machineName: uiText("本机", "This Mac") } };
+}
+
+export function previewOutputUrl(source: WebPreviewSource, address: string) {
+  if (!source.forward) return address;
+  return address === source.forwardedUrl ? source.originalUrl : undefined;
+}
 
 export function readSavedWebPreviews(value: unknown): WebPreviewEntry[] {
   if (!Array.isArray(value)) return [];
@@ -82,16 +89,19 @@ export function readSavedWebPreviews(value: unknown): WebPreviewEntry[] {
     const validForward = forward && typeof forward.id === "string" && Number.isInteger(forward.remotePort)
       ? { id: forward.id, name: typeof forward.name === "string" ? forward.name : null, remotePort: forward.remotePort }
       : undefined;
-    return [{ key: item.key, url: item.url, dormant: true,
-      source: { machineId: source.machineId, machineName: source.machineName, forward: validForward } }];
+    return [{ key: item.key, url: item.url, dormant: true, space: typeof item.space === "string" ? item.space : undefined,
+      source: { machineId: source.machineId, machineName: source.machineName,
+        session: typeof source.session === "string" ? source.session : undefined,
+        originalUrl: typeof source.originalUrl === "string" ? source.originalUrl : undefined,
+        forwardedUrl: typeof source.forwardedUrl === "string" ? source.forwardedUrl : undefined, forward: validForward } }];
   }).slice(0, 40);
 }
 
 export function savedWebPreviews(items: WebPreviewEntry[]) {
-  return items.map(({ key, url, address, source }) => ({ key, url: address ?? url, source }));
+  return items.map(({ key, url, address, source, space }) => ({ key, url: address ?? url, source, space }));
 }
 
-export type ListedWebPreview = Omit<WebPreviewEntry, "window"> & { status: "window" | "right" | "minimized" };
+export type ListedWebPreview = WebPreviewEntry & { status: "window" | "right" | "minimized" };
 
 export function WebPreviewShelf({ items, onRestore, onClose }: {
   items: ListedWebPreview[];
@@ -152,16 +162,20 @@ export function WebPreviewShelf({ items, onRestore, onClose }: {
   </section>;
 }
 
-export function WebPreview({ url, standalone = false, close, minimize, onNavigate, onPopOut }: {
+export function WebPreview({ url, source, activation, standalone = false, close, minimize, onNavigate, onTitle, onPopOut }: {
   url: string;
+  source?: WebPreviewSource;
+  activation?: number;
   standalone?: boolean;
   close?: () => void;
   minimize?: () => void;
   onNavigate?: (address: string) => void;
-  onPopOut?: (window: WebWindow) => void;
+  onTitle?: (url: string, title: string) => void;
+  onPopOut?: (window: FloatingPreview) => void;
 }) {
   const [id, setId] = useState(() => crypto.randomUUID());
   const area = useRef<HTMLDivElement>(null);
+  const relayout = useRef<() => void>(undefined);
   const [address, setAddress] = useState(url);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -175,6 +189,9 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
     setAddress(current);
     onNavigate?.(current);
   });
+  usePreviewEvents<[string, string, string]>("web-preview-title", ([source, current, title]) => {
+    if (source === id) onTitle?.(current, title);
+  }, Boolean(onTitle));
 
   useEffect(() => {
     const surface = area.current;
@@ -206,7 +223,7 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
       if (layout === lastLayout) return;
       lastLayout = layout;
       pending = invoke<void>("web_preview_layout", { id, url, bounds }).then(() => {
-        if (!disposed && bounds) setReady(true);
+        if (!disposed && bounds) { setReady(true); setError(""); }
       }).catch((error) => {
         if (!disposed) setError(failure(error));
       }).finally(() => {
@@ -251,9 +268,11 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
     if (!standalone) document.addEventListener("toggle", onToggle, true);
     window.addEventListener("resize", schedule);
     document.addEventListener("visibilitychange", schedule);
+    relayout.current = () => { lastLayout = ""; schedule(); };
     schedule();
     return () => {
       disposed = true;
+      relayout.current = undefined;
       cancelAnimationFrame(frame);
       resize.disconnect();
       overlays.disconnect();
@@ -263,6 +282,8 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
       void Promise.resolve(pending).then(() => invoke("web_preview_action", { id, action: "dispose" })).catch(() => {});
     };
   }, [id, url, standalone]);
+
+  useEffect(() => { if (activation !== undefined) relayout.current?.(); }, [activation]);
 
   async function act(action: "refresh" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
     if (busy) return;
@@ -284,9 +305,13 @@ export function WebPreview({ url, standalone = false, close, minimize, onNavigat
     setError("");
     try {
       if (action === "window") {
-        onPopOut?.(await openWebPreviewWindow(address, id));
+        onPopOut?.(await openWebPreviewWindow(address, source, id));
       } else {
         await invoke("web_preview_action", { id, action, url: address });
+        if (action === "browser") {
+          if (standalone) await invoke("web_preview_action", { id, action: "close" });
+          else close?.();
+        }
         if (action === "pin" || action === "unpin") setPinned(action === "pin");
       }
     } catch (error) {

@@ -108,6 +108,9 @@ pub async fn forget(_app: &AppHandle, account: &str) -> Result<(), String> {
     platform::forget(account)
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) use platform::{load as migration_load, save as migration_save};
+
 #[cfg(all(test, target_os = "macos"))]
 #[test]
 #[ignore = "requires an unlocked local macOS login keychain"]

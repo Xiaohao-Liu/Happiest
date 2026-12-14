@@ -9,7 +9,7 @@ use std::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::{watch, Semaphore},
@@ -161,6 +161,7 @@ pub struct Host {
 }
 
 struct HostShared {
+    app: Option<AppHandle>,
     path: PathBuf,
     authorization: Mutex<Authorization>,
     workspace_path: PathBuf,
@@ -257,6 +258,7 @@ impl Host {
             .map_err(|error| format!("无法开启局域网同步：{error}"))?;
         save(&path, &identity)?;
         let shared = Arc::new(HostShared {
+            app: Some(app.clone()),
             path,
             authorization: Mutex::new(Authorization {
                 identity,
@@ -405,6 +407,20 @@ pub fn lan_host_publish(
 }
 
 #[tauri::command]
+pub fn lan_host_publish_spaces(
+    app: AppHandle, state: State<'_, LanState>, mut spaces: super::workspace::SharedSpaces,
+) -> Result<(), SshError> {
+    spaces.active = None;
+    if !spaces.valid() { return Err("空间或 Tied 设置包含无效同步记录。".into()); }
+    let path = storage(&app, WORKSPACE_RECORD)?;
+    let changed = state.published.lock().unwrap().merge(&path, Metadata {
+        spaces: Some(spaces), session_removals: app.state::<AppState>().removals.keys(), ..Metadata::default()
+    })?;
+    if changed { let _ = app.emit("lan-workspace-updated", ()); }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn lan_host_workspace(
     app: AppHandle,
     state: State<'_, LanState>,
@@ -472,6 +488,76 @@ async fn serve(
 }
 
 impl HostShared {
+    async fn tied_settings(&self, group: &str, operation: &str, mut payload: serde_json::Value) -> Reply {
+        if !matches!(operation, "read" | "ensure" | "setup" | "disable" | "hosts_save" | "hosts_probe" |
+            "hosts_discover" | "hosts_registered" | "hosts_trust" | "memory_refresh" | "memory_save" | "memory_undo") {
+            return Err("无效的 Tied 设置操作。".into());
+        }
+        let machine_id = {
+            let published = self.published.lock().unwrap();
+            let spaces = published.metadata.spaces.as_ref().ok_or("Mac 尚未载入 Tied 组。")?;
+            let saved = spaces.ties.iter().find(|entry| entry.id == group).ok_or("Tied 组尚未同步到 Mac。")?;
+            let anchor = spaces.assignments.get(&saved.members.first().ok_or("Tied 组无成员。")?.key)
+                .ok_or("未找到 Tied 组所在的机器。")?;
+            if matches!(operation, "setup" | "ensure") {
+                let members = payload["members"].as_object().ok_or("缺少 Tied 成员。")?;
+                if !members.keys().all(|id| spaces.assignments.values().any(|assignment|
+                    assignment.space == anchor.space && assignment.session.machine_id == anchor.session.machine_id &&
+                    assignment.session.id == *id)) {
+                    return Err("先同步新增成员的会话，再保存 Tied 设置。".into());
+                }
+            }
+            let id = &anchor.session.machine_id;
+            let profiles = serde_json::to_value(&published.metadata.profiles).unwrap_or_default();
+            crate::machine_groups::augment_tied_read(profiles.as_array().map_or(&[], Vec::as_slice), id, operation, &mut payload);
+            anchor.session.machine_id.clone()
+        };
+        if let Some(fields) = payload.as_object_mut() { fields.remove("observed"); }
+        crate::machine_for(&self.machines, &machine_id)?.tied_exchange(group, operation, payload).await
+    }
+
+    async fn bridge_action(&self, group: &str, operation: &str, payload: serde_json::Value) -> Reply {
+        if !matches!(operation, "bridge_ack" | "bridge_reject" | "bridge_release" | "bridge_finish") {
+            return Err("无效的跨组审批操作。".into());
+        }
+        let (machine_id, delivery) = {
+            let published = self.published.lock().unwrap();
+            let spaces = published.metadata.spaces.as_ref().ok_or("Mac 尚未载入 Tied 组。")?;
+            let source = spaces.ties.iter().find(|item| item.id == group).ok_or("发送组已移除。")?;
+            let request = published.tied_bridges["pending"][group].as_array()
+                .and_then(|inbox| inbox.iter().find(|item| item["id"] == payload["id"]))
+                .ok_or("此任务已不在跨组收件箱。")?;
+            let mut delivery = None;
+            if matches!(operation, "bridge_ack" | "bridge_finish") {
+                let dest = request["bridge"]["targetGroup"].as_str().and_then(|id| spaces.ties.iter().find(|item| item.id == id))
+                    .ok_or("目标组已移除。")?;
+                if !source.external.as_ref().is_some_and(|external| external.targets.contains(&dest.id))
+                    || !dest.external.as_ref().is_some_and(|external| request["bridge"]["targetKey"] == external.liaison
+                        && dest.members.iter().any(|member| member.key == external.liaison)) {
+                    return Err("桥接或对接人已变更。".into());
+                }
+                if operation == "bridge_finish" {
+                    if let Some(key) = request["bridge"]["targetKey"].as_str() {
+                        if let Some(assignment) = spaces.assignments.get(key) {
+                            delivery = Some((dest.id.clone(), assignment.session.machine_id.clone(),
+                                json!({"id": payload["id"], "liaison": assignment.session.id, "chain": request["bridge"]["chain"]})));
+                        }
+                    }
+                }
+            }
+            (spaces.assignments.get(&source.members.first().ok_or("发送组无成员。")?.key)
+                .ok_or("未找到发送组所在的机器。")?.session.machine_id.clone(), delivery)
+        };
+        let machine = crate::machine_for(&self.machines, &machine_id)?;
+        let result = machine.tied_exchange(group, operation, payload).await?;
+        if let Some((group, machine, event)) = delivery {
+            if let Ok(target) = crate::machine_for(&self.machines, &machine) {
+                let _ = target.tied_exchange(&group, "bridge_receive", event).await;
+            }
+        }
+        Ok(result)
+    }
+
     fn todo_writer(&self, expected: &str) -> Result<(crate::ssh::Machine, String), SshError> {
         let [machine, session] = {
             let published = self.published.lock().unwrap();
@@ -570,8 +656,13 @@ impl HostShared {
                     crate::session_removal::parse_key(key).is_some_and(|[machine, _]| machine != "local")
                 });
                 workspace.session_removals.extend(self.removals.keys());
-                published.merge(&self.workspace_path, workspace)?;
-                Ok(published.snapshot(terminal_allowed))
+                let changed = published.merge(&self.workspace_path, workspace)?;
+                let snapshot = published.snapshot(terminal_allowed);
+                drop(published);
+                if changed {
+                    if let Some(app) = &self.app { let _ = app.emit("lan-workspace-updated", ()); }
+                }
+                Ok(snapshot)
             }
             _ => Err("局域网同步只支持机器和会话记录。".into()),
         }
@@ -624,7 +715,7 @@ async fn handle(
         Request::AndroidDownload { id } => shared.devices.download(&mut stream, token, id).await,
         Request::MacTerminal { .. } | Request::MacFiles { .. } | Request::MacTodos { .. }
             | Request::WatchMacTodos | Request::WatchSharedTodos | Request::SendSharedTodo { .. }
-            | Request::ReadSkills if !terminal_allowed => {
+            | Request::ReadSkills | Request::ReadTiedBridges | Request::TiedBridgeAction { .. } | Request::TiedSettings { .. } if !terminal_allowed => {
             protocol::send(
                 &mut stream,
                 &Reply::Err("请重新扫描 Mac 二维码，授权访问本机终端。".into()),
@@ -687,6 +778,20 @@ async fn handle(
             let preview = shared.published.lock().unwrap().skills.clone();
             stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
             protocol::send(&mut stream, &Reply::Ok(preview)).await
+        }
+        Request::ReadTiedBridges => {
+            let board = shared.published.lock().unwrap().tied_bridges.clone();
+            stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
+            protocol::send(&mut stream, &Reply::Ok(board)).await
+        }
+        Request::TiedBridgeAction { group, operation, payload } => {
+            let reply = shared.bridge_action(&group, &operation, payload).await;
+            protocol::send(&mut stream, &reply).await
+        }
+        Request::TiedSettings { group, operation, payload } => {
+            let reply = shared.tied_settings(&group, &operation, payload).await;
+            stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
+            protocol::send(&mut stream, &reply).await
         }
         request => {
             let reply = shared.dispatch(request, terminal_allowed).map(|mut value| {
@@ -767,6 +872,7 @@ mod tests {
         let cert = identity.certificate.clone();
         let acceptor = identity.acceptor().unwrap();
         let shared = Arc::new(HostShared {
+            app: None,
             path: folder.path().join("host.json"),
             removals: Default::default(),
             machines: Default::default(),
@@ -898,7 +1004,7 @@ mod tests {
         let cert = identity.certificate.clone();
         let acceptor = identity.acceptor().unwrap();
         let key = uuid::Uuid::new_v4();
-        let mac = Profile {
+        let mac = Profile { gateway_id: None, machine_group: None,
             host: "studio.local".into(),
             port: "22".into(),
             username: "developer".into(),
@@ -906,7 +1012,7 @@ mod tests {
             name: Some("仅 Mac 本机".into()),
             updated_at: 1,
         };
-        let server = Profile {
+        let server = Profile { gateway_id: None, machine_group: None,
             host: "server.local".into(),
             port: "22".into(),
             username: "dev".into(),
@@ -942,6 +1048,7 @@ mod tests {
             )
             .unwrap();
         let shared = Arc::new(HostShared {
+            app: None,
             path: folder.path().join("host.json"),
             workspace_path: workspace_path.clone(),
             authorization: Mutex::new(Authorization {
@@ -1021,6 +1128,7 @@ mod tests {
         };
         assert!(open(None, Request::WatchSharedTodos).await.is_err());
         super::super::publish_todos(&state, board.clone());
+        super::super::publish_todos(&state, crate::todos::SharedTodos { snapshot: None, ..board.clone() });
         let send_todo = |writer_key| Request::SendSharedTodo {
             writer_key, today: "2026-12-08".into(), instruction: Some("调整下午的行程".into()),
         };
@@ -1039,7 +1147,7 @@ mod tests {
         assert!(!disabled.enabled && disabled.writer_key.is_none() && disabled.snapshot.is_none());
         drop(stream);
 
-        let profile = Profile {
+        let profile = Profile { gateway_id: None, machine_group: None,
             host: "phone-server.local".into(),
             port: "2222".into(),
             username: "dev".into(),
@@ -1158,6 +1266,7 @@ mod tests {
             sessions: Vec::new(),
         });
         let shared = Arc::new(HostShared {
+            app: None,
             path: folder.path().join("host.json"),
             removals: Default::default(),
             machines: Default::default(),
@@ -1261,6 +1370,11 @@ mod tests {
         let cwd = listing["path"].as_str().unwrap();
         assert_eq!(std::path::Path::new(cwd), project.canonicalize().unwrap());
         assert!(listing["root"].is_null());
+        let deleted = format!("{cwd}/deleted.md");
+        let check = || MacFileAction::MissingPaths { paths: vec![format!("{cwd}/报告.pdf"), deleted.clone()] };
+        assert!(files(legacy, check()).await.is_err());
+        let (_, missing) = files(phone, check()).await.unwrap();
+        assert_eq!(missing, json!([deleted]));
         let (_, recent) = files(phone, MacFileAction::Recent).await.unwrap();
         assert_eq!(recent["entries"][0]["name"], "报告.pdf");
         assert_eq!(recent["entries"].as_array().unwrap().len(), 1);
@@ -1392,6 +1506,7 @@ mod tests {
         let cert = identity.certificate.clone();
         let acceptor = identity.acceptor().unwrap();
         let shared = Arc::new(HostShared {
+            app: None,
             path: folder.path().join("host.json"),
             removals: Default::default(),
             machines: Default::default(),

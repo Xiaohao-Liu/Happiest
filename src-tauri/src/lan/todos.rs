@@ -118,7 +118,12 @@ pub(crate) fn publish_todos(state: &LanState, mut board: SharedTodos) {
     board.accepts_instructions = board.enabled && board.writer_key.as_deref()
         .and_then(crate::session_removal::parse_key).is_some();
     state.published.lock().unwrap().todos.send_if_modified(|previous| {
-        if previous.as_ref() == Some(&board) { return false; }
+        if previous.as_ref().is_some_and(|current| current == &board ||
+            (board.enabled && board.snapshot.is_none() && current.snapshot.is_some() && current.writer_key == board.writer_key))
+        {
+            // A window may publish its settings before its first snapshot arrives.
+            return false;
+        }
         *previous = Some(board);
         true
     });

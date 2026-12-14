@@ -4,6 +4,7 @@ import type { Terminal } from "@xterm/xterm";
 import { invoke } from "./native";
 import { uiText } from "./ui-language";
 import { layoutRect } from "./workbench-scale";
+import { useSpaceVisibility } from "./retained-space";
 
 const maxOscCharacters = Math.ceil(64 * 1024 / 3) * 4;
 
@@ -60,10 +61,12 @@ export function TerminalContextMenu({ surface, terminal, session, machine, enabl
   const popover = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("");
   const [selection, setSelection] = useState(false);
+  const visible = useSpaceVisibility();
 
   useEffect(() => {
     const area = surface.current;
-    if (!area || !enabled) return;
+    if (!visible) popover.current?.hidePopover();
+    if (!area || !enabled || !visible) return;
     let hold: number | undefined;
     let origin: { x: number; y: number } | undefined;
     function show(x: number, y: number) {
@@ -105,7 +108,7 @@ export function TerminalContextMenu({ surface, terminal, session, machine, enabl
       area.removeEventListener("pointerup", cancel);
       area.removeEventListener("pointercancel", cancel);
     };
-  }, [enabled, surface, terminal]);
+  }, [enabled, surface, terminal, visible]);
 
   async function copy(context: boolean) {
     const term = terminal.current;

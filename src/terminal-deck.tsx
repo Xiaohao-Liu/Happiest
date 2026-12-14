@@ -1,7 +1,8 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useSpaceVisibility } from "./retained-space";
 import { getActivity, subscribeActivity } from "./activity-state";
 import { invoke } from "./native";
 import { bindTerminalBrowsing } from "./terminal-browsing";
@@ -27,7 +28,8 @@ type PaneState<S, M> = {
 };
 const ref = <T,>(current: T): RefObject<T> => ({ current });
 
-function createPane<S, M>(slot: Slot, changed: () => void) {
+function createPane<S, M>(slot: Slot, homeSpace: string, address: number, changed: () => void) {
+  // slot is the visual top/bottom position; address identifies its retained native lease.
   const state = ref<PaneState<S, M>>({ selected: null, temporary: null, link: "idle", readOnly: false, terminalBrowsing: false });
   function set<K extends keyof PaneState<S, M>>(key: K, value: PaneState<S, M>[K]) {
     if (Object.is(state.current[key], value)) return;
@@ -35,7 +37,7 @@ function createPane<S, M>(slot: Slot, changed: () => void) {
     changed();
   }
   const pane = {
-    slot, state, set,
+    slot, homeSpace, address, state, set,
     active: ref<{ id: string; sessionKey?: string; machine: M; readOnly: boolean; ready: boolean; painted: boolean; managed: boolean; sharedCols?: number } | null>(null),
     terminal: ref<Terminal | null>(null),
     area: ref<HTMLDivElement | null>(null),
@@ -51,13 +53,28 @@ function createPane<S, M>(slot: Slot, changed: () => void) {
 
 export type TerminalPane<S, M> = ReturnType<typeof createPane<S, M>>;
 
-export function useTerminalPanes<S, M>() {
+export function useTerminalPanes<S, M>(space: string, validSpaces: readonly string[]) {
   const [, render] = useState(0);
-  const [panes] = useState(() => [
-    createPane<S, M>(0, () => render((value) => value + 1)),
-    createPane<S, M>(1, () => render((value) => value + 1)),
-  ] as const);
-  return panes;
+  const groups = useRef(new Map<string, {
+    panes: readonly [TerminalPane<S, M>, TerminalPane<S, M>];
+    workspacePanel: RefObject<HTMLElement | null>; inspectorPanel: RefObject<HTMLDialogElement | null>; previewPanel: RefObject<HTMLElement | null>;
+  }>());
+  const next = useRef(0);
+  function get(id: string) {
+    let group = groups.current.get(id);
+    if (!group) {
+      const changed = () => render((value) => value + 1);
+      group = { panes: [createPane<S, M>(0, id, next.current++, changed), createPane<S, M>(1, id, next.current++, changed)],
+        workspacePanel: ref<HTMLElement | null>(null), inspectorPanel: ref<HTMLDialogElement | null>(null), previewPanel: ref<HTMLElement | null>(null) };
+      groups.current.set(id, group);
+    }
+    return group;
+  }
+  const current = get(space);
+  useEffect(() => {
+    for (const id of groups.current.keys()) if (!validSpaces.includes(id)) groups.current.delete(id);
+  }, [JSON.stringify(validSpaces)]);
+  return { ...current, get, groups: groups.current, allPanes: [...groups.current.values()].flatMap((group) => [...group.panes]) };
 }
 
 export function fitTerminalPane<S, M>(pane: TerminalPane<S, M>) {
@@ -71,24 +88,28 @@ export function fitTerminalPane<S, M>(pane: TerminalPane<S, M>) {
   else if (xterm.cols !== cols || xterm.rows !== size.rows) xterm.resize(cols, size.rows);
 }
 
-type SurfaceOptions<S, M> = {
+export type SurfaceOptions<S, M> = {
   mac: boolean; fontSize: number; theme: ITheme; clipboard: () => boolean;
   webgl: boolean; onData: (data: string, pane: TerminalPane<S, M>) => void;
   browse: (pane: TerminalPane<S, M>) => void; type: (pane: TerminalPane<S, M>) => boolean;
   bell: (pane: TerminalPane<S, M>) => void; link: (text: string, pane: TerminalPane<S, M>) => void;
+  dispose?: (pane: TerminalPane<S, M>) => void;
 };
 
-export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: SurfaceOptions<S, M>) {
+export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: SurfaceOptions<S, M>, shown = true) {
+  const visible = useSpaceVisibility() && shown;
+  const visibility = useRef(visible);
+  visibility.current = visible;
   const latest = useRef(options);
   latest.current = options;
   const webglLoaded = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = pane.element.current;
     if (!element) return;
     const xterm = new Terminal({
       fontFamily: '"SF Mono", Menlo, "PingFang SC", "Hiragino Sans GB", "Noto Sans Mono CJK SC", "Apple Color Emoji", monospace',
       fontSize: latest.current.fontSize, lineHeight: 1.12, minimumContrastRatio: 9,
-      cursorBlink: getActivity() === "foreground", macOptionClickForcesSelection: true,
+      cursorBlink: visible && getActivity() === "foreground", macOptionClickForcesSelection: true,
       scrollback: 2000, theme: latest.current.theme || terminalThemes.dark,
     });
     const fit = new FitAddon();
@@ -111,20 +132,28 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
     }
     const observer = new ResizeObserver(() => fitTerminalPane(pane));
     observer.observe(element);
-    const activity = subscribeActivity(() => { xterm.options.cursorBlink = getActivity() === "foreground"; });
+    const activity = subscribeActivity(() => { xterm.options.cursorBlink = visibility.current && getActivity() === "foreground"; });
     const size = xterm.onResize(({ cols, rows }) => {
       if (pane.active.current?.ready) void invoke("terminal_resize", { attachmentId: pane.active.current.id, cols, rows }).catch(() => {});
     });
-    const input = xterm.onData((data) => latest.current.onData(data, pane));
+    const input = xterm.onData((data) => { if (visibility.current) latest.current.onData(data, pane); });
     const bell = xterm.onBell(() => latest.current.bell(pane));
     const links = bindTerminalLinks(xterm, (text) => latest.current.link(text, pane), latest.current.mac);
     return () => {
+      latest.current.dispose?.(pane);
       observer.disconnect(); activity(); size.dispose(); input.dispose(); bell.dispose(); links.dispose();
       clipboard.dispose(); unbindBrowsing(); unbindIme?.(); pane.gestures.current?.dispose();
       pane.terminal.current = null;
+      pane.gestures.current = null;
       xterm.dispose();
     };
   }, [pane]);
+  useLayoutEffect(() => {
+    const terminal = pane.terminal.current;
+    if (!terminal) return;
+    terminal.options.cursorBlink = visible && getActivity() === "foreground";
+    if (visible) fitTerminalPane(pane); else terminal.blur();
+  }, [visible, pane]);
   useEffect(() => {
     const xterm = pane.terminal.current;
     if (!xterm || !options.webgl || webglLoaded.current) return;
@@ -151,8 +180,8 @@ const layoutKey = () => windowStorageKey("happiest.terminalLayouts");
 const defaults: TerminalLayout = { split: false, focus: 0, ratio: 0.5, sessions: [null, null] };
 const clampRatio = (value: number) => Math.min(0.72, Math.max(0.28, value));
 
-function readLayouts() {
-  const raw = readPreference<Record<string, Partial<TerminalLayout>>>(layoutKey(), {});
+function readLayouts(key = layoutKey()) {
+  const raw = readPreference<Record<string, Partial<TerminalLayout>>>(key, {});
   return Object.fromEntries(Object.entries(raw ?? {}).filter(([, value]) => value && typeof value === "object").map(([id, value]) => {
     const upper = typeof value.sessions?.[0] === "string" ? value.sessions[0] : null;
     const lower = typeof value.sessions?.[1] === "string" && value.sessions[1] !== upper ? value.sessions[1] : null;
@@ -162,7 +191,7 @@ function readLayouts() {
 }
 
 export function useTerminalLayout(space: string) {
-  const [layouts, setLayouts] = useState(readLayouts);
+  const [layouts, setLayouts] = useState(() => readLayouts());
   const current = useRef(layouts);
   current.current = layouts;
   useEffect(() => { localStorage.setItem(layoutKey(), JSON.stringify(layouts)); }, [layouts]);
@@ -174,6 +203,11 @@ export function useTerminalLayout(space: string) {
     setLayouts(current.current);
   }
   return { value: layouts[space] ?? defaults,
+    restoreFrom(window: string) {
+      const restored = readLayouts("happiest.terminalLayouts:" + window);
+      current.current = restored;
+      setLayouts(restored);
+    },
     read: (id: string) => current.current[id] ?? defaults,
     update,
     remember: (slot: Slot, key: string, id = space) => update((layout) => {
@@ -210,13 +244,19 @@ export function TerminalDeck({ top, bottom, split, focus, ratio, onResize }: {
   </div>;
 }
 
-export function TerminalPaneView<S, M>({ pane, visible, split, title, focus, onSessionDrop, children }: {
+function TerminalSurface<S, M>({ pane, options, shown }: { pane: TerminalPane<S, M>; options: SurfaceOptions<S, M>; shown: boolean }) {
+  useTerminalSurface(pane, options, shown);
+  return null;
+}
+
+export function TerminalPaneView<S, M>({ pane, visible, split, title, focus, onSessionDrop, children, surfaceOptions }: {
   pane: TerminalPane<S, M>; visible: boolean; split: boolean; title: string;
   focus: (slot: Slot) => void; onSessionDrop: (key: string, slot: Slot) => void; children: ReactNode;
+  surfaceOptions?: SurfaceOptions<S, M>;
 }) {
   const state = pane.state.current;
   const occupied = Boolean(state.selected || state.temporary);
-  return <div className="terminal-pane" data-slot={pane.slot} hidden={!visible} onPointerDownCapture={() => focus(pane.slot)}
+  return <div className="terminal-pane" data-slot={pane.slot} data-link={state.link} hidden={!visible} onPointerDownCapture={() => focus(pane.slot)}
     onFocusCapture={() => focus(pane.slot)}
     onDragOver={(event) => {
       if (split && event.dataTransfer.types.includes(sessionDragType)) {
@@ -238,6 +278,7 @@ export function TerminalPaneView<S, M>({ pane, visible, split, title, focus, onS
     <div ref={pane.area} className={"terminal-area" + (occupied ? " has-session" : "") + (state.readOnly ? " terminal-mirror" : "")}>
       <div ref={pane.element} className="terminal" tabIndex={-1} aria-hidden={!occupied} />
       {children}
+      {surfaceOptions && <TerminalSurface pane={pane} options={surfaceOptions} shown={visible} />}
     </div>
   </div>;
 }

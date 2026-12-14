@@ -10,7 +10,7 @@ use objc2::{
     runtime::{AnyClass, AnyObject},
 };
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, EventTarget, Manager, Webview};
+use tauri::{AppHandle, Emitter, EventTarget, Webview};
 use tokio::{sync::oneshot, time::timeout};
 
 use crate::ssh::SshError;
@@ -74,7 +74,7 @@ pub(crate) async fn evaluate(
         .map_err(|_| native_error())?
 }
 
-pub(crate) fn send_to_terminal(view: &Webview, capture: ElementCapture) -> Result<(), SshError> {
+pub(crate) fn send_to_terminal(app: &AppHandle, owner: &str, capture: ElementCapture) -> Result<(), SshError> {
     if capture.cancelled
         || capture.selector.len() > 2000
         || capture.html.len() > 18_000
@@ -82,9 +82,8 @@ pub(crate) fn send_to_terminal(view: &Webview, capture: ElementCapture) -> Resul
     {
         return Err(native_error());
     }
-    view.app_handle()
-        .emit_to(
-            EventTarget::webview("main"),
+    app.emit_to(
+            EventTarget::webview(owner),
             "web-preview-insert-element",
             capture,
         )

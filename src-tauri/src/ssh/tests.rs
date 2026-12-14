@@ -67,18 +67,145 @@ fn tied_paste_preserves_source_and_newlines_without_submitting() {
 }
 
 #[tokio::test]
+#[ignore = "requires tmux, a C compiler and an isolated TMUX_TMPDIR"]
+async fn antigravity_stages_to_the_pane_without_a_terminal_client() {
+    assert!(std::env::var_os("TMUX_TMPDIR").is_some());
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("input");
+    let source = folder.path().join("prompt.c");
+    let fixture = folder.path().join("agy");
+    std::fs::write(&source, r#"
+#include <fcntl.h>
+#include <stdio.h>
+#include <termios.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    struct termios terminal;
+    if (argc != 3 || tcgetattr(STDIN_FILENO, &terminal) != 0) return 1;
+    cfmakeraw(&terminal);
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &terminal) != 0) return 1;
+    int log = open(argv[1], O_WRONLY | O_CREAT, 0600);
+    if (log < 0) return 1;
+    const char *edge = "──────────────────────────────";
+    printf("\x1b[?2004h\x1b[?25h\x1b[10;1H%s\x1b[11;1H%s\x1b[12;1H> \x1b[13;1H%s\x1b[14;1H? for shortcuts\x1b[12;3H",
+           argv[2], edge, edge);
+    fflush(stdout);
+    char input[4096];
+    ssize_t size;
+    while ((size = read(STDIN_FILENO, input, sizeof(input))) > 0) {
+        if (write(log, input, size) != size) return 1;
+    }
+    close(log);
+    return 0;
+}
+"#).unwrap();
+    assert!(std::process::Command::new("cc").arg(&source).arg("-o").arg(&fixture).status().unwrap().success());
+    let machine = Machine::local();
+    let draft = "[Tied from Audit fixture]\n中文任务\nSecond line";
+    for (status, marker, ready) in [("Running command", "running", false), ("", "waiting", false),
+        ("", "running", true), ("", "unknown", true)] {
+        std::fs::write(&log, []).unwrap();
+        let id = format!("agy-{}", Uuid::new_v4());
+        let command = format!("exec {} {} {}", shell_quote(fixture.to_str().unwrap()),
+            shell_quote(log.to_str().unwrap()), shell_quote(status));
+        machine.capture(format!("{TMUX} new-session -d -s {id} {} \\; set-option -t {id} @happiest-agent-activity {marker}", shell_quote(&command))).await.unwrap();
+        for _ in 0..40 {
+            let state = machine.capture(format!("{TMUX} display-message -p -t '{id}:' '#{{bracket_paste_flag}}'")).await.unwrap();
+            if state.trim() == "1" { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(machine.stage_antigravity_tied(&id, draft).await.unwrap(), ready, "{status}:{marker}");
+        let expected = if ready { tied_paste(draft).unwrap() } else { Vec::new() };
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        assert_eq!(std::fs::read(&log).unwrap(), expected);
+        machine.end_session(&id).await.unwrap();
+        assert!(!machine.stage_antigravity_tied(&id, draft).await.unwrap());
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires tmux and an isolated TMUX_TMPDIR"]
 async fn scroll_reaches_mouse_enabled_alternate_screen() {
+    assert_alternate_screen_scroll(false, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires tmux and an isolated TMUX_TMPDIR"]
+async fn scroll_recovers_from_stale_copy_mode_in_alternate_screen() {
+    assert_alternate_screen_scroll(true, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires tmux and an isolated TMUX_TMPDIR"]
+async fn codex_attachment_enables_its_session_mouse_policy() {
+    assert_alternate_screen_scroll(false, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires tmux and an isolated TMUX_TMPDIR"]
+async fn codex_without_mouse_capture_does_not_enter_empty_history() {
+    assert!(std::env::var_os("TMUX_TMPDIR").is_some());
+    let machine = Machine::local();
+    let id = format!("codex-{}", Uuid::new_v4());
+    let fixture = r#"stty raw -echo; printf '\033[?1049h'; exec sleep 30"#;
+    machine.capture(format!("{TMUX} new-session -d -s {id} {}", shell_quote(fixture))).await.unwrap();
+    timeout(Duration::from_secs(4), async {
+        loop {
+            if machine.capture(format!("{TMUX} display-message -p -t '{id}:' '#{{alternate_on}}'")).await.unwrap().trim() == "1" { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await.unwrap();
+    // Exercise scroll repair without a fresh attach, as for an existing connection.
+    scroll_tmux_history(None, &id, -3).await.unwrap();
+    let state = machine.capture(format!("{TMUX} display-message -p -t '{id}:' '#{{pane_in_mode}} #{{mouse_sgr_flag}} #{{mouse}}'")).await.unwrap();
+    machine.capture(format!("{TMUX} kill-session -t {id}")).await.unwrap();
+    assert_eq!(state.trim(), "0 0 1");
+}
+
+#[tokio::test]
+#[ignore = "requires tmux and an isolated TMUX_TMPDIR"]
+async fn scroll_preserves_plain_terminal_history_and_cancels_on_typing() {
     assert!(std::env::var_os("TMUX_TMPDIR").is_some());
     let machine = Machine::local();
     let id = format!("codex-{}", Uuid::new_v4());
     let target = format!("'{id}:'");
-    let fixture = r#"stty raw -echo; printf '\033[?1049h\033[?1000h\033[?1006h'; dd bs=1 count=24 2>/dev/null | od -An -v -tx1; sleep 30"#;
+    let fixture = "i=0; while [ $i -lt 100 ]; do printf 'history-%s\\n' $i; i=$((i+1)); done; exec sleep 30";
+    machine.capture(format!("{TMUX} new-session -d -x 80 -y 24 -s {id} {}", shell_quote(fixture))).await.unwrap();
+    timeout(Duration::from_secs(4), async {
+        loop {
+            let history = machine.capture(format!("{TMUX} display-message -p -t {target} '#{{history_size}}'")).await.unwrap();
+            if history.trim().parse::<u32>().unwrap_or(0) > 0 { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await.unwrap();
+    let terminal = machine.attach(&id, 80, 24, false).await.unwrap();
+    terminal.scroll_history(&id, -3).await.unwrap();
+    let browsing = machine.capture(format!("{TMUX} display-message -p -t {target} '#{{pane_mode}}'")).await.unwrap();
+    terminal.scroll_history(&id, 0).await.unwrap();
+    let resumed = machine.capture(format!("{TMUX} display-message -p -t {target} '#{{pane_in_mode}}'")).await.unwrap();
+    terminal.close().await;
+    machine.capture(format!("{TMUX} kill-session -t {id}")).await.unwrap();
+    assert_eq!(browsing.trim(), "copy-mode");
+    assert_eq!(resumed.trim(), "0");
+}
+
+async fn assert_alternate_screen_scroll(stale_copy_mode: bool, follow_mouse_policy: bool) {
+    assert!(std::env::var_os("TMUX_TMPDIR").is_some());
+    let machine = Machine::local();
+    let id = format!("codex-{}", Uuid::new_v4());
+    let target = format!("'{id}:'");
+    let wait_for_mouse = if follow_mouse_policy {
+        format!("while [ \"$({TMUX} display-message -p -t {target} '#{{mouse}}')\" != 1 ]; do sleep 0.02; done; ")
+    } else { String::new() };
+    let fixture = format!(r#"stty raw -echo; printf '\033[?1049h'; {wait_for_mouse}printf '\033[?1000h\033[?1006h'; dd bs=1 count=24 2>/dev/null | od -An -v -tx1; sleep 30"#);
+    let command = if follow_mouse_policy {
+        format!("{TMUX} new-session -d -x 80 -y 24 -s {id} 'sleep 30' \\; set-option -g mouse off \\; set-option -t {target} mouse off \\; respawn-pane -k -t {target} {}", shell_quote(&fixture))
+    } else {
+        format!("{TMUX} new-session -d -x 80 -y 24 -s {id} {}", shell_quote(&fixture))
+    };
     machine
-        .capture(format!(
-            "{TMUX} new-session -d -x 80 -y 24 -s {id} {}",
-            shell_quote(fixture)
-        ))
+        .capture(command)
         .await
         .unwrap();
     let terminal = machine.attach(&id, 80, 24, false).await.unwrap();
@@ -99,8 +226,15 @@ async fn scroll_reaches_mouse_enabled_alternate_screen() {
     .await
     .unwrap();
 
+    if stale_copy_mode {
+        machine.capture(format!("{TMUX} copy-mode -e -t {target}")).await.unwrap();
+        assert_eq!(machine.capture(format!("{TMUX} display-message -p -t {target} '#{{pane_mode}}'")).await.unwrap().trim(), "copy-mode");
+    }
     terminal.scroll_history(&id, -3).await.unwrap();
     terminal.scroll_history(&id, 3).await.unwrap();
+    if follow_mouse_policy {
+        assert_eq!(machine.capture(format!("{TMUX} show-options -gv mouse")).await.unwrap().trim(), "off");
+    }
     let result = timeout(Duration::from_secs(4), async {
         loop {
             let screen = machine

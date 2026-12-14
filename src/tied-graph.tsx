@@ -7,6 +7,7 @@ import { createsTiedCycle, type TiedMember, type TiedRoute } from "./tied-sessio
 import type { TiedBriefingState, TiedHost } from "./tied-exchange";
 import { hostStatusText } from "./tied-hosts";
 import { uiText } from "./ui-language";
+import type { BridgePeer } from "./tied-bridge";
 
 type Node = TiedMember & { title: string; agent?: Agent; briefing?: TiedBriefingState };
 const memberLabel = (member: Node) => member.role.trim() || member.title;
@@ -27,7 +28,7 @@ const gutter = 12;
 const hostHeight = 40;
 const hostGap = 40;
 
-export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, memberAction, memberPicker, briefingAction, hosts = [], openHosts }: {
+export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, memberAction, memberPicker, briefingAction, hosts = [], openHosts, bridges = [], openBridges }: {
   members: Node[];
   routes?: TiedRoute[];
   onRoutes: (routes: TiedRoute[] | undefined) => void;
@@ -39,6 +40,8 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
   briefingAction: (key: string) => ReactNode;
   hosts?: TiedHost[];
   openHosts?: () => void;
+  bridges?: BridgePeer[];
+  openBridges?: () => void;
 }) {
   const arrowId = useId();
   const [selection, select] = useState<Selection | null>(null);
@@ -82,7 +85,7 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
   const rows = routes === undefined
     ? Array.from({ length: openRows }, (_, row) => members.slice(row * perRow, (row + 1) * perRow))
     : [];
-  const columns = Math.max(1, hosts.length, horizontal ? lastLevel + 1 : routes === undefined ? perRow : widest);
+  const columns = Math.max(1, hosts.length, bridges.length, horizontal ? lastLevel + 1 : routes === undefined ? perRow : widest);
   const gap = horizontal ? 56 : columnGap; // Room for arrows between columns.
   const width = Math.max(available, columns * (nodeWidth + gap) - gap + gutter * 2);
   const nodeW = Math.max(nodeWidth, Math.min(maxNodeWidth, (width - gutter * 2 - (columns - 1) * gap) / columns));
@@ -103,7 +106,8 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
   }
   const membersBottom = Math.max(top + nodeHeight, ...[...locations.values()].map(({ y }) => y + nodeHeight));
   const hostTop = membersBottom + hostGap;
-  const height = hosts.length ? hostTop + hostHeight + gutter : membersBottom + gutter;
+  const externalTop = (hosts.length ? hostTop + hostHeight : membersBottom) + hostGap;
+  const height = bridges.length ? externalTop + hostHeight + gutter : hosts.length ? hostTop + hostHeight + gutter : membersBottom + gutter;
   // Hosts sit in their own row under the members; one shared bus shows that every member can reach every host.
   const hostCenters = hosts.map((_, i) => spread(hosts.length, i));
   const lowest = (horizontal ? [...layers.values()].map((layer) => layer[layer.length - 1]!)
@@ -225,6 +229,10 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
           </marker></defs>
           {openLinks.map((d) => <path key={d} className="tied-graph-open-link" d={d} />)}
           {hostLinks.map((d) => <path key={d} className="tied-graph-host-link" d={d} />)}
+          {bridges.map((bridge, i) => {
+            const x = spread(bridges.length, i), y = externalTop - hostGap / 2;
+            return <path key={bridge.id} className="tied-graph-host-link" d={`M ${width/2} ${y-9} V ${y} H ${x} V ${externalTop}`} />;
+          })}
           {edges.map((route) => {
             const d = edgePath(route);
             if (!d) return null;
@@ -263,6 +271,9 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
           <span className="tied-graph-node-label"><strong>{host.name}</strong>{host.note && <small>{host.note}</small>}</span>
           <span className="tied-graph-host-dot" aria-hidden="true" />
         </button>)}
+        {bridges.map(({ id, name, role }, i) => <button type="button" key={id} className="tied-graph-node tied-graph-host"
+          title={`@${name} · ${role}`} style={{ left: spread(bridges.length, i) - nodeW / 2, top: externalTop, width: nodeW, height: hostHeight }}
+          onClick={openBridges}><ArrowRight aria-hidden="true" /><span className="tied-graph-node-label"><strong>@{name}</strong><small>{role}</small></span></button>)}
       </div>
     </div>
       <div className="tied-graph-caption">

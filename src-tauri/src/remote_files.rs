@@ -3,7 +3,8 @@ pub use mutations::{change, read_text, save_text, upload_bytes, upload_dropped_f
 
 use std::{collections::VecDeque, path::Path, time::Duration};
 
-use russh_sftp::client::SftpSession;
+use futures_util::{stream, StreamExt};
+use russh_sftp::{client::{error::Error as SftpError, SftpSession}, protocol::StatusCode};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -187,6 +188,29 @@ pub async fn browse_path(
     }))
 }
 
+pub async fn missing_paths(machine: &Machine, paths: Vec<String>) -> Result<Vec<String>, SshError> {
+    if paths.len() > 32 || paths.iter().any(|path| !path.starts_with('/') || permitted_path(path).is_err()) {
+        return Err("无效的文件检查路径。".into());
+    }
+    let remote = if machine.is_local() || paths.is_empty() { None } else { Some(machine.sftp().await?) };
+    let sftp = remote.as_ref().map(|connection| &connection.sftp);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let missing = stream::iter(paths).map(|path| async move {
+        let absent = timeout_at(deadline, async {
+            // Permission and transport failures do not establish that a file was removed.
+            if let Some(sftp) = sftp {
+                matches!(sftp.metadata(&path).await,
+                    Err(SftpError::Status(status)) if status.status_code == StatusCode::NoSuchFile)
+            } else {
+                matches!(tokio::fs::metadata(&path).await, Err(error)
+                    if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
+            }
+        }).await.unwrap_or(false);
+        absent.then_some(path)
+    }).buffered(8).filter_map(|path| async move { path }).collect().await;
+    Ok(missing)
+}
+
 pub async fn recent(machine: &Machine, root: &str, since: u64) -> Result<Directory, SshError> {
     let connection = machine.sftp().await?;
     let (path, _) = resolve(&connection.sftp, root, None).await?;
@@ -348,7 +372,7 @@ pub async fn open_local_directory(
     if !metadata.is_dir() {
         return Err("请选择一个文件夹。".into());
     }
-    app.opener().open_path(path, None::<&str>)
+    app.opener().open_path(path, Some("Finder"))
         .map_err(|error| format!("无法在 Finder 中打开目录：{error}"))?;
     Ok(())
 }
@@ -422,6 +446,20 @@ mod tests {
         assert!(within("/work/app/data", "/work/app"));
         assert!(within("/work", "/"));
         assert!(!within("/work/app-backup/data", "/work/app"));
+    }
+
+    #[tokio::test]
+    async fn output_scan_reports_only_missing_paths() {
+        let folder = tempfile::tempdir().unwrap();
+        let present = folder.path().join("图表.png");
+        let missing = folder.path().join("deleted.md");
+        let nested_under_file = present.join("not-a-directory");
+        std::fs::write(&present, b"image").unwrap();
+        let paths = [&present, &missing, &nested_under_file, &folder.path().to_owned()]
+            .into_iter().map(|path| path.to_str().unwrap().to_owned()).collect();
+        assert_eq!(missing_paths(&Machine::local(), paths).await.unwrap(),
+            [missing.to_str().unwrap(), nested_under_file.to_str().unwrap()]);
+        assert!(missing_paths(&Machine::local(), vec!["relative.md".into()]).await.is_err());
     }
 
     #[tokio::test]

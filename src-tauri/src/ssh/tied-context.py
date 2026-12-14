@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 10
+# Happiest Tied helper version: 14
 import hashlib
 import json
 import os
@@ -88,6 +88,9 @@ def context(session):
             "Check reachable recipients: " + command + " team. Add --json for structured results.",
             "Propose a self-contained task with a goal, scope, and acceptance criteria: "
             + command + ' send --to MEMBER_ID --text "task"',
+            "For cross-group tasks, choose an @group from team. State what to do, known conditions, "
+            "where to find the deliverable and how to verify completion. Share references (such as a branch or a remote-host path), not files. "
+            "A liaison can use --forward TASK_ID to forward a received task, subject to approval.",
             "Do not ask the recipient to reply or report back. Check their activity with: " + command + " status --of MEMBER_ID",
             "Once they are idle, verify the result in the shared worktree, git log, or artifact path, or let the user review it.",
             "The user approves each delivery. A message headed [Tied from …] is a task for you to complete in this session. "

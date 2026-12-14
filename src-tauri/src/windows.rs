@@ -1,6 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, Webview};
@@ -17,7 +19,7 @@ pub fn is_workbench_window(label: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct PaneRef {
     pub window: String,
-    pub slot: u8,
+    pub slot: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -30,7 +32,7 @@ pub struct OwnerChange {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusPaneEvent {
-    pub slot: u8,
+    pub slot: u32,
     pub session_key: String,
 }
 
@@ -47,6 +49,7 @@ pub struct WindowSeed {
     pub space: Option<String>,
     pub layout: Option<serde_json::Value>,
     pub inherited_from: Option<String>,
+    pub replaces_window: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -66,6 +69,24 @@ pub struct SavedWindow {
 #[serde(rename_all = "camelCase")]
 struct SavedWindowsFile {
     windows: Vec<SavedWindow>,
+    #[serde(default)]
+    version: u8,
+}
+
+fn normalize_saved_windows(mut windows: Vec<SavedWindow>, legacy: bool) -> (Vec<SavedWindow>, Option<String>) {
+    windows.retain(|window| is_workbench_window(&window.label));
+    if legacy && windows.iter().any(|window| window.label != "main" && window.focus_rank > 0) {
+        // Older builds created a default main window even if only a secondary was saved.
+        windows.retain(|window| window.label != "main" || window.focus_rank > 0 ||
+            window.width.is_some() || window.height.is_some() || window.x.is_some() || window.y.is_some());
+    }
+    if !windows.iter().any(|window| window.label == "main") {
+        if let Some(window) = windows.iter_mut().max_by_key(|window| window.focus_rank) {
+            let old = std::mem::replace(&mut window.label, "main".into());
+            return (windows, Some(old));
+        }
+    }
+    (windows, None)
 }
 
 #[derive(Default)]
@@ -95,6 +116,12 @@ impl SessionOwnership {
             .position(|label| label == window)
             .map(|pos| pos + 1)
             .unwrap_or(0)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn last_focused_workbench<'a>(&self, labels: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+        labels.filter(|label| is_workbench_window(label))
+            .max_by_key(|&label| (self.focus_rank(label), label == "main", label))
     }
 
     fn add_waiter(&mut self, session_key: &str, pane: PaneRef) {
@@ -228,7 +255,7 @@ impl SessionOwnership {
     /// Restores saved `(window, slot, session_key, focus_rank)` entries.
     /// When multiple windows reference the same session, the highest `focus_rank` wins ownership
     /// and the rest become waiters.
-    pub fn restore_windows(&mut self, mut entries: Vec<(String, u8, String, u64)>) -> Vec<OwnerChange> {
+    pub fn restore_windows(&mut self, mut entries: Vec<(String, u32, String, u64)>) -> Vec<OwnerChange> {
         entries.sort_by_key(|(_, _, _, rank)| *rank);
         let mut changes = Vec::new();
         for (window, slot, session_key, _) in entries {
@@ -246,6 +273,10 @@ pub struct WindowManager {
     pub ownership: Mutex<SessionOwnership>,
     seeds: Mutex<HashMap<String, WindowSeed>>,
     saved: Mutex<HashMap<String, SavedWindow>>,
+    closed: Mutex<HashSet<String>>,
+    #[cfg(target_os = "macos")]
+    quitting: AtomicBool,
+    promoted_from: Mutex<Option<String>>,
     focus_counter: Mutex<u64>,
     storage_path: Mutex<Option<PathBuf>>,
 }
@@ -256,9 +287,11 @@ impl WindowManager {
         *self.storage_path.lock().unwrap() = Some(path.clone());
         if let Ok(bytes) = std::fs::read(&path) {
             if let Ok(file) = serde_json::from_slice::<SavedWindowsFile>(&bytes) {
+                let (windows, promoted) = normalize_saved_windows(file.windows, file.version == 0);
+                *self.promoted_from.lock().unwrap() = promoted;
                 let mut saved = self.saved.lock().unwrap();
                 let mut max_rank = 0u64;
-                for win in file.windows {
+                for win in windows {
                     max_rank = max_rank.max(win.focus_rank);
                     saved.insert(win.label.clone(), win);
                 }
@@ -271,9 +304,11 @@ impl WindowManager {
         let Some(path) = self.storage_path.lock().unwrap().clone() else {
             return;
         };
-        let mut windows: Vec<SavedWindow> = self.saved.lock().unwrap().values().cloned().collect();
+        // Serialize writes while the window set is locked. A delayed save can't restore an older snapshot.
+        let saved = self.saved.lock().unwrap();
+        let mut windows: Vec<SavedWindow> = saved.values().cloned().collect();
         windows.sort_by_key(|w| w.focus_rank);
-        let payload = SavedWindowsFile { windows };
+        let payload = SavedWindowsFile { windows, version: 1 };
         if let Ok(json) = serde_json::to_vec_pretty(&payload) {
             let tmp = path.with_extension("json.tmp");
             if std::fs::write(&tmp, json).is_ok() {
@@ -286,6 +321,16 @@ impl WindowManager {
         let mut list: Vec<SavedWindow> = self.saved.lock().unwrap().values().cloned().collect();
         list.sort_by_key(|w| w.focus_rank);
         list
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn focused_workbench(
+        &self,
+        windows: &HashMap<String, tauri::WebviewWindow>,
+    ) -> Option<tauri::WebviewWindow> {
+        let ownership = self.ownership.lock().unwrap();
+        let label = ownership.last_focused_workbench(windows.keys().map(String::as_str))?;
+        windows.get(label).cloned()
     }
 
     pub fn set_seed(&self, label: String, seed: WindowSeed) {
@@ -306,7 +351,16 @@ impl WindowManager {
             *counter += 1;
             *counter
         };
-        if let Some(entry) = self.saved.lock().unwrap().get_mut(label) {
+        {
+            let closed = self.closed.lock().unwrap();
+            if closed.contains(label) {
+                return;
+            }
+            let mut saved = self.saved.lock().unwrap();
+            let entry = saved.entry(label.to_owned()).or_insert_with(|| SavedWindow {
+                label: label.into(),
+                ..SavedWindow::default()
+            });
             entry.focus_rank = rank;
         }
         self.persist_saved();
@@ -317,6 +371,8 @@ impl WindowManager {
             return;
         }
         {
+            let closed = self.closed.lock().unwrap();
+            if closed.contains(label) { return; }
             let mut saved = self.saved.lock().unwrap();
             let entry = saved.entry(label.to_owned()).or_insert_with(|| SavedWindow {
                 label: label.to_owned(),
@@ -335,6 +391,8 @@ impl WindowManager {
             return;
         }
         {
+            let closed = self.closed.lock().unwrap();
+            if closed.contains(label) { return; }
             let mut saved = self.saved.lock().unwrap();
             let entry = saved.entry(label.to_owned()).or_insert_with(|| SavedWindow {
                 label: label.to_owned(),
@@ -351,13 +409,34 @@ impl WindowManager {
     }
 
     pub fn remove_closed_window(&self, label: &str, remaining_workbench_windows: usize) {
+        self.closed.lock().unwrap().insert(label.to_owned());
         // When closing a non-last window, drop it from saved windows so it isn't resurrected.
         // When closing the last window (app quitting), keep its entry so next launch restores it.
-        if remaining_workbench_windows > 0 {
+        #[cfg(target_os = "macos")]
+        let quitting = self.quitting.load(Ordering::Relaxed);
+        #[cfg(not(target_os = "macos"))]
+        let quitting = false;
+        if remaining_workbench_windows > 0 && !quitting {
             self.saved.lock().unwrap().remove(label);
             self.persist_saved();
         }
         self.seeds.lock().unwrap().remove(label);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn save_live_windows<'a>(&self, labels: impl Iterator<Item = &'a str>) {
+        self.quitting.store(true, Ordering::Relaxed);
+        {
+            let closed = self.closed.lock().unwrap();
+            let live: HashSet<_> = labels.filter(|label| is_workbench_window(label) && !closed.contains(*label)).collect();
+            if live.is_empty() { return; }
+            let mut saved = self.saved.lock().unwrap();
+            saved.retain(|label, _| live.contains(label.as_str()));
+            for label in live {
+                saved.entry(label.to_owned()).or_insert_with(|| SavedWindow { label: label.into(), ..SavedWindow::default() });
+            }
+        }
+        self.persist_saved();
     }
 }
 
@@ -402,13 +481,15 @@ pub fn restore_saved_windows(app: &AppHandle) {
                     let _ = main.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
                 }
             }
-            if win.space.is_some() || win.layout.is_some() {
+            let replaces_window = mgr.promoted_from.lock().unwrap().take();
+            if win.space.is_some() || win.layout.is_some() || replaces_window.is_some() {
                 mgr.set_seed(
                     "main".to_owned(),
                     WindowSeed {
                         space: win.space,
                         layout: win.layout,
                         inherited_from: None,
+                        replaces_window,
                     },
                 );
             }
@@ -423,6 +504,7 @@ pub fn restore_saved_windows(app: &AppHandle) {
                 space: win.space,
                 layout: win.layout,
                 inherited_from: None,
+                replaces_window: None,
             },
         );
         let mut builder = tauri::WebviewWindowBuilder::new(
@@ -449,12 +531,22 @@ pub fn restore_saved_windows(app: &AppHandle) {
 #[tauri::command]
 pub fn create_workbench_window(
     app: AppHandle,
-    state: State<'_, WindowManager>,
     webview: Webview,
     space: Option<String>,
     layout: Option<serde_json::Value>,
 ) -> Result<String, SshError> {
-    let source_label = webview.label().to_owned();
+    open_workbench_window(&app, webview.label(), space, layout, "index.html")
+}
+
+#[cfg(target_os = "macos")]
+pub fn open_workbench_window(
+    app: &AppHandle,
+    source_label: &str,
+    space: Option<String>,
+    layout: Option<serde_json::Value>,
+    route: &str,
+) -> Result<String, SshError> {
+    let state = app.state::<WindowManager>();
     let label = format!(
         "{WORKBENCH_PREFIX}{}",
         &uuid::Uuid::new_v4().simple().to_string()[..8]
@@ -464,13 +556,14 @@ pub fn create_workbench_window(
         WindowSeed {
             space: space.clone(),
             layout: layout.clone(),
-            inherited_from: Some(source_label.clone()),
+            inherited_from: is_workbench_window(source_label).then(|| source_label.to_owned()),
+            replaces_window: None,
         },
     );
     state.update_window_state(&label, space, layout);
 
     let (mut width, mut height, mut pos) = (1100.0, 720.0, None);
-    if let Some(src) = app.get_webview_window(&source_label) {
+    if let Some(src) = app.get_webview_window(source_label) {
         let scale = src.scale_factor().unwrap_or(1.0);
         if let Ok(size) = src.inner_size() {
             width = (size.width as f64 / scale).clamp(640.0, 2800.0);
@@ -482,9 +575,9 @@ pub fn create_workbench_window(
     }
 
     let mut builder = tauri::WebviewWindowBuilder::new(
-        &app,
+        app,
         label.clone(),
-        tauri::WebviewUrl::App("index.html".into()),
+        tauri::WebviewUrl::App(route.into()),
     )
     .title("Happiest")
     .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -526,12 +619,12 @@ pub fn claim_session(
     state: State<'_, WindowManager>,
     webview: Webview,
     session_key: String,
-    slot: u8,
+    slot: u32,
     force: bool,
 ) -> PaneRef {
     let pane = PaneRef {
         window: webview.label().to_owned(),
-        slot: slot.min(1),
+        slot,
     };
     let (owner, changes) = state
         .ownership
@@ -547,12 +640,12 @@ pub fn release_session(
     app: AppHandle,
     state: State<'_, WindowManager>,
     webview: Webview,
-    slot: u8,
+    slot: u32,
     session_key: Option<String>,
 ) {
     let pane = PaneRef {
         window: webview.label().to_owned(),
-        slot: slot.min(1),
+        slot,
     };
     let changes = {
         let mut ownership = state.ownership.lock().unwrap();
@@ -641,11 +734,28 @@ pub fn set_new_window_accelerator(
 mod tests {
     use super::*;
 
-    fn pane(window: &str, slot: u8) -> PaneRef {
+    fn pane(window: &str, slot: u32) -> PaneRef {
         PaneRef {
             window: window.to_owned(),
             slot,
         }
+    }
+
+    #[test]
+    fn retained_space_slots_keep_independent_owners_and_waiters() {
+        let mut registry = SessionOwnership::default();
+        let first = pane("main", 0);
+        let retained = pane("main", 300);
+        registry.claim("first", first.clone(), false);
+        registry.claim("retained", retained.clone(), false);
+        assert_eq!(registry.snapshot().len(), 2);
+        registry.claim("first", pane("workbench-other", 2), true);
+        assert_eq!(registry.owner_of("retained"), Some(retained.clone()));
+        registry.release_pane(&retained);
+        assert!(registry.owner_of("retained").is_none());
+        assert_eq!(registry.owner_of("first"), Some(pane("workbench-other", 2)));
+        registry.release_window("workbench-other");
+        assert_eq!(registry.owner_of("first"), Some(first));
     }
 
     #[test]
@@ -724,6 +834,73 @@ mod tests {
         // When workbench-a later releases s3, closed main is NOT handed ownership.
         let changes = reg.release("s3", &pane("workbench-a", 1));
         assert_eq!(changes[0].owner, None);
+    }
+
+    #[test]
+    fn startup_promotes_the_only_remaining_workbench_and_removes_a_legacy_placeholder() {
+        let placeholder = SavedWindow { label: "main".into(), space: Some("old".into()), ..SavedWindow::default() };
+        let actual = SavedWindow { label: "workbench-open".into(), focus_rank: 9, space: Some("active".into()),
+            width: Some(1280), ..SavedWindow::default() };
+        let (restored, promoted) = normalize_saved_windows(vec![placeholder.clone(), actual.clone()], true);
+        assert_eq!(promoted.as_deref(), Some("workbench-open"));
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].label, "main");
+        assert_eq!(restored[0].space.as_deref(), Some("active"));
+        assert_eq!(restored[0].width, Some(1280));
+        let (restored, promoted) = normalize_saved_windows(vec![actual.clone()], false);
+        assert_eq!(restored.len(), 1);
+        assert!(promoted.is_some());
+        let (restored, promoted) = normalize_saved_windows(vec![placeholder, actual], false);
+        assert_eq!(restored.len(), 2);
+        assert!(promoted.is_none());
+    }
+
+    #[test]
+    fn a_late_frontend_save_cannot_resurrect_a_closed_workbench() {
+        let directory = tempfile::tempdir().unwrap();
+        let manager = WindowManager::default();
+        manager.set_storage_dir(directory.path());
+        manager.update_window_state("main", Some("first".into()), None);
+        manager.update_window_state("workbench-open", Some("remaining".into()), None);
+        manager.remove_closed_window("main", 1);
+        manager.update_window_state("main", Some("late".into()), None);
+        manager.update_bounds("main", 30, 40, 1000, 800);
+        manager.note_focus("main");
+        let reloaded = WindowManager::default();
+        reloaded.set_storage_dir(directory.path());
+        let restored = reloaded.saved_windows();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].label, "main");
+        assert_eq!(restored[0].space.as_deref(), Some("remaining"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn quit_restores_all_live_workbenches_but_ignores_preview_windows() {
+        let directory = tempfile::tempdir().unwrap();
+        let manager = WindowManager::default();
+        manager.set_storage_dir(directory.path());
+        manager.update_window_state("workbench-stale", Some("old".into()), None);
+        manager.save_live_windows(["main", "workbench-open", "web-preview-window-a"].into_iter());
+        manager.remove_closed_window("main", 1);
+
+        let reloaded = WindowManager::default();
+        reloaded.set_storage_dir(directory.path());
+        let labels: HashSet<_> = reloaded.saved_windows().into_iter().map(|window| window.label).collect();
+        assert_eq!(labels, HashSet::from(["main".to_owned(), "workbench-open".to_owned()]));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn floating_web_preview_returns_to_the_last_focused_workbench() {
+        let mut ownership = SessionOwnership::default();
+        ownership.focus_window("main");
+        ownership.focus_window("workbench-next");
+        let live = ["main", "workbench-next", "web-preview-window-a"];
+        assert_eq!(ownership.last_focused_workbench(live.into_iter()), Some("workbench-next"));
+        ownership.focus_window("main");
+        assert_eq!(ownership.last_focused_workbench(live.into_iter()), Some("main"));
+        assert_eq!(ownership.last_focused_workbench(["web-preview-window-a"].into_iter()), None);
     }
 
     #[test]

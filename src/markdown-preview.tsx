@@ -1,10 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
+import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import "katex/dist/katex.min.css";
 import { invoke } from "./native";
 import { uiText } from "./ui-language";
 
 export type PreviewSource = { machineId: string; root: string | null; macSessionId?: string };
+
+const MermaidPreview = lazy(() => import("./mermaid-preview"));
 
 const imageTypes: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
@@ -111,11 +116,20 @@ export function MarkdownPreview({ text, path, source }: { text: string; path: st
   const { machineId, root, macSessionId } = source;
   const components = useMemo<Components>(() => ({
     a: ({ children }) => <span>{children}</span>,
+    pre: ({ node, children }) => {
+      const code = node?.children[0];
+      if (code?.type === "element" && code.tagName === "code" &&
+        Array.isArray(code.properties.className) && code.properties.className.includes("language-mermaid")) {
+        const diagram = code.children.map((child) => child.type === "text" ? child.value : "").join("").trim();
+        return <Suspense fallback={<pre><code>{diagram}</code></pre>}><MermaidPreview key={diagram} code={diagram} /></Suspense>;
+      }
+      return <pre>{children}</pre>;
+    },
     img: ({ src, alt, title }) => <MarkdownImage src={String(src ?? "")} alt={alt ?? ""} title={title}
       documentPath={path} source={{ machineId, root, macSessionId }} />,
   }), [path, machineId, root, macSessionId]);
   return <article className="preview-markdown">
-    <Markdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[embeddedImages]}
+    <Markdown skipHtml remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[embeddedImages, [rehypeKatex, { trust: false, maxExpand: 500, maxSize: 50 }]]}
       urlTransform={(url, key, node) => key === "src" && node.tagName === "img" ? url : defaultUrlTransform(url)}
       components={components}>{text}</Markdown>
   </article>;

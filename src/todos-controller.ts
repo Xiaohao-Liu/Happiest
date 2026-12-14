@@ -29,6 +29,14 @@ function storageSet(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Display still works when storage is unavailable. */ }
 }
 
+function isLocalWriter(key: string) {
+  if (!key) return false;
+  try {
+    const pair: unknown = JSON.parse(key);
+    return Array.isArray(pair) && pair.length === 2 && pair[0] === "local" && typeof pair[1] === "string" && Boolean(pair[1]);
+  } catch { return false; }
+}
+
 function useTodosAssociations(model: TodosProvider, ready: boolean, actions: ReturnType<typeof matchActions>, index: TodoTarget[]) {
   const [cache, setCache] = useState(() => new Map(Object.entries(readPreference<Record<string, ModelMatch | null>>(cacheKey, {}) ?? {})));
   const [failure, setFailure] = useState("");
@@ -101,9 +109,10 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
     writer: synced.board?.writerKey ?? "", model: "off" as const, scheduled: false } : localSettings;
   const writer = sessions.find((entry) => entry.key === settings.writer ||
     Boolean(phone && entry.paired && settings.writer === JSON.stringify(["local", entry.id])));
-  const source = writer?.machineId ?? "";
+  const source = writer?.machineId ?? (!phone && isLocalWriter(settings.writer) ? "local" : "");
   const paired = writer?.paired ?? false;
   const online = Boolean(writer && (writer.online || writer.exited && !writer.paired && source === "local"));
+  const canRead = source === "local" || online;
   const snapshot = phone ? synced.board?.snapshot : data?.machine === source ? data?.value : undefined;
   const content = snapshot?.content ?? null;
 
@@ -139,7 +148,7 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
   }, [settings.enabled, settings.model]);
 
   useEffect(() => {
-    if (phone || !settings.enabled || !source || !online) return;
+    if (phone || !settings.enabled || !canRead) return;
     let live = true;
     const id = crypto.randomUUID();
     const events = new Channel<WatchEvent>((event) => {
@@ -154,7 +163,7 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
       .catch((error) => { if (live) setWatchFailure(describe(error)); })
       .finally(() => { if (!live) void invoke("todos_unwatch", { id }).catch(() => {}); });
     return () => { live = false; void invoke("todos_unwatch", { id }).catch(() => {}); };
-  }, [Boolean(phone), settings.enabled, source, paired, online, reconnect]);
+  }, [Boolean(phone), settings.enabled, source, paired, canRead, reconnect]);
 
   async function act(label: "install" | "request", run: () => Promise<unknown>) {
     if (work.current) return false;

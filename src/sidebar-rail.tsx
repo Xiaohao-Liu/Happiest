@@ -529,6 +529,7 @@ export function RailActivityPopover({
   animate,
   onSelect,
   markRead,
+  placement = "side",
 }: {
   active: RailActivityActiveItem[];
   finished: RailActivityFinishedItem[];
@@ -537,6 +538,7 @@ export function RailActivityPopover({
   animate: boolean;
   onSelect: (key: string) => void;
   markRead: () => void;
+  placement?: "side" | "below";
 }) {
   const id = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -552,6 +554,11 @@ export function RailActivityPopover({
     const panel = panelRef.current;
     if (!panel) return;
     const anchor = layoutRect(event.currentTarget);
+    if (placement === "below") {
+      panel.style.left = Math.round(anchor.left) + "px";
+      panel.style.top = Math.round(anchor.bottom + 8) + "px";
+      return;
+    }
     const scale = interfaceScale();
     const estimated = Math.min(320, items.length * 46 + 48);
     panel.style.left = Math.round(anchor.right + 8) + "px";

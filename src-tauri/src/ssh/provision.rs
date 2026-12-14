@@ -15,7 +15,7 @@ done
 if command -v python3 >/dev/null 2>&1; then printf 'happiest:python3\n'; fi
 "#;
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Default, Serialize)]
 pub struct AgentAvailability {
     pub claude: bool,
     pub codex: bool,
@@ -72,6 +72,7 @@ pub async fn install_missing(
     machine: &Machine,
     only: Option<Agent>,
 ) -> Result<ProvisionResult, SshError> {
+    machine.require_agent_machine()?;
     let lock = machine
         .0
         .as_ref()

@@ -166,7 +166,28 @@ try {
     assert.equal(mergedDeleted.active, "default");
   }
 
-  console.log("test-multi-window-sync: ALL 5 SUITES PASSED");
+  // A saved LAN snapshot can share a revision with Android while only one has the bridge profile.
+  {
+    const members = [{ key: "a", role: "Lead" }, { key: "b", role: "Review" }];
+    const group = { id: "group", members, tags: [], pinned: false };
+    const phone = {
+      items: [{ id: "default", name: "Main" }],
+      active: "default",
+      assignments: Object.fromEntries(members.map(({ key }) => [key, { space: "default", session: { id: key } }])),
+      views: {}, ties: [group], tieEdits: { group: 10 }, updatedAt: 10,
+    };
+    const external = { name: "Research", description: "Review results", liaison: "a", targets: ["other-group"] };
+    const mac = { ...phone, ties: [{ ...group, external }] };
+    const restored = spacesMod.mergeWorkspaceTies(phone, mac);
+    assert.deepEqual(restored.ties[0].external, external);
+    assert.deepEqual(spacesMod.mergeWorkspaceTies(restored, phone).ties[0].external, external);
+    assert.equal(restored.updatedAt, phone.updatedAt);
+    const cleared = { name: "", description: "", liaison: "", targets: [] };
+    const afterClear = spacesMod.mergeWorkspaceTies({ ...mac, ties: [{ ...group, external: cleared }] }, mac);
+    assert.deepEqual(afterClear.ties[0].external, cleared);
+  }
+
+  console.log("test-multi-window-sync: ALL 6 SUITES PASSED");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

@@ -3,17 +3,18 @@ import { useEffect, useRef, useState } from "react";
 import { readPreference } from "./preferences";
 import { mobileClient } from "./native";
 import { uiText } from "./ui-language";
+import { texShortcutLabel, texShortcutLabels } from "./overleaf-tex-shortcuts";
 
 export const macShortcuts = !mobileClient && /Mac/i.test(navigator.platform);
 const primary = macShortcuts ? "Meta" : "Control";
 const keyName = "happiest.workbenchShortcuts";
 
-type Entry = { id: string; zh: string; en: string; default: string; group: "general" | "spaces" | "sessions" | "terminal"; macOnly?: boolean; splitOnly?: boolean };
+type Entry = { id: string; zh: string; en: string; default: string; group: "general" | "spaces" | "sessions" | "terminal"; macOnly?: boolean; desktopOnly?: boolean; splitOnly?: boolean };
 
 export const shortcutEntries: Entry[] = [
   { id: "new", zh: "新建会话", en: "New session", default: primary + "+KeyN", group: "general" },
   { id: "newWindow", zh: "新建窗口", en: "New window", default: "Meta+Shift+KeyN", group: "general", macOnly: true },
-  { id: "sidebar", zh: "收起或展开侧栏", en: "Toggle sidebar", default: primary + "+Backslash", group: "general" },
+  { id: "sidebar", zh: "收起或展开侧栏", en: "Toggle sidebar", default: primary + "+Backslash", group: "general", desktopOnly: true },
   { id: "spacePrevious", zh: "上一个空间", en: "Previous space", default: primary + "+Alt+ArrowLeft", group: "spaces" },
   { id: "spaceNext", zh: "下一个空间", en: "Next space", default: primary + "+Alt+ArrowRight", group: "spaces" },
   { id: "spacePreview", zh: "预览下一个空间", en: "Preview next space", default: macShortcuts ? "Alt+Tab" : "Control+Alt+Space", group: "spaces" },
@@ -26,7 +27,6 @@ export const shortcutEntries: Entry[] = [
   { id: "fontMore", zh: "放大终端字号", en: "Increase terminal font", default: primary + "+Equal", group: "terminal" },
   { id: "fontLess", zh: "缩小终端字号", en: "Decrease terminal font", default: primary + "+Minus", group: "terminal" },
   { id: "fontReset", zh: "恢复默认终端字号", en: "Reset terminal font", default: primary + "+Digit0", group: "terminal" },
-  { id: "resume", zh: "继续历史会话", en: "Resume conversation", default: "Control+Meta+KeyR", group: "terminal", macOnly: true },
   { id: "refresh", zh: "刷新文件或网页预览", en: "Refresh file or web preview", default: "Meta+KeyR", group: "general", macOnly: true },
   ...Array.from({ length: 9 }, (_, i): Entry => ({
     id: "space" + (i + 1), zh: "转到第 " + (i + 1) + " 个空间", en: "Go to space " + (i + 1),
@@ -53,11 +53,12 @@ export function eventShortcut(event: KeyboardEvent | React.KeyboardEvent) {
   return [...modifiers.filter((mod) => pressed(event, mod)), event.code].join("+");
 }
 
-export function shortcutAllowed(event: KeyboardEvent) {
+export function shortcutAllowed(event: KeyboardEvent, spaceNavigation = false) {
   if (event.defaultPrevented || event.isComposing || event.key === "Process" || event.getModifierState("AltGraph") ||
       document.querySelector("dialog:modal, [popover]:popover-open")) return false;
   const target = event.target;
   if (!(target instanceof Element)) return true;
+  if (spaceNavigation && (event.ctrlKey || event.metaKey || event.altKey)) return true;
   if (target.closest(".xterm, .terminal")) return macShortcuts && event.metaKey;
   return !target.closest("input, textarea, select, [contenteditable='true']");
 }
@@ -89,6 +90,10 @@ export function shortcutAccelerator(binding?: string | null) {
 
 export function readShortcuts(): ShortcutMap { return readPreference(keyName, {}); }
 
+function availableOnDevice(entry: Entry) {
+  return (!entry.macOnly || macShortcuts) && (!entry.desktopOnly || !mobileClient);
+}
+
 export function useShortcuts(actions: Partial<Record<string, () => boolean | void>>) {
   const [settings, setSettings] = useState(readShortcuts);
   const latest = useRef(actions);
@@ -99,12 +104,12 @@ export function useShortcuts(actions: Partial<Record<string, () => boolean | voi
   }, [settings]);
   useEffect(() => {
     function handle(event: KeyboardEvent) {
-      if (event.repeat || !shortcutAllowed(event)) return;
+      if (event.repeat) return;
       const chord = eventShortcut(event);
       if (!chord) return;
-      const entry = shortcutEntries.find(({ id, macOnly }) => (!macOnly || macShortcuts) &&
-        latest.current[id] && shortcutBinding(settings, id) === chord);
-      if (!entry || latest.current[entry.id]?.() === false) return;
+      const entry = shortcutEntries.find((entry) => availableOnDevice(entry) &&
+        latest.current[entry.id] && shortcutBinding(settings, entry.id) === chord);
+      if (!entry || !shortcutAllowed(event, entry.group === "spaces") || latest.current[entry.id]?.() === false) return;
       event.preventDefault();
       event.stopPropagation();
     }
@@ -117,7 +122,7 @@ export function useShortcuts(actions: Partial<Record<string, () => boolean | voi
 export function ShortcutSettings({ settings, change, split = false }: { settings: ShortcutMap; change: (settings: ShortcutMap) => void; split?: boolean }) {
   const [capture, setCapture] = useState("");
   const [error, setError] = useState("");
-  const entries = shortcutEntries.filter((entry) => (!entry.macOnly || macShortcuts) && (!entry.splitOnly || split));
+  const entries = shortcutEntries.filter((entry) => availableOnDevice(entry) && (!entry.splitOnly || split));
   const title = (entry: Entry) => uiText(entry.zh, entry.en);
   const groups = [
     { id: "general", name: uiText("通用", "General") },
@@ -145,8 +150,8 @@ export function ShortcutSettings({ settings, change, split = false }: { settings
     setCapture("");
   }
   return <div className="settings-content shortcut-settings">
-    <p className="settings-note">{macShortcuts ? uiText("终端聚焦时仅捕获含 ⌘ 的快捷键。", "Only shortcuts with ⌘ are captured in the terminal.")
-      : uiText("终端聚焦时，按键传给终端。", "While the terminal is focused, keys go to the terminal.")}</p>
+    <p className="settings-note">{macShortcuts ? uiText("空间快捷键始终可用；终端内其他快捷键需含 ⌘。", "Space shortcuts work in editors and terminals; other terminal shortcuts require ⌘.")
+      : uiText("终端内保留空间快捷键，其他按键传给终端。", "Space shortcuts remain available in the terminal; other keys go to the terminal.")}</p>
     <div className="settings-actions"><button type="button" className="compact" onClick={() => { change({}); setCapture(""); setError(""); }}>
       <RotateCcw />{uiText("恢复全部默认", "Reset all shortcuts")}
     </button></div>
@@ -161,6 +166,13 @@ export function ShortcutSettings({ settings, change, split = false }: { settings
         {capture === entry.id && error && <span className="form-error" role="alert">{error}</span>}
       </div>)}
     </section>)}
+    {macShortcuts && <section>
+      <h3>{uiText("Overleaf 编辑器", "Overleaf editor")}</h3>
+      {texShortcutLabels.map(({ key, zh, en }) => <div key={key} className="settings-row">
+        <span>{uiText(zh, en)}</span><kbd>{texShortcutLabel(key, macShortcuts)}</kbd>
+      </div>)}
+      <p className="settings-note">{uiText("按 Esc 再按 Tab 可将焦点移出编辑器。", "Press Escape, then Tab, to move focus out of the editor.")}</p>
+    </section>}
   </div>;
 }
 

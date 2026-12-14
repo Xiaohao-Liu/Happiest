@@ -5,7 +5,7 @@
   position: fixed;
   z-index: 61;
   top: max(7px, env(safe-area-inset-top));
-  left: 50%;
+  left: var(--todos-center, 50%);
   translate: -50% 0;
   max-width: min(360px, 32vw);
   min-height: 32px;
@@ -20,6 +20,7 @@
 .todos-island-summary { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 640; }
 .todos-island-title { position: absolute; inset: 0; opacity: 0; transform: translateY(3px); }
 @media (prefers-reduced-motion: no-preference) {
+  .todos-island, .todos-panel:not([data-mobile]) { transition: left 180ms ease; }
   .todos-island-copy {
     transition: width 180ms ease;
     overflow: clip;
@@ -44,7 +45,7 @@
 .todos-island[data-status="complete"] .todos-status-dot { background: var(--muted); }
 .todos-panel {
   position: fixed;
-  inset: max(46px, calc(env(safe-area-inset-top) + 40px)) auto auto 50%;
+  inset: max(46px, calc(env(safe-area-inset-top) + 40px)) auto auto var(--todos-center, 50%);
   translate: -50% 0;
   margin: 0;
   padding: 0;
@@ -53,7 +54,7 @@
   background: var(--todos-bg);
   box-shadow: var(--dialog-shadow);
   color: var(--fg);
-  width: min(440px, calc(var(--layout-width) - 20px));
+  width: min(440px, calc(2 * var(--todos-center, 50%) - 20px));
   max-height: min(620px, calc(var(--layout-height) - 62px));
   overflow: hidden;
 }
@@ -67,9 +68,7 @@
   overscroll-behavior: contain;
   touch-action: pan-y pinch-zoom;
   padding: 8px 12px;
-  scrollbar-width: none;
 }
-.todos-panel-scroll::-webkit-scrollbar { display: none; }
 .todos-reading-clip { overflow: clip; }
 .todos-note, .todos-boundary { white-space: pre-wrap; overflow-wrap: anywhere; }
 .todos-note { color: var(--fg); font-size: 12px; line-height: 1.55; padding: 1px 2px; }
@@ -142,7 +141,7 @@ button.todos-writer-toggle { max-width: 62%; }
 .todos-writer-search { display: flex; align-items: center; gap: 6px; margin: 2px 4px 4px; }
 .todos-writer-search > svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
 .todos-writer-search input { flex: 1; min-width: 0; }
-.todos-writer-options { display: grid; max-height: min(180px, 30dvh); overflow: auto; scrollbar-width: thin; }
+.todos-writer-options { display: grid; max-height: min(180px, 30dvh); overflow: auto; }
 button.todos-writer-option { min-height: 34px; gap: 6px; }
 .todos-writer-option[aria-current="true"] { background: var(--selected-bg); }
 .todos-writer-option > span { display: grid; min-width: 0; }

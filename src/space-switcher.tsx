@@ -55,7 +55,7 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
   return panel;
 }
 
-export function SpaceSwitcher({ spaces, active, activity, preview, select, onPreview, forwardKey, reverseKey }: {
+export function SpaceSwitcher({ spaces, active, activity, preview, select, onPreview, forwardKey, reverseKey, compactPreview = false }: {
   spaces: Space[];
   active: string;
   activity: { running: ReadonlySet<string>; waiting: ReadonlySet<string>; unseen: ReadonlySet<string> };
@@ -63,6 +63,7 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
   select: (id: string) => void;
   onPreview: (id: string | null) => void;
   forwardKey?: string | null; reverseKey?: string | null;
+  compactPreview?: boolean;
 }) {
   const navRef = useRef<HTMLElement>(null);
   const previewRef = useRef<string | null>(null);
@@ -73,7 +74,10 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
     const nav = navRef.current;
     if (!nav || nav.scrollWidth <= nav.clientWidth + 1) return;
     const target = nav.querySelector<HTMLElement>('[data-preview="true"], [aria-current="true"]');
-    target?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    if (!target) return;
+    const left = target.offsetLeft, right = left + target.offsetWidth;
+    if (left < nav.scrollLeft) nav.scrollTo({ left, behavior: preview ? "auto" : "smooth" });
+    else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollTo({ left: right - nav.clientWidth, behavior: preview ? "auto" : "smooth" });
   }, [active, preview, spaces.length]);
 
   useEffect(() => {
@@ -92,7 +96,7 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
         clearPreview(false);
         return;
       }
-      if (!shortcutAllowed(event)) return;
+      if (!shortcutAllowed(event, true)) return;
       const chord = eventShortcut(event);
       if (!chord || (chord !== forwardKey && chord !== reverseKey)) return;
       required = chord;
@@ -123,7 +127,7 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
     };
   }, [forwardKey, reverseKey]);
 
-  return <nav ref={navRef} className="space-switcher" aria-label={uiText("空间", "Spaces")} aria-keyshortcuts={[shortcutAria(forwardKey), shortcutAria(reverseKey)].filter(Boolean).join(" ") || undefined}
+  return <nav ref={navRef} className="space-switcher" data-compact-preview={compactPreview || undefined} aria-label={uiText("空间", "Spaces")} aria-keyshortcuts={[shortcutAria(forwardKey), shortcutAria(reverseKey)].filter(Boolean).join(" ") || undefined}
     title={[forwardKey && shortcutText(forwardKey), reverseKey && shortcutText(reverseKey)].filter(Boolean).join(" · ") || undefined}>
       {spaces.map((space) => {
         const state = activity.waiting.has(space.id) ? "waiting" : activity.running.has(space.id) ? "running"

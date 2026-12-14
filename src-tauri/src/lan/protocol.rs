@@ -204,6 +204,9 @@ pub enum Request {
     WatchMacTodos,
     WatchSharedTodos,
     ReadSkills,
+    ReadTiedBridges,
+    TiedBridgeAction { group: String, operation: String, payload: serde_json::Value },
+    TiedSettings { group: String, operation: String, payload: serde_json::Value },
     SendSharedTodo {
         writer_key: String,
         today: String,
@@ -225,6 +228,7 @@ pub enum Request {
 pub enum MacFileAction {
     List { path: String },
     Recent,
+    MissingPaths { paths: Vec<String> },
     Browse { path: String, base: String },
     Preview { path: String },
 }
@@ -265,6 +269,12 @@ pub enum MacTerminalAction {
         cwd: String,
         #[serde(default)]
         tied: Option<crate::ssh::TiedLaunch>,
+    },
+    // Older hosts interpret Create's Tied payload as a new group, even with extra fields.
+    CreateTied {
+        agent: crate::ssh::Agent,
+        cwd: String,
+        tied: crate::ssh::TiedLaunch,
     },
     End {
         session_id: String,

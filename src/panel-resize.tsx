@@ -29,13 +29,16 @@ export function PanelResize({ side, panel, onResize, collapsed = false, onCollap
       setWidth(element.offsetWidth);
       if (left || !app) return;
       const terminalMinimum = parseFloat(getComputedStyle(app).getPropertyValue("--terminal-min"));
-      const available = app.clientWidth - (sidebar?.offsetWidth ?? 0) - terminalMinimum;
+      const sidebarWidth = app.classList.contains("sidebar-hidden") ? 0 : sidebar?.offsetWidth ?? 0;
+      const available = app.clientWidth - sidebarWidth - terminalMinimum;
       setMaximum(Math.max(minimum, Math.floor(Math.min(app.clientWidth / 2, available))));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     if (app) observer.observe(app);
     if (sidebar) observer.observe(sidebar);
+    const workspace = app?.querySelector(".workspace");
+    if (!left && workspace) observer.observe(workspace);
     measure();
     return () => observer.disconnect();
   }, [left, minimum, panel]);

@@ -46,13 +46,12 @@ export function SpaceSettings({ space, view, tags, close, save }: {
       <label>{uiText("空间名称", "Space name")}
         <input value={name} onChange={(event) => { setName(event.target.value); setError(""); }} maxLength={40} required />
       </label>
-      <label>{uiText("外观", "Appearance")}
-        <SelectField aria-label={uiText("外观", "Appearance")} value={appearance} onChange={(event) => setAppearance(event.target.value as typeof appearance)}>
-          <option value="inherit">{uiText("跟随应用", "Follow app")}</option>
-          <option value="light">{uiText("明亮", "Light")}</option>
-          <option value="dark">{uiText("暗黑", "Dark")}</option>
-        </SelectField>
-      </label>
+      <div className="form-field">{uiText("外观", "Appearance")}
+        <SelectField label={uiText("外观", "Appearance")} value={appearance} onChange={(value) => setAppearance(value as typeof appearance)}
+            options={[{ value: "inherit", label: uiText("跟随应用", "Follow app") },
+              { value: "light", label: uiText("明亮", "Light") },
+              { value: "dark", label: uiText("暗黑", "Dark") }]} />
+      </div>
       <fieldset className="space-settings-palette">
         <legend>{uiText("配色", "Color")}</legend>
         <div>
@@ -64,19 +63,16 @@ export function SpaceSettings({ space, view, tags, close, save }: {
         </div>
       </fieldset>
       <div className="space-settings-fields">
-        <label>{uiText("分组", "Group")}
-          <SelectField aria-label={uiText("分组", "Group")} value={group} onChange={(event) => setGroup(event.target.value as typeof group)}>
-            <option value="all">{uiText("无", "None")}</option>
-            <option value="group">{uiText("标签", "Tag")}</option>
-            <option value="folders">{uiText("目录", "Directory")}</option>
-          </SelectField>
-        </label>
-        <label>{uiText("标签筛选", "Tag filter")}
-          <SelectField aria-label={uiText("标签筛选", "Tag filter")} value={tag} onChange={(event) => setTag(event.target.value)}>
-            <option value="">{uiText("不限", "Any")}</option>
-            {visibleTags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-          </SelectField>
-        </label>
+        <div className="form-field">{uiText("分组", "Group")}
+          <SelectField label={uiText("分组", "Group")} value={group} onChange={(value) => setGroup(value as typeof group)}
+            options={[{ value: "all", label: uiText("无", "None") },
+              { value: "group", label: uiText("标签", "Tag") },
+              { value: "folders", label: uiText("目录", "Directory") }]} />
+        </div>
+        <div className="form-field">{uiText("标签筛选", "Tag filter")}
+          <SelectField label={uiText("标签筛选", "Tag filter")} value={tag} onChange={setTag}
+            options={[{ value: "", label: uiText("不限", "Any") }, ...visibleTags.map((tag) => ({ value: tag, label: tag }))]} />
+        </div>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
       <footer className="dialog-actions">

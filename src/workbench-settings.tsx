@@ -30,22 +30,21 @@ export function WorkbenchSettings({ theme, setTheme, font, setFont, minFont, max
       <h3>{uiText("外观", "Appearance")}</h3>
       <ChoiceRow label={uiText("语言", "Language")} value={language} options={{ zh: "简体中文", en: "English" }} change={setLanguage} />
       <ChoiceRow label={uiText("主题", "Theme")} value={theme} options={{ dark: uiText("暗黑", "Dark"), light: uiText("明亮", "Light") }} change={setTheme} />
-      <label className="settings-row"><span>{uiText("终端字号", "Terminal font size")}</span>
-        <SelectField aria-label={uiText("终端字号", "Terminal font size")} value={font} onChange={(event) => setFont(Number(event.target.value))}>
-          {Array.from({ length: maxFont - minFont + 1 }, (_, index) => minFont + index).map((size) =>
-            <option key={size} value={size}>{size} px{size === defaultFont ? uiText("（默认）", " (default)") : ""}</option>)}
-        </SelectField>
-      </label>
+      <div className="settings-row"><span>{uiText("终端字号", "Terminal font size")}</span>
+        <SelectField label={uiText("终端字号", "Terminal font size")} value={font} onChange={(value) => setFont(Number(value))}
+          options={Array.from({ length: maxFont - minFont + 1 }, (_, index) => {
+            const size = minFont + index;
+            return { value: size, label: size + " px" + (size === defaultFont ? uiText("（默认）", " (default)") : "") };
+          })} />
+      </div>
       {layout && <ChoiceRow label={uiText("手机布局", "Mobile layout")} value={layout} options={{ phone: uiText("普通版", "Standard"), hd: uiText("HD 版", "HD") }} change={setLayout} />}
-      {interfaceScale !== undefined && <label className="settings-row">
+      {interfaceScale !== undefined && <div className="settings-row">
         <span>{uiText("界面缩放", "Interface scale")}</span>
-        <SelectField value={interfaceScale} onChange={(event) => {
-          const scale = interfaceScaleOptions.find((option) => option === Number(event.target.value));
+        <SelectField label={uiText("界面缩放", "Interface scale")} value={interfaceScale} onChange={(value) => {
+          const scale = interfaceScaleOptions.find((option) => option === Number(value));
           if (scale !== undefined) setInterfaceScale(scale);
-        }}>
-          {interfaceScaleOptions.map((scale) => <option key={scale} value={scale}>{scale}%</option>)}
-        </SelectField>
-      </label>}
+        }} options={interfaceScaleOptions.map((scale) => ({ value: scale, label: scale + "%" }))} />
+      </div>}
     </section>
     <section aria-label={uiText("会话", "Sessions")}>
       <h3>{uiText("会话", "Sessions")}</h3>

@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
+import { currentWindowLabel } from "./multi-window";
 import type { Space } from "./spaces";
 
 const distancePerSpace = 112;
@@ -18,6 +19,10 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
     let destination: string | null = null;
     let origin: string | null = null;
     let surface: HTMLElement | null = null;
+    let nativeGesture = false;
+    let idle: number | undefined;
+    let waitForQuiet = false;
+    let lastOffset: number | undefined;
 
     function finish(commit: boolean) {
       const { active, keyboardPreview, preview, select } = latest.current;
@@ -26,23 +31,32 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
       surface?.removeAttribute("data-trackpad-gesture");
       surface?.style.removeProperty("--space-swipe-offset");
       touching = false;
+      nativeGesture = false;
+      waitForQuiet = false;
+      window.clearTimeout(idle);
       axis = null;
       distance = verticalDistance = 0;
       destination = origin = null;
       surface = null;
+      lastOffset = undefined;
       if (target) select(target);
+    }
+
+    function afterQuiet(callback: () => void) {
+      window.clearTimeout(idle);
+      idle = window.setTimeout(callback, 160);
     }
 
     function onWheel(event: WheelEvent) {
       if (event.ctrlKey) return;
       const path = event.composedPath().filter((element): element is HTMLElement => element instanceof HTMLElement);
       const panel = path.find((element) => element.matches(".sidebar .session-section"));
+      if (!panel) return;
       const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY) * 1.2;
       const tracking = touching && panel && panel === surface;
 
-      let scrollers: HTMLElement[] = [];
       if (horizontal || (tracking && axis === "horizontal")) {
-        scrollers = path.filter((element) => {
+        const scrollers = path.filter((element) => {
           if (element.matches("html, body, .sidebar") || element.scrollWidth - element.clientWidth <= 1) return false;
           return ["auto", "scroll", "overlay"].includes(getComputedStyle(element).overflowX);
         });
@@ -54,13 +68,20 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
         if (event.cancelable) event.preventDefault();
       }
 
-      if (!touching || axis === "vertical") return;
       const { spaces, active, keyboardPreview, preview } = latest.current;
-      if (!panel || scrollers.length || event.metaKey || event.altKey || keyboardPreview || spaces.length < 2 ||
-        path.some((element) => element.matches("dialog:modal, [popover], select, input, [contenteditable]"))) {
-        finish(false);
+      if (!panel || event.metaKey || event.altKey || keyboardPreview || spaces.length < 2 ||
+        path.some((element) => element.matches("dialog:modal, [popover]:popover-open, select, input, [contenteditable]"))) {
+        if (touching) finish(false);
         return;
       }
+      if (waitForQuiet && !touching) {
+        afterQuiet(() => { waitForQuiet = false; });
+        return;
+      }
+      if (!touching && !horizontal) return;
+      touching = true;
+      if (!nativeGesture) afterQuiet(() => finish(true));
+      if (axis === "vertical") return;
       if (origin && (origin !== active || surface !== panel)) { finish(false); return; }
 
       origin ??= active;
@@ -80,11 +101,15 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
 
       const index = spaces.findIndex((space) => space.id === origin);
       if (index < 0) { finish(false); return; }
-      distance = Math.max(-index * distancePerSpace, Math.min((spaces.length - 1 - index) * distancePerSpace, distance));
-      const offset = Math.round(distance / distancePerSpace);
+      const min = -index * distancePerSpace, max = (spaces.length - 1 - index) * distancePerSpace;
+      distance = Math.max(min - 32, Math.min(max + 32, distance));
+      const bounded = Math.max(min, Math.min(max, distance));
+      const offset = Math.round(bounded / distancePerSpace);
       const next = offset === 0 ? null : spaces[index + offset]?.id ?? null;
-      const residual = distance - offset * distancePerSpace;
-      panel.style.setProperty("--space-swipe-offset", (-24 * residual / distancePerSpace) + "px");
+      const residual = bounded - offset * distancePerSpace;
+      const displacement = -24 * residual / distancePerSpace - (distance - bounded) * 0.18;
+      if (displacement !== lastOffset) panel.style.setProperty("--space-swipe-offset", displacement + "px");
+      lastOffset = displacement;
       if (next !== destination) {
         destination = next;
         preview(next);
@@ -96,12 +121,17 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
     void listen<"begin" | "end" | "cancel">("trackpad-scroll-phase", ({ payload }) => {
       if (disposed) return;
       if (payload === "begin") {
-        finish(false);
+        if (!touching || nativeGesture) finish(false);
+        window.clearTimeout(idle);
+        waitForQuiet = false;
         touching = true;
+        nativeGesture = true;
       } else {
         finish(payload === "end");
+        waitForQuiet = true;
+        afterQuiet(() => { waitForQuiet = false; });
       }
-    }).then((stop) => { if (disposed) stop(); else unlisten = stop; }).catch(() => {});
+    }, { target: currentWindowLabel() }).then((stop) => { if (disposed) stop(); else unlisten = stop; }).catch(() => {});
     function cancel() { finish(false); }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape" || event.altKey) cancel();

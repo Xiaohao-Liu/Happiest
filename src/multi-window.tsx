@@ -4,13 +4,13 @@ import { ExternalLink, Monitor } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "./native";
 import { uiText } from "./ui-language";
-import type { Slot, TerminalLayout } from "./terminal-deck";
+import type { TerminalLayout } from "./terminal-deck";
 
 export type PaneRef = { window: string; slot: number };
 export type OwnerChange = { sessionKey: string; owner: PaneRef | null };
 export type FocusPaneEvent = { slot: number; sessionKey: string };
 export type SharedSyncEvent = { source: string; key: string };
-export type WindowSeed = { space?: string | null; layout?: TerminalLayout | null; inheritedFrom?: string | null };
+export type WindowSeed = { space?: string | null; layout?: TerminalLayout | null; inheritedFrom?: string | null; replacesWindow?: string | null };
 
 export function currentWindowLabel(): string {
   if (!isTauri()) return "main";
@@ -130,7 +130,7 @@ export function useWindowOwnership(
     };
   }, [enabled, windowLabel]);
 
-  const claim = useCallback(async (sessionKey: string, slot: Slot, force: boolean): Promise<PaneRef> => {
+  const claim = useCallback(async (sessionKey: string, slot: number, force: boolean): Promise<PaneRef> => {
     if (!enabled || !isTauri()) return { window: windowLabel, slot };
     const owner = await invoke<PaneRef>("claim_session", { sessionKey, slot, force });
     setOwners((current) => {
@@ -141,7 +141,7 @@ export function useWindowOwnership(
     return owner;
   }, [enabled, windowLabel]);
 
-  const release = useCallback((slot: Slot, sessionKey?: string) => {
+  const release = useCallback((slot: number, sessionKey?: string) => {
     if (!enabled || !isTauri()) return;
     void invoke("release_session", { slot, sessionKey: sessionKey ?? null }).catch(() => {});
   }, [enabled]);
@@ -151,7 +151,7 @@ export function useWindowOwnership(
     void invoke("focus_owner_window", { sessionKey }).catch(() => {});
   }, [enabled]);
 
-  const otherOwner = useCallback((sessionKey: string | undefined, slot: Slot): PaneRef | null => {
+  const otherOwner = useCallback((sessionKey: string | undefined, slot: number): PaneRef | null => {
     if (!enabled || !sessionKey) return null;
     const owner = owners[sessionKey];
     if (!owner) return null;
@@ -169,11 +169,11 @@ export function useWindowOwnership(
 
 export function PaneTakenOverlay<S>({ selected, slot, sessionKeyOf, ownership, onTakeHere, onFocusSlot }: {
   selected: S | null;
-  slot: Slot;
+  slot: number;
   sessionKeyOf: (session: S) => string;
-  ownership: { windowLabel: string; otherOwner: (key: string | undefined, slot: Slot) => PaneRef | null; focusOwner: (key: string) => void };
+  ownership: { windowLabel: string; otherOwner: (key: string | undefined, slot: number) => PaneRef | null; focusOwner: (key: string) => void };
   onTakeHere: (session: S) => void;
-  onFocusSlot: (slot: Slot) => void;
+  onFocusSlot: (slot: number) => void;
 }) {
   const key = selected ? sessionKeyOf(selected) : undefined;
   const other = ownership.otherOwner(key, slot);
@@ -183,7 +183,7 @@ export function PaneTakenOverlay<S>({ selected, slot, sessionKeyOf, ownership, o
     <SessionTakenOverlay
       sameWindow={sameWindow}
       onTakeHere={() => onTakeHere(selected)}
-      onGoToWindow={() => sameWindow ? onFocusSlot(other.slot === 1 ? 1 : 0) : ownership.focusOwner(key)}
+      onGoToWindow={() => sameWindow ? onFocusSlot(other.slot) : ownership.focusOwner(key)}
     />
   );
 }
@@ -193,14 +193,14 @@ export function useMultiWindowBridge<S, M>({
   onDetachPreempted, onAutoTakeover, onFocusSlot, onSeed, onSharedSync,
 }: {
   enabled: boolean;
-  panes: readonly { slot: Slot; state: { current: { selected: S | null } }; active: { current: { id: string; sessionKey?: string } | null } }[];
+  panes: readonly { slot: number; state: { current: { selected: S | null } }; active: { current: { id: string; sessionKey?: string } | null } }[];
   space: string;
   layout: TerminalLayout;
   newWindowAccelerator?: string | null;
   sessionKeyOf: (session: S) => string;
-  onDetachPreempted: (slot: Slot, attachmentId: string) => void;
-  onAutoTakeover: (session: S, slot: Slot) => void;
-  onFocusSlot: (slot: Slot) => void;
+  onDetachPreempted: (slot: number, attachmentId: string) => void;
+  onAutoTakeover: (session: S, slot: number) => void;
+  onFocusSlot: (slot: number) => void;
   onSeed: (seed: WindowSeed) => void;
   onSharedSync: (key: string) => void;
 }) {
@@ -219,7 +219,7 @@ export function useMultiWindowBridge<S, M>({
         }
       }
     },
-    onFocusPane: ({ slot }) => onFocusSlot(slot === 1 ? 1 : 0),
+    onFocusPane: ({ slot }) => onFocusSlot(slot),
     onNewWindowRequest: () => { void openNewWorkbenchWindow(space, layout); },
     onSharedSync,
   });

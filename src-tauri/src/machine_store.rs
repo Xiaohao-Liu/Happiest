@@ -63,6 +63,10 @@ impl MachineStore {
         }
     }
 
+    pub(crate) fn profiles(&self) -> &[Value] {
+        self.record.profiles.as_deref().unwrap_or_default()
+    }
+
     pub fn host_key(&self, host: &str, port: u16) -> Option<String> {
         self.record.host_keys.get(&host_id(host, port)).cloned()
     }
@@ -150,6 +154,19 @@ impl MachineStore {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn gateway_groups_survive_native_store_restart_without_credentials() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("machines.json");
+        let mut store = MachineStore::load(path.clone()).unwrap();
+        let profiles = vec![
+            json!({"host":"gateway","port":"2222","username":"dev","machineGroup":"Compute"}),
+            json!({"host":"node","port":"2200","username":"worker","gatewayId":"[\"gateway\",2222,\"dev\"]"})];
+        store.save_profiles(profiles.clone()).unwrap();
+        let loaded = MachineStore::load(path).unwrap().snapshot();
+        assert_eq!(loaded.profiles.unwrap(), profiles);
+    }
 
     #[test]
     fn import_keeps_trusted_keys_and_round_trips() {

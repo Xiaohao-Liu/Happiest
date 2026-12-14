@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod overleaf;
 mod agent_usage;
 #[cfg(target_os = "android")]
 mod android_back;
@@ -9,6 +11,9 @@ mod forwarding;
 mod html_preview;
 mod lan;
 mod machine_store;
+mod machine_groups;
+#[cfg(target_os = "macos")]
+pub mod ssh_key_migration;
 mod remote_files;
 mod remote_status;
 mod session_removal;
@@ -144,7 +149,9 @@ fn machine_store_load(state: State<'_, AppState>) -> machine_store::Snapshot {
 
 #[tauri::command]
 fn machine_store_save(state: State<'_, AppState>, profiles: Vec<serde_json::Value>) -> Result<(), SshError> {
-    state.machine_store.lock().unwrap().save_profiles(profiles)
+    state.machine_store.lock().unwrap().save_profiles(profiles)?;
+    state.update_group_restrictions();
+    Ok(())
 }
 
 #[tauri::command]
@@ -153,7 +160,9 @@ fn machine_store_import(
     profiles: Vec<serde_json::Value>,
     host_keys: std::collections::BTreeMap<String, String>,
 ) -> Result<machine_store::Snapshot, SshError> {
-    state.machine_store.lock().unwrap().import(profiles, host_keys)
+    let result = state.machine_store.lock().unwrap().import(profiles, host_keys)?;
+    state.update_group_restrictions();
+    Ok(result)
 }
 
 #[tauri::command]
@@ -162,6 +171,18 @@ fn session_removals(state: State<'_, AppState>) -> std::collections::BTreeSet<St
 }
 
 impl AppState {
+    fn update_group_restrictions(&self) {
+        let members = machine_groups::member_ids(self.machine_store.lock().unwrap().profiles());
+        for (id, machine) in self.machines.lock().unwrap().iter() {
+            machine.set_group_member(members.contains(id));
+        }
+        for attachments in [&self.terminal, &self.temporary_terminal] {
+            attachments.lock().unwrap().retain(|_, attachment| {
+                !attachment.agent_machine.as_ref().is_some_and(Machine::is_group_member)
+            });
+        }
+    }
+
     fn machine(&self, id: &str) -> Result<Machine, SshError> {
         machine_for(&self.machines, id)
     }
@@ -181,10 +202,11 @@ fn machine_for(machines: &Mutex<HashMap<String, Machine>>, id: &str) -> Result<M
 
 struct Attachment {
     window: String,
-    slot: u8,
+    slot: u32,
     session_key: Option<String>,
     read_only: bool,
     session: Option<TerminalSession>,
+    agent_machine: Option<Machine>,
     sender: mpsc::Sender<TerminalCommand>,
     _stop: oneshot::Sender<()>,
 }
@@ -217,7 +239,7 @@ struct TerminalSession {
 
 enum TerminalCommand {
     Input(Vec<u8>),
-    StageTied(String, oneshot::Sender<Result<(), SshError>>),
+    StageTied(String, Option<(Machine, String)>, oneshot::Sender<Result<bool, SshError>>),
     Resize(u32, u32),
     Scroll(String, i32, oneshot::Sender<Result<(), SshError>>),
     ApplySetting(
@@ -308,48 +330,71 @@ async fn connect(
     remember: bool,
     trusted: Option<String>,
     proxy_jump: Option<String>,
+    gateway_id: Option<String>,
     interactive: bool,
     challenges: Channel<ssh::interactive_auth::Challenge>,
 ) -> Result<Connection, SshError> {
     let account = credentials::account(&host, port, &username);
-    let using_saved = login.is_none();
-    let login = match login {
-        Some(login) => login,
-        None => credentials::load(&app, &account).await?,
-    };
-    let to_store = if remember && !using_saved && !matches!(&login, Login::Interactive) {
-        Some(Zeroizing::new(
-            serde_json::to_vec(&login).map_err(|_| "无法准备 SSH 凭据。")?,
-        ))
-    } else {
-        None
-    };
     // Only a fingerprint the user just confirmed comes from the UI; saved pins stay in Rust.
     let pin = state.machine_store.lock().unwrap().host_key(&host, port);
     let trusted = trusted.filter(|fingerprint| pin.as_ref().is_none_or(|saved| saved == fingerprint));
     let expected = pin.or_else(|| trusted.clone());
-    let (pin_host, pin_port) = (host.clone(), port);
-    let machine = Machine::new(host, port, username, login, expected)?.with_proxy_jump(proxy_jump);
+    let gateway = machine_groups::gateway(&state, gateway_id.as_deref())?;
+    let make = |login| Machine::new(host.clone(), port, username.clone(), login, expected.clone())?
+        .with_proxy_jump(proxy_jump.clone()).with_gateway(gateway.clone());
+    let (mut machine, using_saved, upgrade, mut to_store) = match login {
+        Some(login) => {
+            let upgrade = interactive && matches!(&login, Login::Password { .. });
+            let to_store = if remember && !matches!(&login, Login::Interactive) {
+                Some(Zeroizing::new(serde_json::to_vec(&login).map_err(|_| "无法准备 SSH 凭据。")?))
+            } else { None };
+            (make(login)?, false, upgrade, to_store)
+        }
+        None => {
+            let key_machine = make(Login::Keyless { identity_file: None })?;
+            match key_machine.verify_login().await {
+                Ok(()) => (key_machine, false, false, None),
+                Err(error @ SshError::HostKey { .. }) => return Err(error),
+                Err(key_error) => {
+                    let login = credentials::load(&app, &account).await.map_err(|_| key_error)?;
+                    let upgrade = interactive && matches!(&login, Login::Password { .. });
+                    (make(login)?, true, upgrade, None)
+                }
+            }
+        }
+    };
     if interactive {
         machine.interactive_connect(&state.ssh_challenges, &challenges).await?;
     }
-    state.removals.retry_legacy(&machine, &account).await;
+    let mut key_warning = None;
+    if upgrade {
+        match machine.enable_key_login().await {
+            Ok((key_machine, key_login)) => {
+                machine = key_machine;
+                if remember || using_saved {
+                    to_store = Some(Zeroizing::new(serde_json::to_vec(&key_login).map_err(|_| "无法保存 SSH 免密设置。")?));
+                }
+            }
+            Err(_) => key_warning = Some("密码登录成功，但未能配置 SSH 免密。当前连接仍可使用。".to_owned()),
+        }
+    }
+    machine.set_group_member(machine_groups::member_ids(state.machine_store.lock().unwrap().profiles()).contains(&account));
+    if !machine.is_group_member() { state.removals.retry_legacy(&machine, &account).await; }
     let listing = machine.sessions().await?;
     if let Some(fingerprint) = &trusted {
         if let Err(error) = state
             .machine_store
             .lock()
             .unwrap()
-            .trust_host_key(&pin_host, pin_port, fingerprint)
+            .trust_host_key(&host, port, fingerprint)
         {
             eprintln!("无法保存主机指纹 {error:?}");
         }
     }
-    state
-        .machines
-        .lock()
-        .unwrap()
-        .insert(account.clone(), machine.clone());
+    if let Some(previous) = state.machines.lock().unwrap().insert(account.clone(), machine.clone()) {
+        if machine.is_group_member() { previous.set_group_member(true); }
+    }
+    state.update_group_restrictions();
     tunnels.restore_machine(&account, &machine);
 
     let (remembered, warning) = match to_store {
@@ -362,16 +407,17 @@ async fn connect(
     Ok(Connection {
         listing,
         remembered,
-        warning,
+        warning: warning.or(key_warning),
     })
 }
 
 #[tauri::command]
 async fn verify_ssh_host(
-    state: State<'_, AppState>, host: String, port: u16, username: String, trusted: Option<String>, proxy_jump: Option<String>,
+    state: State<'_, AppState>, host: String, port: u16, username: String, trusted: Option<String>, proxy_jump: Option<String>, gateway_id: Option<String>,
 ) -> Result<(), SshError> {
     let expected = state.machine_store.lock().unwrap().host_key(&host, port).or(trusted);
-    Machine::new(host, port, username, Login::Interactive, expected)?.with_proxy_jump(proxy_jump).verify_host().await
+    Machine::new(host, port, username, Login::Interactive, expected)?.with_proxy_jump(proxy_jump)
+        .with_gateway(machine_groups::gateway(&state, gateway_id.as_deref())?)?.verify_host().await
 }
 
 #[tauri::command]
@@ -420,7 +466,7 @@ async fn list_sessions(
     machine_id: String,
 ) -> Result<SessionListing, SshError> {
     let machine = state.machine(&machine_id)?;
-    state.removals.retry_legacy(&machine, &machine_id).await;
+    if !machine.is_group_member() { state.removals.retry_legacy(&machine, &machine_id).await; }
     machine.sessions().await
 }
 
@@ -461,18 +507,24 @@ async fn tied_exchange(
     machine_id: String,
     group: String,
     operation: String,
-    payload: serde_json::Value,
+    mut payload: serde_json::Value,
 ) -> Result<serde_json::Value, SshError> {
+    machine_groups::augment_tied_read(state.machine_store.lock().unwrap().profiles(), &machine_id, &operation, &mut payload);
     state.machine(&machine_id)?.tied_exchange(&group, &operation, payload).await
 }
 
 #[tauri::command]
 async fn end_session(
+    _app: tauri::AppHandle,
     state: State<'_, AppState>,
     machine_id: String,
     session_id: String,
 ) -> Result<(), SshError> {
-    state.removals.end(&state.machine(&machine_id)?, &machine_id, &session_id).await
+    let machine = state.machine(&machine_id)?;
+    state.removals.end(&machine, &machine_id, &session_id).await?;
+    #[cfg(target_os = "macos")]
+    if machine.is_local() { _app.state::<overleaf::Overleaf>().revoke(&session_id); }
+    Ok(())
 }
 
 #[tauri::command]
@@ -504,7 +556,9 @@ async fn machine_agent_usage(
     quota_agents: Option<Vec<Agent>>,
     quota_only: Option<bool>,
 ) -> Result<agent_usage::Usage, SshError> {
-    agent_usage::read(&state.machine(&machine_id)?, refresh_claude.unwrap_or(false), quota_agents.as_deref(), quota_only.unwrap_or(false)).await
+    let machine = state.machine(&machine_id)?;
+    machine.require_agent_machine()?;
+    agent_usage::read(&machine, refresh_claude.unwrap_or(false), quota_agents.as_deref(), quota_only.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -526,6 +580,15 @@ async fn remote_browse_path(
     root: Option<String>,
 ) -> Result<remote_files::BrowsePath, SshError> {
     remote_files::browse_path(&state.machine(&machine_id)?, &path, &base, root.as_deref()).await
+}
+
+#[tauri::command]
+async fn remote_missing_paths(
+    state: State<'_, AppState>,
+    machine_id: String,
+    paths: Vec<String>,
+) -> Result<Vec<String>, SshError> {
+    remote_files::missing_paths(&state.machine(&machine_id)?, paths).await
 }
 
 #[tauri::command]
@@ -721,7 +784,7 @@ async fn attach(
     cols: u32,
     rows: u32,
     read_only: bool,
-    slot: Option<u8>,
+    slot: Option<u32>,
     events: Channel<TerminalEvent>,
 ) -> Result<(), SshError> {
     let machine = state.machine(&machine_id)?;
@@ -737,6 +800,7 @@ async fn attach(
             id: session_id.clone(),
             settings_machine: Some(machine.clone()),
         }),
+        Some(machine.clone()),
         events,
         machine.attach(&session_id, cols, rows, read_only),
     )
@@ -764,6 +828,7 @@ async fn open_temporary_terminal(
         None,
         false,
         None,
+        agent.map(|_| machine.clone()),
         events,
         machine.temporary_terminal(cols, rows, agent, cwd),
     )
@@ -774,19 +839,18 @@ async fn start_terminal(
     active: Arc<Mutex<HashMap<String, Attachment>>>,
     window: String,
     attachment_id: String,
-    slot: u8,
+    slot: u32,
     session_key: Option<String>,
     read_only: bool,
     session: Option<TerminalSession>,
+    agent_machine: Option<Machine>,
     events: Channel<TerminalEvent>,
     open: impl Future<Output = Result<ssh::Terminal, SshError>>,
 ) -> Result<(), SshError> {
     let (sender, mut receiver) = mpsc::channel(64);
     let (stop, mut stopped) = oneshot::channel();
 
-    if slot > 1 {
-        return Err("终端格子无效。".into());
-    }
+    if let Some(machine) = &agent_machine { machine.require_agent_machine()?; }
     {
         let mut attachments = active.lock().unwrap();
         insert_desktop_attachment(
@@ -798,6 +862,7 @@ async fn start_terminal(
                 session_key,
                 read_only,
                 session,
+                agent_machine,
                 sender,
                 _stop: stop,
             },
@@ -835,8 +900,16 @@ async fn start_terminal(
                 command = receiver.recv() => {
                     let result = match command {
                         Some(TerminalCommand::Input(bytes)) => terminal.input(bytes).await,
-                        Some(TerminalCommand::StageTied(text, reply)) => {
-                            let result = terminal.stage_tied(text).await;
+                        Some(TerminalCommand::StageTied(text, target, reply)) => {
+                            let result = if let Some((machine, session_id)) = target {
+                                tokio::select! {
+                                    biased;
+                                    _ = &mut stopped => break,
+                                    result = machine.stage_antigravity_tied(&session_id, &text) => result,
+                                }
+                            } else {
+                                terminal.stage_tied(text).await
+                            };
                             let _ = reply.send(result);
                             Ok(())
                         }
@@ -909,18 +982,23 @@ fn terminal_input(
 
 #[tauri::command]
 async fn terminal_stage_tied(
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     attachment_id: String,
     session_id: String,
     text: String,
-) -> Result<(), SshError> {
+) -> Result<bool, SshError> {
     let (reply, result) = oneshot::channel();
     {
         let active = state.terminal.lock().unwrap();
-        let attachment = active.get(&attachment_id).filter(|item| !item.read_only
+        let Some(attachment) = active.get(&attachment_id).filter(|item| item.window == webview.label() && !item.read_only
             && item.session.as_ref().is_some_and(|session| session.id == session_id))
-            .ok_or("目标终端已切换或进入只读模式。")?;
-        attachment.sender.try_send(TerminalCommand::StageTied(text, reply))
+            else { return Ok(false); };
+        let target = attachment.session.as_ref().and_then(|session| {
+            (Agent::from_session(&session.id) == Some(Agent::Antigravity))
+                .then(|| session.settings_machine.clone()).flatten().map(|machine| (machine, session_id))
+        });
+        attachment.sender.try_send(TerminalCommand::StageTied(text, target, reply))
             .map_err(|_| "终端暂时无法接收输入。")?;
     }
     result.await.map_err(|_| "终端连接已关闭。")?
@@ -1034,13 +1112,18 @@ pub fn run() {
         .plugin(terminal_clipboard::plugin());
     let builder = builder.manage(forwarding::Tunnels::default()).manage(todos::Watch::default()).manage(todos_model::Monitor::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.manage(skills::Skills::default());
+    let builder = builder.manage(skills::Skills::default()).manage(web_preview::PreviewWindows::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(overleaf::Overleaf::default());
+
     builder
         .manage(lan::LanState::default())
         .manage(windows::WindowManager::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             trackpad::install(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            web_preview::load_web_preview_windows(app.handle());
             #[cfg(target_os = "macos")]
             tauri::async_runtime::spawn(Machine::reap_detached_codex_servers());
             #[cfg(target_os = "macos")]
@@ -1060,6 +1143,8 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             windows::restore_saved_windows(app.handle());
+            #[cfg(target_os = "macos")]
+            overleaf::install(app.handle());
             app.state::<lan::LanState>().restore_phone(app.handle());
             #[cfg(target_os = "macos")]
             tauri::async_runtime::spawn(lan::discovery::advertise_mac());
@@ -1138,6 +1223,8 @@ pub fn run() {
                     }
                     WindowEvent::Destroyed => {
                         let label = window.label();
+                        window.state::<todos::Watch>().close_window(label);
+                        lan::release_bridge_relay(&window.state::<lan::LanState>(), label);
                         window.state::<AppState>().terminal.lock().unwrap().retain(|_, a| a.window != label);
                         window.state::<AppState>().temporary_terminal.lock().unwrap().retain(|_, a| a.window != label);
                         let remaining = windows::handle_window_destroyed(window.app_handle(), label);
@@ -1159,6 +1246,8 @@ pub fn run() {
             lan::host::lan_host_status,
             #[cfg(desktop)]
             lan::host::lan_host_publish,
+            #[cfg(desktop)]
+            lan::host::lan_host_publish_spaces,
             #[cfg(desktop)]
             lan::host::lan_host_workspace,
             #[cfg(desktop)]
@@ -1203,6 +1292,7 @@ pub fn run() {
             answer_ssh_challenge,
             verify_ssh_host,
             machine_store_load,
+            machine_groups::probe_gateway_machine,
             machine_store_save,
             machine_store_import,
             forget_credential,
@@ -1211,6 +1301,8 @@ pub fn run() {
             open_web_link,
             #[cfg(target_os = "macos")]
             dia_browser::dia_browser_status,
+            #[cfg(target_os = "macos")]
+            overleaf::overleaf_ui,
             #[cfg(target_os = "macos")]
             dia_browser::dia_browser_install,
             #[cfg(target_os = "macos")]
@@ -1227,6 +1319,8 @@ pub fn run() {
             web_preview::web_preview_picker,
             #[cfg(target_os = "macos")]
             web_preview::open_web_preview_window,
+            #[cfg(target_os = "macos")]
+            web_preview::list_web_preview_windows,
             #[cfg(target_os = "macos")]
             web_preview::manage_web_preview_window,
             forwarding::list_port_forwards,
@@ -1246,6 +1340,7 @@ pub fn run() {
             remote_directory,
             remote_browse_path,
             remote_recent,
+            remote_missing_paths,
             remote_preview,
             remote_read_text,
             remote_save_text,
@@ -1271,6 +1366,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             set_preview_accelerator,
             terminal_stage_tied,
+            lan::tied_publish_bridges,
+            lan::tied_read_bridges,
+            lan::tied_claim_bridge_relay,
             terminal_resize,
             terminal_scroll_history,
             windows::window_seed,
@@ -1294,8 +1392,15 @@ pub fn run() {
                 dispatch(invoke)
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Happiest failed to launch");
+        .build(tauri::generate_context!())
+        .expect("Happiest failed to launch")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::ExitRequested { .. }) {
+                let windows = _app.webview_windows();
+                _app.state::<windows::WindowManager>().save_live_windows(windows.keys().map(String::as_str));
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1336,6 +1441,28 @@ mod file_drop_tests {
 mod terminal_slot_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn retained_space_slot_reaches_open_without_evicting_visible_slot() {
+        let active = Arc::new(Mutex::new(HashMap::new()));
+        let (sender, _) = mpsc::channel(2);
+        let (stop, _stopped) = oneshot::channel();
+        active.lock().unwrap().insert("visible".into(), Attachment {
+            window: "main".into(), slot: 0, session_key: Some("local:visible".into()), read_only: false,
+            session: None, agent_machine: None, sender, _stop: stop,
+        });
+        let observed = active.clone();
+        let result = start_terminal(active.clone(), "main".into(), "retained".into(), 300,
+            Some("local:retained".into()), false, None, None, Channel::new(|_| Ok(())), async move {
+                let entries = observed.lock().unwrap();
+                assert!(entries.contains_key("visible"));
+                assert_eq!(entries["retained"].slot, 300);
+                Err::<ssh::Terminal, SshError>("fixture reached terminal open".into())
+            }).await;
+        assert!(matches!(result, Err(SshError::Message { message }) if message == "fixture reached terminal open"));
+        assert!(active.lock().unwrap().contains_key("visible"));
+        assert!(!active.lock().unwrap().contains_key("retained"));
+    }
+
     #[test]
     fn terminal_input_and_detach_use_the_attachment_id() {
         let state = AppState::default();
@@ -1344,7 +1471,7 @@ mod terminal_slot_tests {
             let (sender, receiver) = mpsc::channel(2);
             let (stop, _) = oneshot::channel();
             state.terminal.lock().unwrap().insert(id.into(), Attachment {
-                window: "main".into(), slot, session_key: None, read_only: false, session: None, sender, _stop: stop,
+                window: "main".into(), slot, session_key: None, read_only: false, session: None, agent_machine: None, sender, _stop: stop,
             });
             receivers.push(receiver);
         }
@@ -1360,7 +1487,7 @@ mod terminal_slot_tests {
     #[test]
     fn single_desktop_attachment_per_session_evicts_previous_window() {
         let mut attachments = HashMap::new();
-        let make = |window: &str, slot: u8, session_key: &str| {
+        let make = |window: &str, slot: u32, session_key: &str| {
             let (sender, _rx) = mpsc::channel(2);
             let (stop, _stopped) = oneshot::channel();
             Attachment {
@@ -1369,6 +1496,7 @@ mod terminal_slot_tests {
                 session_key: Some(session_key.into()),
                 read_only: false,
                 session: None,
+                agent_machine: None,
                 sender,
                 _stop: stop,
             }

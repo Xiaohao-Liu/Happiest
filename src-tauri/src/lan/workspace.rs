@@ -18,6 +18,10 @@ pub struct Profile {
     pub username: String,
     pub name: Option<String>,
     #[serde(default)]
+    pub gateway_id: Option<String>,
+    #[serde(default)]
+    pub machine_group: Option<String>,
+    #[serde(default)]
     pub local: bool,
     #[serde(default)]
     pub updated_at: u64,
@@ -101,6 +105,17 @@ pub struct TiedGroup {
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) routes: Option<Vec<crate::ssh::TiedRoute>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external: Option<TiedExternal>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TiedExternal {
+    pub name: String,
+    pub description: String,
+    pub liaison: String,
+    pub targets: Vec<String>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -124,7 +139,7 @@ impl SharedSpaces {
     fn merge_ties(&self, incoming: Self) -> Option<Self> {
         let new_spaces = incoming.updated_at > self.updated_at;
         let (base, other) = if new_spaces { (&incoming, self) } else { (self, &incoming) };
-        let mut groups: HashMap<_, _> = self.ties.iter().map(|group| (group.id.as_str(), group)).collect();
+        let mut groups: HashMap<_, _> = self.ties.iter().map(|group| (group.id.as_str(), group.clone())).collect();
         let mut merged = base.clone();
         merged.active = None;
         merged.tie_edits = self.tie_edits.clone();
@@ -137,12 +152,22 @@ impl SharedSpaces {
             let id = group.id.as_str();
             let previous = merged.tie_edits.get(id).copied().unwrap_or_default();
             let revision = incoming.tie_edits.get(id).copied().unwrap_or_default();
-            if merged.tie_removals.get(id).is_none_or(|removed| revision > *removed)
-                && (revision > previous || (revision == previous && !groups.contains_key(id)))
-            {
+            if merged.tie_removals.get(id).is_some_and(|removed| revision <= *removed) {
+                continue;
+            }
+            if revision > previous || (revision == previous && !groups.contains_key(id)) {
+                let mut group = group.clone();
+                // Legacy clients omit the profile. An explicit clear is an empty profile.
+                if group.external.is_none() {
+                    group.external = groups.get(id).and_then(|saved| saved.external.clone());
+                }
                 groups.insert(id, group);
                 if revision > 0 {
                     merged.tie_edits.insert(id.to_owned(), revision);
+                }
+            } else if revision == previous && group.external.is_some() {
+                if let Some(saved) = groups.get_mut(id).filter(|saved| saved.external.is_none()) {
+                    saved.external = group.external.clone();
                 }
             }
         }
@@ -161,7 +186,7 @@ impl SharedSpaces {
         });
         let mut used = std::collections::HashSet::new();
         merged.ties.clear();
-        for group in candidates {
+        for mut group in candidates {
             let records = group.members.iter().map(|member| {
                 base.assignments.get(&member.key).or_else(|| other.assignments.get(&member.key))
             }).collect::<Option<Vec<_>>>();
@@ -179,7 +204,8 @@ impl SharedSpaces {
                 assignment.space = space.to_owned();
                 merged.assignments.insert(member.key.clone(), assignment);
             }
-            merged.ties.push(group.clone());
+            group.clear_missing_liaison();
+            merged.ties.push(group);
         }
         (new_spaces || merged.ties != self.ties || merged.tie_edits != self.tie_edits
             || merged.tie_removals != self.tie_removals)
@@ -190,6 +216,7 @@ impl SharedSpaces {
         self.assignments.retain(|key, _| !removed.contains(key));
         self.ties.retain_mut(|group| {
             group.members.retain(|member| !removed.contains(&member.key));
+            group.clear_missing_liaison();
             if let Some(routes) = &mut group.routes {
                 routes.retain(|route| !removed.contains(&route.from) && !removed.contains(&route.to));
             }
@@ -199,7 +226,7 @@ impl SharedSpaces {
             .is_none_or(|id| self.ties.iter().any(|group| group.id == id)));
     }
 
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         if self.items.is_empty()
             || self.items.len() > 32
             || self.assignments.len() > 4096
@@ -263,6 +290,11 @@ impl SharedSpaces {
                 || !(2..=24).contains(&tie.members.len())
                 || tie.routes.as_ref().is_some_and(|routes| routes.len() > 276
                     || !crate::ssh::valid_tied_routes(routes, tie.members.iter().map(|member| member.key.as_str())))
+                || tie.external.as_ref().is_some_and(|external| external.name.chars().count() > 32
+                    || !external.name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+                    || external.description.chars().count() > 80 || external.description.chars().any(char::is_control)
+                    || external.liaison.len() > 2048 || external.targets.len() > 32
+                    || external.targets.iter().any(|id| id == &tie.id || uuid::Uuid::parse_str(id).is_err()))
                 || tie.tags.len() > 12
                 || tie.tags.iter().any(|tag| tag.len() > 144)
             {
@@ -296,6 +328,17 @@ impl SharedSpaces {
             .all(|group| {
                 !group.is_empty() && group.len() <= 32768 && !group.chars().any(char::is_control)
             })
+    }
+}
+
+#[cfg(desktop)]
+impl TiedGroup {
+    fn clear_missing_liaison(&mut self) {
+        if let Some(external) = &mut self.external {
+            if !self.members.iter().any(|member| member.key == external.liaison) {
+                external.liaison.clear();
+            }
+        }
     }
 }
 
@@ -340,6 +383,8 @@ pub struct Published {
     pub session_catalog: HashMap<String, Vec<SessionRecord>>,
     pub todos: tokio::sync::watch::Sender<Option<crate::todos::SharedTodos>>,
     pub skills: serde_json::Value,
+    pub tied_bridges: serde_json::Value,
+    pub tied_bridge_relay: Option<(String, std::time::Instant)>,
 }
 
 #[cfg(desktop)]
@@ -375,7 +420,7 @@ impl Published {
         }
     }
 
-    pub fn merge(&mut self, path: &Path, incoming: Metadata) -> Result<(), SshError> {
+    pub fn merge(&mut self, path: &Path, incoming: Metadata) -> Result<bool, SshError> {
         if incoming.profiles.len() > 128 || incoming.recent.len() > 64 || incoming.pins.len() > 4096
         {
             return Err("同步记录超出上限。".into());
@@ -520,7 +565,7 @@ impl Published {
             self.metadata = next;
             self.prune_removed();
         }
-        Ok(())
+        Ok(changed)
     }
 
     pub fn snapshot(&mut self, terminal_allowed: bool) -> Value {
@@ -575,7 +620,7 @@ mod tied_sync_tests {
         }
         spaces.ties.push(TiedGroup {
             id: GROUP.to_owned(), tags: vec!["Latent".to_owned()], pinned: false,
-            members, routes: None,
+            members, routes: None, external: None,
         });
         spaces.tie_edits.insert(GROUP.to_owned(), 10);
         assert!(spaces.valid());
@@ -600,6 +645,71 @@ mod tied_sync_tests {
     }
 
     #[test]
+    fn tied_settings_round_trip_and_legacy_edits_preserve_the_bridge_profile() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("workspace.json");
+        let mut mac = state();
+        let group = &mut mac.ties[0];
+        let liaison = group.members[0].key.clone();
+        let target = group.members[1].key.clone();
+        group.routes = Some(vec![crate::ssh::TiedRoute { from: liaison.clone(), to: target }]);
+        group.external = Some(TiedExternal {
+            name: "Research".into(), description: "Review the results".into(), liaison: liaison.clone(),
+            targets: vec!["10000000-0000-4000-8000-000000000002".into()],
+        });
+        let mut host = Published::default();
+        assert!(host.merge(&path, Metadata { spaces: Some(mac.clone()), ..Metadata::default() }).unwrap());
+        let mut phone: SharedSpaces = serde_json::from_value(host.snapshot(true)["spaces"].clone()).unwrap();
+        assert!(phone.ties == mac.ties);
+        phone.updated_at += 1;
+        phone.tie_edits.insert(GROUP.into(), phone.updated_at);
+        phone.ties[0].members[0].role = "Phone role".into();
+        phone.ties[0].tags = vec!["Updated".into()];
+        phone.ties[0].external = None;
+        assert!(host.merge(&path, Metadata { spaces: Some(phone), ..Metadata::default() }).unwrap());
+        let saved: SharedSpaces = serde_json::from_value(host.snapshot(true)["spaces"].clone()).unwrap();
+        assert_eq!(saved.ties[0].members[0].role, "Phone role");
+        assert_eq!(saved.ties[0].tags, vec!["Updated"]);
+        assert!(saved.ties[0].routes == mac.ties[0].routes);
+        assert!(saved.ties[0].external == mac.ties[0].external);
+        assert!(!host.merge(&path, Metadata { spaces: Some(mac), ..Metadata::default() }).unwrap());
+    }
+
+    #[test]
+    fn repairs_missing_tied_external_at_the_same_revision() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("workspace.json");
+        let mut mac = state();
+        let mut phone = mac.clone();
+        mac.ties[0].external = Some(TiedExternal {
+            name: "Research".into(), description: "Review results".into(),
+            liaison: mac.ties[0].members[0].key.clone(),
+            targets: vec!["10000000-0000-4000-8000-000000000002".into()],
+        });
+        let mut host = Published::default();
+        let update = |spaces| Metadata { spaces: Some(spaces), ..Metadata::default() };
+        host.merge(&path, update(phone.clone())).unwrap();
+        assert!(host.merge(&path, update(mac.clone())).unwrap());
+        assert!(!host.merge(&path, update(phone.clone())).unwrap());
+
+        let mut restarted = Published { metadata: super::super::load(&path).unwrap(), ..Published::default() };
+        let response: SharedSpaces = serde_json::from_value(restarted.snapshot(true)["spaces"].clone()).unwrap();
+        assert!(response.ties == mac.ties);
+        assert_eq!(response.tie_edits, phone.tie_edits);
+        assert_eq!(response.updated_at, phone.updated_at);
+
+        // An explicit clear must survive a stale snapshot.
+        phone.updated_at += 1;
+        phone.tie_edits.insert(GROUP.into(), phone.updated_at);
+        phone.ties[0].external = Some(TiedExternal {
+            name: String::new(), description: String::new(), liaison: String::new(), targets: vec![],
+        });
+        assert!(host.merge(&path, update(phone.clone())).unwrap());
+        assert!(!host.merge(&path, update(mac)).unwrap());
+        assert!(host.metadata.spaces.unwrap().ties == phone.ties);
+    }
+
+    #[test]
     fn tied_fold_syncs_and_is_removed_when_the_group_dissolves() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("workspace.json");
@@ -620,11 +730,20 @@ mod tied_sync_tests {
     }
 
     #[test]
+    fn machine_group_routes_round_trip_through_paired_profiles() {
+        let profile: Profile = serde_json::from_value(json!({"host":"node","port":"2200","username":"worker", "name":null,
+            "gatewayId":"[\"gateway\",22,\"dev\"]","machineGroup":"Compute"})).unwrap();
+        let value = serde_json::to_value(profile).unwrap();
+        assert_eq!(value["gatewayId"], "[\"gateway\",22,\"dev\"]");
+        assert_eq!(value["machineGroup"], "Compute");
+    }
+
+    #[test]
     fn removed_machine_stays_removed_until_it_is_added_again() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("workspace.json");
         let profile = |updated_at| Profile {
-            host: "gpu.example".into(), port: "22".into(), username: "liu".into(), name: None, local: false, updated_at,
+            host: "gpu.example".into(), port: "22".into(), username: "liu".into(), name: None, gateway_id: None, machine_group: None, local: false, updated_at,
         };
         let id = profile(1).id().unwrap();
         let mut host = Published::default();

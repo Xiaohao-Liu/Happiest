@@ -95,6 +95,7 @@ impl TunnelState {
     }
 
     fn restore(&mut self, config: &ForwardConfig, machine: Machine) -> Result<Forward, SshError> {
+        machine.require_agent_machine()?;
         if self
             .running
             .get(&config.id)
@@ -155,6 +156,7 @@ impl Tunnels {
     }
 
     pub fn restore_machine(&self, machine_id: &str, machine: &Machine) {
+        if machine.is_group_member() { return; }
         let mut state = self.0.lock().unwrap();
         let saved: Vec<_> = state
             .saved
@@ -299,7 +301,9 @@ pub async fn retry_port_forward(
         .find(|config| config.id == id)
         .cloned()
         .ok_or("找不到端口转发。")?;
-    forwards.restore(&config, state.machine(&config.machine_id)?)
+    let machine = state.machine(&config.machine_id)?;
+    machine.require_agent_machine()?;
+    forwards.restore(&config, machine)
 }
 
 fn start(
@@ -311,6 +315,7 @@ fn start(
     remote_host: String,
     name: Option<String>,
 ) -> Result<Forward, SshError> {
+    machine.require_agent_machine()?;
     if machine.is_local() {
         return Err("请选择 SSH 机器。".into());
     }
@@ -396,6 +401,7 @@ fn listen(
                     };
                     let (machine, status, remote_host) = (machine.clone(), status.clone(), remote_host.clone());
                     connections.spawn(async move {
+                        if machine.is_group_member() { return; }
                         match machine.forward_channel(&remote_host, remote_port, peer).await {
                             Ok((_connection, mut channel)) => {
                                 *status.lock().unwrap() = None;

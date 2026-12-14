@@ -5,21 +5,24 @@ import type { Profile } from "./machines";
 export type TiedMessage = {
   id: string; sender: string; target: string; text: string; createdAt: number;
   receipt?: string; delivery?: string;
+  bridge?: { sourceGroup: string; targetGroup: string; targetKey: string; chain: string[]; blocked?: boolean; macOffline?: boolean };
 };
 export type TiedBriefingState = "loaded" | "unloaded" | "codexTrust";
 export type TiedHostStatus = "ok" | "hostkey" | "changed" | "auth" | "unreachable";
 export type TiedHostSpec = { name: string; destination: string; port: number | null; jump: string | null; note: string };
 export type TiedHost = TiedHostSpec & {
+  automatic?: boolean;
   status?: TiedHostStatus; detail?: string; resolved?: string; checkedAt?: number; command: string;
   fingerprints?: { fingerprint: string; type: string }[];
 };
-export type TiedHostCandidate = { name: string; destination: string; resolved: string; jump: string | null };
-export type HostOperation = "hosts_save" | "hosts_probe" | "hosts_discover" | "hosts_trust" | "hosts_password";
+export type TiedHostCandidate = { name: string; destination: string; resolved: string; jump: string | null; port?: number; group?: string; groupId?: string; reachable?: boolean; routeStatus?: TiedHostStatus };
+export type HostOperation = "hosts_save" | "hosts_probe" | "hosts_discover" | "hosts_registered" | "hosts_trust" | "hosts_password";
 export type TiedInbox = { path: string; messages: TiedMessage[]; discoveryEnabled?: boolean; briefings?: Record<string, TiedBriefingState>; monitor?: MonitorConfig; board?: TiedBoard; projectMemory?: ProjectMemoryState; hosts?: TiedHost[] };
 export type TiedRegistration = { members: Record<string, string>; routes: { from: string; to: string }[] | null; monitor?: MonitorConfig };
 type TiedPage = TiedInbox & { initialized?: boolean; version?: number; cursor?: string };
 export type MemoryOperation = "memory_refresh" | "memory_save" | "memory_undo";
-type TiedOperation = "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | MemoryOperation | HostOperation;
+export type TiedBridgeOperation = `bridge_${"sync" | "ack" | "release" | "reject" | "finish" | "receive" | "progress"}`;
+type TiedOperation = "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | MemoryOperation | HostOperation | TiedBridgeOperation;
 export type TiedObservation = ["running" | "waiting" | "idle" | "background" | "offline", string?];
 
 export function tiedExchange<T = Record<string, unknown>>(machine: Profile, machineId: string, group: string,
@@ -28,11 +31,22 @@ export function tiedExchange<T = Record<string, unknown>>(machine: Profile, mach
   return machine.syncMac ? macTerminal<T>("tiedExchange", args) : invoke<T>("tied_exchange", { machineId, ...args });
 }
 
-export async function readTiedInbox(machine: Profile, machineId: string, group: string, registration?: TiedRegistration,
-  briefings = false, observed?: Record<string, TiedObservation>) {
-  let page = await tiedExchange<TiedPage>(machine, machineId, group, "read", { briefings, observed });
+export function tiedSettingsExchange<T>(machine: Profile | undefined, machineId: string, group: string,
+  operation: TiedOperation, payload: object, throughMac: boolean) {
+  if (throughMac && operation !== "hosts_password") {
+    return invoke<T>("lan_phone_call", { request: { op: "tied_settings", args: { group, operation, payload } } });
+  }
+  if (!machine) return Promise.reject(new Error("The Tied group's machine is unavailable."));
+  return tiedExchange<T>(machine, machineId, group, operation, payload);
+}
+
+export async function readTiedInbox(machine: Profile | undefined, machineId: string, group: string, registration?: TiedRegistration,
+  briefings = false, observed?: Record<string, TiedObservation>, throughMac = false) {
+  const exchange = (operation: TiedOperation, payload: object) =>
+    tiedSettingsExchange<TiedPage>(machine, machineId, group, operation, payload, throughMac);
+  let page = await exchange("read", { briefings, observed });
   if (page.initialized === false && registration) {
-    page = await tiedExchange<TiedPage>(machine, machineId, group, "ensure", registration);
+    page = await exchange("ensure", registration);
   }
   if (!resultPage(page)) throw new Error("Tied inbox unavailable.");
   const inbox: TiedInbox = { path: page.path, messages: [...page.messages], discoveryEnabled: page.discoveryEnabled,
@@ -41,7 +55,7 @@ export async function readTiedInbox(machine: Profile, machineId: string, group: 
     board: page.board?.version === 1 || page.board?.version === 2 ? page.board : undefined };
   while (page.cursor) {
     const after = page.cursor;
-    page = await tiedExchange<TiedPage>(machine, machineId, group, "read", { after });
+    page = await exchange("read", { after });
     if (!resultPage(page) || (page.cursor && page.cursor <= after)) throw new Error("Tied inbox unavailable.");
     inbox.messages.push(...page.messages);
   }
@@ -62,6 +76,7 @@ export function tiedBrief(path: string, session: string, targets: string[]) {
     "Propose a self-contained task with a goal, scope, and acceptance criteria: " + command + ' send --to MEMBER_ID --text "task"',
     "Do not ask the recipient to reply or report back. Check their activity with: " + command + " status --of MEMBER_ID",
     "Once they are idle, verify the result in the shared worktree, git log, or artifact path, or let me review it.",
+    "For cross-group tasks, use @group from team. State the goal, known conditions, artifact reference, and completion criteria. Share references only. A liaison can use --forward TASK_ID when forwarding a received task.",
     "I approve each delivery. A message headed [Tied from …] is a task for you to complete here. Do not send the sender a completion message unless I ask.",
   ].join("\n");
 }

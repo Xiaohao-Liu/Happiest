@@ -126,10 +126,8 @@ export function SessionManagement({ spaces, rows, error, saveSpace, removeSpace,
       </div>
       <div className="management-filters">
         <input type="search" aria-label={uiText("搜索会话", "Search sessions")} placeholder={uiText("搜索会话或目录", "Search sessions or directories")} value={query} onChange={(event) => setQuery(event.target.value)} />
-        <SelectField aria-label={uiText("筛选空间", "Filter by space")} value={scope} onChange={(event) => setScope(event.target.value)}>
-          <option value="all">{uiText("全部空间", "All spaces")}</option>
-          {spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
-        </SelectField>
+        <SelectField label={uiText("筛选空间", "Filter by space")} value={scope} onChange={setScope}
+          options={[{ value: "all", label: uiText("全部空间", "All spaces") }, ...spaces.map((space) => ({ value: space.id, label: space.name }))]} />
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
       {matches.length ? <ul className="management-list managed-sessions">

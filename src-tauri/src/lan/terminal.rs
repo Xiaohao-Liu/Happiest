@@ -19,10 +19,15 @@ use crate::{ssh::Terminal, AppState, SshError, TerminalEvent, TerminalSession};
 
 pub(crate) type ClientStream = Framed<PhoneStream, LengthDelimitedCodec>;
 const TIED_ACK_PREFIX: &[u8] = b"\x00happiest-tied-ack:";
-fn tied_ack(id: uuid::Uuid) -> bytes::Bytes {
-    let mut frame = TIED_ACK_PREFIX.to_vec();
+const TIED_WAIT_PREFIX: &[u8] = b"\x00happiest-tied-wait:";
+fn tied_ack(id: uuid::Uuid, staged: bool) -> bytes::Bytes {
+    let mut frame = if staged { TIED_ACK_PREFIX } else { TIED_WAIT_PREFIX }.to_vec();
     frame.extend_from_slice(id.as_bytes());
     frame.into()
+}
+
+fn is_tied_reply(frame: &[u8]) -> bool {
+    frame.starts_with(TIED_ACK_PREFIX) || frame.starts_with(TIED_WAIT_PREFIX)
 }
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -83,7 +88,7 @@ impl PairedTerminal {
                 .ok()?;
             self.last_frame = Instant::now();
             // Empty frames are the Mac's keepalive.
-            if !frame.is_empty() && !frame.starts_with(TIED_ACK_PREFIX) {
+            if !frame.is_empty() && !is_tied_reply(&frame) {
                 return Some(russh::ChannelMsg::Data {
                     data: frame.freeze(),
                 });
@@ -91,9 +96,10 @@ impl PairedTerminal {
         }
     }
 
-    pub(crate) async fn stage_tied(&mut self, text: String) -> Result<(), SshError> {
+    pub(crate) async fn stage_tied(&mut self, text: String) -> Result<bool, SshError> {
         let id = uuid::Uuid::new_v4();
-        let expected = tied_ack(id);
+        let expected = tied_ack(id, true);
+        let not_ready = tied_ack(id, false);
         self.send(MacTerminalCommand::StageTied { id, text }).await?;
         let deadline = Instant::now() + IO_TIMEOUT;
         let mut bytes = 0;
@@ -103,9 +109,10 @@ impl PairedTerminal {
                 .and_then(Result::ok).ok_or("Mac 终端连接已断开。")?.freeze();
             self.last_frame = Instant::now();
             if frame == expected {
-                return Ok(());
+                return Ok(true);
             }
-            if !frame.is_empty() && !frame.starts_with(TIED_ACK_PREFIX) {
+            if frame == not_ready { return Ok(false); }
+            if !frame.is_empty() && !is_tied_reply(&frame) {
                 bytes += frame.len();
                 self.buffered.push_back(frame);
                 if bytes > 262_144 {
@@ -157,7 +164,7 @@ pub async fn lan_mac_attach(
     cols: u32,
     rows: u32,
     read_only: bool,
-    slot: Option<u8>,
+    slot: Option<u32>,
     events: tauri::ipc::Channel<TerminalEvent>,
 ) -> Result<(), SshError> {
     let link = lan.link()?;
@@ -172,6 +179,7 @@ pub async fn lan_mac_attach(
             id: session_id.clone(),
             settings_machine: None,
         }),
+        None,
         events,
         async move {
             let (stream, _) = link
@@ -238,11 +246,15 @@ pub async fn serve(
                             _ => break,
                         }
                     }
-                    MacTerminalCommand::StageTied { id, text } if !read_only => {
-                        let Ok(paste) = crate::ssh::tied_paste(&text) else { break };
-                        match terminal.input(paste).await {
-                            Ok(()) => {
-                                timeout(IO_TIMEOUT, stream.send(tied_ack(id))).await??;
+                    MacTerminalCommand::StageTied { id: request_id, text } if !read_only => {
+                        let result = if crate::ssh::Agent::from_session(id) == Some(crate::ssh::Agent::Antigravity) {
+                            Machine::local().stage_antigravity_tied(id, &text).await
+                        } else {
+                            terminal.stage_tied(text).await
+                        };
+                        match result {
+                            Ok(staged) => {
+                                timeout(IO_TIMEOUT, stream.send(tied_ack(request_id, staged))).await??;
                                 Ok(())
                             }
                             Err(error) => Err(error),
@@ -285,6 +297,7 @@ pub async fn serve_files(
                 &machine, if path.is_empty() { &cwd } else { &path }, None,
             ).await?),
             MacFileAction::Recent => serde_json::to_value(remote_files::recent(&machine, &cwd, since).await?),
+            MacFileAction::MissingPaths { paths } => serde_json::to_value(remote_files::missing_paths(&machine, paths).await?),
             MacFileAction::Browse { path, base } => serde_json::to_value(remote_files::browse_path(
                 &machine, &path, if base.is_empty() { &cwd } else { &base }, None,
             ).await?),
@@ -341,6 +354,9 @@ pub async fn action(action: MacTerminalAction, removals: &crate::session_removal
         }
         MacTerminalAction::Create { agent, cwd, tied } if cwd.len() <= 4096 => {
             serde_json::to_value(machine.create_with_tie(agent, cwd, tied).await?)
+        }
+        MacTerminalAction::CreateTied { agent, cwd, tied } if cwd.len() <= 4096 => {
+            serde_json::to_value(machine.create_with_tie(agent, cwd, Some(tied)).await?)
         }
         MacTerminalAction::End { session_id } => {
             serde_json::to_value(removals.end(&machine, "local", &session_id).await?)

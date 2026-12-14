@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 10
+# Happiest Tied helper version: 14
 import argparse
 import concurrent.futures
 import fcntl
@@ -19,7 +19,7 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 10
+VERSION = 14
 BOARD_REVISION = 15
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
@@ -86,6 +86,10 @@ MAX_HOSTS = 16
 
 def host_command(host):
     command = ["ssh"]
+    if host.get("automatic"):
+        address = host["destination"].rsplit("@", 1)[-1].strip("[]")
+        command += ["-o", f"HostName={address}", "-o", "ProxyJump=none", "-o", "ProxyCommand=none",
+                    "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no", "-o", "ControlPath=none"]
     if host.get("port"):
         command += ["-p", str(host["port"])]
     if host.get("jump"):
@@ -105,7 +109,8 @@ def clean_host(raw):
         raise ValueError("Invalid Tied host destination.")
     if port is not None and (not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536):
         raise ValueError("Invalid Tied host port.")
-    if jump is not None and (not isinstance(jump, str) or not HOST_TARGET.fullmatch(jump)):
+    if jump is not None and (not isinstance(jump, str) or len(jump) > 255 or len(jump.split(",")) > 8
+                             or not all(HOST_TARGET.fullmatch(hop) for hop in jump.split(","))):
         raise ValueError("Invalid Tied jump host.")
     if len(note) > 200 or not (valid_text(note) or not note):
         raise ValueError("Invalid Tied host note.")
@@ -193,13 +198,13 @@ def probe_host(host):
 
 
 def probe_hosts(hosts):
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_HOSTS) as pool:
         states = list(pool.map(probe_host, hosts))
     return [{**host, **state, "command": host_command(host)} for host, state in zip(hosts, states)]
 
 
 def public_hosts(root):
-    fields = ("name", "destination", "port", "jump", "note", "status", "detail", "resolved", "checkedAt", "fingerprints")
+    fields = ("name", "destination", "port", "jump", "note", "status", "detail", "resolved", "checkedAt", "fingerprints", "automatic")
     return [dict({key: host.get(key) for key in fields}, command=shlex.join(host_command(host))) for host in read_hosts(root)]
 
 
@@ -307,15 +312,136 @@ def install_key(host, password):
         raise ValueError("Password login failed: " + reason)
 
 
+def registered_candidates(candidates):
+    if not isinstance(candidates, list) or len(candidates) > 256:
+        raise ValueError("Invalid registered machine list.")
+    def probe(item):
+        host, port = item.get("host"), item.get("port")
+        spec = clean_host({"name": item.get("name"), "destination": item.get("destination"),
+                           "port": port, "jump": item.get("jump"), "note": ""})
+        if not isinstance(host, str) or not host or len(host) > 253 or host.startswith("-") or any(c.isspace() or unicodedata.category(c) == "Cc" for c in host):
+            raise ValueError("Invalid registered machine address.")
+        route_status = None
+        if spec["jump"]:
+            # Probe the registered route only. A direct TCP/Ping result says nothing about this route.
+            command = host_command(spec)
+            result = run([command[0], "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                          "-o", "ConnectTimeout=2", "-o", "ForwardAgent=no", "-o", "ControlPath=none",
+                          *command[1:], "true"], 3)
+            error = (getattr(result, "stderr", "") or "").lower()
+            if result and result.returncode == 0:
+                route_status = "ok"
+            elif "remote host identification has changed" in error or "host key for" in error and "has changed" in error:
+                route_status = "changed"
+            elif "host key verification failed" in error or "no " in error and "host key is known" in error:
+                route_status = "hostkey"
+            elif "permission denied" in error or "too many authentication failures" in error:
+                route_status = "auth"
+            else:
+                route_status = "unreachable"
+            reachable = route_status != "unreachable"
+        else:
+            result = run([sys.executable, "-c", "import socket,sys; socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=1).close()", host.strip("[]"), str(port)], 1.5)
+            reachable = bool(result and result.returncode == 0)
+            if not reachable:
+                result = run(["ping", "-n", "-c", "1", host.strip("[]")], 1.5)
+                reachable = bool(result and result.returncode == 0)
+        return {"name": spec["name"], "destination": spec["destination"], "resolved": spec["destination"],
+                "port": port, "jump": spec["jump"], "group": str(item.get("group", ""))[:256],
+                "groupId": str(item.get("groupId", ""))[:512], "routeStatus": route_status, "reachable": reachable}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
+        return list(pool.map(probe, candidates))
+
+
+def host_destination(host):
+    return host["destination"].lower(), host.get("port") or 22
+
+
+def merge_group_hosts(manual, automatic):
+    """Manual entries win when the same endpoint is already configured."""
+    result = list(manual)
+    used = {host["name"] for host in manual}
+    sources = {host_destination(host) for host in manual}
+    for host in manual:
+        resolved = host.get("resolved")
+        if isinstance(resolved, str):
+            for candidate in automatic:
+                destination = candidate["destination"].lower()
+                port = candidate.get("port") or 22
+                if resolved.lower() == destination + (f":{port}" if port != 22 else ""):
+                    sources.add(host_destination(candidate))
+    for host in automatic:
+        source = host_destination(host)
+        if source in sources or len(result) >= MAX_HOSTS:
+            continue
+        sources.add(source)
+        label = host["name"]
+        index = 2
+        while label in used:
+            label = f'{host["name"][:34]}-{index}'
+            index += 1
+        used.add(label)
+        result.append({**host, "name": label, "automatic": True})
+    return result
+
+
+def group_host_candidates(root):
+    try:
+        with (root / "group-hosts.json").open(encoding="utf8") as file:
+            saved = json.loads(file.read(128 * 1024))
+        return saved if isinstance(saved, list) else []
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def sync_group_hosts(root, candidates):
+    with (root / ".hosts.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (root / "members.json").exists() or (root / "disabled").exists():
+            return
+        hosts = read_hosts(root)
+        if candidates == group_host_candidates(root) and not any(host.get("automatic") and not host.get("checkedAt") for host in hosts):
+            return
+        manual = [host for host in hosts if not host.get("automatic")]
+        merged = merge_group_hosts(manual, candidates)
+        previous = {host_destination(host): host for host in hosts if host.get("automatic")}
+        additions = [host for host in merged if host.get("automatic") and not previous.get(host_destination(host), {}).get("checkedAt")]
+        tested = {host_destination(host): host for host in probe_hosts(additions)}
+        def preserve(host):
+            if not host.get("automatic"):
+                return host
+            data = tested.get(host_destination(host), previous.get(host_destination(host), {}))
+            return {**data, **host}
+        if not (root / "members.json").exists() or (root / "disabled").exists():
+            return
+        atomic_json(root / "hosts.json", [preserve(host) for host in merged])
+        atomic_json(root / "group-hosts.json", candidates)
+
+
 def host_action(root, action, payload):
+    if action == "hosts_registered":
+        return {"candidates": registered_candidates(payload.get("candidates"))}
     if action == "hosts_discover":
         return {"candidates": config_hosts()}
+    with (root / ".hosts.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (root / "members.json").exists() or (root / "disabled").exists():
+            raise ValueError("Open the Tied group again before editing hosts.")
+        return edit_hosts(root, action, payload)
+
+
+def edit_hosts(root, action, payload):
     hosts = read_hosts(root)
     if action == "hosts_save":
         incoming = [clean_host(host) for host in payload["hosts"][:MAX_HOSTS]]
         if len({host["name"] for host in incoming}) != len(incoming):
             raise ValueError("Tied host names must be unique.")
-        hosts = incoming
+        manual = probe_hosts(incoming)
+        merged = merge_group_hosts(manual, group_host_candidates(root))
+        previous = {host_destination(host): host for host in hosts if host.get("automatic")}
+        automatic = [{**previous.get(host_destination(host), {}), **host} for host in merged if host.get("automatic")]
+        atomic_json(root / "hosts.json", manual + automatic)
+        return {"hosts": public_hosts(root)}
     elif action == "hosts_trust":
         host = next((host for host in hosts if host["name"] == payload["name"]), None)
         if host is None or not all(isinstance(value, str) and FINGERPRINT.fullmatch(value) for value in payload["fingerprints"]):
@@ -326,14 +452,14 @@ def host_action(root, action, payload):
         password = payload.get("password")
         if host is None or not isinstance(password, str) or not 0 < len(password) <= 1024 or any(c in password for c in "\r\n\0"):
             raise ValueError("Invalid Tied host.")
-        install_key(clean_host(host), password)
-        refreshed = probe_hosts([clean_host(host)])[0]
+        install_key(host, password)
+        refreshed = probe_hosts([host])[0]
         hosts = [refreshed if item["name"] == host["name"] else item for item in hosts]
         atomic_json(root / "hosts.json", hosts)
         return {"hosts": public_hosts(root)}
     elif action != "hosts_probe":
         raise ValueError("Invalid Tied host action.")
-    probed = probe_hosts([clean_host(host) for host in hosts])
+    probed = probe_hosts(hosts)
     atomic_json(root / "hosts.json", probed)
     return {"hosts": public_hosts(root)}
 
@@ -531,8 +657,14 @@ def disable_group(root):
     (root / "board.py").unlink(missing_ok=True)
     (root / "members.json").unlink(missing_ok=True)
     (root / "routes.json").unlink(missing_ok=True)
-    (root / "hosts.json").unlink(missing_ok=True)
-    for name in ("messages", "decisions"):
+    if root.is_dir():
+        with (root / ".hosts.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for name in ("hosts.json", "group-hosts.json"):
+                (root / name).unlink(missing_ok=True)
+    for name in ("bridges.json", "bridge-authority.json", "bridge-history.json", "bridge-received.json"):
+        (root / name).unlink(missing_ok=True)
+    for name in ("messages", "decisions", "bridge-pending"):
         folder = root / name
         if folder.is_dir():
             shutil.rmtree(folder)
@@ -576,6 +708,177 @@ def remove_session(base, session):
                 pass
 
 
+def bridge_file(path, fallback):
+    try:
+        return read_json(path)
+    except (OSError, ValueError):
+        return fallback
+
+
+def bridge_address(name):
+    return isinstance(name, str) and 0 < len(name) <= 32 and all(c.isalnum() or c in "_-" for c in name)
+
+
+def bridge_text(text):
+    return isinstance(text, str) and len(text) <= 1200 and bool(text.strip()) and valid_text(text)
+
+
+def bridge_chain(path, here):
+    return isinstance(path, list) and 2 <= len(path) <= 4 and all(bridge_address(x) for x in path) and path[-1] == here and len({x.lower() for x in path}) == len(path)
+
+
+def bridge_write(path, value):
+    if bridge_file(path, None) != value:
+        atomic_json(path, value)
+
+
+def bridge_pending(root, routes, members):
+    pending = []
+    for path in sorted((root / "bridge-pending").glob("*.json"))[:48]:
+        request = bridge_file(path, {})
+        route = routes.get(request.get("to"))
+        if not route or route != request.get("grant") or request.get("sender") not in members:
+            path.unlink(missing_ok=True)
+        else:
+            pending.append(request)
+    return pending
+
+
+def bridge_history(root):
+    return bridge_file(root / "bridge-history.json", {})
+
+
+def bridge_event(root, member, kind, task):
+    now = int(time.time())
+    # Read without member filtering: other members' local events belong to this same timeline.
+    members = read_json(root / "members.json")
+    events = monitor(root, "timeline", members, now)
+    if events is not None and not any(e.get("kind") == kind and e.get("ref") == task for e in events):
+        monitor(root, "save_timeline", [*events, {"t": now, "kind": kind, "member": member, "ref": task}])
+
+
+def bridge_app(root, action, payload, members):
+    authority = bridge_file(root / "bridge-authority.json", {})
+    public = bridge_file(root / "bridges.json", {})
+    history = bridge_history(root)
+    history_path = root / "bridge-history.json"
+    if action == "bridge_sync":
+        name = payload.get("name")
+        liaison = payload.get("liaison")
+        if not bridge_address(name):
+            name = ""
+        if liaison not in members:
+            liaison = None
+        targets = {}
+        routes = {}
+        if name:
+            for key, target in list(payload["targets"].items())[:32]:
+                if not bridge_address(target.get("name")) or target["name"].lower() != key or key == name.lower():
+                    continue
+                routes[key] = target["grant"]
+                targets[key] = {field: target[field] for field in ("name", "description", "role", "activity")}
+        bridge_write(root / "bridges.json", {"name": name, "targets": targets})
+        bridge_write(root / "bridge-authority.json", {"liaison": liaison, "routes": routes})
+        received = bridge_file(root / "bridge-received.json", {})
+        return {"pending": bridge_pending(root, routes, members), "history": list(history.values()), "received": len(received)}
+    task = str(uuid.UUID(payload["id"]))
+    if action == "bridge_receive":
+        path = payload["chain"]
+        member = payload["liaison"]
+        if member != authority.get("liaison") or member not in members or not bridge_chain(path, public.get("name")):
+            raise ValueError("The destination liaison changed.")
+        received_path = root / "bridge-received.json"
+        received = bridge_file(received_path, {})
+        if task not in received:
+            received[task] = {"chain": path, "liaison": member}
+            atomic_json(received_path, dict(list(received.items())[-100:]))
+        bridge_event(root, member, "bridge_received", task)
+        return {}
+    if action == "bridge_progress":
+        record = history.get(task)
+        if record:
+            updated = {**record, **{key: True for key in ("sawBusy", "completed", "notified") if payload.get(key) is True}}
+            if updated != record:
+                history[task] = updated
+                atomic_json(history_path, history)
+        return {}
+    path = root / "bridge-pending" / (task + ".json")
+    request = bridge_file(path, {})
+    if not request:
+        if action == "bridge_finish" and history.get(task, {}).get("receipt") == payload.get("receipt"):
+            return {}
+        raise ValueError("This cross-group task is no longer pending.")
+    if authority.get("routes", {}).get(request["to"]) != request["grant"] or request["sender"] not in members:
+        raise ValueError("This bridge is no longer available.")
+    if action == "bridge_reject" and not request.get("receipt"):
+        path.unlink()
+        return {}
+    if action == "bridge_ack" and not request.get("receipt") and request["text"] == payload.get("text"):
+        text = payload.get("editedText", request["text"])
+        if not bridge_text(text):
+            raise ValueError("A cross-group task must fit in 1200 characters.")
+        sender = " ".join(members[request["sender"]].split()) or "Member"
+        header = f"[Tied from {request['chain'][-2]}/{sender} · 跨组任务，无需回复 · {task}]"
+        delivery_text = header + "\n" + " → ".join(request["chain"]) + "\n" + text
+        request.update({"receipt": payload["receipt"], "delivery": delivery_text, "header": header})
+        atomic_json(path, request)
+        return {"delivery": delivery_text, "header": header}
+    if request.get("receipt") and request["receipt"] == payload.get("receipt"):
+        if action == "bridge_release":
+            for field in ("receipt", "delivery", "header"):
+                request.pop(field, None)
+            atomic_json(path, request)
+            return {}
+        if action == "bridge_finish":
+            if task not in history:
+                history[task] = {field: request[field] for field in ("id", "to", "grant", "chain", "receipt", "header")}
+                history[task].update({"deliveredAt": int(time.time()), "previousToken": payload.get("token"),
+                                      "backgroundAtDelivery": payload.get("background") is True})
+                atomic_json(history_path, dict(list(history.items())[-100:]))
+            bridge_event(root, request["sender"], "bridge_sent", task)
+            path.unlink()
+            return {}
+    raise ValueError("This cross-group task has changed.")
+
+
+def bridge_agent(root, members, args, target):
+    public = bridge_file(root / "bridges.json", {})
+    key = target[1:].lower()
+    peer = public.get("targets", {}).get(key)
+    if not peer:
+        raise AgentError("invalid_bridge", "This group is not an allowed destination.", "Run team to list available groups.")
+    authority = bridge_file(root / "bridge-authority.json", {})
+    grant = authority.get("routes", {}).get(key)
+    if not grant:
+        raise AgentError("invalid_bridge", "This bridge is unavailable.", "Run team to refresh your routes.")
+    if args.action == "status":
+        tasks = [{"id": record["id"], "status": "completed" if record.get("completed") else "delivered",
+                  "at": record["deliveredAt"]} for record in bridge_history(root).values() if record["to"] == key and record["grant"] == grant]
+        value = {"name": peer["name"], "description": peer["description"], "role": peer["role"],
+                 "activity": peer["activity"], "tasks": tasks[-20:], "next": "Check progress here. No reply is required."}
+        return value, [f"@{peer['name']} · {peer['activity']}", *[f"{row['id']} · {row['status']} · {row['at']}" for row in value["tasks"]]]
+    if not bridge_text(args.text):
+        raise AgentError("invalid_task", "A cross-group task must fit in 1200 characters.", "Shorten the task and remove control characters.")
+    chain = [public["name"]]
+    if args.forward:
+        previous = bridge_file(root / "bridge-received.json", {}).get(str(uuid.UUID(args.forward)), {})
+        if (authority.get("liaison") != args.sender or previous.get("liaison") != args.sender
+                or not bridge_chain(previous.get("chain"), public["name"])):
+            raise AgentError("invalid_forward", "Only the liaison can forward this received task.", "Use the task ID in the received source line.")
+        chain = previous["chain"]
+    chain = [*chain, peer["name"]]
+    if not bridge_chain(chain, peer["name"]):
+        raise AgentError("forward_limit", "This task cannot be forwarded again.", "A task can be forwarded twice and cannot return to a group in its chain.")
+    folder = root / "bridge-pending"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if len(list(folder.glob("*.json"))) >= 24:
+        raise AgentError("inbox_full", "The cross-group outbox is full.", "Wait for the user to review pending tasks.")
+    task = str(uuid.uuid4())
+    atomic_json(folder / (task + ".json"), {"id": task, "sender": args.sender, "to": key, "grant": grant,
+                                            "text": args.text, "chain": chain, "createdAt": int(time.time())})
+    return {"id": task, "status": "pending", "next": "Wait for user approval. No reply is required."}, [task + " · pending"]
+
+
 def app(action, group_id, payload):
     base = Path.home() / ".local/share/happiest/tied"
     group_id = str(uuid.UUID(group_id))
@@ -588,6 +891,9 @@ def app(action, group_id, payload):
             raise ValueError("Open the Tied group again before adding hosts.")
         print(json.dumps(host_action(root, action, payload), ensure_ascii=False))
         return
+    if (action == "read" and "groupHosts" in payload and manifest.exists() and not (root / "disabled").exists()
+            and version(root / "exchange.approval.py") <= VERSION and version(base / "context.approval.py") <= VERSION):
+        sync_group_hosts(root, [clean_host(host) for host in payload["groupHosts"]])
     with (base / ".membership.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if action == "remove_session":
@@ -610,10 +916,18 @@ def app(action, group_id, payload):
         if action == "ensure" and disabled.exists():
             print(json.dumps({"initialized": False, "version": VERSION}))
             return
-        if action in ("setup", "ensure", "disable") and not (action == "ensure" and manifest.exists()):
+        if action in ("setup", "ensure", "join", "disable") and not (action == "ensure" and manifest.exists()):
             previous = read_json(manifest) if manifest.exists() else {}
-            if action in ("setup", "ensure"):
-                members = payload["members"]
+            if action != "disable":
+                if action == "join":
+                    peer, member = payload["peer"], payload["member"]
+                    if disabled.exists() or not isinstance(previous, dict) or peer not in previous or len(previous) < 2:
+                        raise ValueError("The current Tied group is no longer available.")
+                    if len(previous) >= 24 or member in previous:
+                        raise ValueError("The current Tied group cannot accept this member.")
+                    members = {**previous, member: payload["role"]}
+                else:
+                    members = payload["members"]
                 for session in members:
                     reference = index / (session + ".json")
                     try:
@@ -661,6 +975,9 @@ def app(action, group_id, payload):
             return
         members = read_json(manifest)
         routes = read_routes(root)
+        if action.startswith("bridge_"):
+            print(json.dumps(bridge_app(root, action, payload, members), ensure_ascii=False))
+            return
         if action in ("memory_refresh", "memory_save", "memory_undo"):
             if needs_upgrade:
                 raise ValueError("Open Tied settings again to update Monitor.")
@@ -778,6 +1095,7 @@ def agent(root=None, argv=None):
     send = actions.add_parser("send")
     send.add_argument("--to", required=True)
     send.add_argument("--text", required=True)
+    send.add_argument("--forward", help="ID of a task received by this group’s liaison")
     for action in (team, status, send):
         action.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     try:
@@ -808,9 +1126,18 @@ def agent_action(root, args):
             hosts = [{"name": host["name"], "ssh": shlex.join(host_command(host)), "note": host["note"]}
                      for host in read_hosts(root) if host.get("status") == "ok"]
             next_step = "Use a recipient ID with status --of or send --to." if recipients else "Ask the user to review this group's allowed routes."
-            result = {"members": members, "recipients": list(recipients), "routes": routes, "hosts": hosts, "next": next_step}
-            return result, [key + (" · " + " ".join(role.split()) if role else "") for key, role in recipients.items()]
+            bridges = [{"name": p["name"], "description": p["description"], "role": p["role"]}
+                       for p in bridge_file(root / "bridges.json", {}).get("targets", {}).values()]
+            if bridges:
+                next_step = "Use a recipient ID or @group with status --of or send --to."
+            result = {"members": members, "recipients": list(recipients), "routes": routes, "hosts": hosts, "bridges": bridges, "next": next_step}
+            lines = [key + (" · " + " ".join(role.split()) if role else "") for key, role in recipients.items()]
+            return result, lines + [f"@{p['name']} · {p['role']} · {p['description']}" for p in bridges]
         target = args.of if args.action == "status" else args.to
+        if target.startswith("@"):
+            return bridge_agent(root, members, args, target)
+        if getattr(args, "forward", None):
+            raise AgentError("invalid_forward", "Forwarding requires a bridge.", "Choose an allowed @group.")
         if target not in members or target == args.sender or not permits(members, routes, args.sender, target):
             raise AgentError("invalid_recipient", "This recipient is unavailable from your session.", "Run team and select an allowed recipient ID.")
         if args.action == "send":

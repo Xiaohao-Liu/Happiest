@@ -63,17 +63,19 @@ def location(agent, create=False):
     return under_home(relative, create)
 
 
-def summary(data):
+def frontmatter(data):
     text = data.decode("utf-8-sig")
     match = re.match(r"---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
-    if not match:
-        return ""
-    result = re.search(r"^description[ \t]*:[ \t]*(.*)$", match[1], re.M)
+    return match[1].replace("\r\n", "\n") if match else ""
+
+
+def summary(header):
+    result = re.search(r"^description[ \t]*:[ \t]*(.*)$", header, re.M)
     if not result:
         return ""
     value = result[1].strip()
     if value.startswith((">", "|")):
-        rest = match[1][result.end():].splitlines()
+        rest = header[result.end():].splitlines()
         lines = []
         for line in rest:
             if line and not line[0].isspace():
@@ -81,6 +83,27 @@ def summary(data):
             lines.append(line.strip())
         value = " ".join(line for line in lines if line)
     return " ".join(value.strip("'\"").split())[:240]
+
+
+def skill_version(header):
+    value_pattern = r"""[ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s#]+))[ \t]*(?:#.*)?$"""
+    top = re.search(r"^version[ \t]*:" + value_pattern, header, re.M)
+    if not top:
+        block = re.search(r"^metadata[ \t]*:[ \t]*(?:#[^\n]*)?\r?\n((?:[ \t]+[^\n]*(?:\n|$))*)", header, re.M)
+        if block:
+            levels = [len(line) - len(line.lstrip(" ")) for line in block[1].splitlines() if line.strip() and not line.lstrip().startswith("#")]
+            if levels:
+                top = re.search(r"^" + " " * min(levels) + r"version[ \t]*:" + value_pattern, block[1], re.M)
+    if top:
+        value = next(value for value in top.groups() if value is not None)
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}", value):
+            return value
+    return None
+
+
+def manifest_metadata(data):
+    header = frontmatter(data)
+    return {"description": summary(header), "version": skill_version(header)}
 
 
 def canonical_files(folder, skip_private=True):
@@ -135,7 +158,7 @@ def metadata(files):
         digest.update(path.encode() + b"\0" + bytes([executable]))
         digest.update(len(data).to_bytes(8, "big"))
         digest.update(data)
-    return {"hash": digest.hexdigest(), "description": summary(next(data for path, _, data in files if path == "SKILL.md")),
+    return {"hash": digest.hexdigest(), **manifest_metadata(next(data for path, _, data in files if path == "SKILL.md")),
             "files": [path for path, _, _ in files]}
 
 
@@ -196,7 +219,7 @@ def scan(payload):
                     row.update(state=state, hash=current)
                     if not entry.is_symlink() and not manifest.is_symlink() and manifest.is_file():
                         with manifest.open("rb") as file:
-                            row["description"] = summary(file.read(256 * 1024))
+                            row.update(manifest_metadata(file.read(256 * 1024)))
             except (OSError, ValueError) as error:
                 row["error"] = str(error)
             rows.append(row)
@@ -290,7 +313,7 @@ def run(payload):
                 raise ValueError("Skill 符号链接指向用户级 Skills 目录之外。")
             folder = resolved
         files, skipped = canonical_files(folder)
-        return {"archive": pack(files), "hash": metadata(files)["hash"], "skipped": skipped}
+        return {**metadata(files), "archive": pack(files), "skipped": skipped}
     with locked():
         state, current = check_state(folder, payload["owner"], payload.get("hash"))
         if action == "remove":
@@ -299,7 +322,7 @@ def run(payload):
                     folder.rename(Path(temp) / "old")
             return {}
         if action == "acknowledge":
-            if state != "modified" or not current or current != payload.get("expected"):
+            if not current or current != payload.get("expected"):
                 raise ValueError("目标 Skill 已变更，请刷新后再确认。")
             marker = {"source": payload["owner"], "hash": current, "libraryHash": payload["hash"],
                       "installedAt": int(time.time())}
@@ -322,6 +345,10 @@ def run(payload):
             raise ValueError("目标 Agent 不可用或已存在同名 Skill。")
         elif state == "modified" and (not payload.get("overwrite") or current != payload.get("expected")):
             raise ValueError("目标 Skill 已变更，请刷新后再确认覆盖。")
+        if payload.get("automatic") and folder.exists():
+            saved, skipped = canonical_files(folder)
+            if skipped or metadata(saved)["hash"] != payload.get("expected"):
+                raise ValueError("Skill 已变更或包含排除文件，请检查后手动处理。")
         files = unpack(payload["archive"])
         if agent == "library" and payload.get("rename"):
             new_name = name(payload["name"])

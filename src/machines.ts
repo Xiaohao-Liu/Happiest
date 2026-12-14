@@ -5,10 +5,10 @@ import { uiText } from "./ui-language";
 
 export type SessionActivity = "idle" | "running" | "background" | "waiting" | "unknown";
 export type Session = { id: string; agentSessionId?: string; title: string | null; createdAt: number | null; agent: Agent; cwd: string; attached: boolean; exited: boolean; activity?: SessionActivity; waitingReason?: WaitingReason; activitySource?: "cli" | "terminal" | "unavailable"; completionToken?: string; instruction?: string; windowCols?: number | null };
-export type Endpoint = { host: string; port: string; username: string; local?: boolean; sshAlias?: string; proxyJump?: string };
-export type Profile = Endpoint & { remembered: boolean; name?: string; updatedAt?: number; syncMac?: boolean };
+export type Endpoint = { host: string; port: string; username: string; local?: boolean; sshAlias?: string; proxyJump?: string; gatewayId?: string };
+export type Profile = Endpoint & { remembered: boolean; name?: string; updatedAt?: number; syncMac?: boolean; machineGroup?: string };
 export type TmuxInstall = { command: string | null };
-export type SessionListing = { sessions: Session[]; tmuxInstall: TmuxInstall | null; agents?: AgentAvailability };
+export type SessionListing = { sessions: Session[]; tmuxInstall: TmuxInstall | null; agents?: AgentAvailability; guardedTiedPaste?: boolean };
 
 export const endpointKey = "happiest.endpoint";
 export const profilesKey = "happiest.profiles";

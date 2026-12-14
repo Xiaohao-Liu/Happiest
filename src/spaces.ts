@@ -91,10 +91,15 @@ export function mergeWorkspaceTies<T, S extends Spaces<T>>(current: S, incoming:
     const { id } = group;
     const previous = tieEdits[id] ?? 0;
     const revision = incoming.tieEdits?.[id] ?? 0;
-    if (revision > (tieRemovals[id] ?? -1) && (revision > previous || revision === previous && !groups.has(id)) &&
+    if (revision <= (tieRemovals[id] ?? -1)) continue;
+    const saved = groups.get(id);
+    if ((revision > previous || revision === previous && !saved) &&
         group.members.every(({ key }) => base.assignments[key] || other.assignments[key])) {
-      groups.set(id, group);
+      groups.set(id, withTiedExternal(group, group.external ?? saved?.external));
       if (revision > 0) tieEdits[id] = revision;
+    } else if (revision === previous && saved && !saved.external && group.external) {
+      // Older snapshots can omit the profile without changing the group's revision.
+      groups.set(id, withTiedExternal(saved, group.external));
     }
   }
   for (const [id, revision] of Object.entries(tieRemovals)) {
@@ -122,6 +127,12 @@ export function mergeWorkspaceTies<T, S extends Spaces<T>>(current: S, incoming:
     });
   const active = validSpaces.has(current.active) ? current.active : defaultSpace;
   return { ...base, active, assignments, ties, tieEdits, tieRemovals };
+}
+
+function withTiedExternal(group: TiedGroup, external: TiedGroup["external"]) {
+  if (!external) return group;
+  return { ...group, external: external.liaison && !group.members.some(({ key }) => key === external.liaison)
+    ? { ...external, liaison: "" } : external };
 }
 
 export function noteTieEdits<T>(previous: Spaces<T>, changed: Spaces<T>, revision: number) {

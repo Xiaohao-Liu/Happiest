@@ -42,15 +42,15 @@ export function MonitorFields({ value, change, agents, seedGoal, children }: {
       <input type="checkbox" role="switch" checked={value.enabled}
         onChange={(event) => change({ ...value, enabled: event.target.checked })} /></label>
     <div className="settings-row monitor-controls"><span>{uiText("模型", "Model")}</span>
-      <SelectField value={value.provider} aria-label={uiText("Monitor 模型", "Monitor model")}
-        disabled={!value.enabled} onChange={(event) => {
-          const provider = event.target.value as MonitorProvider;
+      <SelectField value={value.provider} label={uiText("Monitor 模型", "Monitor model")}
+        disabled={!value.enabled} onChange={(selected) => {
+          const provider = selected as MonitorProvider;
           change({ ...value, provider, model: modelIds[provider] });
-        }}>
-        {(Object.keys(monitorModels) as MonitorProvider[]).map((provider) => <option key={provider} value={provider}
-          disabled={agents?.[provider] === false}>{monitorModels[provider]} · {modelIds[provider]}{agents?.[provider] === false
-            ? uiText("（CLI 未安装）", " (CLI missing)") : ""}</option>)}
-      </SelectField>
+        }}
+        options={(Object.keys(monitorModels) as MonitorProvider[]).map((provider) => ({
+          value: provider, label: monitorModels[provider], disabled: agents?.[provider] === false,
+          description: modelIds[provider] + (agents?.[provider] === false ? uiText(" · CLI 未安装", " · CLI missing") : ""),
+        }))} />
     </div>
     {seedGoal && value.enabled && <label className="monitor-goal">{uiText("项目目标（可选）", "Project goal (optional)")}
       <textarea rows={2} maxLength={1200} value={value.goal} onChange={(event) => change({ ...value, goal: event.target.value })}

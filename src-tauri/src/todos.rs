@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::future::Future;
-use tauri::{ipc::Channel, AppHandle, State};
+use std::sync::Mutex;
+use tauri::{ipc::Channel, AppHandle, State, Window};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{lan::LanState, AppState, SshError};
@@ -32,7 +34,25 @@ pub(crate) struct SharedTodos {
 }
 
 #[derive(Default)]
-pub(crate) struct Watch(std::sync::Mutex<Option<(uuid::Uuid, oneshot::Sender<()>)>>);
+pub(crate) struct Watch(Mutex<HashMap<String, Subscription>>);
+
+struct Subscription {
+    id: uuid::Uuid,
+    _stop: oneshot::Sender<()>,
+}
+
+impl Watch {
+    fn stop(&self, window: &str, id: Option<uuid::Uuid>) {
+        let mut active = self.0.lock().unwrap();
+        if active.get(window).is_some_and(|watch| id.is_none_or(|id| watch.id == id)) {
+            active.remove(window);
+        }
+    }
+
+    pub(crate) fn close_window(&self, window: &str) {
+        self.stop(window, None);
+    }
+}
 
 #[tauri::command]
 pub(crate) async fn todos_action(
@@ -46,13 +66,13 @@ pub(crate) async fn todos_action(
 
 #[tauri::command]
 pub(crate) fn todos_watch(
-    state: State<'_, AppState>, lan: State<'_, LanState>, watch: State<'_, Watch>,
+    window: Window, state: State<'_, AppState>, lan: State<'_, LanState>, watch: State<'_, Watch>,
     machine_id: String, paired: bool, id: String, events: Channel<WatchEvent>,
 ) -> Result<(), SshError> {
     let id = uuid::Uuid::parse_str(&id).map_err(|_| "无效的 Todos 订阅。")?;
     let link = paired.then(|| lan.link()).transpose()?;
     let machine = (!paired).then(|| state.machine(&machine_id)).transpose()?;
-    start_watch(&watch, id, events, move |send| async move {
+    start_watch(&watch, window.label(), id, events, move |send| async move {
         if let Some(link) = link {
             crate::lan::watch_todos(link, send).await
         } else {
@@ -77,19 +97,19 @@ pub(crate) fn todos_phone_cache(app: AppHandle, lan: State<'_, LanState>) -> Opt
 
 #[tauri::command]
 pub(crate) fn todos_phone_watch(
-    app: AppHandle, lan: State<'_, LanState>, watch: State<'_, Watch>, id: String, events: Channel<WatchEvent>,
+    app: AppHandle, window: Window, lan: State<'_, LanState>, watch: State<'_, Watch>, id: String, events: Channel<WatchEvent>,
 ) -> Result<(), SshError> {
     let id = uuid::Uuid::parse_str(&id).map_err(|_| "无效的 Todos 订阅。")?;
     let link = lan.link()?;
-    start_watch(&watch, id, events, move |send| crate::lan::watch_shared_todos(app, link, send));
+    start_watch(&watch, window.label(), id, events, move |send| crate::lan::watch_shared_todos(app, link, send));
     Ok(())
 }
 
 fn start_watch<F: Future<Output = Result<(), SshError>> + Send + 'static>(
-    watch: &Watch, id: uuid::Uuid, events: Channel<WatchEvent>, subscribe: impl FnOnce(mpsc::Sender<Value>) -> F,
+    watch: &Watch, window: &str, id: uuid::Uuid, events: Channel<WatchEvent>, subscribe: impl FnOnce(mpsc::Sender<Value>) -> F,
 ) {
     let (stop, mut stopped) = oneshot::channel();
-    *watch.0.lock().unwrap() = Some((id, stop));
+    watch.0.lock().unwrap().insert(window.to_owned(), Subscription { id, _stop: stop });
     let (send, mut receive) = mpsc::channel(8);
     let stream = subscribe(send);
     tauri::async_runtime::spawn(async move {
@@ -116,12 +136,9 @@ fn start_watch<F: Future<Output = Result<(), SshError>> + Send + 'static>(
 }
 
 #[tauri::command]
-pub(crate) fn todos_unwatch(watch: State<'_, Watch>, id: String) {
+pub(crate) fn todos_unwatch(window: Window, watch: State<'_, Watch>, id: String) {
     let Ok(id) = uuid::Uuid::parse_str(&id) else { return; };
-    let mut current = watch.0.lock().unwrap();
-    if current.as_ref().is_some_and(|(active, _)| *active == id) {
-        current.take();
-    }
+    watch.stop(window.label(), Some(id));
 }
 
 #[cfg(desktop)]
@@ -157,5 +174,83 @@ pub(crate) async fn watch_local(send: mpsc::Sender<Value>) -> Result<(), SshErro
         // Coalesce notifications from an atomic rename and its metadata update.
         tokio::time::sleep(std::time::Duration::from_millis(70)).await;
         while signals.try_recv().is_ok() {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tauri::ipc::InvokeResponseBody;
+    use tokio::sync::watch as source;
+
+    fn subscribe(
+        watchers: &Watch,
+        window: &str,
+        updates: source::Receiver<Value>,
+    ) -> (uuid::Uuid, mpsc::UnboundedReceiver<Value>) {
+        let id = uuid::Uuid::new_v4();
+        let (send, receive) = mpsc::unbounded_channel();
+        let events = Channel::new(move |event| {
+            if let InvokeResponseBody::Json(raw) = event {
+                let event: Value = serde_json::from_str(&raw).unwrap();
+                let _ = send.send(event["snapshot"].clone());
+            }
+            Ok(())
+        });
+        start_watch(watchers, window, id, events, move |send| async move {
+            let mut updates = updates;
+            loop {
+                let snapshot = updates.borrow_and_update().clone();
+                if send.send(snapshot).await.is_err() { break; }
+                tokio::select! {
+                    _ = send.closed() => break,
+                    changed = updates.changed() => if changed.is_err() { break; },
+                }
+            }
+            Ok(())
+        });
+        (id, receive)
+    }
+
+    async fn next_snapshot(recv: &mut mpsc::UnboundedReceiver<Value>, window: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), recv.recv()).await.ok().flatten()
+            .unwrap_or_else(|| panic!("{window} did not receive its Todos snapshot"))
+    }
+
+    #[tokio::test]
+    async fn main_and_secondary_todos_subscribers_both_receive_plans() {
+        let snapshot = if let Ok(path) = std::env::var("HAPPIEST_TEST_TODOS_SNAPSHOT") {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        } else {
+            serde_json::json!({"content": {
+                "version": 2, "date": "2026-12-09",
+                "items": [{"id":"today", "time":"09:00-10:00", "title":"Write report"}],
+                "plans": [{"date":"2026-12-12", "summary":"Review report"}]
+            }, "done": [], "updatedAt": 1})
+        };
+        let watchers = Watch::default();
+        let (updates, _) = source::channel(snapshot.clone());
+        let (main_id, mut main) = subscribe(&watchers, "main", updates.subscribe());
+        assert_eq!(next_snapshot(&mut main, "main alone").await, snapshot);
+
+        let (old_secondary, mut secondary) = subscribe(&watchers, "workbench-test", updates.subscribe());
+        assert_eq!(next_snapshot(&mut secondary, "secondary").await, snapshot);
+        let mut newer = snapshot;
+        newer["updatedAt"] = serde_json::json!(newer["updatedAt"].as_u64().unwrap() + 1);
+        updates.send(newer.clone()).unwrap();
+        assert_eq!(next_snapshot(&mut main, "main with secondary open").await, newer);
+        assert_eq!(next_snapshot(&mut secondary, "secondary after update").await, newer);
+
+        // A delayed cleanup from an old subscription must leave its replacement and other windows alone.
+        let (_, mut replacement) = subscribe(&watchers, "workbench-test", updates.subscribe());
+        watchers.stop("workbench-test", Some(old_secondary));
+        watchers.stop("workbench-test", Some(main_id));
+        assert_eq!(next_snapshot(&mut replacement, "replacement").await, newer);
+        watchers.close_window("workbench-test");
+        assert!(tokio::time::timeout(Duration::from_secs(2), replacement.recv()).await.unwrap().is_none());
+        newer["updatedAt"] = serde_json::json!(newer["updatedAt"].as_u64().unwrap() + 1);
+        updates.send(newer.clone()).unwrap();
+        assert_eq!(next_snapshot(&mut main, "main after secondary has closed").await, newer);
     }
 }

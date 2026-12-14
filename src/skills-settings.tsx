@@ -6,13 +6,13 @@ import { agentNames, type Agent } from "./agents";
 import "./skills-settings.css";
 
 export type SkillsDevice = { id: string; label: string; online: boolean };
-type Skill = { name: string; description: string; files?: string[]; skipped?: number; error?: string };
+type Skill = { name: string; description: string; version?: string | null; files?: string[]; skipped?: number; error?: string };
 type Target = { name: string; machine: string; agent: Agent };
 type RemoteSkill = Skill & { agent: Agent; state: string; hash?: string };
 type Board = {
   library: Skill[]; machines: SkillsDevice[];
   remotes: Record<string, { rows?: RemoteSkill[]; supported?: Record<string, boolean>; error?: unknown }>;
-  targets: Target[]; trusted?: string[]; errors?: { target: Target; error: unknown }[];
+  targets: Target[]; trusted?: string[]; errors?: { target: Target; error: unknown }[]; versionConflicts?: string[];
 };
 type Operation =
   | { kind: "read" | "open"; name?: string }
@@ -72,7 +72,7 @@ export function useSkills(desktop: boolean, visible: boolean, devices: SkillsDev
   useEffect(() => {
     if (!visible) return;
     const refresh = () => {
-      if (!document.hidden && queued.current === 0) void run({ kind: "read" });
+      if (!document.hidden && queued.current === 0) void run({ kind: desktop ? "sync" : "read" });
     };
     refresh();
     const poll = window.setInterval(refresh, 30_000);
@@ -118,6 +118,7 @@ export function SkillsSettings({ controller }: { controller: ReturnType<typeof u
   const [destination, setDestination] = useState("");
   const [review, setReview] = useState<Review>();
   const selected = board.library.find(item => item.name === name) ?? board.library[0];
+  const ambiguous = !!selected && board.versionConflicts?.includes(selected.name);
   const imports = board.machines.flatMap(machine => (board.remotes[machine.id]?.rows ?? []).map(item => ({ machine, item })))
     .filter(({ machine, item }) => [machine.label, item.name, item.description].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   const pending = board.targets.filter(target => ["pending", "missing"].includes(installed(board, target))).length;
@@ -163,7 +164,7 @@ export function SkillsSettings({ controller }: { controller: ReturnType<typeof u
         <div className="skills-import-results">{imports.map(({ machine, item }) => <button type="button" className="compact" disabled={busy}
           key={JSON.stringify([machine.id, item.agent, item.name])} onClick={() => {
             setSource({ machine: machine.id, agent: item.agent, name: item.name }); setDestination(item.name);
-          }}>{item.name}<small>{machine.label} · {agentNames[item.agent]}</small></button>)}</div>
+          }}>{item.name}<small>{[machine.label, agentNames[item.agent], item.version].filter(Boolean).join(" · ")}</small></button>)}</div>
         {source && <form onSubmit={event => {
           event.preventDefault();
           void run({ kind: "import", ...source, destination, overwrite: clash }).then(ok => {
@@ -188,6 +189,8 @@ export function SkillsSettings({ controller }: { controller: ReturnType<typeof u
         <div className="skills-detail">
           <div className="settings-heading"><h3>{selected.name}</h3>{desktop && <button type="button" className="compact"
             disabled={busy} onClick={() => void run({ kind: "open", name: selected.name })}><FolderOpen />Finder</button>}</div>
+          <p className="settings-note">{uiText("库版本", "Library version")} · {selected.version || uiText("未标注", "Unspecified")}</p>
+          {ambiguous && <p className="settings-note" role="status">{uiText("最高版本相同，但内容不同。请手动选择保留哪一份。", "The newest copies share a version but differ. Choose which copy to keep.")}</p>}
           {selected.description && <p className="skills-description" title={selected.description}>{selected.description}</p>}
           {selected.error && <p className="detail-inline-error">{selected.error}</p>}
           {!!selected.skipped && <p className="settings-note">{uiText("同步时跳过疑似凭据。", "Suspected credentials are excluded.")}</p>}
@@ -200,17 +203,18 @@ export function SkillsSettings({ controller }: { controller: ReturnType<typeof u
                 const target = { name: selected.name, machine: machine.id, agent };
                 const state = installed(board, target);
                 const enabled = targetEnabled(target);
+                const remote = board.remotes[target.machine]?.rows?.find(row => row.name === target.name && row.agent === target.agent);
                 return <td key={agent} data-skill-state={state}>
                   {desktop && <input type="checkbox" checked={enabled}
                     disabled={busy || Boolean(selected.error) || (!enabled && ["unsupported", "conflict"].includes(state))}
                     aria-label={machine.label + " · " + agentNames[agent]} onChange={event => toggle(target, event.target.checked)} />}
-                  <small>{statusLabel(state)}</small>
-                  {state === "modified" && enabled && desktop && [false, true].map(useLibrary => <button type="button" className="text-button"
+                  <small>{statusLabel(state)}{remote && " · " + (remote.version || uiText("未标注", "Unspecified"))}</small>
+                  {(state === "modified" || (ambiguous && state === "pending")) && enabled && desktop && [false, true].map(useLibrary => <button type="button" className="text-button"
                     key={Number(useLibrary)} disabled={busy} onClick={() => setReview({
                       text: useLibrary ? uiText("用库中的版本覆盖目标上的修改？", "Replace the changes on the target with the library copy?")
                         : uiText("用目标上的版本替换库中的 Skill？", "Replace the library copy with the changed version?"),
                       operation: { kind: "resolve", ...target, useLibrary,
-                        expected: board.remotes[target.machine]?.rows?.find(row => row.name === target.name && row.agent === target.agent)?.hash },
+                        expected: remote?.hash },
                     })}>{useLibrary ? uiText("用库覆盖", "Replace target") : uiText("拉回库", "Import changes")}</button>)}
                 </td>;
               })}</tr>)}</tbody>

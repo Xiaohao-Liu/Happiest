@@ -4,9 +4,11 @@ use crate::{
     AppState, SshError,
 };
 use futures_util::{stream, StreamExt};
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    cmp::Ordering,
     collections::{BTreeSet, HashMap},
     path::PathBuf,
 };
@@ -144,6 +146,70 @@ fn row_state(scan: &Value, name: &str, agent: &str) -> &'static str {
     }
 }
 
+fn skill_version(row: &Value) -> Option<Version> {
+    let raw = row["version"].as_str()?;
+    let raw = raw.strip_prefix('v').unwrap_or(raw);
+    let suffix = raw.find(['-', '+']).unwrap_or(raw.len());
+    let (core, tail) = raw.split_at(suffix);
+    let segments = core.split('.').count();
+    if segments > 3 || (segments < 3 && !tail.is_empty()) { return None; }
+    Version::parse(&format!("{core}{}{tail}", ".0".repeat(3 - segments))).ok()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Newest<'a> { Library, Target(&'a Target), Ambiguous }
+
+fn newest_copy<'a, 'b>(library: &Value, candidates: impl Iterator<Item = (&'a Target, &'b Value)>) -> Newest<'a> {
+    let (Some(mut version), Some(mut hash)) = (skill_version(library), library["hash"].as_str()) else {
+        return Newest::Library;
+    };
+    let mut winner = Newest::Library;
+    let mut ambiguous = false;
+    for (target, remote) in candidates {
+        let (Some(candidate), Some(candidate_hash)) = (skill_version(remote), remote["hash"].as_str()) else { continue };
+        match candidate.cmp_precedence(&version) {
+            Ordering::Greater => {
+                winner = Newest::Target(target);
+                ambiguous = false;
+                version = candidate;
+                hash = candidate_hash;
+            }
+            Ordering::Equal if candidate_hash != hash => {
+                // A clean copy awaiting a library update is not an independent edit.
+                if winner != Newest::Library || remote["state"] == "modified" {
+                    ambiguous = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if ambiguous { Newest::Ambiguous } else { winner }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(machine: &str) -> Target {
+        Target { name: "example".into(), machine: machine.into(), agent: "codex".into() }
+    }
+
+    #[test]
+    fn selects_the_highest_known_version_and_holds_divergent_copies() {
+        let library = json!({"version":"v1.9", "hash":"library"});
+        let first = target("first");
+        let second = target("second");
+        let newer = json!({"version":"1.10.0-rc.1", "hash":"candidate","state":"modified"});
+        let newest = json!({"version":"1.10", "hash":"release","state":"pending"});
+        assert_eq!(newest_copy(&library, [(&second, &newest), (&first, &newer)].into_iter()), Newest::Target(&second));
+        let same_version_edit = json!({"version":"1.10.0+rebuild", "hash":"other","state":"modified"});
+        assert_eq!(newest_copy(&library, [(&first, &newest), (&second, &same_version_edit)].into_iter()), Newest::Ambiguous);
+        assert_eq!(newest_copy(&newest, [(&first, &same_version_edit)].into_iter()), Newest::Ambiguous);
+        assert_eq!(newest_copy(&json!({"hash":"local"}), [(&first, &newest)].into_iter()), Newest::Library);
+        assert_eq!(newest_copy(&newest, [(&first, &newer)].into_iter()), Newest::Library);
+    }
+}
+
 fn update_row(scan: &mut Value, name: &str, agent: &str, new: Option<Value>) {
     let Some(rows) = scan["rows"].as_array_mut() else {
         return;
@@ -160,11 +226,13 @@ async fn write_target(
     target: &Target,
     archive: &Value,
     expected: Option<&Value>,
+    automatic: bool,
 ) -> Result<Value, SshError> {
     host.skills_helper(json!({
         "action": "write", "agent": target.agent, "name": target.name, "owner": cfg.owner,
         "archive": archive["archive"], "hash": archive["hash"], "expected": expected,
         "overwrite": expected.is_some(),
+        "automatic": automatic,
     }))
     .await
 }
@@ -173,6 +241,25 @@ async fn source_archive(config: &Config, name: &str) -> Result<Value, SshError> 
     Machine::local()
         .skills_helper(json!({"action":"read","agent":"library","name":name,"owner":config.owner}))
         .await
+}
+
+async fn promote_newest(host: &Machine, config: &Config, target: &Target, remote: &Value, library: &Value) -> Result<Value, SshError> {
+    let archive = host.skills_helper(json!({
+        "action":"read", "agent":target.agent, "name":target.name, "owner":config.owner,
+        "managed":true, "expected":remote["hash"],
+    })).await?;
+    if archive["hash"] != remote["hash"] || archive["version"] != remote["version"] || archive["skipped"] != 0 {
+        return Err("目标 Skill 已变更或包含排除文件，请检查后手动处理。".into());
+    }
+    Machine::local().skills_helper(json!({
+        "action":"write", "agent":"library", "name":target.name, "owner":config.owner,
+        "archive":archive["archive"], "overwrite":true, "expected":library["hash"], "automatic":true,
+    })).await
+}
+
+fn synced_row(target: &Target, content: &Value) -> Value {
+    json!({"name":target.name,"agent":target.agent,"state":"synced","hash":content["hash"],
+        "description":content["description"],"version":content["version"]})
 }
 
 fn target_for(
@@ -298,14 +385,14 @@ pub(crate) async fn skills_action(
                 .skills_helper(json!({"action":"scan","hashes":{},"owner":config.owner}))
                 .await?;
             let row = find_row(&remote, &target.name, &target.agent)
-                .filter(|row| row["state"] == "modified")
+                .filter(|row| matches!(row["state"].as_str(), Some("modified" | "pending")))
                 .ok_or("该目标没有可处理的修改，请刷新。")?;
             if row["hash"].as_str() != expected.as_deref() {
                 return Err("目标 Skill 已变更，请刷新后再确认。".into());
             }
             if use_library {
                 let archive = source_archive(&config, &target.name).await?;
-                write_target(&host, &config, &target, &archive, Some(&row["hash"])).await?;
+                write_target(&host, &config, &target, &archive, Some(&row["hash"]), false).await?;
             } else {
                 if expected.is_none() {
                     return Err("目标含有无法读取的内容，不能拉回库。".into());
@@ -344,7 +431,7 @@ pub(crate) async fn skills_action(
         Operation::Read => {}
     }
 
-    let library = Machine::local()
+    let mut library = Machine::local()
         .skills_helper(json!({"action":"scan","library":true}))
         .await?;
     let hashes: HashMap<_, _> = rows(&library)
@@ -372,22 +459,93 @@ pub(crate) async fn skills_action(
         .collect()
         .await;
 
-    let mut errors = Vec::new();
-    let mut archives = HashMap::new();
     let selected = |target: &Target| {
         synchronize.contains(&target.machine)
             && only_target.as_ref().is_none_or(|only| only == target)
     };
-    for target in config.targets.iter().filter(|target| selected(target)) {
+    let mut errors = Vec::new();
+    let mut promoted = BTreeSet::new();
+    let mut blocked = BTreeSet::new();
+    let mut version_conflicts = BTreeSet::new();
+    let selected_names: BTreeSet<_> = config.targets.iter().filter(|target| selected(target))
+        .map(|target| target.name.as_str()).collect();
+    for item in library["rows"].as_array_mut().into_iter().flatten() {
+        let Some(name) = item["name"].as_str() else { continue };
+        let candidates = config.targets.iter()
+            .filter(|target| target.name == name && config.trusted.contains(&target.machine))
+            .filter_map(|target| {
+                let scan = remotes.get(&target.machine)?;
+                if !matches!(row_state(scan, name, &target.agent), "modified" | "pending") { return None; }
+                let remote = find_row(scan, name, &target.agent)?;
+                remote.get("error").is_none().then_some((target, remote))
+            });
+        let target = match newest_copy(item, candidates) {
+            Newest::Library => continue,
+            Newest::Target(target) if selected_names.contains(name) => target,
+            Newest::Target(_) => continue,
+            Newest::Ambiguous => {
+                blocked.insert(name.to_owned());
+                version_conflicts.insert(name.to_owned());
+                continue;
+            }
+        };
+        let Some(remote) = remotes.get(&target.machine).and_then(|scan| find_row(scan, name, &target.agent)) else { continue };
+        let result = async {
+            let host = app_state.machine(&target.machine)?;
+            let content = promote_newest(&host, &config, target, remote, item).await?;
+            let acknowledged = host.skills_helper(json!({
+                "action":"acknowledge","agent":target.agent,"name":name,"owner":config.owner,
+                "expected":remote["hash"],"hash":content["hash"],
+            })).await;
+            Ok::<_, SshError>((content, acknowledged))
+        }.await;
+        match result {
+            Ok((mut content, acknowledged)) => {
+                let name = name.to_owned();
+                content["name"] = json!(name);
+                content["agent"] = json!("library");
+                *item = content;
+                for scan in remotes.values_mut() {
+                    for row in scan["rows"].as_array_mut().into_iter().flatten() {
+                        if row["name"] == name && row["state"] == "synced" { row["state"] = json!("pending"); }
+                    }
+                }
+                match acknowledged {
+                    Ok(_) => {
+                        if let Some(scan) = remotes.get_mut(&target.machine) {
+                            update_row(scan, &name, &target.agent, Some(synced_row(target, item)));
+                        }
+                        promoted.insert(name);
+                    }
+                    Err(error) => {
+                        errors.push(json!({"target":target,"error":error}));
+                        blocked.insert(name);
+                    }
+                }
+            }
+            Err(error) => {
+                errors.push(json!({"target":target,"error":error}));
+                blocked.insert(name.to_owned());
+            }
+        }
+    }
+
+    let mut archives = HashMap::new();
+    for target in config.targets.iter().filter(|target| selected(target) || promoted.contains(&target.name)) {
         let Some(scan) = remotes.get_mut(&target.machine) else {
             continue;
         };
+        let state = row_state(scan, &target.name, &target.agent);
+        let Some(item) = find_row(&library, &target.name, "library").filter(|item| item["hash"].is_string()) else { continue };
+        let remote = find_row(scan, &target.name, &target.agent);
+        let ordering = skill_version(item).zip(remote.and_then(skill_version))
+            .map(|(library, remote)| library.cmp_precedence(&remote));
+        let expected = remote.filter(|row| state == "modified" && ordering == Some(Ordering::Greater) && row["hash"].is_string())
+            .map(|row| &row["hash"]);
         if !config.trusted.contains(&target.machine)
-            || !hashes.contains_key(target.name.as_str())
-            || !matches!(
-                row_state(scan, &target.name, &target.agent),
-                "missing" | "pending"
-            )
+            || blocked.contains(&target.name)
+            || ordering == Some(Ordering::Less)
+            || (!matches!(state, "missing" | "pending") && expected.is_none())
         {
             continue;
         }
@@ -399,7 +557,8 @@ pub(crate) async fn skills_action(
         }
         let result = match &archives[&target.name] {
             Ok(archive) => match app_state.machine(&target.machine) {
-                Ok(host) => write_target(&host, &config, target, archive, None).await,
+                Ok(host) if archive["hash"] == item["hash"] => write_target(&host, &config, target, archive, expected, expected.is_some()).await,
+                Ok(_) => Err("库中的 Skill 已变更，请重新同步。".into()),
                 Err(error) => Err(error),
             },
             Err(error) => Err(error.clone()),
@@ -409,9 +568,7 @@ pub(crate) async fn skills_action(
                 scan,
                 &target.name,
                 &target.agent,
-                Some(json!({
-                    "name":target.name, "agent":target.agent, "state":"synced", "hash":result["hash"], "description":result["description"],
-                })),
+                Some(synced_row(target, &result)),
             ),
             Err(error) => errors.push(json!({"target":target,"error":error})),
         }
@@ -447,7 +604,7 @@ pub(crate) async fn skills_action(
     }
 
     let board = json!({"library":library["rows"],"machines":devices,"remotes":remotes,
-        "targets":config.targets,"trusted":config.trusted,"errors":errors});
+        "targets":config.targets,"trusted":config.trusted,"errors":errors,"versionConflicts":version_conflicts});
     lan::publish_skills(&lan, &board);
     Ok(board)
 }

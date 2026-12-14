@@ -4,6 +4,7 @@ import { PendingButton } from "./async-feedback";
 import { Dialog } from "./dialog";
 import { machineAddress, machineName, type Endpoint, type Profile } from "./machines";
 import { SshChallengeForm, SshConfigPicker, type SshChallenge } from "./machine-connection-options";
+import { GatewayPicker } from "./machine-group-settings";
 import { mobileClient } from "./native";
 import { uiText } from "./ui-language";
 
@@ -31,6 +32,7 @@ export function MachineConnectionForm({
 <Dialog title={machineForm === "add" ? uiText("新增机器", "Add machine") : uiText("连接机器", "Connect to machine")} busy={busy && !challenge} close={challenge ? () => void respondChallenge(null) : closeDialog}>
           {challenge ? <SshChallengeForm key={challenge.id} challenge={challenge} respond={respondChallenge} /> : <form onSubmit={saveConnection}>
             <fieldset disabled={busy}>
+              <GatewayPicker endpoint={endpoint} profiles={profiles} change={changeEndpoint} />
               {machineForm === "connect" ? (
                 <div className="connection-target">
                   <span className="nav-icon"><Server aria-hidden="true" /></span>
@@ -38,7 +40,7 @@ export function MachineConnectionForm({
                 </div>
               ) : (
                 <>
-                  {nativeChrome && <SshConfigPicker profiles={profiles} removed={removed} onChoose={changeEndpoint} />}
+                  {nativeChrome && <SshConfigPicker profiles={profiles} removed={removed} onChoose={(chosen) => changeEndpoint({ ...chosen, gatewayId: endpoint.gatewayId })} />}
                   <label>{uiText("地址", "Address")}<input required autoFocus placeholder={uiText("IP 地址或主机名", "IP address or hostname")} autoCapitalize="none" spellCheck={false}
                     value={endpoint.host} onChange={(event) => changeEndpoint({ ...endpoint, host: event.target.value, proxyJump: undefined, sshAlias: undefined })} /></label>
                   <div className="host-fields">
@@ -83,12 +85,14 @@ export function MachineConnectionForm({
                         onChange={(event) => setPassphrase(event.target.value)} /></label>
                     </>
                   ) : null}
+                  {auth === "password" && <p className="settings-note">{uiText("密码登录成功后，Happiest 会尝试安装本机 SSH 公钥，再验证免密重连。",
+                    "After password login, Happiest tries to install this device’s SSH public key and verify key login.")}</p>}
                   {auth !== "interactive" && keychain && <label className="remember"><input type="checkbox" checked={remember}
                     onChange={(event) => setRemember(event.target.checked)} />{mobileClient ? uiText("在此手机保存 SSH 凭据", "Save SSH credentials on this phone") : uiText("记住到 macOS 钥匙串", "Save to macOS Keychain")}</label>}
                 </>
               ))}
             </fieldset>
-            {machineForm === "add" && <p className="form-hint">{uiText("连接成功后会自动安装该机器缺少的 Agent CLI。", "Missing agent CLIs will be installed automatically after connecting.")}</p>}
+            {machineForm === "add" && !endpoint.gatewayId && <p className="form-hint">{uiText("连接成功后会自动安装该机器缺少的 Agent CLI。", "Missing agent CLIs will be installed automatically after connecting.")}</p>}
             {pendingKey && (
               <div className="dialog-notice security-notice" role="alert">
                 <strong>{pendingKey.changed ? uiText("SSH 主机密钥已变更", "SSH host key changed") : uiText("核对 SSH 主机指纹", "Verify SSH host fingerprint")}</strong>
