@@ -31,11 +31,11 @@ Let Claude Code review, Codex implement, and Antigravity research. Each keeps it
 
 ```mermaid
 flowchart LR
-  subgraph A["Release group · Mac · weather-api"]
+  subgraph A["Payments · Mac · checkout-service"]
     Claude["Claude Code · Reviewer"]
     Codex["Codex · Builder"]
   end
-  subgraph B["Delivery group · Linux · benchmarks"]
+  subgraph B["Perf Lab · Linux · load tests"]
     Agy["Antigravity · Lead (liaison)"]
     Analyst["Codex · Analyst"]
   end

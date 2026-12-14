@@ -31,11 +31,11 @@
 
 ```mermaid
 flowchart LR
-  subgraph A["Release 组 · Mac · weather-api"]
+  subgraph A["Payments 组 · Mac · checkout-service"]
     Claude["Claude Code · Reviewer"]
     Codex["Codex · Builder"]
   end
-  subgraph B["Delivery 组 · Linux · 性能测试"]
+  subgraph B["Perf Lab 组 · Linux · 压测"]
     Agy["Antigravity · Lead（对接人）"]
     Analyst["Codex · Analyst"]
   end
