@@ -715,7 +715,7 @@ async fn handle(
         Request::AndroidDownload { id } => shared.devices.download(&mut stream, token, id).await,
         Request::MacTerminal { .. } | Request::MacFiles { .. } | Request::MacTodos { .. }
             | Request::WatchMacTodos | Request::WatchSharedTodos | Request::SendSharedTodo { .. }
-            | Request::ReadSkills | Request::ReadTiedBridges | Request::TiedBridgeAction { .. } | Request::TiedSettings { .. } if !terminal_allowed => {
+            | Request::ReadExperiments | Request::ReadSkills | Request::ReadTiedBridges | Request::TiedBridgeAction { .. } | Request::TiedSettings { .. } if !terminal_allowed => {
             protocol::send(
                 &mut stream,
                 &Reply::Err("请重新扫描 Mac 二维码，授权访问本机终端。".into()),
@@ -747,6 +747,10 @@ async fn handle(
         Request::MacFiles { session_id, action } => {
             stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
             super::terminal::serve_files(&mut stream, &session_id, action).await
+        }
+        Request::ReadExperiments => {
+            stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
+            protocol::send(&mut stream, &Reply::Ok(crate::experiments::shared())).await
         }
         Request::MacTodos { action } => {
             let reply = crate::ssh::Machine::local().todos_action(action).await;
@@ -1004,7 +1008,7 @@ mod tests {
         let cert = identity.certificate.clone();
         let acceptor = identity.acceptor().unwrap();
         let key = uuid::Uuid::new_v4();
-        let mac = Profile { gateway_id: None, machine_group: None,
+        let mac = Profile { gateway_id: None, machine_group: None, tailscale: None,
             host: "studio.local".into(),
             port: "22".into(),
             username: "developer".into(),
@@ -1012,7 +1016,7 @@ mod tests {
             name: Some("仅 Mac 本机".into()),
             updated_at: 1,
         };
-        let server = Profile { gateway_id: None, machine_group: None,
+        let server = Profile { gateway_id: None, machine_group: None, tailscale: None,
             host: "server.local".into(),
             port: "22".into(),
             username: "dev".into(),
@@ -1127,6 +1131,9 @@ mod tests {
                 "plans":[{"date":"2026-12-08","summary":"Review"}]},"done":[],"updatedAt":7})),
         };
         assert!(open(None, Request::WatchSharedTodos).await.is_err());
+        assert!(open(None, Request::ReadExperiments).await.is_err());
+        let (_, experiments) = open(Some(token), Request::ReadExperiments).await.unwrap();
+        assert_eq!(experiments, json!({"enabled": false, "records": []}));
         super::super::publish_todos(&state, board.clone());
         super::super::publish_todos(&state, crate::todos::SharedTodos { snapshot: None, ..board.clone() });
         let send_todo = |writer_key| Request::SendSharedTodo {
@@ -1147,7 +1154,7 @@ mod tests {
         assert!(!disabled.enabled && disabled.writer_key.is_none() && disabled.snapshot.is_none());
         drop(stream);
 
-        let profile = Profile { gateway_id: None, machine_group: None,
+        let profile = Profile { gateway_id: None, machine_group: None, tailscale: None,
             host: "phone-server.local".into(),
             port: "2222".into(),
             username: "dev".into(),

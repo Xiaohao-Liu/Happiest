@@ -44,7 +44,6 @@ enum Request {
     Read {
         path: String,
     },
-    Compile {},
     Status {
         id: String,
     },
@@ -177,7 +176,7 @@ async fn request(service: &Overleaf, pid: i32, command: Request) -> Result<Value
         Request::Context {} => {
             let binding = &grant.binding;
             let can_propose = binding.live && binding.writable;
-            let mut commands = vec!["context", "tree", "read", "compile", "status"];
+            let mut commands = vec!["context", "tree", "read", "status"];
             if can_propose {
                 commands.extend(["propose", "upload", "delete"]);
             }
@@ -207,7 +206,6 @@ async fn request(service: &Overleaf, pid: i32, command: Request) -> Result<Value
         }
         Request::Tree {} => tree(&grant).await,
         Request::Read { path } => read(&grant, path).await,
-        Request::Compile {} => grant.project.compile(&grant, true, None, false).await,
         Request::Propose {
             id,
             base,
@@ -321,6 +319,7 @@ mod tests {
         );
         handle.await.unwrap().unwrap();
         assert!(serde_json::from_str::<Request>(r#"{"kind":"tree","project":"other"}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"kind":"compile"}"#).is_err());
         assert!(
             serde_json::from_str::<Request>(r#"{"kind":"context","project":"other"}"#).is_err()
         );
@@ -441,7 +440,7 @@ mod tests {
         );
         assert_eq!(
             context["commands"],
-            json!(["context", "tree", "read", "compile", "status", "propose", "upload", "delete"])
+            json!(["context", "tree", "read", "status", "propose", "upload", "delete"])
         );
         assert_eq!(context["requiresApproval"], true);
         assert_eq!(context["canProposeTextChanges"], true);

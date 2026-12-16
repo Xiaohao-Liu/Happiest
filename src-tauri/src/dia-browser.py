@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Happiest dia-browser version: 1
+# Happiest dia-browser version: 2
 """dia-browser: let local agents read pages and manage tabs in Dia through the Happiest extension.
 
 Dia starts this file as a native messaging host (its first argument is the extension origin).
@@ -24,6 +24,11 @@ LOG = BASE / "log.jsonl"
 TIED = Path.home() / ".local/share/happiest/tied"
 REQUEST_TIMEOUT = 200
 MAX_REQUEST = 1 << 20
+DESIGN = BASE / "design"
+DESIGN_TARGETS = DESIGN / "targets.json"
+DESIGN_OUTBOX = DESIGN / "outbox"
+DESIGN_TARGETS_FRESH = 120
+DESIGN_MAX_BATCH = 24 << 20
 COMMANDS = {"status", "tabs", "open", "read", "fetch", "focus", "pin", "move", "close", "revoke", "restrict"}
 
 
@@ -103,6 +108,11 @@ def host():
                 break
             size = struct.unpack("@I", header)[0]
             message = json.loads(stdin.read(size))
+            if isinstance(message, dict) and message.get("type") == "design":
+                answer = design(message)
+                answer.update({"type": "design-reply", "ref": message.get("ref")})
+                send(answer)
+                continue
             if not isinstance(message, dict) or not isinstance(message.get("id"), int):
                 continue
             with pending_lock:
@@ -119,6 +129,51 @@ def host():
                 SOCKET.unlink()
         except OSError:
             pass
+
+
+# Design mode mailbox: Happiest publishes its session list to targets.json and collects batches from outbox/.
+# The extension never names a file or a path; this program picks every name.
+
+def design_targets(now=None):
+    try:
+        data = json.loads(DESIGN_TARGETS.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict) or not isinstance(data.get("targets"), list):
+        return []
+    updated = data.get("updatedAt")
+    if not isinstance(updated, (int, float)) or abs((now or time.time()) - updated / 1000) > DESIGN_TARGETS_FRESH:
+        return []
+    targets = []
+    for item in data["targets"][:200]:
+        if isinstance(item, dict) and isinstance(item.get("key"), str) and isinstance(item.get("title"), str):
+            targets.append({"key": item["key"][:300], "title": item["title"][:120], "detail": str(item.get("detail") or "")[:120],
+                            "focused": item.get("focused") is True})
+    return targets
+
+
+def design(message):
+    operation = message.get("op")
+    if operation == "targets":
+        return {"ok": True, "result": design_targets()}
+    if operation != "send":
+        return {"ok": False, "error": "Unknown design request."}
+    batch = message.get("batch")
+    if not isinstance(batch, dict) or not isinstance(batch.get("target"), str) or not isinstance(batch.get("items"), list):
+        return {"ok": False, "error": "Invalid design request."}
+    if batch["target"] not in {target["key"] for target in design_targets()}:
+        return {"ok": False, "error": "That session is no longer open in Happiest."}
+    data = json.dumps({"target": batch["target"], "page": batch.get("page") if isinstance(batch.get("page"), dict) else {},
+                       "items": batch["items"][:20], "at": int(time.time() * 1000)}, ensure_ascii=False).encode()
+    if len(data) > DESIGN_MAX_BATCH:
+        return {"ok": False, "error": "The selection is too large. Send fewer elements at a time."}
+    DESIGN_OUTBOX.mkdir(parents=True, exist_ok=True)
+    name = "%d-%s.json" % (int(time.time() * 1000), os.urandom(6).hex())
+    temp = DESIGN_OUTBOX / ("." + name)
+    temp.write_bytes(data)
+    os.chmod(temp, 0o600)
+    os.replace(temp, DESIGN_OUTBOX / name)
+    return {"ok": True, "result": {"queued": name}}
 
 
 def reply(conn, answer):

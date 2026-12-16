@@ -1,14 +1,20 @@
 import type { WaitingReason } from "./agent-attention";
 
-import type { Agent, AgentAvailability } from "./agents";
+import { agentNames, type Agent, type AgentAvailability } from "./agents";
 import { uiText } from "./ui-language";
 
 export type SessionActivity = "idle" | "running" | "background" | "waiting" | "unknown";
 export type Session = { id: string; agentSessionId?: string; title: string | null; createdAt: number | null; agent: Agent; cwd: string; attached: boolean; exited: boolean; activity?: SessionActivity; waitingReason?: WaitingReason; activitySource?: "cli" | "terminal" | "unavailable"; completionToken?: string; instruction?: string; windowCols?: number | null };
-export type Endpoint = { host: string; port: string; username: string; local?: boolean; sshAlias?: string; proxyJump?: string; gatewayId?: string };
-export type Profile = Endpoint & { remembered: boolean; name?: string; updatedAt?: number; syncMac?: boolean; machineGroup?: string };
+export type TailscaleIdentity = { nodeId: string; dnsName: string };
+export type Endpoint = { host: string; port: string; username: string; local?: boolean; sshAlias?: string; proxyJump?: string; gatewayId?: string; name?: string; tailscale?: TailscaleIdentity };
+export type Profile = Endpoint & { remembered: boolean; updatedAt?: number; syncMac?: boolean; machineGroup?: string };
 export type TmuxInstall = { command: string | null };
 export type SessionListing = { sessions: Session[]; tmuxInstall: TmuxInstall | null; agents?: AgentAvailability; guardedTiedPaste?: boolean };
+
+export function automaticTitle(session: Session) {
+  const project = session.cwd.split("/").filter(Boolean).at(-1);
+  return session.title || (project ? agentNames[session.agent] + " · " + project : agentNames[session.agent]);
+}
 
 export const endpointKey = "happiest.endpoint";
 export const profilesKey = "happiest.profiles";

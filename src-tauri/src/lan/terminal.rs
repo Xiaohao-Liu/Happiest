@@ -326,6 +326,8 @@ pub async fn serve_files(
 pub async fn action(action: MacTerminalAction, removals: &crate::session_removal::Removals) -> protocol::Reply {
     let machine = crate::ssh::Machine::local();
     let result = match action {
+        MacTerminalAction::ArchiveWorkspace { operation, payload } =>
+            Ok(machine.archive_workspace(&operation, payload).await?),
         MacTerminalAction::TiedExchange { group, operation, payload } =>
             Ok(machine.tied_exchange(&group, &operation, payload).await?),
         MacTerminalAction::List { background_activity } => {

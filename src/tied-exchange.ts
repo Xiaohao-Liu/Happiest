@@ -17,12 +17,16 @@ export type TiedHost = TiedHostSpec & {
 };
 export type TiedHostCandidate = { name: string; destination: string; resolved: string; jump: string | null; port?: number; group?: string; groupId?: string; reachable?: boolean; routeStatus?: TiedHostStatus };
 export type HostOperation = "hosts_save" | "hosts_probe" | "hosts_discover" | "hosts_registered" | "hosts_trust" | "hosts_password";
-export type TiedInbox = { path: string; messages: TiedMessage[]; discoveryEnabled?: boolean; briefings?: Record<string, TiedBriefingState>; monitor?: MonitorConfig; board?: TiedBoard; projectMemory?: ProjectMemoryState; hosts?: TiedHost[] };
+/** An agent's request to start a member (spawn) or end one it started (retire); the user approves each one. */
+export type TiedMemberRequest = { id: string; sender: string; createdAt: number; text: string } & (
+  | { kind: "spawn"; role: string; agent: "claude" | "codex" | "agy"; worktree: "new" | "current"; name: string | null }
+  | { kind: "retire"; member: string });
+export type TiedInbox = { memberRequests?: TiedMemberRequest[]; spawnPolicy?: string[]; spawned?: Record<string, string>; path: string; messages: TiedMessage[]; discoveryEnabled?: boolean; briefings?: Record<string, TiedBriefingState>; monitor?: MonitorConfig; board?: TiedBoard; projectMemory?: ProjectMemoryState; hosts?: TiedHost[] };
 export type TiedRegistration = { members: Record<string, string>; routes: { from: string; to: string }[] | null; monitor?: MonitorConfig };
 type TiedPage = TiedInbox & { initialized?: boolean; version?: number; cursor?: string };
 export type MemoryOperation = "memory_refresh" | "memory_save" | "memory_undo";
 export type TiedBridgeOperation = `bridge_${"sync" | "ack" | "release" | "reject" | "finish" | "receive" | "progress"}`;
-type TiedOperation = "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | MemoryOperation | HostOperation | TiedBridgeOperation;
+type TiedOperation = "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation;
 export type TiedObservation = ["running" | "waiting" | "idle" | "background" | "offline", string?];
 
 export function tiedExchange<T = Record<string, unknown>>(machine: Profile, machineId: string, group: string,
@@ -52,6 +56,8 @@ export async function readTiedInbox(machine: Profile | undefined, machineId: str
   const inbox: TiedInbox = { path: page.path, messages: [...page.messages], discoveryEnabled: page.discoveryEnabled,
     briefings: page.briefings, monitor: page.monitor ?? undefined, projectMemory: page.projectMemory ?? undefined,
     hosts: Array.isArray(page.hosts) ? page.hosts : undefined,
+    memberRequests: Array.isArray(page.memberRequests) ? page.memberRequests : undefined,
+    spawnPolicy: Array.isArray(page.spawnPolicy) ? page.spawnPolicy : undefined, spawned: page.spawned ?? undefined,
     board: page.board?.version === 1 || page.board?.version === 2 ? page.board : undefined };
   while (page.cursor) {
     const after = page.cursor;

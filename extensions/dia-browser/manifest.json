@@ -2,13 +2,14 @@
   "manifest_version": 3,
   "name": "Dia Browser for Happiest",
   "short_name": "Dia Browser",
-  "version": "1.0.1",
-  "description": "Lets Happiest agents read pages and manage tabs in Dia, with your approval for each site.",
+  "version": "1.1.0",
+  "description": "Lets Happiest agents read pages and manage tabs in Dia, with your approval for each site. Design mode sends selected elements to a Happiest session.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlp6lOgps+PluPhrt60yKxkDoSuZBJZq7wZUDmHXBZ+hK3pxOsrpHAlmVKLT+TBdp1s8KdTWXj+ES0i7XcehQiwArzMfUtuI0ehjxg5ZdzSFj+8QXuQm7386Z/ew27m6LvBXAeD3B9vivY2cHf8YFP+Lqf6LsufQoijSYvVW+V/FSRT28ORYmoO57tbCO6a8JzGDwMY2dMB0weRpB3p0406p4nvjv5waiXeWcmdFQtFCEr1S7s0CV0+rBKFKJ3mhgqI6PyfxJWfh7OvkaeAsy6aGvL7rseXwsRJQgvoc0q351wV404YeD1ZD+qtR7LucypgFoehW62mIgmAQW/OqdrQIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "scripting", "storage", "nativeMessaging", "alarms"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_title": "Dia Browser", "default_popup": "popup.html" },
+  "commands": { "toggle-design-mode": { "suggested_key": { "default": "Alt+Shift+D", "mac": "Alt+Shift+D" }, "description": "Toggle design mode" } },
   "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" }
 }

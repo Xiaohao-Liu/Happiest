@@ -3,6 +3,8 @@ import { readPerWindowActiveSpace } from "./shared-sync";
 import { readTiedGroups, type TiedGroup } from "./tied-sessions";
 
 export const defaultSpace = "default";
+export const archiveSpace = "archive";
+export type ArchiveStamp = { job: string; at: number };
 export const spacesKey = "happiest.spaces";
 export const spaceColors = ["default", "indigo", "blue", "cyan", "teal", "green", "lime", "amber", "orange", "red", "rose", "slate"] as const;
 export type SpaceColor = (typeof spaceColors)[number];
@@ -13,7 +15,7 @@ export const defaultSpaceView: SpaceView = { group: "all", tag: "" };
 export type Spaces<T> = {
   items: Space[];
   active: string;
-  assignments: Record<string, { space: string; session: T }>;
+  assignments: Record<string, { space: string; session: T; archive?: ArchiveStamp }>;
   views: Record<string, SpaceView>;
   updatedAt: number;
   ties: TiedGroup[];

@@ -16,8 +16,10 @@ import { machineStateLabels } from "./machine-state";
 import { agentAvailable, agentNames, agents, type AgentAvailability } from "./agents";
 import { SessionOutputsPanel, type OutputContext } from "./session-outputs-panel";
 import { rememberOutput, type SessionOutput } from "./session-outputs";
+import { codeFileLanguage } from "./code-file-language";
 
 const PdfPreview = lazy(() => import("./pdf-preview"));
+const CodeFilePreview = lazy(() => import("./code-file-preview"));
 
 type RemoteEntry = {
   name: string;
@@ -386,8 +388,9 @@ function fileFormat(name: string) {
   if (["md", "markdown", "mdx"].includes(extension)) return { kind: "markdown" } as const;
   if (["html", "htm"].includes(extension)) return { kind: "html" } as const;
   if (extension === "pdf") return { kind: "pdf" } as const;
-  if (["txt", "csv", "tsv", "log", "json", "yaml", "yml", "toml", "xml", "css", "js", "ts", "py", "sh", "rs", "sql"].includes(extension)
-    || ["readme", "license", "makefile", "dockerfile"].includes(name.toLowerCase())) return { kind: "text" } as const;
+  const language = codeFileLanguage(name);
+  if (language || ["txt", "csv", "tsv", "log"].includes(extension)
+    || ["readme", "license", "makefile"].includes(name.toLowerCase())) return { kind: "text", language } as const;
   return { kind: "unsupported" } as const;
 }
 
@@ -459,7 +462,13 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
     case "html": return <StaticHtmlPreview bytes={bytes} />;
     case "pdf": return <Suspense fallback={<p className="detail-empty">{uiText("正在加载 PDF…", "Loading PDF…")}</p>}><PdfPreview bytes={bytes} /></Suspense>;
     case "markdown": return <MarkdownPreview text={new TextDecoder().decode(bytes)} path={entry.path} source={{ machineId, root, macSessionId }} />;
-    case "text": return <pre className="preview-text">{new TextDecoder().decode(bytes)}</pre>;
+    case "text": {
+      const text = new TextDecoder().decode(bytes);
+      const plain = <pre className="preview-text">{text}</pre>;
+      return format.language && bytes.byteLength <= 128 * 1024
+        ? <Suspense fallback={plain}><CodeFilePreview text={text} language={format.language} /></Suspense>
+        : plain;
+    }
   }
 }
 

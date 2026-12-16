@@ -1,3 +1,6 @@
+#[cfg(desktop)]
+mod experiments;
+mod tailscale;
 #[cfg(target_os = "macos")]
 mod overleaf;
 mod agent_usage;
@@ -511,6 +514,16 @@ async fn tied_exchange(
 ) -> Result<serde_json::Value, SshError> {
     machine_groups::augment_tied_read(state.machine_store.lock().unwrap().profiles(), &machine_id, &operation, &mut payload);
     state.machine(&machine_id)?.tied_exchange(&group, &operation, payload).await
+}
+
+#[tauri::command]
+async fn git_tools(state: State<'_, AppState>, machine_id: String, operation: String, payload: serde_json::Value) -> Result<serde_json::Value, SshError> {
+    state.machine(&machine_id)?.git_tools(&operation, payload).await
+}
+
+#[tauri::command]
+async fn archive_workspace(state: State<'_, AppState>, machine_id: String, operation: String, payload: serde_json::Value) -> Result<serde_json::Value, SshError> {
+    state.machine(&machine_id)?.archive_workspace(&operation, payload).await
 }
 
 #[tauri::command]
@@ -1269,6 +1282,10 @@ pub fn run() {
             lan::lan_phone_edit,
             lan::lan_phone_forget,
             lan::lan_phone_call,
+            #[cfg(desktop)]
+            experiments::experiments_action,
+            #[cfg(desktop)]
+            experiments::experiments_publish,
             todos::todos_action,
             todos::todos_watch,
             todos::todos_unwatch,
@@ -1289,6 +1306,10 @@ pub fn run() {
             connect,
             #[cfg(target_os = "macos")]
             ssh_config_aliases,
+            #[cfg(target_os = "macos")]
+            tailscale::tailscale_status,
+            #[cfg(target_os = "macos")]
+            tailscale::tailscale_login,
             answer_ssh_challenge,
             verify_ssh_host,
             machine_store_load,
@@ -1301,6 +1322,10 @@ pub fn run() {
             open_web_link,
             #[cfg(target_os = "macos")]
             dia_browser::dia_browser_status,
+            #[cfg(target_os = "macos")]
+            dia_browser::dia_design_publish,
+            #[cfg(target_os = "macos")]
+            dia_browser::dia_design_take,
             #[cfg(target_os = "macos")]
             overleaf::overleaf_ui,
             #[cfg(target_os = "macos")]
@@ -1335,6 +1360,8 @@ pub fn run() {
             create_session,
             tied_exchange,
             end_session,
+            archive_workspace,
+            git_tools,
             machine_status,
             machine_agent_usage,
             remote_directory,

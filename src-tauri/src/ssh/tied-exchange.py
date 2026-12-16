@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 14
+# Happiest Tied helper version: 15
 import argparse
 import concurrent.futures
 import fcntl
@@ -19,7 +19,7 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 14
+VERSION = 15
 BOARD_REVISION = 15
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
@@ -74,6 +74,84 @@ def read_routes(root):
 def permits(members, routes, sender, target):
     return sender != target and sender in members and target in members and (
         routes is None or any(route["from"] == sender and route["to"] == target for route in routes))
+
+
+# Member requests: an agent asks the user to start (spawn) or end (retire) a member. Each request waits
+# in the inbox; Happiest creates or ends the session only after the user approves it.
+MAX_SPAWN_MEMBERS = 8
+SPAWN_AGENTS = ("claude", "codex", "agy")
+WORKTREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+SESSION_ID = re.compile(r"(?:claude|codex|agy)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def read_policy(root):
+    try:
+        policy = read_json(root / "spawn-policy.json")
+        spawners = policy.get("spawners") if isinstance(policy, dict) else None
+        return [item for item in spawners if isinstance(item, str)] if isinstance(spawners, list) else []
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def read_spawned(root):
+    try:
+        spawned = read_json(root / "spawned.json")
+        return {key: value for key, value in spawned.items() if isinstance(value, str)} if isinstance(spawned, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def valid_role(role):
+    return isinstance(role, str) and 0 < len(role.strip()) <= 80 and not any(
+        unicodedata.category(character) == "Cc" for character in role)
+
+
+def request_at(root, name):
+    request = read_json(root / "requests" / name)
+    if not isinstance(request, dict) or request.get("id") != Path(name).stem or not isinstance(request.get("createdAt"), int):
+        raise ValueError("Invalid member request.")
+    kind, sender = request.get("kind"), request.get("sender")
+    if not isinstance(sender, str) or not SESSION_ID.fullmatch(sender) or not valid_text(request.get("text") or ""):
+        raise ValueError("Invalid member request.")
+    if kind == "spawn":
+        if (not valid_role(request.get("role")) or request.get("agent") not in SPAWN_AGENTS
+                or request.get("worktree") not in ("new", "current")
+                or not (request.get("name") is None or WORKTREE_NAME.fullmatch(str(request.get("name"))))):
+            raise ValueError("Invalid member request.")
+        keys = ("id", "kind", "sender", "role", "agent", "worktree", "name", "text", "createdAt")
+    elif kind == "retire":
+        if not isinstance(request.get("member"), str) or not SESSION_ID.fullmatch(request["member"]):
+            raise ValueError("Invalid member request.")
+        keys = ("id", "kind", "sender", "member", "text", "createdAt")
+    else:
+        raise ValueError("Invalid member request.")
+    return {key: request.get(key) for key in keys}
+
+
+def member_requests(root, members):
+    requests = []
+    for path in sorted((root / "requests").glob("*.json")) if (root / "requests").is_dir() else []:
+        try:
+            request = request_at(root, path.name)
+        except (OSError, ValueError, TypeError, AttributeError):
+            path.unlink(missing_ok=True)
+            continue
+        if request["sender"] not in members or (request["kind"] == "retire" and request["member"] not in members):
+            path.unlink(missing_ok=True)
+            continue
+        requests.append(request)
+    return requests[:32]
+
+
+def prune_member_state(root, members):
+    member_requests(root, members)
+    spawned = read_spawned(root)
+    kept = {key: value for key, value in spawned.items() if key in members}
+    if kept != spawned:
+        atomic_json(root / "spawned.json", kept)
+    policy = read_policy(root)
+    if any(item not in members for item in policy):
+        atomic_json(root / "spawn-policy.json", {"spawners": [item for item in policy if item in members]})
 
 
 # Remote hosts: agents stay on this machine and reach these servers with its own ssh setup.
@@ -500,6 +578,7 @@ def prune(root, members, routes):
     for path in (root / "decisions").glob("*.json"):
         if not (root / "messages" / path.name).exists():
             path.unlink(missing_ok=True)
+    prune_member_state(root, members)
 
 
 def install_helpers(root, base, payload):
@@ -641,6 +720,9 @@ def view(root, base, group_id, members, routes, after, briefings=False):
                 break
     result = {"path": str(root / "exchange.approval.py"), "messages": messages, "cursor": cursor, "discoveryEnabled": discovery}
     if not after:
+        result["memberRequests"] = member_requests(root, members)
+        result["spawnPolicy"] = read_policy(root)
+        result["spawned"] = read_spawned(root)
         result["hosts"] = public_hosts(root)
         result["monitor"] = monitor(root, "settings")
         result["board"] = monitor(root, "public_board", members)
@@ -662,9 +744,10 @@ def disable_group(root):
             fcntl.flock(lock, fcntl.LOCK_EX)
             for name in ("hosts.json", "group-hosts.json"):
                 (root / name).unlink(missing_ok=True)
-    for name in ("bridges.json", "bridge-authority.json", "bridge-history.json", "bridge-received.json"):
+    for name in ("bridges.json", "bridge-authority.json", "bridge-history.json", "bridge-received.json",
+                 "spawn-policy.json", "spawned.json"):
         (root / name).unlink(missing_ok=True)
-    for name in ("messages", "decisions", "bridge-pending"):
+    for name in ("messages", "decisions", "bridge-pending", "requests"):
         folder = root / name
         if folder.is_dir():
             shutil.rmtree(folder)
@@ -900,6 +983,11 @@ def app(action, group_id, payload):
             remove_session(base, payload["session"])
             print("{}")
             return
+        if (root / "archived-members.json").exists():
+            if action in ("read", "ensure"):
+                print(json.dumps({"initialized": False, "version": VERSION}))
+                return
+            raise ValueError("Restore this archived Tied group before using it.")
         installed = version(root / "exchange.approval.py")
         context_version = version(base / "context.approval.py")
         if installed > VERSION or context_version > VERSION:
@@ -926,6 +1014,13 @@ def app(action, group_id, payload):
                     if len(previous) >= 24 or member in previous:
                         raise ValueError("The current Tied group cannot accept this member.")
                     members = {**previous, member: payload["role"]}
+                    route_from = payload.get("routeFrom")
+                    if route_from is not None:
+                        if route_from not in previous:
+                            raise ValueError("The requesting member is no longer in this Tied group.")
+                        routes = read_routes(root)
+                        if routes is not None:
+                            payload["routes"] = routes + [{"from": route_from, "to": member}]
                 else:
                     members = payload["members"]
                 for session in members:
@@ -983,6 +1078,40 @@ def app(action, group_id, payload):
                 raise ValueError("Open Tied settings again to update Monitor.")
             monitor(root, "memory_action", members, action, payload)
             print(json.dumps({"projectMemory": monitor(root, "public_memory", members)}, ensure_ascii=False))
+            return
+        if action in ("request_reject", "request_finish", "spawn_policy"):
+            if needs_upgrade:
+                raise ValueError("Open Tied settings again to update the Tied helper.")
+            if action == "spawn_policy":
+                if "member" in payload:
+                    member, enabled = payload["member"], payload.get("enabled")
+                    if not isinstance(member, str) or member not in members or not isinstance(enabled, bool):
+                        raise ValueError("Only current members can request new members.")
+                    spawners = set(read_policy(root)).intersection(members)
+                    if enabled:
+                        spawners.add(member)
+                    else:
+                        spawners.discard(member)
+                else:
+                    spawners = payload.get("spawners")
+                    if not isinstance(spawners, list) or not all(item in members for item in spawners):
+                        raise ValueError("Only current members can request new members.")
+                atomic_json(root / "spawn-policy.json", {"spawners": sorted(set(spawners))})
+                print(json.dumps({"spawnPolicy": read_policy(root)}))
+                return
+            name = str(uuid.UUID(payload["id"])) + ".json"
+            path = root / "requests" / name
+            if not path.exists():
+                print("{}")
+                return
+            request = request_at(root, name)
+            member = payload.get("member")
+            if action == "request_finish" and request["kind"] == "spawn" and member is not None:
+                if member not in members or member == request["sender"]:
+                    raise ValueError("The new member has not joined this Tied group.")
+                atomic_json(root / "spawned.json", {**read_spawned(root), member: request["sender"]})
+            path.unlink(missing_ok=True)
+            print("{}")
             return
         if action == "upgrade":
             if needs_upgrade:
@@ -1096,7 +1225,16 @@ def agent(root=None, argv=None):
     send.add_argument("--to", required=True)
     send.add_argument("--text", required=True)
     send.add_argument("--forward", help="ID of a task received by this group’s liaison")
-    for action in (team, status, send):
+    spawn = actions.add_parser("spawn", help="Ask the user to start a new member session")
+    spawn.add_argument("--role", required=True)
+    spawn.add_argument("--agent", required=True, choices=SPAWN_AGENTS)
+    spawn.add_argument("--worktree", choices=("new", "current"), default="current")
+    spawn.add_argument("--name", help="Worktree name for --worktree new")
+    spawn.add_argument("--text", required=True, help="Initial task: goal, scope and acceptance criteria")
+    retire = actions.add_parser("retire", help="Ask the user to end a member you started")
+    retire.add_argument("--member", required=True)
+    retire.add_argument("--text", required=True, help="Reason")
+    for action in (team, status, send, spawn, retire):
         action.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     try:
         args = parser.parse_args(argv)
@@ -1111,6 +1249,37 @@ def agent(root=None, argv=None):
         output(False, {"code": "unavailable", "message": message, "next": "Open the Tied group in Happiest and retry."},
                as_json="--json" in argv, lines=(message,))
     return 2
+
+
+def member_request(root, members, args):
+    if not args.text.strip() or not valid_text(args.text):
+        raise AgentError("invalid_task", "The task must fit in 2400 characters without control characters.",
+                         "Shorten the text and retry.")
+    pending = member_requests(root, members)
+    if args.action == "spawn":
+        if args.sender not in read_policy(root):
+            raise AgentError("not_allowed", "This member may not request new members.",
+                             "Ask the user to allow it in Tied settings, or continue the work yourself.")
+        if not valid_role(args.role):
+            raise AgentError("invalid_role", "The role must be 1–80 characters.", "Choose a shorter role and retry.")
+        if args.name is not None and (args.worktree != "new" or not WORKTREE_NAME.fullmatch(args.name)):
+            raise AgentError("invalid_name", "--name needs --worktree new and letters, digits, dots, dashes or underscores.",
+                             "Correct --name and retry.")
+        if len(members) + sum(1 for item in pending if item["kind"] == "spawn") >= MAX_SPAWN_MEMBERS:
+            raise AgentError("group_full", f"The group already has or awaits {MAX_SPAWN_MEMBERS} members.",
+                             "Hand the task to an existing member with send, or ask the user to retire one.")
+        request = {"kind": "spawn", "sender": args.sender, "role": " ".join(args.role.split()), "agent": args.agent,
+                   "worktree": args.worktree, "name": args.name, "text": args.text}
+    else:
+        if args.member not in members or args.member == args.sender or read_spawned(root).get(args.member) != args.sender:
+            raise AgentError("not_spawner", "You can only retire members that you started.", "Run team to check member IDs.")
+        request = {"kind": "retire", "sender": args.sender, "member": args.member, "text": args.text}
+    request_id = str(uuid.uuid4())
+    (root / "requests").mkdir(mode=0o700, exist_ok=True)
+    atomic_json(root / "requests" / (request_id + ".json"), {"id": request_id, **request, "createdAt": int(time.time())})
+    return {"id": request_id, "status": "pending",
+            "next": "Waiting for user approval in the inbox. Continue your work; check members later with team and status --of."}, \
+        [request_id + " · pending"]
 
 
 def agent_action(root, args):
@@ -1133,6 +1302,8 @@ def agent_action(root, args):
             result = {"members": members, "recipients": list(recipients), "routes": routes, "hosts": hosts, "bridges": bridges, "next": next_step}
             lines = [key + (" · " + " ".join(role.split()) if role else "") for key, role in recipients.items()]
             return result, lines + [f"@{p['name']} · {p['role']} · {p['description']}" for p in bridges]
+        if args.action in ("spawn", "retire"):
+            return member_request(root, members, args)
         target = args.of if args.action == "status" else args.to
         if target.startswith("@"):
             return bridge_agent(root, members, args, target)

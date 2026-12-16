@@ -148,6 +148,13 @@ for (const control of modes) {
     void handle(mode === 'access' ? refreshState : refreshTabs);
   });
 }
+const design = byId('design');
+design.textContent = t('设计模式：选中网页元素，交给会话（⌥⇧D）', 'Design mode: pick elements for a session (⌥⇧D)');
+design.addEventListener('click', () => handle(async () => {
+  const reply = await chrome.runtime.sendMessage({ type: 'design-toggle' });
+  if (!reply?.ok) throw new Error(reply?.error === 'Design mode works on http and https pages.' ? t('设计模式只能用于 http 和 https 网页。', reply.error) : reply?.error || '');
+  window.close();
+}));
 search.placeholder = t('搜索标签页', 'Search tabs');
 search.setAttribute('aria-label', search.placeholder);
 search.addEventListener('input', render);

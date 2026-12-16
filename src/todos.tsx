@@ -3,6 +3,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { AgentLogo } from "./agent-logo";
 import { PluginDetail, PluginEntry, PluginList } from "./plugin-settings";
+import { ExperimentSettings, ExperimentSettingsEntry } from "./experiments";
+import type { ExperimentsController } from "./experiments-controller";
 import { TodosWriterPicker } from "./todos-writer";
 import { OverleafEntry, OverleafSettings } from "./overleaf-settings";
 import { DiaBrowserSettings } from "./dia-browser";
@@ -77,15 +79,17 @@ function sharedStatus(shared: NonNullable<TodosController["shared"]>) {
   return uiText("已与 Mac 同步。", "Synced with Mac.");
 }
 
-export function PluginsSettings({ todo, dia, openSync }: { todo: TodosController; dia: boolean; openSync: () => void }) {
+export function PluginsSettings({ todo, dia, experiments, openSync }: { todo: TodosController; dia: boolean; experiments?: ExperimentsController; openSync: () => void }) {
   const [showTodos, setShowTodos] = useState(false);
   const [showOverleaf, setShowOverleaf] = useState(false);
+  const [showExperiments, setShowExperiments] = useState(false);
   const entry = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   useEffect(() => {
     if (!showTodos && restoreFocus.current) { restoreFocus.current = false; entry.current?.focus(); }
   }, [showTodos]);
   const close = () => { restoreFocus.current = true; setShowTodos(false); };
+  if (showExperiments && experiments) return <ExperimentSettings controller={experiments} close={() => setShowExperiments(false)} />;
   if (showOverleaf) return <OverleafSettings close={() => setShowOverleaf(false)} />;
   if (showTodos && todo.shared) return <PluginDetail close={close}>
     <section aria-label="Todos">
@@ -103,7 +107,9 @@ export function PluginsSettings({ todo, dia, openSync }: { todo: TodosController
     action={!todo.shared && <button type="button" className="compact" onClick={() => todo.setSettings({ ...todo.settings, enabled: !todo.settings.enabled })}>
       {todo.settings.enabled ? uiText("关闭", "Turn off") : uiText("启用", "Enable")}
     </button>} />;
-  return dia ? <DiaBrowserSettings listPrefix={<>{todos}<OverleafEntry open={() => setShowOverleaf(true)} /></>} /> : <PluginList>{todos}</PluginList>;
+  const experimentEntry = experiments && <ExperimentSettingsEntry controller={experiments} open={() => setShowExperiments(true)} />;
+  return dia ? <DiaBrowserSettings listPrefix={<>{todos}<OverleafEntry open={() => setShowOverleaf(true)} />{experimentEntry}</>} />
+    : <PluginList>{todos}{experimentEntry}</PluginList>;
 }
 
 function UpdateButton({ todo }: { todo: TodosController }) {

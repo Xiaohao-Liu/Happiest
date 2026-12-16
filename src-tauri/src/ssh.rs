@@ -1,4 +1,8 @@
+#[cfg(desktop)]
+mod experiments;
 mod agent_activity;
+mod archives;
+mod git_tools;
 pub mod agent_settings;
 mod agy_input;
 pub mod history;
@@ -192,6 +196,9 @@ pub struct TiedLaunch {
     pub role: String,
     #[serde(default)]
     pub join_existing: bool,
+    /// A member who requested this session; in directed mode it gets a route to the new member.
+    #[serde(default)]
+    pub route_from: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1219,7 +1226,7 @@ impl Machine {
         const SOURCE: &str = include_str!("ssh/tied-exchange.py");
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
-        const VERSION: u64 = 14;
+        const VERSION: u64 = 15;
         const BOARD_REVISION: u64 = 15;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
@@ -1284,8 +1291,31 @@ impl Machine {
                 let member = session("member")?;
                 let role = payload["role"].as_str().filter(|role| role.len() <= 320 && !role.chars().any(char::is_control))
                     .ok_or("无效的 Tied 角色。")?;
-                serde_json::json!({"peer": peer, "member": member, "role": role, "source": SOURCE,
-                    "context": CONTEXT, "board": BOARD, "hooks": hooks()})
+                let mut args = serde_json::json!({"peer": peer, "member": member, "role": role, "source": SOURCE,
+                    "context": CONTEXT, "board": BOARD, "hooks": hooks()});
+                if !payload["routeFrom"].is_null() {
+                    args["routeFrom"] = session("routeFrom")?.into();
+                }
+                args
+            }
+            "request_reject" | "request_finish" => {
+                let id = cursor("id").ok_or("无效的成员请求。")?;
+                let mut args = serde_json::json!({"id": id});
+                if operation == "request_finish" && !payload["member"].is_null() {
+                    args["member"] = payload["member"].as_str().filter(|id| valid_session(id)).ok_or("无效的 Tied 成员。")?.into();
+                }
+                args
+            }
+            "spawn_policy" => {
+                if let Some(member) = payload["member"].as_str().filter(|id| valid_session(id)) {
+                    let enabled = payload["enabled"].as_bool().ok_or("无效的 Tied 权限。")?;
+                    serde_json::json!({"member": member, "enabled": enabled})
+                } else {
+                    let spawners = payload["spawners"].as_array().filter(|items| items.len() <= 24
+                        && items.iter().all(|item| item.as_str().is_some_and(valid_session)))
+                        .ok_or("无效的 Tied 成员。")?;
+                    serde_json::json!({"spawners": spawners})
+                }
             }
             "remove_session" => {
                 let session = payload["session"].as_str().filter(|id| valid_session(id)).ok_or("无效的 Tied 成员。")?;
@@ -1501,7 +1531,7 @@ impl Machine {
         if let Some(tie) = &tied {
             if tie.join_existing {
                 self.tied_exchange(&tie.group, "join", serde_json::json!({
-                    "peer": tie.peer_id, "member": id, "role": tie.role
+                    "peer": tie.peer_id, "member": id, "role": tie.role, "routeFrom": tie.route_from
                 })).await?;
             } else {
                 self.session_terminal_state(&tie.peer_id)
@@ -1636,7 +1666,8 @@ impl Machine {
         };
 
         self.execute(format!(
-            "command -v {executable} >/dev/null 2>&1 || {{ printf '%s\\n' '机器的 PATH 中找不到 {executable}。' >&2; exit 1; }}; \
+            "test ! -e \"$HOME/.local/share/happiest/archives/active-{id}\" || {{ printf '%s\n' 'Restore this archived session to a space before starting it.' >&2; exit 1; }}; \
+             command -v {executable} >/dev/null 2>&1 || {{ printf '%s\\n' '机器的 PATH 中找不到 {executable}。' >&2; exit 1; }}; \
              cd -- {cwd} || exit; \
              {check_existing}{TMUX} start-server \\; set-option -g remain-on-exit on \\; \
              set-environment -g LANG \"$LANG\" \\; set-environment -g LC_CTYPE \"$LC_CTYPE\" \\; \

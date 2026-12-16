@@ -123,8 +123,8 @@ class BridgeTest(unittest.TestCase):
         old = self.folder("A") / "exchange.approval.py"
         old.write_text("# Happiest Tied helper version: 10\n")
         self.assertEqual(self.app("A", "read", {})["version"], 10)
-        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 14)
-        self.assertIn("helper version: 14", old.read_text())
+        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 15)
+        self.assertIn("helper version: 15", old.read_text())
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 const SCRIPT: &str = include_str!("dia-browser.py");
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 const HOST_NAME: &str = "dev.happiest.dia_browser";
 const EXTENSION_ID: &str = "caehegedeikdcljpfoolicpleeejbcnk";
 static INSTALLATION: Mutex<()> = Mutex::new(());
@@ -25,7 +25,7 @@ macro_rules! extension_files {
 }
 const EXTENSION: &[(&str, &[u8])] = extension_files![
     "manifest.json", "background.js", "page.js", "i18n.js", "popup.html", "popup.css", "popup.js",
-    "approve.html", "approve.js", "README.md",
+    "approve.html", "approve.js", "design-capture.js", "design-mode.js", "README.md",
     "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png",
 ];
 
@@ -226,6 +226,56 @@ pub fn upgrade() {
     }
 }
 
+// Design mode mailbox (see dia-browser.py): Happiest lists its sessions, the host queues batches for Happiest.
+const DESIGN_BATCH_LIMIT: u64 = 24 << 20;
+
+fn publish_design_targets(base: &Path, targets: &Value) -> Result<(), String> {
+    if !base.is_dir() {
+        return Ok(());
+    }
+    let folder = base.join("design");
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).map_err(|error| error.to_string())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|error| error.to_string())?.as_millis() as u64;
+    let body = serde_json::to_vec(&json!({"updatedAt": now, "targets": targets})).map_err(|error| error.to_string())?;
+    write_private(&folder.join("targets.json"), &body, 0o600)
+}
+
+fn take_design_batches(base: &Path) -> Vec<Value> {
+    let outbox = base.join("design/outbox");
+    let mut names: Vec<PathBuf> = fs::read_dir(&outbox).into_iter().flatten().flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json")
+            && !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with('.')))
+        .collect();
+    names.sort();
+    names.truncate(8);
+    let mut batches = Vec::new();
+    for path in names {
+        let readable = fs::metadata(&path).is_ok_and(|meta| meta.len() <= DESIGN_BATCH_LIMIT);
+        let batch = if readable { fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) } else { None };
+        let _ = fs::remove_file(&path);
+        if let Some(batch) = batch.filter(|value| value["target"].is_string() && value["items"].is_array()) {
+            batches.push(batch);
+        }
+    }
+    batches
+}
+
+#[tauri::command]
+pub async fn dia_design_publish(targets: Value) -> Result<(), String> {
+    if !targets.is_array() {
+        return Err("Invalid targets.".into());
+    }
+    blocking(move || publish_design_targets(&paths()?.base, &targets)).await
+}
+
+#[tauri::command]
+pub async fn dia_design_take() -> Result<Vec<Value>, String> {
+    blocking(|| Ok(take_design_batches(&paths()?.base))).await
+}
+
 #[tauri::command]
 pub async fn dia_browser_status() -> Result<DiaBrowserStatus, String> {
     blocking(|| Ok(status_at(&paths()?))).await
@@ -363,5 +413,26 @@ mod tests {
         let status = status_at(&paths);
         assert_eq!(status.installed_version, None);
         assert!(!status.connected);
+    }
+
+    #[test]
+    fn design_mailbox_publishes_only_when_installed_and_takes_each_batch_once() {
+        let root = std::env::temp_dir().join(format!("happiest-design-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        publish_design_targets(&root, &json!([{"key": "k", "title": "t"}])).unwrap();
+        assert!(!root.join("design/targets.json").exists(), "nothing is written before the host is installed");
+        fs::create_dir_all(root.join("design/outbox")).unwrap();
+        publish_design_targets(&root, &json!([{"key": "k", "title": "t"}])).unwrap();
+        let published: Value = serde_json::from_slice(&fs::read(root.join("design/targets.json")).unwrap()).unwrap();
+        assert_eq!(published["targets"][0]["key"], "k");
+        fs::write(root.join("design/outbox/1-a.json"), br#"{"target":"k","items":[]}"#).unwrap();
+        fs::write(root.join("design/outbox/2-b.json"), b"not json").unwrap();
+        fs::write(root.join("design/outbox/.3-c.json"), br#"{"target":"k","items":[]}"#).unwrap();
+        let batches = take_design_batches(&root);
+        assert_eq!(batches.len(), 1);
+        assert!(!root.join("design/outbox/2-b.json").exists(), "unreadable batches are dropped");
+        assert!(root.join("design/outbox/.3-c.json").exists(), "partial writes are left for the host");
+        assert!(take_design_batches(&root).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 }

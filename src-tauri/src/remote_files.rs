@@ -416,7 +416,7 @@ pub async fn open_external(
     Ok(())
 }
 
-async fn save_download(mut remote: impl AsyncRead + Unpin, local: &Path) -> Result<(), SshError> {
+pub(crate) async fn save_download(mut remote: impl AsyncRead + Unpin, local: &Path) -> Result<(), String> {
     let parent = local.parent().ok_or("保存位置无效。")?;
     let temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|error| format!("无法创建临时文件：{error}"))?;

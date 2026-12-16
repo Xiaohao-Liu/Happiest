@@ -990,8 +990,8 @@ mod tests {
         let mut second = grant();
         second.project = project.clone();
         let (success, coalesced) = tokio::join!(
-            project.compile(&first, true, None, true),
-            project.compile(&second, true, None, true),
+            project.compile(&first, true, None),
+            project.compile(&second, true, None),
         );
         let success = success.unwrap();
         assert_eq!(success, coalesced.unwrap());
@@ -999,7 +999,7 @@ mod tests {
         assert_eq!(success["pdf"], "JVBERi0xLjcKRml4dHVyZQ==");
         let pdf_revision = success["pdfRevision"].as_str().unwrap();
         let cached = project
-            .compile(&first, false, Some(pdf_revision.into()), true)
+            .compile(&first, false, Some(pdf_revision.into()))
             .await
             .unwrap();
         assert!(cached["pdf"].is_null());
@@ -1007,7 +1007,7 @@ mod tests {
         assert_eq!(cached["pdfRevision"], pdf_revision);
         assert_eq!(cached["stale"], false);
         project.compile.lock().await.finished = None;
-        let failure = project.compile(&first, true, None, true).await.unwrap();
+        let failure = project.compile(&first, true, None).await.unwrap();
         assert_eq!(failure["pdf"], success["pdf"]);
         assert_eq!(failure["pdfRevision"], pdf_revision);
         assert_eq!(failure["stale"], true);

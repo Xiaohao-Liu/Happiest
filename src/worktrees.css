@@ -1,0 +1,26 @@
+/* Parallel worktrees: new session fields, sidebar branch chip, session details and removal check. */
+.worktree-fields { display: grid; gap: 10px; }
+.worktree-toggle small { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worktree-advanced { display: grid; gap: 8px; }
+.worktree-advanced > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.worktree-advanced[open] { display: grid; gap: 8px; }
+.worktree-location { overflow-wrap: anywhere; }
+.worktree-location code, .worktree-status code, .worktree-removal code { font-family: var(--mono); font-size: 11px; }
+.session-tag.worktree-tag { display: inline-flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); background: var(--surface); }
+.session-tag.worktree-tag svg { width: 11px; height: 11px; flex: none; }
+.worktree-status { display: grid; gap: 4px; margin: 0 12px 10px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: var(--control-radius); background: var(--surface); }
+.worktree-status header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.worktree-status header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.worktree-status header svg { width: 14px; height: 14px; flex: none; }
+.worktree-status p { margin: 0; }
+.worktree-counts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.worktree-counts b { color: var(--fg); font-variant-numeric: tabular-nums; }
+.worktree-counts [data-dirty="true"] { color: var(--warning); }
+.worktree-removal { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--edge); border-radius: var(--control-radius); background: var(--surface); }
+.worktree-removal-title { display: flex; align-items: center; gap: 6px; margin: 0; }
+.worktree-removal-title svg { width: 14px; height: 14px; }
+.worktree-loss { display: grid; gap: 4px; padding: 6px 8px; border: 1px solid var(--warning-edge); border-radius: var(--control-radius); background: var(--warning-bg); color: var(--warning); font-size: 12px; }
+.worktree-loss p, .worktree-loss ul { margin: 0; }
+.worktree-loss ul { padding-inline-start: 16px; max-height: 120px; overflow: auto; color: var(--fg); }
+.worktree-choice button { flex: 1; }
+.worktree-choice button[aria-checked="true"] { color: var(--accent); background: var(--selected-bg); }

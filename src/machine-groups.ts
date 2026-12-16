@@ -47,14 +47,14 @@ export function agentMachine(target: Endpoint) {
 }
 
 export function fleetMachines(profiles: Profile[], listings: Record<string, SessionListing>, unreachable: ReadonlySet<string>,
-  checks: Record<string, FleetMachine["state"]>, installing: ReadonlyMap<string, unknown>, issues: Record<string, string[]>): FleetMachine[] {
+  checks: Record<string, FleetMachine["state"]>, installing: ReadonlyMap<string, unknown>, issues: Record<string, string[]>, tailnetOffline?: (machine: Profile) => boolean): FleetMachine[] {
   return profiles.filter(agentMachine).map((machine) => {
     const id = endpointId(machine);
     const listing = listings[id];
     const live = listing?.sessions.filter((session) => !session.exited) ?? [];
     return {
       id, name: machineName(machine), address: machineAddress(machine),
-      state: listing && !unreachable.has(id) ? "online" : checks[id] ?? (unreachable.has(id) ? "unreachable" : "offline"),
+      state: tailnetOffline?.(machine) ? "tailscaleOffline" : listing && !unreachable.has(id) ? "online" : checks[id] ?? (unreachable.has(id) ? "unreachable" : "offline"),
       agents: listing?.agents, installing: installing.has(id), issues: issues[id] ?? [], pairedMac: machine.syncMac,
       active: live.filter(({ activitySource, activity }) => activitySource === "cli" &&
         (activity === "running" || activity === "background" || activity === "waiting")).length,

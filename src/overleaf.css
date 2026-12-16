@@ -203,6 +203,7 @@ button.overleaf-manager-entry { flex: 1; min-width: 0; justify-content: flex-sta
 .overleaf-pdf-status span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .overleaf-pdf-status[role=alert], .overleaf-pdf-error { color: var(--danger); }
 .overleaf-pdf-error { left: 8px; top: 72px; max-width: calc(100% - 16px); }
+.overleaf-pdf-export-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .overleaf-pdf-empty {
   position: absolute;
   inset: 0;

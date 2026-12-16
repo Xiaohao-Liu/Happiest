@@ -22,6 +22,7 @@ export const shortcutEntries: Entry[] = [
   { id: "sessionPrevious", zh: "上一个会话", en: "Previous session", default: primary + "+Alt+ArrowUp", group: "sessions" },
   { id: "sessionNext", zh: "下一个会话", en: "Next session", default: primary + "+Alt+ArrowDown", group: "sessions" },
   { id: "sessionRecent", zh: "最近查看的会话", en: "Last viewed session", default: "Control+Tab", group: "sessions" },
+  { id: "sessionSearch", zh: "一键跳转", en: "Jump anywhere", default: "Meta+KeyT", group: "sessions", macOnly: true },
   { id: "layout", zh: "切换终端排布", en: "Toggle terminal layout", default: primary + "+Shift+KeyD", group: "terminal", splitOnly: true },
   { id: "pane", zh: "切换终端格子", en: "Focus other terminal pane", default: primary + "+Shift+KeyE", group: "terminal", splitOnly: true },
   { id: "fontMore", zh: "放大终端字号", en: "Increase terminal font", default: primary + "+Equal", group: "terminal" },
@@ -53,14 +54,14 @@ export function eventShortcut(event: KeyboardEvent | React.KeyboardEvent) {
   return [...modifiers.filter((mod) => pressed(event, mod)), event.code].join("+");
 }
 
-export function shortcutAllowed(event: KeyboardEvent, spaceNavigation = false) {
+export function shortcutAllowed(event: KeyboardEvent, spaceNavigation = false, allowEditor = false) {
   if (event.defaultPrevented || event.isComposing || event.key === "Process" || event.getModifierState("AltGraph") ||
       document.querySelector("dialog:modal, [popover]:popover-open")) return false;
   const target = event.target;
   if (!(target instanceof Element)) return true;
   if (spaceNavigation && (event.ctrlKey || event.metaKey || event.altKey)) return true;
   if (target.closest(".xterm, .terminal")) return macShortcuts && event.metaKey;
-  return !target.closest("input, textarea, select, [contenteditable='true']");
+  return allowEditor || !target.closest("input, textarea, select, [contenteditable='true']");
 }
 
 export function shortcutBinding(settings: ShortcutMap, id: string) {
@@ -109,7 +110,7 @@ export function useShortcuts(actions: Partial<Record<string, () => boolean | voi
       if (!chord) return;
       const entry = shortcutEntries.find((entry) => availableOnDevice(entry) &&
         latest.current[entry.id] && shortcutBinding(settings, entry.id) === chord);
-      if (!entry || !shortcutAllowed(event, entry.group === "spaces") || latest.current[entry.id]?.() === false) return;
+      if (!entry || !shortcutAllowed(event, entry.group === "spaces", entry.id === "sessionSearch" && event.metaKey) || latest.current[entry.id]?.() === false) return;
       event.preventDefault();
       event.stopPropagation();
     }

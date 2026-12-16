@@ -47,6 +47,20 @@ dia-browser move 标签页id [--window id] [--index n]
 - 「允许 Agent 访问所有网站」开关只在插件弹窗里。Happiest 和 Agent 只能撤销授权，不能扩大授权。
 - 插件不读取或导出 Cookie。Agent 拿到的网页内容会标注为网页数据，不当作指令。
 
+## 设计模式
+
+在网页上选中元素，写下要怎么改，交给 Happiest 里的一个会话。
+
+1. 按 ⌥⇧D，或在插件弹窗点「设计模式」。只作用于当前标签页。
+2. 鼠标经过的元素会显示描边和尺寸。点击把元素加入右下角的列表，为它写一句要求。可以连续选多个，Esc 停止选择。
+3. 选择目标会话（默认是 Happiest 中正在看的会话），点「发送到会话」。Happiest 把要求、元素信息和截图写到该会话机器的 `~/.local/share/happiest/design/<id>/`，在终端填入一句说明，你检查后按回车。
+
+隐私：只在点击时读取被点的元素，包括唯一选择器、HTML（去掉脚本、事件属性和所有表单值，最多 8 KB）、主要计算样式、尺寸和元素截图。密码框只保留「已遮盖」标记。不读取 Cookie、本地存储或页面其他部分。未发送的列表按标签页保存，刷新后恢复，关闭标签页前会提示；发送或关闭标签页后删除。
+
+Happiest 需要在运行，并已安装连接程序。Happiest 每 30 秒把会话列表写到 `~/.local/share/happiest/dia-browser/design/targets.json`，连接程序把发送的内容放进同目录的 `outbox/`，Happiest 取走后删除。超过 2 分钟没有更新的会话列表视为 Happiest 未运行。更新插件后需要在 `chrome://extensions` 重新加载，Dia 重新启动连接程序后才能使用设计模式。
+
 ## 测试
+
+`node scripts/test-design-capture.mjs` 在无头 Chrome 中检查元素读取不带出表单值、密码框被遮盖、HTML 截断和选择器唯一；`python3 scripts/test-dia-design.py` 检查连接程序只为 Happiest 列出的会话排队。
 
 用 Chrome for Testing 加载本目录，在临时配置目录的 `NativeMessagingHosts` 中登记连接程序，可以完整走一遍真实网页的读取、授权窗口、下载和标签页管理。

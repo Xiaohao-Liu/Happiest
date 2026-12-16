@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import { currentWindowLabel } from "./multi-window";
-import type { Space } from "./spaces";
+import { archiveSpace, type Space } from "./spaces";
 
 const distancePerSpace = 112;
 
@@ -50,7 +50,7 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
     function onWheel(event: WheelEvent) {
       if (event.ctrlKey) return;
       const path = event.composedPath().filter((element): element is HTMLElement => element instanceof HTMLElement);
-      const panel = path.find((element) => element.matches(".sidebar .session-section"));
+      const panel = path.find((element) => element.matches(".sidebar .session-section, .archive-dashboard"));
       if (!panel) return;
       const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY) * 1.2;
       const tracking = touching && panel && panel === surface;
@@ -69,7 +69,7 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
       }
 
       const { spaces, active, keyboardPreview, preview } = latest.current;
-      if (!panel || event.metaKey || event.altKey || keyboardPreview || spaces.length < 2 ||
+      if (!panel || event.metaKey || event.altKey || keyboardPreview || spaces.length < (active === archiveSpace ? 1 : 2) ||
         path.some((element) => element.matches("dialog:modal, [popover]:popover-open, select, input, [contenteditable]"))) {
         if (touching) finish(false);
         return;
@@ -99,6 +99,11 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
         panel.setAttribute("data-trackpad-gesture", "");
       }
 
+      if (origin === archiveSpace) {
+        const next = distance >= distancePerSpace / 2 ? spaces.at(-1)?.id ?? null : null;
+        if (destination !== next) { destination = next; preview(next); }
+        return;
+      }
       const index = spaces.findIndex((space) => space.id === origin);
       if (index < 0) { finish(false); return; }
       const min = -index * distancePerSpace, max = (spaces.length - 1 - index) * distancePerSpace;

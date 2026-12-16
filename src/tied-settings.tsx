@@ -1,5 +1,5 @@
 import { Copy, Link2, Pencil, Plus, Unlink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { initialMonitor, MonitorFields, ProjectMemoryEditor, type MonitorConfig, type ProjectMemory } from "./tied-monitor";
 import type { Agent, AgentAvailability } from "./agents";
 import { parseTags } from "./preferences";
@@ -25,7 +25,7 @@ function useTiedField<T>(current: T): [T, (value: T) => void] {
   return [local ? local.value : current, (value) => setLocal(JSON.stringify(value) === saved ? undefined : { value })];
 }
 
-export function TiedSettings({ group, members, candidates, close, save, inbox, pending, busy, error, onResolve, initialTab, otherInboxes, openInbox, agents, onMemory, onHosts, peers, groupNames }: {
+export function TiedSettings({ group, members, candidates, close, save, inbox, pending, busy, error, onResolve, initialTab, otherInboxes, openInbox, agents, onMemory, onHosts, peers, groupNames, memberRequests }: {
   group: TiedGroup;
   members: Option[];
   candidates: Option[];
@@ -44,6 +44,8 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   onHosts: HostAction;
   peers: BridgePeer[];
   groupNames: string[];
+  /** Spawn and retire requests for the inbox, and who may make them, for the collaboration tab. */
+  memberRequests?: { inbox: ReactNode; collaboration: ReactNode; count: number };
 }) {
   const [monitor, setMonitor] = useState<MonitorConfig>();
   const monitorValue = monitor ?? inbox?.monitor ?? initialMonitor(agents, false);
@@ -123,7 +125,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
     <nav className="settings-nav tied-settings-nav" aria-label={uiText("Tied 设置分类", "Tied settings categories")}>
       {(Object.keys(tabs) as TiedSettingsTab[]).map((key) =>
         <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}>
-          {tabs[key]}{key === "inbox" && pending.length > 0 && <span className="tied-pending-count">{pending.length}</span>}
+          {tabs[key]}{key === "inbox" && pending.length + (memberRequests?.count ?? 0) > 0 && <span className="tied-pending-count">{pending.length + (memberRequests?.count ?? 0)}</span>}
           {key === "hosts" && tiedHostIssues(inbox?.hosts) > 0 && <span className="tied-pending-count" data-tone="warning">{tiedHostIssues(inbox?.hosts)}</span>}
         </button>)}
     </nav>
@@ -158,6 +160,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
             <ProjectMemoryEditor state={memory} enabled={Boolean(inbox?.monitor?.enabled && monitorValue.enabled)}
               action={onMemory} memberTitle={memberTitle} />}
         </MonitorFields>
+        {memberRequests?.collaboration}
       </div>
       <div className="settings-content tied-settings-content" hidden={tab !== "external"}>
         <TiedExternalSettings draft={external} change={(value) => { setExternal(value); setExternalError(""); }}
@@ -191,6 +194,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
             <span>{item.label}</span><span className="tied-pending-count">{item.count}</span>
           </button>)}
         </section>}
+        {memberRequests?.inbox}
         {queued.length > 0 && <section>
           <h3>{uiText("待批准的任务", "Tasks to approve")}</h3>
           {queued.map((message) => {
@@ -234,7 +238,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
             </div>
           </article>)}
         </section>}
-        {!queued.length && !staged.length && <p className="tied-settings-note">{inbox
+        {!queued.length && !staged.length && !memberRequests?.count && <p className="tied-settings-note">{inbox
           ? uiText("收件箱为空。", "The inbox is empty.")
           : uiText("等待 Tied 组所在的机器提供收件箱。", "Waiting for the Tied group’s machine.")}</p>}
 

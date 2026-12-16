@@ -2,6 +2,12 @@
 
 ## 工程检查与 CLI 实测
 
+2026-12-15 在登记失败涉及的 Linux 机器上通过已有 SSH 配置实测 Python 3.6.8。用临时目录、测试进程和合成日志执行实验 helper 的远程 attach 和 collect，返回进程状态与指标。macOS 隔离 tmux 测试验证 `outcome` 可保留跟踪命令退出码并登记经查验的实验结论。SSH 替身还覆盖主机名解析失败、小写别名重试和远端拒绝时无本地登记。
+
+2026-12-15 的实验插件测试在 macOS 隔离 tmux 中执行 `happiest-exp`，覆盖会话授权、`run`、`attach`、预期更新、结果登记、取消授权与归档。短训练脚本验证进度、OOM/NaN、进程被杀和退出码；卡住判定使用有过期日志与低 GPU 利用率的固定样例。远程包装器以隔离 HOME 的 SSH 替身验证固定参数、启动、采集和退出状态，未连接用户的远程主机。模型复用 Tied Monitor 的非交互命令，在本机 CLI 替身上验证预期偏离、证据校验和 15 分钟／手动 1 分钟节流。未发送真实模型请求。
+
+2026-12-15 在 macOS arm64 的隔离 PTY 实测 Tailscale 1.104.7。使用 `TAILSCALE_BE_CLI=1`，`/usr/local/bin/tailscale` 和应用内 CLI 的 `version` 与 `status --json` 均退出 0。实际状态为 Running，`Peer` 提供稳定节点 ID、带结尾点的 DNS 名、在线状态、最后在线时间及 IPv4/IPv6 地址；账户显示取 `Self.UserID` 对应的 `User.LoginName`。只检查了 `login --help`，实际登录和状态自动刷新使用模拟客户端验证。现有 Mac 已登录，且没有独立测试节点用于实测 russh 的 Tailscale SSH `none` 认证，因此本版沿用 SSH 认证和指纹检查。从 Tailscale 添加机器不会触发自动安装 Agent CLI。[Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli?tab=macos)
+
 单元测试优先覆盖容易悄悄出错的解析、安全边界、持久化、迁移、并发、状态机和跨平台路径。测试调用生产入口，使用固定预期，并能在撤回修复后失败。界面通过截图或少量关键端到端流程验收。验证时用脱离桌面的 tmux、无头渲染器或隔离显示环境，测试应用保持后台运行。
 
 `npm run check:rules` 会对比现有的 `main.tsx` 行数上限和每个 CSS 文件已有的色值，允许已有例外，报告新增超限和硬编码色值。比较以项目基线为准，无需 Git。新增界面使用现有主题变量，清理例外后同步收紧基线。
@@ -22,7 +28,17 @@
 
 2026-12-10 在 macOS arm64 隔离 PTY 启动 Antigravity 1.5.28 与 tmux 3.8，确认 CLI 进入界面后设定 `bracket_paste_flag=1`。独立 tmux 回归测试用同样的粘贴模式验证了多行 UTF-8 原样填入、无提交按键，以及任务运行中和已退出时拒绝粘贴。实测期间未提交模型请求。
 
+2026-12-14 的归档回归用隔离 tmux 验证原生会话 ID 留存、整组退出、Tied 清单停用和恢复，以及拒绝过期成员列表。摘要模型调用沿用 Monitor 的非交互入口，测试使用本地 CLI 替身；测试不会上传真实会话。无头工作台覆盖轮换空间、归档界面、指定空间恢复和新建 Tied 会话。xterm 测试启用 SGR 鼠标模式，确认点击普通 URL、OSC 8 链接及 Command 加本地文件只触发应用打开。
+
 2026-12-12 在 macOS arm64 用 Antigravity 1.5.29 与 tmux 3.8 的隔离 PTY，核对了空白输入框、首次打开的输入占位语和目录信任界面的区别。Tied 只在明确识别到 Antigravity 输入框、光标、空闲提示和括号粘贴模式时填入。内置 Hook 的状态可滞后，Stop 的 `fullyIdle=false` 代表还有后台工作。 [Antigravity Hooks](https://antigravity.google/docs/hooks/)
+
+### Git worktree、审阅改动与 Dia 设计模式（2026-12-16，macOS arm64）
+
+2026-12-16 在 macOS arm64 的隔离 tmux PTY 中，用临时仓库实测 git 2.39.3（Apple Git-146）。`git worktree add -b 已存在的分支` 以 255 退出；工作区有未提交或未跟踪文件时，不带 `--force` 的 `git worktree remove` 以 128 退出；`git branch -d` 删除未合并分支以 1 退出，`-D` 以 0 退出；`git check-ref-format --branch` 对非法名称以 128 退出；`git check-ignore` 对被忽略文件返回 0、对已跟踪文件返回 1；`git diff --no-index` 有差异时返回 1。机器端 `git-tools.py` 据此只把 0 和 1 视为有效的差异结果，删除 worktree 时不加 `--force`，名称冲突时自动加后缀。helper 用 `-c core.fsmonitor=false -c core.quotepath=false`、`GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0` 运行，经现有 SSH 连接以固定操作名和 stdin JSON 调用，不拼接 shell 参数，兼容 Python 3.6。`scripts/test-git-tools.py` 在临时仓库上覆盖创建、`.worktreeinclude`、路径穿越、主检出保护、删除和差异摘要。
+
+Tied 新成员请求复用收件箱文件：`requests/` 存请求，`spawn-policy.json` 存允许的成员，`spawned.json` 记录谁开了谁。`scripts/test-tied-spawn.py` 覆盖默认关闭、8 人上限、角色和名称校验，以及只能结束自己开过的成员。
+
+Dia 设计模式不新增常驻服务。Happiest 在 Mac 上每 30 秒把会话列表写到 `~/.local/share/happiest/dia-browser/design/targets.json`，Dia 启动的连接程序把用户发送的内容写进 `outbox/`，Happiest 每 3 秒取走并删除。连接程序只接受 targets 里列出的会话，文件名由它自己生成。元素读取代码 `extensions/dia-browser/design-capture.js` 同时被 Happiest 网页预览的选择器复用（在 `web_preview.rs` 中拼接到 `web-preview-picker.js` 前面）；网页预览仍只把选择器、HTML 和样式插入输入框，不做截图和多元素列表，因为预览运行在 WKWebView 的隔离内容世界里，没有扩展的截图接口。`scripts/test-design-capture.mjs` 用无头 Chrome 检查表单值、密码框、脚本和事件属性不会带出，HTML 截断在 8 KB，选择器唯一，并用替身的扩展运行时驱动设计模式列表。
 
 ### Codex 双指滚动（2026-12-13，macOS arm64）
 

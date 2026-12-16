@@ -1,7 +1,7 @@
 import { sessionDragType } from "./terminal-deck";
 import { waitingIcon, waitingLabel, type WaitingReason } from "./agent-attention";
 import { isUnreadActivityNotice, type AgentNotice } from "./agent-completions";
-import { ArrowRightLeft, Bell, BellOff, Check, CheckCheck, Circle, CircleAlert, CircleStop, ClipboardCheck, Ellipsis, Ghost, LayoutGrid, Link2, LoaderCircle, Mail, PanelLeftOpen, Pencil, Pin, PinOff, RefreshCw, Server, Settings, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
+import { Archive, ArrowRightLeft, Bell, BellOff, Check, CheckCheck, Circle, CircleAlert, CircleStop, ClipboardCheck, Ellipsis, Ghost, LayoutGrid, Link2, LoaderCircle, Mail, PanelLeftOpen, Pencil, Pin, PinOff, RefreshCw, Server, Settings, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { AgentLogo } from "./agent-logo";
 import { agentNames, type Agent } from "./agents";
@@ -61,6 +61,7 @@ export type RailCardSession = {
   onEdit: () => void;
   onMove: () => void;
   onEnd: () => void;
+  onArchive: () => void;
 };
 
 export type RailCardTiedGroup = {
@@ -437,6 +438,9 @@ export function RailHoverCard({
           </button>
           <button type="button" disabled={data.disabled} onClick={() => runAction(data.onMute)}>
             {data.muted ? <Bell /> : <BellOff />}{data.muted ? uiText("取消静音", "Unmute session") : uiText("静音会话", "Mute session")}
+          </button>
+          <button type="button" disabled={data.disabled} onClick={() => runAction(data.onArchive)}>
+            <Archive aria-hidden="true" />{data.tied ? uiText("归档 Tied 组", "Archive Tied group") : uiText("归档会话", "Archive session")}
           </button>
           <button type="button" className="rail-card-danger" disabled={data.disabled} onClick={() => runAction(data.onEnd)}>
             <Trash2 aria-hidden="true" />{uiText("结束并移除", "End and remove")}

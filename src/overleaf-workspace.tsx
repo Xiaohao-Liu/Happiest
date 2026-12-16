@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, File, FileImage, FileText, Undo2, Folder, FolderOpen, Leaf, LoaderCircle, Maximize2, Play, RefreshCw, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, File, FileImage, FileText, Undo2, Folder, FolderOpen, Leaf, LoaderCircle, Maximize2, Play, RefreshCw, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { overleaf, projectKey, type OverleafBinding, type OverleafBuild, type OverleafDocument, type OverleafTree, type ReviewDecision, type Suggestion } from "./overleaf-controller";
 import { invoke } from "./native";
@@ -33,6 +33,7 @@ type ProjectView = {
   live: Map<string, LiveFile>;
   loaded: Map<string, string>; location?: number; pdf?: Uint8Array; build?: OverleafBuild; error?: string;
   sourceEpoch: number; compiledEpoch: number; compiling?: boolean; pdfError?: string; syncError?: string;
+  pdfExport?: { error?: string };
   pendingLocation?: { path: string; line: number; column: number };
 };
 
@@ -301,7 +302,7 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
     await perform("compile", async (view, id) => {
       const epoch = view.sourceEpoch;
       view.compiling = run;
-      if (run) { view.pdfError = undefined; view.syncError = undefined; update(); }
+      if (run) { view.pdfError = undefined; view.syncError = undefined; view.pdfExport = undefined; update(); }
       try {
         const known = view.pdf ? view.build?.pdfRevision : undefined;
         const { pdf, ...build } = await overleaf<OverleafBuild>({ kind: "compile", session: id, run, known });
@@ -315,6 +316,19 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
         if (run) view.pdfError = String(error);
       } finally {
         view.compiling = false;
+      }
+    });
+  }
+
+  async function exportPdf() {
+    await perform("exportPdf", async (view, id) => {
+      const revision = view.build?.pdfRevision;
+      if (!view.pdf || !revision) return;
+      view.pdfExport = undefined;
+      try {
+        if (await overleaf<boolean>({ kind: "exportPdf", session: id, revision })) view.pdfExport = {};
+      } catch (error) {
+        view.pdfExport = { error: String(error) };
       }
     });
   }
@@ -478,7 +492,7 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
       const next = { ...autos, [key]: !auto };
       setAutos(next); localStorage.setItem(autoKey, JSON.stringify(next));
     },
-    openFile, jumpToPdfSource, onDraft, save, compile, decide, live: Boolean(binding?.live), liveFile,
+    openFile, jumpToPdfSource, onDraft, save, compile, exportPdf, decide, live: Boolean(binding?.live), liveFile,
     cursor(path: string, row: number, column: number) {
       const file = project?.live.get(path);
       const position = row + ":" + column;
@@ -737,6 +751,9 @@ export function OverleafPdf({ model }: { model: Workspace }) {
   const auto = t("自动编译", "Auto compile");
   const compile = t("编译 PDF", "Compile PDF");
   const toggleLog = t("编译日志", "Compile log");
+  const download = t("下载 PDF", "Download PDF");
+  const exporting = project.inProgress.has("exportPdf");
+  const saved = project.pdfExport && !project.pdfExport.error;
 
   return <aside className="detail-docked overleaf-pdf" aria-label={t("Overleaf PDF 预览", "Overleaf PDF preview")}>
     {project.pdf ? <Suspense fallback={<p className="overleaf-pdf-empty" role="status">{t("正在加载 PDF…", "Loading PDF…")}</p>}>
@@ -752,6 +769,10 @@ export function OverleafPdf({ model }: { model: Workspace }) {
     </Suspense> : !running && <p className="overleaf-pdf-empty">{t("编译后在这里预览 PDF", "Compile to preview the PDF")}</p>}
 
     <div className="overleaf-pdf-build-controls overleaf-pdf-float">
+      {project.pdf && project.build?.pdfRevision && <button type="button" className="icon-button" title={download} aria-label={download}
+        disabled={exporting || running} onClick={() => void model.exportPdf()}>
+        {exporting ? <LoaderCircle className="spinner" aria-hidden="true" /> : saved ? <Check aria-hidden="true" /> : <Download aria-hidden="true" />}
+      </button>}
       <button type="button" className="icon-button" title={auto} aria-label={auto} aria-pressed={model.auto}
         onClick={model.toggleAuto}><RefreshCw /></button>
       {log && <button type="button" className="icon-button" title={toggleLog} aria-label={toggleLog}
@@ -768,6 +789,9 @@ export function OverleafPdf({ model }: { model: Workspace }) {
     {(project.syncError || project.inProgress.has("syncPdf")) && <p className="overleaf-pdf-error overleaf-pdf-float" role={project.syncError ? "alert" : "status"}>
       {project.syncError || t("正在定位源码…", "Finding the source…")}
     </p>}
+    {project.pdfExport?.error && !project.syncError && !project.inProgress.has("syncPdf") &&
+      <p className="overleaf-pdf-error overleaf-pdf-float" role="alert">{project.pdfExport.error}</p>}
+    <p className="overleaf-pdf-export-status" role="status">{saved ? t("PDF 已保存", "PDF saved") : ""}</p>
     {showLog && <div className="overleaf-pdf-log overleaf-pdf-float" aria-label={toggleLog}>
       <div className="overleaf-pdf-log-heading"><strong>{toggleLog}</strong>
         <button type="button" className="icon-button" aria-label={t("关闭日志", "Close log")} onClick={() => setLogKey(undefined)}><X /></button>

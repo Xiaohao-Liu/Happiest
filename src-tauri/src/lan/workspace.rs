@@ -21,6 +21,8 @@ pub struct Profile {
     pub gateway_id: Option<String>,
     #[serde(default)]
     pub machine_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale: Option<crate::tailscale::NodeIdentity>,
     #[serde(default)]
     pub local: bool,
     #[serde(default)]
@@ -42,6 +44,7 @@ impl Profile {
             && !user.is_empty()
             && user.len() <= 128
             && !user.chars().any(|c| c.is_whitespace() || c.is_control())
+            && self.tailscale.as_ref().is_none_or(crate::tailscale::NodeIdentity::valid)
             && self.name.as_ref().is_none_or(|name| name.len() <= 256))
         .then(|| account(host, port, user))
     }
@@ -80,6 +83,15 @@ pub struct SpaceItem {
 pub struct SpaceAssignment {
     pub space: String,
     pub session: SessionRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveStamp>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveStamp {
+    pub job: uuid::Uuid,
+    pub at: u64,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -228,7 +240,7 @@ impl SharedSpaces {
 
     pub(super) fn valid(&self) -> bool {
         if self.items.is_empty()
-            || self.items.len() > 32
+            || self.items.len() > 32 + usize::from(self.items.iter().any(|item| item.id == "archive"))
             || self.assignments.len() > 4096
             || self.views.len() > 32
             || self.collapsed_groups.len() > 2048
@@ -739,11 +751,25 @@ mod tied_sync_tests {
     }
 
     #[test]
+    fn tailscale_profile_keeps_identity_across_workspace_sync() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("workspace.json");
+        let profile: Profile = serde_json::from_value(json!({
+            "host": "node.example.ts.net", "port": "22", "username": "worker", "name": "Node",
+            "tailscale": {"nodeId": "node123", "dnsName": "node.example.ts.net"}
+        })).unwrap();
+        let mut host = Published::default();
+        host.merge(&path, Metadata { profiles: vec![profile], ..Metadata::default() }).unwrap();
+        assert_eq!(host.snapshot(true)["profiles"][0]["tailscale"]["nodeId"], "node123");
+        assert_eq!(host.snapshot(true)["profiles"][0]["tailscale"]["dnsName"], "node.example.ts.net");
+    }
+
+    #[test]
     fn removed_machine_stays_removed_until_it_is_added_again() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("workspace.json");
         let profile = |updated_at| Profile {
-            host: "gpu.example".into(), port: "22".into(), username: "liu".into(), name: None, gateway_id: None, machine_group: None, local: false, updated_at,
+            host: "gpu.example".into(), port: "22".into(), username: "liu".into(), name: None, gateway_id: None, machine_group: None, tailscale: None, local: false, updated_at,
         };
         let id = profile(1).id().unwrap();
         let mut host = Published::default();

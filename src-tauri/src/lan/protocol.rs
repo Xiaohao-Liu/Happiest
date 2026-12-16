@@ -204,6 +204,7 @@ pub enum Request {
     WatchMacTodos,
     WatchSharedTodos,
     ReadSkills,
+    ReadExperiments,
     ReadTiedBridges,
     TiedBridgeAction { group: String, operation: String, payload: serde_json::Value },
     TiedSettings { group: String, operation: String, payload: serde_json::Value },
@@ -240,6 +241,7 @@ pub enum MacFileAction {
     rename_all_fields = "camelCase"
 )]
 pub enum MacTerminalAction {
+    ArchiveWorkspace { operation: String, payload: serde_json::Value },
     TiedExchange {
         group: String,
         operation: String,

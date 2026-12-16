@@ -1,15 +1,26 @@
 localStorage.clear();
 window.isTauri = true;
-localStorage.setItem('happiest.language', 'en');
-localStorage.setItem('happiest.theme', '"dark"');
+const query = new URLSearchParams(location.search);
+const layout = query.get('layout');
+if (layout) localStorage.setItem('happiest.mobileLayout', JSON.stringify(layout));
+localStorage.setItem('happiest.language', query.get('language') || 'en');
+localStorage.setItem('happiest.theme', JSON.stringify(query.get('theme') || 'dark'));
 const ids = [1, 2, 3].map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
 const keys = ids.map(id => JSON.stringify(['local', id]));
 const sessions = ids.map((id, i) => ({ id, title: ['Alpha CLI', 'Paper CLI', 'Gamma CLI'][i], agent: 'codex', cwd: '/fixture',
+  instruction: i === 2 ? 'Check the PDF toolbar and 中文回归' : undefined,
   createdAt: 1, attached: false, exited: false, activity: 'idle', activitySource: 'cli' }));
 const spaces = ['default', 'paper', 'last'];
 localStorage.setItem('happiest.activeSpace', 'default');
 localStorage.setItem('happiest.spaces', JSON.stringify({ items: spaces.map((id, i) => ({id, name: ['Alpha', 'Paper', 'Gamma'][i]})),
   active: 'default', updatedAt: 1, views: {}, ties: [], assignments: Object.fromEntries(keys.map((key, i) => [key, {space: spaces[i], session: {...sessions[i], machineId: 'local'}}])) }));
+if (layout) {
+  const saved = JSON.parse(localStorage.getItem('happiest.spaces'));
+  saved.items.push({id: 'archive', name: 'Archive'});
+  saved.assignments[keys[0]] = {...saved.assignments[keys[0]], space: 'archive',
+    archive: {job: 'a1b90000-0000-4000-8000-000000000001', at: 1780000000000}};
+  localStorage.setItem('happiest.spaces', JSON.stringify(saved));
+}
 const listing = {sessions, agents: {codex: true, claude: true, antigravity: true}, tmuxInstall: null};
 const source = '\\documentclass{article}\n\\begin{document}\n\\section{Retained workspace}\nA draft stays in its own space.\n\\end{document}\n';
 const binding = {account: 'fixture', project: 'paper', name: 'Retained paper', writable: true, live: false};
@@ -26,13 +37,34 @@ function samplePdf() {
   return btoa(text);
 }
 const pdf = samplePdf();
+const tailscalePeers = [
+  {nodeId:'test-node',hostName:'Compute One',dnsName:'compute.example.ts.net',os:'linux',online:false,addresses:['100.64.0.11','fd7a:115c:a1e0::11'],lastSeen:'2026-12-15T03:00:00Z'},
+  {nodeId:'test-phone',hostName:'Phone',dnsName:'phone.example.ts.net',os:'android',online:true,addresses:['100.64.0.12'],lastSeen:null},
+  {nodeId:'test-known',hostName:'Known Workstation',dnsName:'known.example.ts.net',os:'macOS',online:true,addresses:['100.64.0.13'],lastSeen:null},
+];
+const savedTailscaleProfile = {name:'Known Workstation',host:'known.example.ts.net',port:'22',username:'fixture',
+  tailscale:{nodeId:'test-known',dnsName:'known.example.ts.net'}};
+
+const experimentSessions = {};
+const expRecord = (index, phase) => ({
+  machine: 'local', phase, history: [1.8, 1.3, 1.05], updated: 1, mark: null,
+  meta: {id: 'aaff0010-0000-4000-8000-00000000000'+index, session: ids[0], name: index===1 ? 'Fixture training' : 'Fixture baseline',
+    goal: 'Compare validation accuracy', expect: 'Accuracy above 0.70', watch: 'OOM', log: '/fixture/train.log', startedAt: 1780000000000,
+    command: 'python train.py', language: 'en', cwd: '/fixture', commit: 'ac456d', dirty: false, config: 'lr: 0.001', configPath:'cfg.yaml', devices: '0', host:'', total:100, unit:'step'},
+  events: [{at:1780000000100,kind:'result',metrics:{acc:index===1?0.75:0.70},artifacts:['out/ckpt']}],
+  sample: {state:phase,log:'/fixture/train.log',lines:['step 75/100 loss=1.05','acc=0.75'],progress:{cur:75,total:100,unit:'step'},
+    metrics:{loss:1.05},gpus:[{name:'Fixture GPU',utilization:60}],size:100,modified:1780000000000},
+  exit: phase==='completed' ? {code:2,endedAt:1780000001000} : null,
+  outcome: phase==='completed' ? {phase:'completed',reason:'Workload succeeded after the log follower exited.',at:1780000001200} : null,
+});
+const fixtureExperiments = [expRecord(1,'completed'), expRecord(2,'running')];
 let callback = 0;
 const handlers = new Map(), events = new Map();
 window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener(event, id) {
   if (events.get(event) === id) events.delete(event);
   handlers.delete(id);
 }};
-window.spaceFixture = {ids, keys, calls: [], attachments: {}, writes: [], owners: {}, bindings: {[ids[1]]: {binding}},
+window.spaceFixture = {ids, keys, tailscaleState: 'missing', tailscalePeers, archives: {}, calls: [], attachments: {}, writes: [], owners: {}, bindings: {[ids[1]]: {binding}},
   emit(event, payload) { const id = events.get(event); if (id) handlers.get(id)?.({event, id, payload}); },
   data(id, text) { this.attachments[id]?.events.onmessage({kind: 'data', data: btoa(text)}); },
 };
@@ -42,7 +74,37 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
     if (cmd === 'plugin:event|listen') { events.set(args.event, args.handler); return args.handler; }
-    if (cmd === 'machine_store_load') return {profiles: [], pinnedHosts: []};
+    if (cmd === 'experiments_publish') { f.experimentMirror=args.snapshot; return; }
+    if (cmd === 'experiments_action') {
+      if (args.action === 'configure') return {sessions:experimentSessions};
+      if (args.action === 'session') {experimentSessions[args.payload.session]=args.payload.enabled;return {sessions:experimentSessions};}
+      if (args.action === 'list') return {sessions:experimentSessions,records:experimentSessions[ids[0]]?fixtureExperiments:[]};
+      if (args.action === 'collect') {
+        if (f.experimentCollectError) throw 'The fixture machine could not collect samples.';
+        return {sessions:experimentSessions,records:fixtureExperiments.filter(row=>args.payload.ids.includes(row.meta.id))};
+      }
+      if (args.action === 'analyse') return {at:Date.now(),attemptedAt:Date.now(),result:{progress:null,eta:'30 s',metrics:{acc:.75},health:'warn',vsExpect:'偏离',note:'Fixture slower',evidence:[1],excerpts:[{line:1,text:'step 75/100 loss=1.05'}]}};
+      if (args.action === 'mark') return {};
+    }
+    if (cmd === 'git_tools') {
+      const op = args.operation, diff = 'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,4 +1,5 @@\n import { start } from "./start";\n-const port = 3000;\n+const port = Number(process.env.PORT ?? 3000);\n+const host = "0.0.0.0";\n start(port);\n export {};\n';
+      if (op === 'inspect') return {repo:true,root:'/fixture',mainRoot:'/fixture',linked:false,head:'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',branch:'main',branches:['main','feature/login'],remotes:['origin/main']};
+      if (op === 'status') return {repo:true,branch:'main',dirty:2,ahead:1,behind:0,base:'origin/main'};
+      if (op === 'review_summary') return {repo:true,root:'/fixture',base:'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',head:'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',branch:'main',truncated:false,branches:['main'],remotes:[],
+        files:[{path:'src/app.ts',oldPath:null,added:2,removed:1,binary:false,status:'M',untracked:false,image:false},{path:'docs/notes.md',oldPath:null,added:3,removed:0,binary:false,status:'A',untracked:true,image:false}]};
+      if (op === 'review_file') return {path:args.payload.path,truncated:false,diff:args.payload.path==='src/app.ts'?diff:'diff --git a/docs/notes.md b/docs/notes.md\n--- /dev/null\n+++ b/docs/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Port comes from the environment.\n'};
+      if (op === 'stage') { f.stagedContext=args.payload; return {folder:'/home/fixture/.local/share/happiest/reviews',files:Object.fromEntries(Object.keys(args.payload.files).map(name=>[name,'/home/fixture/.local/share/happiest/'+(args.payload.kind==='review'?'reviews/':'design/'+args.payload.id+'/')+name]))}; }
+      throw 'Unsupported fixture git operation.';
+    }
+    if (cmd === 'terminal_clipboard_write') { f.clipboard=args.text;return; }
+    if (cmd === 'terminal_stage_tied') { f.staged=args;return true; }
+    if (cmd === 'lan_phone_call' && args.request.op === 'read_experiments') return {enabled:query.has('experiments'),records:fixtureExperiments};
+    if (cmd === 'machine_store_load') return {profiles: query.has('tailscale') ? [savedTailscaleProfile] : [], pinnedHosts: []};
+    if (cmd === 'tailscale_status') return {state:f.tailscaleState, tailnet:'Fixture tailnet', account:'fixture@example.test',
+      peers:f.tailscaleState==='running' ? f.tailscalePeers : []};
+    if (cmd === 'tailscale_login') { f.tailscaleState='running'; return true; }
+    if (cmd === 'verify_ssh_host' && query.get('tailscale') === 'phone') throw 'Fixture SSH is unreachable.';
+    if (cmd === 'verify_ssh_host' && query.has('tailscale')) throw {kind:'hostKey', fingerprint:'SHA256:fixture', changed:false};
     if (cmd === 'session_removals') return [];
     if (cmd === 'local_machine') return {host: 'Fixture Mac', username: 'fixture', listing};
     if (cmd === 'list_sessions') return listing;
@@ -52,20 +114,61 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'session_terminal_state') return {attached: false, windowCols: 90};
     if (cmd === 'attach') { f.attachments[args.attachmentId] = args; setTimeout(() => f.data(args.attachmentId, 'Retained pane '+args.slot+'\r\n'), 10); return; }
     if (cmd === 'detach') { delete f.attachments[args.attachmentId]; return; }
+    if (cmd === 'create_session') {
+      const id = 'codex-10000000-0000-4000-8000-00000000000' + (sessions.length + 1);
+      sessions.push({...sessions[0], id, agent: args.agent, cwd: args.cwd, title: null});
+      return id;
+    }
+    if (cmd === 'archive_workspace') {
+      if (args.operation === 'archive') {
+        f.archives[args.payload.job] = args.payload;
+        for (const item of args.payload.members) sessions.find(({id}) => id === item.id).exited = true;
+        return {at: 1780000000000, members: args.payload.members.map(({id}) => ({id, nativeId: '20000000-0000-4000-8000-000000000001'}))};
+      }
+      if (args.operation === 'summary') return f.archives[args.payload.job]?.group ? {
+        status: 'ready', text: 'Tied archive summary', collaboration: {monitor: {enabled: true, provider: 'claude'},
+          project: 'Prepare the paper for review', mainline: 'Review underway',
+          duties: [{id: ids[2], responsibility: 'Check the proof', activity: 'Reviewed the last draft'}],
+          hosts: [{name: 'review-host', destination: 'fixture.test', note: 'Review machine'}]},
+      } : {status: 'ready', text: 'Paper archived summary'};
+      if (args.operation === 'restore') return {};
+    }
     if (cmd === 'terminal_input') { f.writes.push(args); return; }
-    if (cmd === 'lan_phone_status') return {paired: false};
+    if (cmd === 'lan_phone_status') return query.has('experiments') ? {paired:true,address:'127.0.0.1'} : {paired: false};
     if (cmd === 'lan_host_status') return {active: false, devices: 0, clients: []};
     if (cmd === 'todos_models') return {codex: 'missing', claude: 'missing'};
+    if (cmd === 'tied_exchange') {
+      const state = f.tiedPolicy ??= {};
+      if (args.operation === 'spawn_policy') {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        if (f.rejectTiedPolicy) throw 'Fixture rejected the policy.';
+        const ids = new Set(state[args.group]);
+        if (args.payload.enabled) ids.add(args.payload.member); else ids.delete(args.payload.member);
+        state[args.group] = [...ids];
+        return {spawnPolicy: state[args.group]};
+      }
+      const memberRequests = f.showSpawnRequest ? [{
+        id: 'f1e20001-0000-4000-8000-000000000001', kind: 'spawn', sender: ids[2], role: 'Review assistant', agent: 'codex',
+        worktree: 'current', name: null, text: 'Review the revised draft.', createdAt: Date.now(),
+      }] : [];
+      return {initialized: true, version: 15, path: '/fixture/exchange.py', messages: [], memberRequests, spawnPolicy: state[args.group] ?? []};
+    }
     if (cmd === 'overleaf_ui') {
       const op = args.operation;
       if (op.kind === 'bindings') return f.bindings;
       if (op.kind === 'tree') return {version, files: [{path: 'main.tex', text: true}], suggestions: []};
       if (op.kind === 'read') return {version, text: source};
       if (op.kind === 'compile') return {version, sourceVersion: version, pdfRevision: 'pdf-1', stale: false, log: '', pdf: op.known === 'pdf-1' ? undefined : pdf};
+      if (op.kind === 'exportPdf') { f.pdfExport = op; return true; }
       return null;
     }
     if (cmd === 'machine_status') return {os: 'Fixture OS', arch: 'arm64', cores: 8, uptime: 60, load: 0, memoryTotal: 17179869184, memoryUsed: 1073741824, gpus: []};
-    if (cmd === 'remote_directory') return {path: '/fixture', partial: false, entries: []};
+    if (cmd === 'remote_directory') return {path: '/fixture', partial: false, entries: [
+      {name:'sample.py',path:'/fixture/sample.py',kind:'file',size:64,modifiedAt:null},
+    ]};
+    if (cmd === 'remote_preview' && args.path === '/fixture/sample.py') {
+      return [...new TextEncoder().encode('# fixtures\ndef greet():\n    return "hello"\n')];
+    }
     if (cmd === 'can_remember_credentials') return true;
     return null;
   },

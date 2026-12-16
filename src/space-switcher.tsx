@@ -1,7 +1,8 @@
 import { eventShortcut, shortcutAllowed, shortcutAria, shortcutText } from "./workbench-shortcuts";
 import { uiText } from "./ui-language";
 import { useEffect, useRef } from "react";
-import type { Space } from "./spaces";
+import { Archive } from "lucide-react";
+import { archiveSpace, type Space } from "./spaces";
 
 export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string, select: (id: string) => void) {
   const panel = useRef<HTMLElement>(null);
@@ -14,8 +15,10 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
     const clear = () => { start = undefined; };
     function onStart(event: TouchEvent) {
       clear();
-      if (event.touches.length !== 1 || latest.current.spaces.length < 2) return;
-      if (event.target instanceof Element && event.target.closest("input, select, textarea, [popover]")) return;
+      const { spaces, active } = latest.current;
+      if (event.touches.length !== 1 || spaces.length < (active === archiveSpace ? 1 : 2)) return;
+      if (!(event.target instanceof Element) || !event.target.closest(".session-section, .archive-dashboard") ||
+          event.target.closest("input, select, textarea, [popover]")) return;
       const touch = event.touches[0];
       start = { id: touch.identifier, x: touch.clientX, y: touch.clientY };
     }
@@ -38,7 +41,7 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
       if (event.cancelable) event.preventDefault();
       const { spaces, active, select } = latest.current;
       const index = spaces.findIndex((space) => space.id === active);
-      const destination = spaces[index + (dx < 0 ? 1 : -1)];
+      const destination = active === archiveSpace ? dx < 0 ? spaces.at(-1) : undefined : spaces[index + (dx < 0 ? 1 : -1)];
       if (destination) select(destination.id);
     }
     surface.addEventListener("touchstart", onStart, { passive: true });
@@ -55,15 +58,14 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
   return panel;
 }
 
-export function SpaceSwitcher({ spaces, active, activity, preview, select, onPreview, forwardKey, reverseKey, compactPreview = false }: {
+export function SpaceSwitcher({ spaces, active, activity, preview, select, onPreview, forwardKey, reverseKey, openArchive, archiveActive = false }: {
   spaces: Space[];
   active: string;
   activity: { running: ReadonlySet<string>; waiting: ReadonlySet<string>; unseen: ReadonlySet<string> };
   preview: string | null;
   select: (id: string) => void;
   onPreview: (id: string | null) => void;
-  forwardKey?: string | null; reverseKey?: string | null;
-  compactPreview?: boolean;
+  forwardKey?: string | null; reverseKey?: string | null; openArchive?: () => void; archiveActive?: boolean;
 }) {
   const navRef = useRef<HTMLElement>(null);
   const previewRef = useRef<string | null>(null);
@@ -73,7 +75,7 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
   useEffect(() => {
     const nav = navRef.current;
     if (!nav || nav.scrollWidth <= nav.clientWidth + 1) return;
-    const target = nav.querySelector<HTMLElement>('[data-preview="true"], [aria-current="true"]');
+    const target = nav.querySelector<HTMLElement>('[data-preview="true"]') ?? nav.querySelector<HTMLElement>('[aria-current="true"]');
     if (!target) return;
     const left = target.offsetLeft, right = left + target.offsetWidth;
     if (left < nav.scrollLeft) nav.scrollTo({ left, behavior: preview ? "auto" : "smooth" });
@@ -107,7 +109,7 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
       const currentId = previewRef.current ?? active;
       const index = spaces.findIndex((space) => space.id === currentId);
       const direction = chord === reverseKey ? -1 : 1;
-      const next = spaces[(index + direction + spaces.length) % spaces.length];
+      const next = spaces[index < 0 ? direction < 0 ? spaces.length - 1 : 0 : (index + direction + spaces.length) % spaces.length];
       previewRef.current = next.id;
       latest.current.onPreview(next.id);
     }
@@ -127,7 +129,8 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
     };
   }, [forwardKey, reverseKey]);
 
-  return <nav ref={navRef} className="space-switcher" data-compact-preview={compactPreview || undefined} aria-label={uiText("空间", "Spaces")} aria-keyshortcuts={[shortcutAria(forwardKey), shortcutAria(reverseKey)].filter(Boolean).join(" ") || undefined}
+  const archiveLabel = uiText("归档", "Archive");
+  return <div className="space-navigation"><nav ref={navRef} className="space-switcher" aria-label={uiText("空间", "Spaces")} aria-keyshortcuts={[shortcutAria(forwardKey), shortcutAria(reverseKey)].filter(Boolean).join(" ") || undefined}
     title={[forwardKey && shortcutText(forwardKey), reverseKey && shortcutText(reverseKey)].filter(Boolean).join(" · ") || undefined}>
       {spaces.map((space) => {
         const state = activity.waiting.has(space.id) ? "waiting" : activity.running.has(space.id) ? "running"
@@ -151,5 +154,8 @@ export function SpaceSwitcher({ spaces, active, activity, preview, select, onPre
         </button>
         );
       })}
-    </nav>;
+    </nav>
+    {openArchive && <button type="button" className="icon-button space-archive" aria-label={archiveLabel} title={archiveLabel}
+      aria-current={archiveActive ? "page" : undefined} onClick={() => { previewRef.current = null; onPreview(null); openArchive(); }}><Archive aria-hidden="true" /></button>}
+    </div>;
 }

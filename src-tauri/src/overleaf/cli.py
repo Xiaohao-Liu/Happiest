@@ -15,7 +15,6 @@ def main():
     commands.add_parser("context", help="Identify the linked project and available commands")
     commands.add_parser("tree")
     commands.add_parser("read").add_argument("path")
-    commands.add_parser("compile")
     commands.add_parser("status").add_argument("id")
     propose = commands.add_parser("propose")
     propose.add_argument("id", help="Stable identifier for retrying this suggestion")
@@ -102,7 +101,6 @@ def main():
         print("Available commands in this session:")
         print(f"  {cli} tree")
         print(f"  {cli} --json read <file>")
-        print(f"  {cli} compile")
         if result["canProposeTextChanges"]:
             print(f"  {cli} propose <id> <revision-from-read> '<summary>' replace <file> < revised-source.tex")
             print(f"  {cli} upload --folder <destination-folder> <id> '<summary>' <file1> <file2>")
@@ -112,7 +110,7 @@ def main():
             print("  Submit related deletions as one batch with a reason for every file. The user approves the batch in Happiest.")
             print("  Proposed edits require approval in Happiest. Use a stable ID when retrying.")
         else:
-            print("  This connection is read-only. Reading and compilation are available.")
+            print("  This connection is read-only. You can list and read files.")
         print(f"  {cli} status <id>")
         guide = result.get("writingGuide")
         if guide:
@@ -127,10 +125,6 @@ def main():
         print("Version:", result["version"])
         print(result["text"])
         print("Next: use this version to propose a change.")
-    elif args.kind == "compile":
-        print(result.get("error") or "Overleaf compilation finished.")
-        print(result.get("log", "")[-12000:])
-        print("Next: check the PDF in Happiest or inspect the log.")
     else:
         print(result["id"], result["status"])
         if result.get("kind") == "delete":

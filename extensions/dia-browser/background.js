@@ -23,7 +23,7 @@ function connect() {
   if (port) return;
   const next = chrome.runtime.connectNative(HOST);
   port = next;
-  next.onMessage.addListener(message => { void respond(next, message); });
+  next.onMessage.addListener(message => { if (message?.type === 'design-reply') designReply(message); else void respond(next, message); });
   next.onDisconnect.addListener(() => {
     lastError = chrome.runtime.lastError?.message ?? '';
     if (port === next) port = null;
@@ -402,9 +402,132 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       case 'state': connect(); return state();
       case 'allow-all': await chrome.storage.local.set({ allowAll: Boolean(message.enabled) }); return state();
       case 'revoke': await revokeSite(String(message.host ?? '')); return state();
+      case 'design-toggle': return toggleDesign();
       default: return null;
     }
   };
   run().then(reply, () => reply(null));
   return true;
+});
+
+// Design mode ------------------------------------------------------------------------------
+// The user points at elements and writes requests; Happiest fills them into a session terminal.
+// Unsent requests are kept per tab and restored after a reload. Only the clicked element is captured.
+const DESIGN_FILES = ['design-capture.js', 'design-mode.js'];
+const designWaiters = new Map();
+let designCounter = 0;
+
+function designReply(message) {
+  const waiter = designWaiters.get(message.ref);
+  if (!waiter) return;
+  designWaiters.delete(message.ref);
+  waiter(message);
+}
+
+function designRequest(payload, timeout = 15_000) {
+  connect();
+  if (!port) return Promise.resolve({ ok: false, error: 'Happiest is not connected.' });
+  const ref = ++designCounter;
+  return new Promise(resolve => {
+    const timer = setTimeout(() => { designWaiters.delete(ref); resolve({ ok: false, error: 'Happiest did not answer.' }); }, timeout);
+    designWaiters.set(ref, message => { clearTimeout(timer); resolve(message); });
+    try {
+      port.postMessage({ type: 'design', ref, ...payload });
+    } catch (error) {
+      designWaiters.delete(ref);
+      clearTimeout(timer);
+      resolve({ ok: false, error: error.message });
+    }
+  });
+}
+
+async function toggleDesign(tabId) {
+  const tab = tabId ? await chrome.tabs.get(tabId) : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  if (!tab?.id || !/^https?:/.test(tab.url ?? '')) return { ok: false, error: 'Design mode works on http and https pages.' };
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: DESIGN_FILES });
+  return { ok: true };
+}
+
+chrome.commands?.onCommand.addListener(command => { if (command === 'toggle-design-mode') void toggleDesign().catch(() => {}); });
+
+const designKey = tabId => 'design:' + tabId;
+const samePage = (a, b) => { try { const x = new URL(a), y = new URL(b); return x.origin === y.origin && x.pathname === y.pathname; } catch { return false; } };
+
+function base64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let text = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) text += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return btoa(text);
+}
+
+async function designShot(tab, rect, scale) {
+  const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+  const bitmap = await createImageBitmap(await (await fetch(image)).blob());
+  const factor = Number(scale) > 0 && Number(scale) < 8 ? Number(scale) : 1;
+  const sx = Math.max(0, Math.round(rect.x * factor)), sy = Math.max(0, Math.round(rect.y * factor));
+  const sw = Math.min(bitmap.width - sx, Math.round((rect.width + Math.min(0, rect.x)) * factor));
+  const sh = Math.min(bitmap.height - sy, Math.round((rect.height + Math.min(0, rect.y)) * factor));
+  if (sw < 2 || sh < 2) return null;
+  const shrink = Math.min(1, 1600 / Math.max(sw, sh));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(sw * shrink)), Math.max(1, Math.round(sh * shrink)));
+  canvas.getContext('2d').drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  const blob = await canvas.convertToBlob({ type: 'image/png' });
+  return 'data:image/png;base64,' + base64(await blob.arrayBuffer());
+}
+
+function cleanItems(items) {
+  const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : '';
+  return (Array.isArray(items) ? items : []).slice(0, 20).map(item => ({
+    selector: text(item?.selector, 600), html: text(item?.html, 9000), truncated: Boolean(item?.truncated), tag: text(item?.tag, 40),
+    styles: Object.fromEntries(Object.entries(item?.styles && typeof item.styles === 'object' ? item.styles : {}).slice(0, 40)
+      .map(([key, value]) => [text(key, 40), text(value, 160)])),
+    rect: { x: Number(item?.rect?.x) || 0, y: Number(item?.rect?.y) || 0, width: Number(item?.rect?.width) || 0, height: Number(item?.rect?.height) || 0 },
+    shot: typeof item?.shot === 'string' && item.shot.startsWith('data:image/png;base64,') && item.shot.length < 4_000_000 ? item.shot : null,
+    note: text(item?.note, 600),
+  }));
+}
+
+// Messages from the design mode script running in a page tab.
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || !sender.tab?.id || !String(message?.type).startsWith('design-')) return false;
+  const tab = sender.tab;
+  const run = async () => {
+    switch (message.type) {
+      case 'design-shot': return designShot(tab, message.rect ?? {}, message.scale);
+      case 'design-save': {
+        const items = cleanItems(message.items);
+        if (items.length) await chrome.storage.local.set({ [designKey(tab.id)]: { url: String(message.url ?? tab.url), items } });
+        else await chrome.storage.local.remove(designKey(tab.id));
+        return true;
+      }
+      case 'design-load': {
+        const saved = (await chrome.storage.local.get(designKey(tab.id)))[designKey(tab.id)];
+        return saved && samePage(saved.url, String(message.url ?? tab.url)) ? { items: saved.items } : { items: [] };
+      }
+      case 'design-targets': {
+        const answer = await designRequest({ op: 'targets' });
+        return { targets: answer.ok && Array.isArray(answer.result) ? answer.result : [] };
+      }
+      case 'design-send': {
+        const items = cleanItems(message.items);
+        if (!items.length || typeof message.target !== 'string' || !message.target) return { ok: false, error: 'Nothing to send.' };
+        const page = { url: String(message.page?.url ?? tab.url).slice(0, 2000), title: String(message.page?.title ?? '').slice(0, 200) };
+        const answer = await designRequest({ op: 'send', batch: { target: message.target.slice(0, 300), page, items } }, 30_000);
+        if (answer.ok) await chrome.storage.local.remove(designKey(tab.id));
+        return { ok: Boolean(answer.ok), error: answer.error };
+      }
+      default: return null;
+    }
+  };
+  run().then(reply, error => reply({ ok: false, error: error.message }));
+  return true;
+});
+
+chrome.tabs.onRemoved.addListener(tabId => { void chrome.storage.local.remove(designKey(tabId)); });
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.status !== 'complete') return;
+  void chrome.storage.local.get(designKey(tabId)).then(stored => {
+    const saved = stored[designKey(tabId)];
+    if (saved?.items?.length && samePage(saved.url, tab.url ?? '')) void toggleDesign(tabId).catch(() => {});
+  });
 });

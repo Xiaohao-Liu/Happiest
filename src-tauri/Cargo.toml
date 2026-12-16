@@ -1,6 +1,6 @@
 [package]
 name = "happiest"
-version = "0.2.105"
+version = "0.2.121"
 edition = "2021"
 
 [lib]

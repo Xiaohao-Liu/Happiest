@@ -2,7 +2,7 @@ import { uiText } from "./ui-language";
 import { SessionDirectoryCopy, SessionIdCopy } from "./session-id-copy";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 import type { Agent } from "./agents";
-import { ArrowRightLeft, Bell, BellOff, Ellipsis, Mail, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { Archive, ArrowRightLeft, Bell, BellOff, Ellipsis, Mail, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 import { useId, useRef, type MouseEvent } from "react";
 
 type Props = {
@@ -16,13 +16,14 @@ type Props = {
   onPin: () => void;
   onEdit: () => void;
   onEnd: () => void;
+  onArchive: () => void;
   onMove: () => void;
   onUnread?: () => void;
   onMute?: () => void;
   muted?: boolean;
 };
 
-export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied, disabled, onPin, onEdit, onEnd, onMove, onUnread, onMute, muted }: Props) {
+export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied, disabled, onPin, onEdit, onEnd, onArchive, onMove, onUnread, onMute, muted }: Props) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
 
@@ -60,6 +61,9 @@ export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied
         {onMute && <button type="button" onClick={() => choose(onMute)}>
           {muted ? <Bell /> : <BellOff />}{muted ? uiText("取消静音", "Unmute session") : uiText("静音会话", "Mute session")}
         </button>}
+        <button type="button" onClick={() => choose(onArchive)}><Archive aria-hidden="true" />
+          {tied ? uiText("归档 Tied 组", "Archive Tied group") : uiText("归档会话", "Archive session")}
+        </button>
         <button type="button" onClick={() => choose(onEnd)}>
           <Trash2 aria-hidden="true" />{uiText("结束并移除", "End and remove")}
         </button>

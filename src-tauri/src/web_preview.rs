@@ -428,7 +428,7 @@ pub async fn web_preview_picker(
     let label = content_label(webview.label(), &id)?;
     let view = app.get_webview(&label).ok_or("网页尚未就绪。")?;
     match action.as_str() {
-        "start" => web_preview_element::evaluate(&view, include_str!("web-preview-picker.js")).await,
+        "start" => web_preview_element::evaluate(&view, concat!(include_str!("../../extensions/dia-browser/design-capture.js"), include_str!("web-preview-picker.js"))).await,
         "read" => web_preview_element::evaluate(&view, "JSON.stringify(globalThis.happiestPicker?.result ?? null)").await,
         "cancel" => web_preview_element::evaluate(&view, "(globalThis.happiestPicker?.stop(), 'null')").await,
         "insert" => {

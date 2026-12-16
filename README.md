@@ -72,6 +72,13 @@ The sidebar and board show who is running, waiting for input, or finished. Enabl
 
 These review controls cover collaboration delivery and plugin authorization or change approval. Commands inside an agent terminal follow that CLI's own permission settings.
 
+## Work in parallel and review every change
+
+- **Parallel worktrees.** When you start a session in a git repository, turn on **Work in a new worktree**. Happiest creates `<repo>.worktrees/<name>` on branch `happiest/<name>`, copies the ignored files listed in `.worktreeinclude`, and shows the branch on the session. Ending the session removes the worktree only when nothing would be lost; otherwise it asks twice. Nothing is committed, pushed, or merged for you.
+- **Review AI changes.** The terminal title bar counts the changed files and lines. Open the review panel, drag over line numbers (or press `c`) to leave comments, then send them all at once: each comment carries `file:line` and the code, and lands in the agent's terminal for you to submit.
+- **Agents can ask for helpers.** In a Tied group you can allow a member to request a new member (`spawn`) or to retire one it started (`retire`). Requests wait in the inbox; you can edit the role, agent, worktree, and first task before approving.
+- **Jump anywhere with ⌘T.** Sessions that need you come first. Type to find sessions, Spaces, Tied groups, machines, worktrees, plugins, and settings pages; press Tab to filter by machine or Space, or start a new session from the search text.
+
 ## Extend your workflow with plugins
 
 Enable and manage features in **Settings → Plugins**. Bring browsing, paper editing, and planning into the same workspace.
@@ -80,8 +87,8 @@ Enable and manage features in **Settings → Plugins**. Bring browsing, paper ed
 
 | Plugin | How it works |
 | --- | --- |
-| **Dia browser** | Agents read signed-in pages, download files, and manage tabs through Dia. You authorize new sites; cookies stay in the browser. |
-| **Overleaf** | Manually grant a session access to a project. Work with the agent above, TeX files below, and a PDF on the right. Review agent proposals and compile online to update the PDF. |
+| **Dia browser** | Agents read signed-in pages, download files, and manage tabs through Dia. You authorize new sites; cookies stay in the browser. In **design mode** (⌥⇧D) you click page elements, write what should change, and send them with screenshots to a session; form values are never read. |
+| **Overleaf** | Manually grant a session access to a project. Work with the agent above, TeX files below, and a PDF on the right. Review agent proposals, compile from the workspace, and save the previewed PDF locally. |
 | **Todos** | Choose an agent session to maintain your plans. A top island shows the current or next item; actions link to sessions or Tied groups. |
 
 ![Overleaf workspace with an agent CLI, TeX file tree and editor, and PDF preview](docs/images/readme-overleaf-en.png)

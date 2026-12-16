@@ -2,6 +2,119 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.121 — 2026-12-16 (synced)
+
+- New-member requests in the Tied inbox display each Agent's name next to its logo and preview the group's collaboration mode. In a directed group, the preview shows the route from the requester to the new member.
+- Checks. Frontend builds and rules, six Tied helper tests, and the headless workspace suite passed. Verified the Agent labels, the open collaboration preview and the directed route added on approval. The label check failed when the labels were removed.
+- Artifacts. `dist-mobile/releases/0.2.121/Happiest.app` and `dist-mobile/releases/0.2.121/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2121 and retained upgrade signer verified.
+
+## 0.2.120 — 2026-12-16 (synced)
+
+- File previews highlight common code and configuration formats using the current theme. Files above 128 KiB use the plain-text preview.
+- Tied request permission switches respond immediately and save changes for each member independently. A rejected save rolls back the switch and shows the error. Concurrent changes for different members are preserved.
+- Checks. Frontend builds and rules, 103 Rust library tests, six Tied helper tests and the headless workspace suite in both themes passed. Verified Python preview highlighting, delayed and rejected saves, and concurrent permission changes. The new concurrent policy regression failed without the helper change.
+- Artifacts. `dist-mobile/releases/0.2.120/Happiest.app` and `dist-mobile/releases/0.2.120/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2120 and retained upgrade signer verified.
+
+## 0.2.119 — 2026-12-16 (synced)
+
+- Overleaf compilation is controlled by the workbench. The Agent socket and CLI no longer accept compile requests.
+- Download the PDF shown in the Overleaf preview, including the previous PDF retained after a failed compile. The Mac save dialog starts in the current session's terminal directory when available and lets the user choose another local location.
+- Checks. Frontend builds and rules, 103 Rust library tests, the isolated Overleaf Agent CLI test, and the headless workspace suite passed. Verified the preview revision, byte-for-byte PDF contents and local file output. The export interaction regression failed before implementation and passed afterward.
+- Artifacts. `dist-mobile/releases/0.2.119/Happiest.app` and `dist-mobile/releases/0.2.119/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2119 and retained upgrade signer verified.
+
+## 0.2.118 — 2026-12-16 (synced)
+
+- Parallel worktrees. In a git repository, the new session form can start the session in a new worktree beside the repository (`<repo>.worktrees/<name>`, branch `happiest/<name>`) from HEAD, a branch or a commit, copying ignored files listed in `.worktreeinclude`. The session shows its branch, details show ahead, behind and uncommitted counts, and ending the session removes the worktree only with confirmation; a second confirmation is required when changes or unmerged commits would be lost. No commit, push or merge is made automatically.
+- Review AI changes. The terminal title bar counts changed files and lines against the worktree start or the HEAD when the session started. The review panel opens in session details (or over the workspace), shows a file tree and unified diff, and lets you comment on line ranges by dragging line numbers or pressing `c`. Comments follow their code when it moves and are sent together, with `file:line` and the code, to this session or another Tied member; messages over 4 KB are written to a file on the machine. Delivery only fills the terminal.
+- Tied members can request a new member (`spawn`) or retire one they started (`retire`). Requests wait in the inbox, can be edited before approval, are off by default per member, and are limited to 8 members per group. Approval starts the session (optionally in a new worktree), joins it to the group with a route from the requester, and fills the first task once the CLI is idle. Tied helper version 15.
+- ⌘T is now Jump anywhere: recent sessions that need you first, then grouped results for sessions, Spaces, Tied groups, machines, worktrees, plugins and settings pages, with Tab filters for machine and Space and a “New session: <name>” row that pre-fills the session name.
+- Dia design mode (extension 1.1.0, connector version 2). Press ⌥⇧D or use the popup to pick page elements, write one request each and send them with element screenshots to a Happiest session. Only the clicked element is read; form values, scripts and event attributes are dropped and password fields are masked. Unsent requests survive reloads and warn before the tab closes. Happiest's web preview picker uses the same capture code.
+- Checks. `npm run build` (rules, TypeScript, Vite), `cargo test --lib` (102 passed), Python tests for git tools, Tied spawn, Dia design mailbox, Tied bridge, join, experiments, archives and registered hosts, Node tests including the new `scripts/orca-features.test.mjs`, the design capture test in headless Chrome, and the headless workspace suite in dark and light themes with new review panel, worktree form and ⌘T checks. Other headless suites (space shortcuts, multi-window sync, Overleaf search, Todos windows) passed. Security and parser regressions were confirmed to fail with the fix removed. Git behaviour was measured in an isolated PTY (DEVELOPMENT.md).
+- Artifacts. `dist-mobile/releases/0.2.118/Happiest.app` and `dist-mobile/releases/0.2.118/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2118 and retained upgrade signer verified. The first Android build failed because the new Dia mailbox commands were registered without the macOS-only gate; fixed in `lib.rs` before the APK was rebuilt.
+
+## 0.2.117 — 2026-12-15 (synced)
+
+- Remote experiment attach now waits for process confirmation before creating a local record. It reports SSH or remote errors and retries the lower-case destination only after a hostname-resolution failure. The remote helper supports Python 3.6.
+- An attached process that disappears without a recorded outcome is shown as unverified. The `happiest-exp outcome` command records the verified workload result and its evidence independently of the raw command exit code.
+- Checks. Frontend builds, rules, four experiment tests and the headless workspace suite passed. Remote attach and collection were verified on Python 3.6.8 using an isolated process and log. The new regressions failed before the fix and passed afterward.
+- Artifacts. `dist-mobile/releases/0.2.117/Happiest.app` and `dist-mobile/releases/0.2.117/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2117 and retained upgrade signer verified.
+
+## 0.2.116 — 2026-12-15 (synced)
+
+- The Mac experiment board updates matching experiments in one click. It collects samples in batches, reports how many succeeded or could not be collected, and schedules model interpretation under the existing change detection and rate limit.
+- Checks. Frontend builds and rule checks passed. The headless workspace suite verified that one click collects multiple experiments, respects search filters, and reports failures without clearing saved experiments. The batch regression failed before implementation and passed afterward.
+- Artifacts. `dist-mobile/releases/0.2.116/Happiest.app` and `dist-mobile/releases/0.2.116/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2116 and retained upgrade signer verified.
+
+## 0.2.115 — 2026-12-15 (synced)
+
+- On Mac, ⌘T opens global session search in the center of the workbench. Search across spaces by title, the latest available instruction summary, or a Tied Monitor member summary. Use the arrow keys and Enter to open a result in its space.
+- Checks. Frontend builds and rule checks passed. The headless workspace suite confirmed terminal shortcut capture, title and bilingual summary matches, arrow navigation, cross-space opening and Escape. The new search regression failed before the implementation and passed afterward.
+- Artifacts. `dist-mobile/releases/0.2.115/Happiest.app` and `dist-mobile/releases/0.2.115/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2115 and retained upgrade signer verified.
+
+## 0.2.114 — 2026-12-15 (synced)
+
+- The experiment permission switch is vertically centered with its label and has more space around it. Multiline expected outcomes are justified, with the final line aligned to the right.
+- Checks. Frontend builds and rule checks passed. The headless workspace suite passed, including targeted layout checks and screenshots for the permission switch and a multiline expected outcome.
+- Artifacts. `dist-mobile/releases/0.2.114/Happiest.app` and `dist-mobile/releases/0.2.114/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2114 and retained upgrade signer verified.
+
+## 0.2.113 — 2026-12-15 (synced)
+
+- The experiment popover separates session permission, language and copy controls, and unread or recent runs. The board supports searching by experiment, goal, or machine alongside scope and comparison controls.
+- Copied instructions specify registration, testable expectations, stable log metrics and final reporting. New registrations can save English or Simplified Chinese for model interpretation. The detail view separates measured metrics from model assessments and preserves cited log excerpts. Overview, Timeline and Run records are independent views.
+- Checks. Frontend builds and rule checks, 100 Rust library tests, four experiment helper tests, and the headless workspace suite passed. The headless checks covered language selection, search, comparison, timeline, model evidence and Android read-only access. Model output used a fixture.
+- Artifacts. `dist-mobile/releases/0.2.113/Happiest.app` and `dist-mobile/releases/0.2.113/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2113 and retained upgrade signer verified.
+
+## 0.2.112 — 2026-12-15 (synced)
+
+- Experiment entry and unread notices are grouped in the upper-right toolbar. The phone session list has the same upper-right entry.
+- Experiment details show measured progress against the expected endpoint, a chronological timeline with distinct event markers, and expandable run environment and logs.
+- Checks. Frontend builds and rule checks passed, along with four experiment helper tests and headless workspace coverage of the progress and timeline, desktop controls and Android read-only access.
+- Artifacts. `dist-mobile/releases/0.2.112/Happiest.app` and `dist-mobile/releases/0.2.112/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2112 and retained upgrade signer verified.
+
+## 0.2.111 — 2026-12-15 (synced)
+
+- The Experiments plugin lets users authorize tracking per session from the terminal toolbar and copy registration instructions for the Agent. `happiest-exp` can wrap or attach to jobs and record goals, expectations, notes, metrics and artifacts.
+- Mac samples active jobs every ten minutes. Haiku or Luna interprets changes against the recorded expectations and watch points. Each experiment is limited to one automatic interpretation per 15 minutes, with a one-minute limit for manual updates.
+- The board supports Space filters, progress and metric charts, logs, comparisons, archiving and activity reminders. Completed or failed results can be staged in the registering terminal for manual submission. Android displays the paired Mac's records and conclusions.
+- Checks. Frontend build, type and rule checks passed. Rust library tests passed (100 passed, 27 ignored), with the isolated paired-phone integration test. Four experiment tests exercised the isolated tmux runner, the remote wrapper with an SSH fixture, state parsing, permission checks and model throttling with a CLI fixture. Headless tests covered toolbar authorization, comparison, staging without Enter, and read-only Android sync.
+- Artifacts. `dist-mobile/releases/0.2.111/Happiest.app` and `dist-mobile/releases/0.2.111/Happiest-Android-arm64.apk`. Mac ad-hoc and separate personal signatures verified. Android package `dev.happiest.prototype`, versionCode 2111, ARM64 ABI and retained upgrade signer verified. Packaging-time experiment and headless workspace checks passed.
+
+## 0.2.110 — 2026-12-15 (synced)
+
+- Mac can add machines from the local Tailscale client. Browse or search tailnet devices, see online status and already-added machines, and choose MagicDNS or a Tailscale IP for the existing SSH form. Tailscale handles sign-in, and Happiest retains SSH host verification and authentication.
+- Machine records sync the node ID and DNS name. Mac skips automatic SSH checks when Tailscale reports a peer offline. Address changes can be reviewed in the device picker. Android shows a Tailscale connection hint when SSH fails.
+- Checks. Frontend build, type and rule checks passed. Rust library tests passed (100 passed, 27 ignored), plus the isolated paired-phone integration test. Bilingual headless flows covered missing client, sign-in, device search, prefill, SSH host verification and the Android connection hint. Verified read-only CLI behavior on Tailscale 1.104.7 in an isolated Mac PTY. Tailscale SSH keyless authentication was not enabled.
+- Artifacts: 未打包
+
+## 0.2.109 — 2026-12-14 (synced)
+
+- Archived sessions and Tied groups open a read-only dashboard in the terminal area. The dashboard shows summaries, tags and session information, with a fixed footer for choosing a destination Space and restoring.
+- Tied archives show members and roles, collaboration routes, duties, Monitor settings, remote hosts and external links. New archives keep a collaboration snapshot. Older archives read the records still available on the session machine.
+- Swipe left from Archive to return to the final ordinary Space. Ordinary Space swipes and shortcuts still skip Archive.
+- Checks. Frontend build, type and rule checks passed. Rust library tests passed (97 passed, 27 ignored), plus the isolated paired-phone integration test. The tmux archive test verified the immutable collaboration snapshot and the legacy fallback. Headless tests covered both dashboard types, restore controls, Mac trackpad gestures and Android phone and HD touch gestures.
+- Artifacts. `dist-mobile/releases/0.2.109/Happiest.app` and `dist-mobile/releases/0.2.109/Happiest-Android-arm64.apk`. Ad-hoc and separate personal Mac signatures verified. Android package `dev.happiest.prototype`, version 0.2.109, versionCode 2109, ARM64 ABI and retained upgrade signer verified.
+
+## 0.2.108 — 2026-12-14 (synced)
+
+- Fixed a black terminal after hiding the Mac sidebar. The retained terminal now occupies the main grid column and keeps its attachment and output as the sidebar is hidden and pinned again.
+- Checks. The headless regression reproduced the zero-width terminal on 0.2.107. On the fix, both the single terminal and split layout with docked details kept their attachment and rendered new output. Frontend build, type and rule checks passed. Rust library tests passed (97 passed, 27 ignored), plus the isolated paired-phone integration test.
+- Artifacts. `dist-mobile/releases/0.2.108/Happiest.app` and `dist-mobile/releases/0.2.108/Happiest-Android-arm64.apk`. Ad-hoc and separate personal Mac signatures verified. Android package `dev.happiest.prototype`, version 0.2.108, versionCode 2108, ARM64 ABI and retained upgrade signer verified.
+
+## 0.2.107 — 2026-12-14 (synced)
+
+- Space previews show the name beside its dot inside a single rounded outline. The navigation strip keeps its height during trackpad previews.
+- Archive opens from a dedicated icon beside the Space strip. Swipes and Space shortcuts skip Archive. The icon also opens the empty archive list before the first archive.
+- Checks. Frontend build, type and rule checks passed. Rust library tests passed (97 passed, 27 ignored), plus the isolated paired-phone integration test. Headless workspace, Space shortcuts and tmux archive tests passed. Workspace coverage included the Mac trackpad preview and simulated Android phone and HD swipes.
+- Artifacts. `dist-mobile/releases/0.2.107/Happiest.app` and `dist-mobile/releases/0.2.107/Happiest-Android-arm64.apk`. Ad-hoc and separate personal Mac signatures verified. Android package `dev.happiest.prototype`, version 0.2.107, versionCode 2107, ARM64 ABI and retained upgrade signer verified.
+
+## 0.2.106 — 2026-12-14 (synced)
+
+- Trackpad Space previews show the Space name beside its dot without resizing the navigation strip. New sessions created in or added to a Tied group stay in the group's Space.
+- The Archive Space keeps dated records for individual sessions and whole Tied groups. Archiving stops their tmux sessions and pauses Tied Monitor and messaging. Select Haiku 5.5 or GPT-6 Luna for a summary using the session machine's CLI. Restore to a chosen Space before reopening the saved CLI conversation.
+- Happiest intercepts terminal URL and OSC 8 link clicks before they reach the CLI. Command-click opens recognized local file links in Happiest on Mac. Approved Tied requests use the native clipboard, including Antigravity requests that need manual paste.
+- Checks. Frontend build, type and rule checks passed. Rust library tests passed (97 passed, 27 ignored); the isolated paired-phone test also passed. Headless workspace tests covered swipe captions, both Tied creation paths, terminal links under SGR mouse tracking and archive/restore. The isolated tmux test verified archived membership, process shutdown and summary persistence with a fixture CLI.
+- Artifacts. `dist-mobile/releases/0.2.106/Happiest.app` and `dist-mobile/releases/0.2.106/Happiest-Android-arm64.apk`. Ad-hoc and separate personal Mac signatures verified. Android package `dev.happiest.prototype`, version 0.2.106, versionCode 2106, ARM64 ABI and retained upgrade signer verified.
+
 ## 0.2.105 — 2026-12-14 (synced)
 
 - Visited Spaces retain independent terminal panes, split layout, right-side details, Overleaf drafts, editor history and PDF views. Switching changes visibility without reconnecting terminals; deleting a Space releases its resources and preserves moved sessions' drafts. Hidden views cannot send terminal input, and ownership remains independent across Spaces and windows.

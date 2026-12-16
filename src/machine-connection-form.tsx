@@ -1,5 +1,5 @@
 import { KeyRound, Server } from "lucide-react";
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { PendingButton } from "./async-feedback";
 import { Dialog } from "./dialog";
 import { machineAddress, machineName, type Endpoint, type Profile } from "./machines";
@@ -7,6 +7,7 @@ import { SshChallengeForm, SshConfigPicker, type SshChallenge } from "./machine-
 import { GatewayPicker } from "./machine-group-settings";
 import { mobileClient } from "./native";
 import { uiText } from "./ui-language";
+import { TailscaleDevices } from "./tailscale-devices";
 
 export type MachineAuth = "password" | "key" | "interactive";
 export type HostKey = { kind: "hostKey"; fingerprint: string; changed: boolean };
@@ -28,6 +29,10 @@ export function MachineConnectionForm({
   remember, setRemember, keychain, usingSavedLogin, pendingKey, error, nativeChrome, profiles, removed,
   challenge, respondChallenge, closeDialog, changeEndpoint, saveConnection, onEnterLogin, forgetLogin, verified,
 }: Props) {
+  const [choosingTailscale, setChoosingTailscale] = useState(false);
+  if (choosingTailscale) return <Dialog title={uiText("从 Tailscale 添加", "Add from Tailscale")} busy={false} close={closeDialog} back={() => setChoosingTailscale(false)}>
+    <TailscaleDevices profiles={profiles} choose={(chosen) => { changeEndpoint(chosen); setChoosingTailscale(false); }} />
+  </Dialog>;
   return (
 <Dialog title={machineForm === "add" ? uiText("新增机器", "Add machine") : uiText("连接机器", "Connect to machine")} busy={busy && !challenge} close={challenge ? () => void respondChallenge(null) : closeDialog}>
           {challenge ? <SshChallengeForm key={challenge.id} challenge={challenge} respond={respondChallenge} /> : <form onSubmit={saveConnection}>
@@ -41,8 +46,11 @@ export function MachineConnectionForm({
               ) : (
                 <>
                   {nativeChrome && <SshConfigPicker profiles={profiles} removed={removed} onChoose={(chosen) => changeEndpoint({ ...chosen, gatewayId: endpoint.gatewayId })} />}
+                  {nativeChrome && <button type="button" className="compact" onClick={() => setChoosingTailscale(true)}>{uiText("从 Tailscale 添加", "Add from Tailscale")}</button>}
+                  {endpoint.tailscale && <label>{uiText("机器名称", "Machine name")}<input maxLength={128} value={endpoint.name ?? ""}
+                    onChange={(event) => changeEndpoint({ ...endpoint, name: event.target.value })} /></label>}
                   <label>{uiText("地址", "Address")}<input required autoFocus placeholder={uiText("IP 地址或主机名", "IP address or hostname")} autoCapitalize="none" spellCheck={false}
-                    value={endpoint.host} onChange={(event) => changeEndpoint({ ...endpoint, host: event.target.value, proxyJump: undefined, sshAlias: undefined })} /></label>
+                    value={endpoint.host} onChange={(event) => changeEndpoint({ ...endpoint, host: event.target.value, proxyJump: undefined, sshAlias: undefined, tailscale: undefined })} /></label>
                   <div className="host-fields">
                     <label>{uiText("用户名", "Username")}<input required autoCapitalize="none" spellCheck={false}
                       value={endpoint.username} onChange={(event) => changeEndpoint({ ...endpoint, username: event.target.value, proxyJump: undefined, sshAlias: undefined })} /></label>
@@ -92,7 +100,7 @@ export function MachineConnectionForm({
                 </>
               ))}
             </fieldset>
-            {machineForm === "add" && !endpoint.gatewayId && <p className="form-hint">{uiText("连接成功后会自动安装该机器缺少的 Agent CLI。", "Missing agent CLIs will be installed automatically after connecting.")}</p>}
+            {machineForm === "add" && !endpoint.gatewayId && !endpoint.tailscale && <p className="form-hint">{uiText("连接成功后会自动安装该机器缺少的 Agent CLI。", "Missing agent CLIs will be installed automatically after connecting.")}</p>}
             {pendingKey && (
               <div className="dialog-notice security-notice" role="alert">
                 <strong>{pendingKey.changed ? uiText("SSH 主机密钥已变更", "SSH host key changed") : uiText("核对 SSH 主机指纹", "Verify SSH host fingerprint")}</strong>

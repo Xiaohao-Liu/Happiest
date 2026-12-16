@@ -54,3 +54,4 @@ input[role=switch]::after { content: ""; position: absolute; top: 2px; left: 2px
 input[role=switch]:checked { background: var(--accent); }
 input[role=switch]:checked::after { transform: translateX(14px); }
 .connection-error { margin: -6px 0 10px; }
+.design-button { width: 100%; margin-bottom: 10px; text-align: start; }

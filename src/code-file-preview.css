@@ -1,0 +1,6 @@
+.preview-code code { font-family: var(--mono); }
+.preview-code .code-keyword { color: var(--accent); font-weight: 650; }
+.preview-code .code-string { color: var(--online); }
+.preview-code .code-number { color: var(--warning); }
+.preview-code .code-comment { color: var(--muted); font-style: italic; }
+.preview-code .code-name { color: var(--accent); }

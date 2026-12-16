@@ -2,6 +2,7 @@ mod agent;
 mod deletions;
 mod live;
 mod online;
+mod pdf_export;
 mod review;
 mod snapshot;
 mod uploads;
@@ -118,9 +119,9 @@ struct CompileState {
     log: String,
 }
 impl CompileState {
-    fn response(&self, head: &str, known: Option<&str>, include_pdf: bool) -> Value {
+    fn response(&self, head: &str, known: Option<&str>) -> Value {
         let version = self.version.as_deref();
-        let send_pdf = include_pdf && self.pdf_revision.as_deref() != known;
+        let send_pdf = self.pdf_revision.as_deref() != known;
         json!({ "version":version, "sourceVersion":head, "pdfRevision":self.pdf_revision,
             "stale":version != Some(head) || self.error.is_some(), "error":self.error,
             "log": self.log, "pdf": if send_pdf { self.pdf.as_deref() } else { None } })
@@ -181,7 +182,6 @@ impl Project {
         grant: &Grant,
         run: bool,
         known: Option<String>,
-        include_pdf: bool,
     ) -> Result<Value> {
         let mut result = self.compile.lock().await;
         let head = self.version(grant, run).await?;
@@ -226,9 +226,9 @@ impl Project {
                     result.error = Some(error);
                 }
             }
-            return Ok(result.response(&after, known.as_deref(), include_pdf));
+            return Ok(result.response(&after, known.as_deref()));
         }
-        Ok(result.response(&head, known.as_deref(), include_pdf))
+        Ok(result.response(&head, known.as_deref()))
     }
     async fn sync_pdf(
         &self,
@@ -384,6 +384,10 @@ pub enum Ui {
         session: String,
         run: bool,
         known: Option<String>,
+    },
+    ExportPdf {
+        session: String,
+        revision: String,
     },
     SyncPdf {
         session: String,
@@ -682,8 +686,11 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             known,
         } => {
             let grant = service.grant(&session)?;
-            grant.project.compile(&grant, run, known, true).await
+            grant.project.compile(&grant, run, known).await
         }
+        Ui::ExportPdf { session, revision } => Ok(json!(
+            pdf_export::save(&app, &webview, &service.grant(&session)?, &session, &revision).await?
+        )),
         Ui::SyncPdf {
             session,
             revision,

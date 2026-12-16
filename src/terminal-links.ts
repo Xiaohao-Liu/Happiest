@@ -25,7 +25,9 @@ export function terminalFilePath(text: string, root: string) {
   if (root.startsWith("/")) return root.replace(/\/$/, "") + "/" + path;
 }
 
-function filesOnLine(terminal: Terminal, lineNumber: number) {
+const webToken = /https?:\/\/[^\s<>\"']+/gi;
+
+function linksOnLine(terminal: Terminal, lineNumber: number, pattern: RegExp) {
   const buffer = terminal.buffer.active;
   let first = lineNumber - 1;
   const earliest = Math.max(0, lineNumber - 24);
@@ -45,8 +47,15 @@ function filesOnLine(terminal: Terminal, lineNumber: number) {
     }
   }
   const links: { text: string; range: IBufferRange }[] = [];
-  for (const match of text.matchAll(fileToken)) {
-    const path = match[0].replace(/[.,;:)}\]]+$/, "");
+  for (const match of text.matchAll(pattern)) {
+    let path = match[0];
+    if (pattern === webToken) {
+      path = path.replace(/[.,;]+$/, "");
+      const extra = path.split(")").length - path.split("(").length;
+      if (extra > 0) path = path.replace(/\)+$/, (end) => end.slice(0, Math.max(0, end.length - extra)));
+    } else {
+      path = path.replace(/[.,;:)}\]]+$/, "");
+    }
     const start = positions[match.index], end = positions[match.index + path.length - 1];
     if (!start || !end || start.y > lineNumber || end.y < lineNumber) continue;
     links.push({
@@ -65,52 +74,55 @@ function rangeContains(range: IBufferRange, x: number, y: number) {
 
 export function bindTerminalLinks(terminal: Terminal, activate: (text: string) => void, commandFileClick = false) {
   const element = terminal.element;
-  let hoveredFile: { text: string; range: IBufferRange } | undefined;
-  let pressedFile: { text: string; x: number; y: number } | undefined;
+  let hoveredLink: { text: string; range: IBufferRange } | undefined;
+  let pressedLink: { text: string; x: number; y: number } | undefined;
   const isFile = (text: string) => Boolean(terminalFilePath(text, "/"));
   const hover = (_event: MouseEvent, text: string, range: IBufferRange) => {
-    hoveredFile = isFile(text) ? { text, range } : undefined;
+    hoveredLink = isFile(text) || /^https?:\/\//i.test(text) ? { text, range } : undefined;
   };
-  const leave = () => { hoveredFile = undefined; };
+  const leave = () => { hoveredLink = undefined; };
   const open = (event: MouseEvent, text: string) => {
     if (commandFileClick && isFile(text) && !event.metaKey) return;
     if (event.button === 0) activate(text);
   };
 
-  function fileAt(event: MouseEvent) {
+  function linkAt(event: MouseEvent) {
     const screen = element?.querySelector(".xterm-screen")?.getBoundingClientRect();
     if (!screen || !screen.width || !screen.height ||
         event.clientX < screen.left || event.clientX >= screen.right ||
         event.clientY < screen.top || event.clientY >= screen.bottom) return;
     const x = Math.floor((event.clientX - screen.left) * terminal.cols / screen.width) + 1;
     const y = Math.floor((event.clientY - screen.top) * terminal.rows / screen.height) + terminal.buffer.active.viewportY + 1;
-    if (hoveredFile && rangeContains(hoveredFile.range, x, y)) return hoveredFile.text;
-    return filesOnLine(terminal, y).find((file) => rangeContains(file.range, x, y))?.text;
+    // xterm has a public OSC 8 hover callback, but no public hit test for a click without prior hover.
+    const cell = terminal.buffer.active.getLine(y - 1)?.getCell(x - 1) as { extended?: { urlId?: number } } | undefined;
+    const core = (terminal as unknown as { _core?: { _oscLinkService?: { getLinkData(id: number): { uri: string } | undefined } } })._core;
+    const uri = cell?.extended?.urlId ? core?._oscLinkService?.getLinkData(cell.extended.urlId)?.uri : undefined;
+    if (uri && (isFile(uri) || /^https?:\/\//i.test(uri))) return uri;
+    if (hoveredLink && rangeContains(hoveredLink.range, x, y)) return hoveredLink.text;
+    return [...linksOnLine(terminal, y, webToken), ...(!commandFileClick || event.metaKey ? linksOnLine(terminal, y, fileToken) : [])].find((file) => rangeContains(file.range, x, y))?.text;
   }
 
   function onMouseDown(event: MouseEvent) {
-    pressedFile = undefined;
-    if (!event.metaKey || event.button !== 0) return;
-    const text = fileAt(event);
-    if (!text) return;
-    pressedFile = { text, x: event.clientX, y: event.clientY };
+    pressedLink = undefined;
+    if (event.button !== 0) return;
+    const text = linkAt(event);
+    if (!text || (commandFileClick && isFile(text) && !event.metaKey)) return;
+    pressedLink = { text, x: event.clientX, y: event.clientY };
     event.preventDefault();
     event.stopImmediatePropagation();
   }
 
   function onMouseUp(event: MouseEvent) {
-    if (event.button !== 0 || !pressedFile) return;
-    const file = pressedFile;
-    pressedFile = undefined;
+    if (event.button !== 0 || !pressedLink) return;
+    const file = pressedLink;
+    pressedLink = undefined;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (Math.hypot(event.clientX - file.x, event.clientY - file.y) < 6) activate(file.text);
   }
 
-  if (commandFileClick) {
-    element?.addEventListener("mousedown", onMouseDown, true);
-    element?.addEventListener("mouseup", onMouseUp, true);
-  }
+  element?.addEventListener("mousedown", onMouseDown, true);
+  element?.addEventListener("mouseup", onMouseUp, true);
   terminal.options.linkHandler = {
     allowNonHttpProtocols: true,
     activate: open,
@@ -121,7 +133,7 @@ export function bindTerminalLinks(terminal: Terminal, activate: (text: string) =
   terminal.loadAddon(webLinks);
   const files = terminal.registerLinkProvider({
     provideLinks(lineNumber, callback) {
-      const links = filesOnLine(terminal, lineNumber).map((file) => ({ ...file, activate: open }));
+      const links = linksOnLine(terminal, lineNumber, fileToken).map((file) => ({ ...file, activate: open }));
       callback(links.length ? links : undefined);
     },
   });
