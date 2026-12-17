@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.140 — 2026-12-17 (packaging pending)
+
+- Very Happy now lists the selected machine's Agent conversations alongside Web terminals and attachable tmux sessions. Conversations open in the browser. A new Web terminal can be created from the machine view and reattached after disconnecting.
+- A failed tmux query displays an error and leaves other results accessible. Verified empty terminal lists and a failed tmux lookup with a simulated Mac in the settings UI. 36 JavaScript tests and macOS ARM64 cargo check including test targets passed.
+- Linux Tauri rejected app bundling and Android command-line tools were unavailable. No native artifacts.
+
 ## 0.2.139 — 2026-12-17 (packaging pending)
 
 - Resolve a compatible tmux client for the existing Happiest socket when different tmux versions are installed. Very Happy uses its absolute path to attach. Session management, Tied and agent hooks use the same client selection.

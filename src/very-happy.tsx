@@ -7,7 +7,7 @@ import type { Profile } from "./machines";
 import { PluginDetail, PluginEntry } from "./plugin-settings";
 import { uiText } from "./ui-language";
 import { pairInBrowser } from "./very-happy-pairing";
-import { VeryHappy, encode, type Account, type Request } from "./very-happy-client";
+import { VeryHappy, agentSessions, type SessionIndex, encode, type Account, type Request } from "./very-happy-client";
 
 type Machine = { id: string; active: boolean; name: string; locked?: boolean };
 type Status = { fingerprint?: string; machines: Machine[]; connected: boolean; pending: boolean; error: string };
@@ -120,7 +120,7 @@ export function VeryHappyEntry({ open }: { open: () => void }) {
     ? uiText("已连接", "Connected") : uiText("登录并访问已有机器", "Sign in to existing machines")} />;
 }
 
-type Target = { machine: string; id: string; label: string; tmux?: { id: string; name: string } };
+type Target = { create?: boolean; machine: string; id: string; label: string; tmux?: { id: string; name: string } };
 function TerminalView({ target }: { target: Target }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -136,7 +136,7 @@ function TerminalView({ target }: { target: Target }) {
     let closed = false;
     let pending = Promise.resolve();
     const send = (op: string, data?: string) => connection.handle(target.machine, {
-      op, terminalId: id, cols: terminal.cols, rows: terminal.rows, existing: !target.tmux, attachTmux: target.tmux, data,
+      op, terminalId: id, cols: terminal.cols, rows: terminal.rows, existing: !target.create && !target.tmux, attachTmux: target.tmux, data,
     } as Request);
     const observer = new ResizeObserver(() => fit.fit());
     const fail = (e: unknown) => { if (!closed) terminal.writeln(errorMessage(e)); };
@@ -161,29 +161,62 @@ function TerminalView({ target }: { target: Target }) {
   return <div ref={ref} style={{ height: "46vh", overflow: "hidden" }} />;
 }
 
+function MachineBrowser({ machine, open }: { machine: Machine; open: (target: Target) => void }) {
+  const [web, setWeb] = useState<Target[]>();
+  const [tmux, setTmux] = useState<Target[]>();
+  const [agents, setAgents] = useState<Awaited<ReturnType<typeof agentSessions>>>();
+  const [errors, setErrors] = useState<string[]>([]);
+  useEffect(() => {
+    const connection = client;
+    if (!connection) return;
+    let live = true;
+    const id = machine.id;
+    function failed(source: string, error: unknown) {
+      if (live) setErrors(current => [...current, source + " · " + errorMessage(error)]);
+    }
+    if (machine.active) {
+      void connection.rpc(id, "list-terminals", {}).then(({ terminals }) => {
+        if (live) setWeb(terminals.map((item: {id: string; title?: string}) =>
+          ({ machine: id, id: item.id, label: item.title || item.id })));
+      }).catch(error => failed("Web", error));
+      void connection.rpc(id, "list-tmux-sessions", {}).then(({ sessions }) => {
+        if (live) setTmux(sessions.map((item: {id: string; name: string}) =>
+          ({ machine: id, tmux: item, id: crypto.randomUUID(), label: "tmux · " + item.name })));
+      }).catch(error => failed("tmux", error));
+    }
+    void invoke<SessionIndex>("vh_account", { action: "sessions" }).then(index => agentSessions(index, id))
+      .then(result => { if (live) setAgents(result); }).catch(error => failed("Agent", error));
+    return () => { live = false; };
+  }, [machine]);
+  return <section>
+    <h3>{machine.name}</h3>
+    {machine.active && <div className="settings-actions">
+      <button type="button" onClick={() => open({
+        machine: machine.id, id: crypto.randomUUID(), label: "Web", create: true,
+      })}>{uiText("新建 Web 终端", "New Web terminal")}</button>
+    </div>}
+    {[...(web ?? []), ...(tmux ?? [])].map(target => <button className="settings-row" type="button"
+      key={target.id} onClick={() => open(target)}>{target.label}</button>)}
+    {web?.length === 0 && tmux?.length === 0 && <p className="settings-note">
+      {uiText("这台机器没有 Web 终端或可接入的 tmux 会话。", "No Web terminals or attachable tmux sessions on this machine.")}
+    </p>}
+    {agents && <h3>{uiText("Agent 会话", "Agent sessions")} · {agents.sessions.length}</h3>}
+    {agents?.sessions.map(item => <button type="button" key={item.id} className="settings-row"
+      onClick={() => void invoke("open_web_link", { url: "https://veryhappy.dev/session/" + item.id })
+        .catch(error => setErrors(current => [...current, errorMessage(error)]))}>
+      <span>{item.flavor} · {item.label}</span>
+      <small>{uiText("在网页打开 ↗", "Open on Web ↗")}</small>
+    </button>)}
+    {!!agents?.unreadable && <p className="settings-note">{uiText("部分会话无法解密，已跳过。", "Some sessions could not be decrypted.")}</p>}
+    {(!agents || (machine.active && (!web || !tmux))) && !errors.length && <p role="status">{uiText("正在读取会话…", "Loading sessions…")}</p>}
+    {errors.map((text, i) => <p role="alert" className="form-error" key={i}>{text}</p>)}
+  </section>;
+}
+
 export function VeryHappySettings({ close }: { close: () => void }) {
   const state = useSyncExternalStore(subscribe, () => status);
-  const browsing = useRef(0);
-  const [targets, setTargets] = useState<Target[]>();
+  const [selected, setSelected] = useState<Machine>();
   const [active, setActive] = useState<Target>();
-  const [error, setError] = useState("");
-  async function browse(machine: string) {
-    const revision = ++browsing.current;
-    setError("");
-    setTargets(undefined);
-    try {
-      const connection = client!;
-      const [{ terminals }, { sessions }] = await Promise.all([
-        connection.rpc(machine, "list-terminals", {}),
-        connection.rpc(machine, "list-tmux-sessions", {}).catch(() => ({ sessions: [] })),
-      ]);
-      if (revision !== browsing.current || connection !== client) return;
-      setTargets([
-        ...terminals.map((item: {id: string; title?: string}) => ({ machine, id: item.id, label: item.title || item.id })),
-        ...sessions.map((tmux: {id: string; name: string}) => ({ machine, tmux, id: crypto.randomUUID(), label: "tmux · " + tmux.name })),
-      ]);
-    } catch (e) { setError(errorMessage(e)); }
-  }
   return <PluginDetail close={close}>
     <section className="plugin-card">
       <h3>Very Happy</h3>
@@ -209,24 +242,23 @@ export function VeryHappySettings({ close }: { close: () => void }) {
         <button type="button" onClick={() => setActive(undefined)}>{uiText("断开终端", "Detach")}</button>
         <TerminalView target={active} />
       </> : <>
-        <p className="settings-note">{uiText("在工作台的机器列表启动 Agent 并使用 Tied。点击下方机器查看已有终端。", "Start agents and use Tied from the workbench machine list. Select a machine below to view existing terminals.")}</p>
+        <p className="settings-note">{uiText("在工作台的机器列表启动 Agent 并使用 Tied。选择机器查看终端和 Agent 会话。", "Start agents and use Tied from the workbench machine list. Select a machine to view terminals and agent sessions.")}</p>
         {state.machines.map(machine => <button key={machine.id} type="button" className="settings-row"
-          disabled={!machine.active} onClick={() => void browse(machine.id)}>{machine.name}
+          disabled={machine.locked || state.pending} aria-pressed={selected === machine} onClick={() => setSelected(machine)}>{machine.name}
           <small>{machine.locked ? uiText("无法解密", "Locked") : machine.active ? uiText("在线", "Online") : uiText("离线", "Offline")}</small></button>)}
-        {targets?.map(target => <button className="settings-row" type="button" key={target.id} onClick={() => setActive(target)}>{target.label}</button>)}
-        {targets?.length === 0 && <p>{uiText("暂无终端", "No terminals")}</p>}
+        {selected && state.machines.includes(selected) && <MachineBrowser key={selected.id} machine={selected} open={setActive} />}
       </>}
       {!active && localStorage.getItem(remember) && <div className="settings-actions">
         <button type="button" disabled={state.pending} onClick={() => {
-          setTargets(undefined);
+          setSelected(undefined);
           void account("restore");
         }}>{uiText("重新连接并刷新机器", "Reconnect and refresh machines")}</button>
         <button type="button" disabled={state.pending} onClick={() => {
-          setTargets(undefined);
+          setSelected(undefined);
           void account("logout");
         }}>{uiText("退出并清除凭证", "Sign out and remove credentials")}</button>
       </div>}
-      {(state.error || error) && <p role="alert" className="form-error">{state.error || error}</p>}
+      {state.error && <p role="alert" className="form-error">{state.error}</p>}
     </section>
   </PluginDetail>;
 }

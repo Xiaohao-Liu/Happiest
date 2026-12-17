@@ -138,12 +138,25 @@ pub async fn vh_account(app: tauri::AppHandle, action: String, username: Option<
         response.json().await.map_err(|_| "Very Happy 登录响应无效")?
     } else if action == "paired" {
         pairing.ok_or("缺少授权结果")?
-    } else if action == "restore" {
+    } else if action == "restore" || action == "sessions" {
         let Login::Password { password } = credentials::load(&app, ACCOUNT).await? else { return Err("请重新登录".into()); };
         serde_json::from_str(&password).map_err(|_| "请重新登录")?
     } else { return Err("未知操作".into()); };
     let token = auth["token"].as_str().ok_or("登录令牌缺失")?;
     let secret = auth["secret"].as_str().ok_or("账号密钥缺失")?;
+    if action == "sessions" {
+        let response: Value = client.get(format!("{ROOT}/v1/sessions?scope=unarchived"))
+            .bearer_auth(token)
+            .header("X-Happy-Client", concat!("happiest/", env!("CARGO_PKG_VERSION")))
+            .send().await.and_then(|r| r.error_for_status())
+            .map_err(|_| "Very Happy 会话列表读取失败")?
+            .json().await.map_err(|_| "会话列表格式错误")?;
+        let rows = response["sessions"].as_array().ok_or("会话列表格式错误")?;
+        let sessions: Vec<_> = rows.iter().filter(|row| row["archivedAt"].is_null() && row["share"].is_null())
+            .map(|row| json!({"id":row["id"], "metadata":row["metadata"],
+                "dataEncryptionKey":row["dataEncryptionKey"], "active":row["active"]})).collect();
+        return Ok(json!({"secret":secret,"sessions":sessions}));
+    }
     let machines: Value = client.get(format!("{ROOT}/v1/machines")).bearer_auth(token)
         .header("X-Happy-Client",concat!("happiest/", env!("CARGO_PKG_VERSION"))).send().await.and_then(|r| r.error_for_status())
         .map_err(|_| "Very Happy 机器列表读取失败，请检查登录状态")?.json().await.map_err(|_| "机器列表格式错误")?;

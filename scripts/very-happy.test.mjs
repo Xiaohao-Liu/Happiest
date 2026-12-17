@@ -130,3 +130,40 @@ test("browser pairing rejects downgrade, corrupted responses and cancellation du
     assert.equal(opened, scenario !== "downgrade");
   }
 });
+
+test("Mac agent sessions appear independently of Web terminals and skip other hosts and mirrors", async () => {
+  const key = await machineCipher(secret);
+  const row = async (id, machineId, flavor, active = false) => ({
+    id, active, metadata: await key.seal({ machineId, flavor, summary: { text: "Review " + id } }),
+  });
+  const index = { secret, sessions: [
+    await row("older", "mac", "claude"),
+    await row("elsewhere", "linux", "codex"),
+    await row("mirror", "mac", "terminal-mirror"),
+    { id: "damaged", metadata: "invalid" },
+    await row("live", "mac", "codex", true),
+  ] };
+  const { sessions, unreadable } = await bundled.exports.agentSessions(index, "mac");
+  assert.deepEqual(sessions.map(item => item.label), ["Review live", "Review older"]);
+  assert.equal(unreadable, 1);
+});
+
+test("a user-created Web terminal persists after detaching", async () => {
+  const key = await machineCipher(secret);
+  const app = new VeryHappy("fixture", async () => {});
+  app.keys.set("mac", key);
+  const calls = [];
+  app.socket.connected = true;
+  app.socket.emit = name => calls.push(name);
+  app.rpc = async (machine, method, args) => {
+    calls.push(method);
+    assert.equal(machine, "mac");
+    assert.equal(args.attachOnly, false);
+    return { terminalId: args.terminalId, mode: "snapshot", encStream: true, seq: 0, data: await key.seal("") };
+  };
+  await app.handle("mac", { op: "open", terminalId: "new-test", existing: false });
+  await app.handle("mac", { op: "close", terminalId: "new-test" });
+  assert.deepEqual(calls, ["open-terminal", "terminal-close"]);
+  app.socket.connected = false;
+  app.dispose();
+});
