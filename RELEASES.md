@@ -2,11 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.142 — 2026-12-17 (packaging pending)
+## 0.2.142 — 2026-12-17 (synced)
 
 - Recover early Very Happy output and sequence gaps with encrypted, attach-only replay. Deduplicate overlapping live output. Use a new snapshot for interactive screens when history expires and fail closed for binary streams.
 - Frontend build, 38 JavaScript tests, macOS ARM64 cargo check including test targets and isolated Linux tmux integration passed.
-- No native artifacts. Linux Tauri rejected the macOS app bundle and Android command-line tools were unavailable.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 38 JavaScript tests, the Python Tied bridge, exchange and tmux client tests and 110 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.142/Happiest.app` and `dist-mobile/releases/0.2.142/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2142 and retained upgrade signer verified.
 
 ## 0.2.141 — 2026-12-17 (synced)
 
