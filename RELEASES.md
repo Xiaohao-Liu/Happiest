@@ -2,18 +2,20 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.137 — 2026-12-17 (packaging pending)
+## 0.2.137 — 2026-12-17 (synced)
 
 - Added the Mac Very Happy plugin for account login, Keychain storage, Web terminal access and Happiest-managed sessions on existing daemons. Managed sessions share the workbench and Tied workflows.
 - Frontend build and rules, 32 JavaScript tests, two Python bridge tests, macOS ARM64 cargo check including test targets, a simulated settings flow and local daemon terminal integration passed. See DEVELOPMENT.md for coverage.
-- No packaged artifacts. Tauri on Linux rejected the macOS app bundle target. Android packaging stopped because the Android SDK was missing.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 32 JavaScript tests, the Python Tied bridge and exchange tests and 110 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.137/Happiest.app` and `dist-mobile/releases/0.2.137/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2137 and retained upgrade signer verified.
 
-## 0.2.136 — 2026-12-17 (local, packaging pending)
+## 0.2.136 — 2026-12-17 (synced)
 
 - Tied Auto Mode defaults on per group. A visible Mac workbench can fill idle CLI drafts in the background. Press Enter to submit. Both groups must enable automatic bridge delivery. Flagged bridge text and member requests stay in manual review.
 - Mac manual and automatic delivery check the tmux composer before pasting. An uncertain delivery keeps its receipt for manual recovery.
 - Frontend build, rules, six Tied JavaScript tests, CLI contract and headless settings toggle passed. Isolated Codex 0.177.3 and tmux 3.8 reproduced the update picker issue and confirmed multiline paste in an empty prompt.
-- No native artifacts. Linux Tauri rejected the macOS app bundle. Rust tests and Android packaging require the missing Cargo toolchain.
+- Packaged on Mac 2026-12-18. Frontend build and rules, six Tied JavaScript tests and 110 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.136/Happiest.app` and `dist-mobile/releases/0.2.136/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2136 and retained upgrade signer verified.
 
 ## 0.2.135 — 2026-12-17 (synced)
 
