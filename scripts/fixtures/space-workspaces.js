@@ -2,6 +2,7 @@ localStorage.clear();
 window.isTauri = true;
 const query = new URLSearchParams(location.search);
 const layout = query.get('layout');
+if (query.has('vh')) localStorage.setItem('happiest.veryHappy.enabled', '1');
 if (layout) localStorage.setItem('happiest.mobileLayout', JSON.stringify(layout));
 localStorage.setItem('happiest.language', query.get('language') || 'en');
 localStorage.setItem('happiest.theme', JSON.stringify(query.get('theme') || 'dark'));
@@ -73,6 +74,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
   async invoke(cmd, args = {}) {
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
+    if (query.has('vh')) {
+      if (cmd === 'vh_account') return args.action === 'sessions' ? {sessions: []} : {token: 'fixture'};
+      if (cmd === 'vh_bind') return;
+      if (cmd === 'list_sessions' && args.machineId === 'vh:remote') {
+        if (!f.daemonReady) throw {message: 'Fixture daemon unavailable'};
+        return {sessions: [], agents: {codex: true, claude: false, antigravity: false}, tmuxInstall: null};
+      }
+    }
     if (cmd === 'plugin:event|listen') { events.set(args.event, args.handler); return args.handler; }
     if (cmd === 'experiments_publish') { f.experimentMirror=args.snapshot; return; }
     if (cmd === 'experiments_action') {

@@ -5,7 +5,7 @@ import { getUiLanguage, setUiLanguage, uiText, type UiLanguage } from "./ui-lang
 import { Channel, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, Bell, BellOff, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Download, Folder, Ghost, Info,
+  ArrowDownToLine, ArrowLeft, ArrowRight, Bell, BellOff, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Folder, Ghost, Info,
   Keyboard, Link2, LayoutGrid, LoaderCircle, LogOut, PanelsTopLeft, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pin, Plus, QrCode, RefreshCw, Server,
   Settings, Tag, Terminal as TerminalIcon, X,
 } from "lucide-react";
@@ -64,7 +64,8 @@ import { SessionTiedFields } from "./session-tied-fields";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
-import { useVeryHappy } from "./very-happy";
+import { SessionAgentChoices } from "./session-agent-choices";
+import { VeryHappyProbe, useVeryHappy } from "./very-happy";
 import { PluginsSettings, TodosIsland } from "./todos";
 import { useOverleaf } from "./overleaf-controller";
 import { OverleafChooser, OverleafIcon } from "./overleaf-settings";
@@ -597,7 +598,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const removedPins = new Set((spaces.sessionRemovals ?? []).map((key) => remapSessionKey(key, syncMacProfileId, "local")));
   const hiddenKeys = new Set([...removedKeys, ...(syncedSessionData.pendingLegacyRemovalKeys ?? [])
     .map((key) => remapSessionKey(key, "local", syncMacProfileId || "local"))]);
-  const readyMachines = connectedProfiles.filter((machine) => agentMachine(machine) && !listings[endpointId(machine)].tmuxInstall);
+  const readyMachines = topLevelMachines.filter(machine => machine.veryHappy ||
+    (connectedProfiles.includes(machine) && !listings[endpointId(machine)].tmuxInstall));
   const hasTerminal = selected !== null || temporary !== null;
   const anyTerminal = panes.some(({ state }) => state.current.selected || state.current.temporary);
   const viewedKey = showTerminal && selected && sessionSpace(spaces, sessionKey(selected)) === spaces.active
@@ -1930,7 +1932,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   function createSession(event: FormEvent) {
     event.preventDefault();
     const machine = sessionMachines.find((candidate) => endpointId(candidate) === sessionTarget);
-    if (!machine || sessionForm === "agent" && !agentAvailable(agent, listings[sessionTarget]?.agents)) return;
+    if (!machine || needsProbe || sessionForm === "agent" && !agentAvailable(agent, listings[sessionTarget]?.agents)) return;
     const machineId = endpointId(machine);
     const anchor = tieAnchor;
     if (sessionForm === "agent" && tieTarget !== null && !anchor) return;
@@ -2487,6 +2489,15 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   });
   const sessionMachines = sessionForm === "temporary" ? temporaryMachines : readyMachines;
   const selectedAgents = listings[sessionTarget]?.agents;
+  const sessionMachine = sessionMachines.find(machine => endpointId(machine) === sessionTarget);
+  const needsProbe = sessionForm === "agent" && !!sessionMachine?.veryHappy &&
+    (!listings[sessionTarget] || unreachable.has(sessionTarget) || !!listings[sessionTarget].tmuxInstall);
+  useEffect(() => {
+    if (!sessionMachine?.veryHappy || sessionForm !== "agent" || needsProbe || !selectedAgents ||
+        installing.has(sessionTarget) || agentAvailable(agent, selectedAgents)) return;
+    const available = agents.find(choice => agentAvailable(choice, selectedAgents));
+    if (available) setAgent(available);
+  }, [sessionMachine, sessionForm, needsProbe, selectedAgents, installing, sessionTarget, agent]);
   const showLocalHistory = sessionForm === "agent" && sessionTarget === "local" && sessionMode === "history" && agentAvailable(agent, selectedAgents);
   const fleet = fleetMachines(topLevelMachines, listings, unreachable, machineChecks, installing, installIssues, tailnetOffline);
   const machineStates = new Map(fleet.map((machine) => [machine.id, machine.state]));
@@ -2507,7 +2518,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     sessionCounts.set(key, (sessionCounts.get(key) ?? 0) + 1);
   }
 
-  function openSessionForm(mode: "agent" | "temporary" = "agent") {
+  function openSessionForm(mode: "agent" | "temporary" = "agent", requestedMachine?: string) {
     if (spaces.active === archiveSpace) return;
     if (mode === "temporary" && liveTemporary.current) {
       const shell = liveTemporary.current;
@@ -2516,11 +2527,13 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       return;
     }
     const machines = mode === "temporary" ? temporaryMachines : readyMachines;
-    const inherited = mode === "agent" ? currentSession : null;
+    const inherited = mode === "agent" && !requestedMachine ? currentSession : null;
     const currentId = inherited ? inherited.machineId : workspaceMachine ? endpointId(workspaceMachine) : connectedId;
-    const target = machines.find((machine) => endpointId(machine) === currentId) ?? machines[0];
+    const target = requestedMachine ? machines.find(machine => endpointId(machine) === requestedMachine)
+      : machines.find(machine => endpointId(machine) === currentId) ?? machines.find(machine => connectedProfiles.includes(machine)) ?? machines[0];
     if (!target) return;
     const targetId = endpointId(target);
+    if (requestedMachine) setSettingsTab(null);
     setError("");
     setTieContext(inherited && tiedByKey.has(sessionKey(inherited)) ? sessionKey(inherited) : null);
     setNewTieRole("");
@@ -4342,7 +4355,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 })}
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
             : settingsTab === "machines" ? machineManagement
-            : settingsTab === "plugins" ? <PluginsSettings todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />
+            : settingsTab === "plugins" ? <PluginsSettings newAgent={spaces.active === archiveSpace || busy ? undefined : id => openSessionForm("agent", id)} todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />
             : settingsTab === "skills" ? <SkillsSettings controller={skills} />
             : settingsTab === "shortcuts" ? <ShortcutSettings settings={shortcuts} change={setShortcuts} split={layoutSupported} />
             : settingsTab === "about" ? <AboutSettings />
@@ -4404,34 +4417,16 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                     description: machineAddress(machine), keywords: machineAddress(machine),
                   }))} />
               </div>
-              {sessionForm === "temporary" ? (
+              {needsProbe ? <VeryHappyProbe key={sessionTarget} machine={machineName(sessionMachine!)}
+                refresh={() => refreshMachine(sessionTarget)} /> : sessionForm === "temporary" ? (
                 <p className="form-hint temporary-hint">
                   {uiText("使用这台机器的默认登录 shell。切换会话后，可从原空间的会话列表回到此终端。点击退出会结束连接。",
                     "Uses the machine’s default login shell. Return to it from its space after switching sessions. Close the terminal to end the connection.")}
                 </p>
               ) : <>
-                <div className="agent-choices" role="group" aria-label={uiText("选择 Agent", "Select agent")}>
-                  {agents.map((choice) => {
-                    const available = agentAvailable(choice, selectedAgents);
-                    const pending = !available && (installing.get(sessionTarget) === choice || installing.get(sessionTarget) === null);
-                    return <button key={choice} type="button" className={"agent-choice " + choice}
-                      data-install={!available} aria-pressed={available ? agent === choice : undefined}
-                      disabled={!available && installing.has(sessionTarget)}
-                      aria-label={available ? undefined : (pending ? "正在安装 " : "安装 ") + agentNames[choice]}
-                      onClick={() => {
-                        setAgent(choice);
-                        if (available) return;
-                        setSessionMode("new");
-                        void provisionMachine(sessionTarget, choice);
-                      }}>
-                      {pending ? <LoaderCircle className="spinner" aria-hidden="true" /> : <AgentLogo agent={choice} />}
-                      <span>{agentNames[choice]}</span>
-                      {!available && <small>{pending ? uiText("安装中", "Installing") : <><Download aria-hidden="true" />{uiText("安装", "Install")}</>}</small>}
-                    </button>;
-                  })}
-                </div>
-                {installing.has(sessionTarget) && <p className="form-hint" role="status">{uiText("正在为所选机器安装 CLI…", "Installing CLIs on the selected machine…")}</p>}
-                {installIssues[sessionTarget]?.map((issue) => <p key={issue} className="form-error" role="alert">{issue}</p>)}
+                <SessionAgentChoices agent={agent} selectedAgents={selectedAgents} choose={setAgent}
+                  installing={installing.get(sessionTarget)} issues={installIssues[sessionTarget]}
+                  install={choice => { setSessionMode("new"); void provisionMachine(sessionTarget, choice); }} />
                 {(sessionTarget === "local" || !sessionMachines.find((machine) => endpointId(machine) === sessionTarget)?.syncMac) && (
                   <div className={"session-mode-switch" + (sessionTarget === "local" ? "" : " session-mode-remote")} role="group" aria-label={uiText("会话方式", "Session mode")}>
                     {sessionTarget === "local" && (
@@ -4489,7 +4484,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               <button type="button" disabled={busy} onClick={closeDialog}>{uiText("取消", "Cancel")}</button>
               {showLocalHistory ? (busy && <span className="history-empty" role="status">{uiText("正在继续会话…", "Resuming session…")}</span>) : (
                 <PendingButton className="primary" pending={busy}
-                  disabled={sessionForm === "agent" && (!agentAvailable(agent, selectedAgents) || sessionMode === "new" && tieTarget !== null && !tieAnchor)}
+                  disabled={!sessionMachine || needsProbe || sessionForm === "agent" && (!agentAvailable(agent, selectedAgents) || sessionMode === "new" && tieTarget !== null && !tieAnchor)}
                   label={sessionForm === "temporary" ? uiText("打开终端", "Open terminal") : (sessionMode === "ephemeral" ? uiText("启动匿名 ", "Start anonymous ") : uiText("启动 ", "Start ")) + agentNames[agent]}
                   pendingLabel={worktreeDraft.creating ? uiText("正在创建 worktree", "Creating worktree") : uiText("正在启动", "Starting")} />
               )}

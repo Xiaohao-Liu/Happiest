@@ -3,7 +3,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Cloud } from "lucide-react";
-import type { Profile } from "./machines";
+import type { Profile, SessionListing } from "./machines";
+import { TmuxInstallPanel } from "./tmux-install-panel";
 import { PluginDetail, PluginEntry } from "./plugin-settings";
 import { uiText } from "./ui-language";
 import { pairInBrowser } from "./very-happy-pairing";
@@ -161,7 +162,37 @@ function TerminalView({ target }: { target: Target }) {
   return <div ref={ref} style={{ height: "46vh", overflow: "hidden" }} />;
 }
 
-function MachineBrowser({ machine, open }: { machine: Machine; open: (target: Target) => void }) {
+export function VeryHappyProbe({ refresh, machine }: {
+  refresh: () => Promise<SessionListing>;
+  machine: string;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [failure, setFailure] = useState("");
+  const [install, setInstall] = useState<SessionListing["tmuxInstall"]>(null);
+  const latest = useRef(refresh);
+  latest.current = refresh;
+  useEffect(() => {
+    let live = true;
+    setFailure("");
+    setInstall(null);
+    void latest.current().then(listing => {
+      if (!live) return;
+      if (listing.tmuxInstall) setInstall(listing.tmuxInstall);
+    }).catch(error => {
+      if (live) setFailure(errorMessage(error?.message ?? error));
+    });
+    return () => { live = false; };
+  }, [attempt]);
+  const retry = () => setAttempt(count => count + 1);
+  if (install) return <TmuxInstallPanel machineName={machine} command={install.command} busy={false} onRefresh={retry} />;
+  if (!failure) return <p className="form-hint" role="status">{uiText("正在检查远端 tmux 和 Agent…", "Checking remote tmux and agents…")}</p>;
+  return <>
+    <p role="alert" className="form-error">{failure}</p>
+    <button type="button" onClick={retry}>{uiText("重新连接", "Retry connection")}</button>
+  </>;
+}
+
+function MachineBrowser({ machine, open, newAgent }: { newAgent?: (id: string) => void; machine: Machine; open: (target: Target) => void }) {
   const [web, setWeb] = useState<Target[]>();
   const [tmux, setTmux] = useState<Target[]>();
   const [agents, setAgents] = useState<Awaited<ReturnType<typeof agentSessions>>>();
@@ -191,6 +222,9 @@ function MachineBrowser({ machine, open }: { machine: Machine; open: (target: Ta
   return <section>
     <h3>{machine.name}</h3>
     {machine.active && <div className="settings-actions">
+      <button type="button" className="primary" disabled={!newAgent} onClick={() => newAgent?.("vh:" + machine.id)}>
+        {uiText("新建 Agent 会话", "New agent session")}
+      </button>
       <button type="button" onClick={() => open({
         machine: machine.id, id: crypto.randomUUID(), label: "Web", create: true,
       })}>{uiText("新建 Web 终端", "New Web terminal")}</button>
@@ -213,7 +247,7 @@ function MachineBrowser({ machine, open }: { machine: Machine; open: (target: Ta
   </section>;
 }
 
-export function VeryHappySettings({ close }: { close: () => void }) {
+export function VeryHappySettings({ close, newAgent }: { newAgent?: (id: string) => void; close: () => void }) {
   const state = useSyncExternalStore(subscribe, () => status);
   const [selected, setSelected] = useState<Machine>();
   const [active, setActive] = useState<Target>();
@@ -246,7 +280,7 @@ export function VeryHappySettings({ close }: { close: () => void }) {
         {state.machines.map(machine => <button key={machine.id} type="button" className="settings-row"
           disabled={machine.locked || state.pending} aria-pressed={selected === machine} onClick={() => setSelected(machine)}>{machine.name}
           <small>{machine.locked ? uiText("无法解密", "Locked") : machine.active ? uiText("在线", "Online") : uiText("离线", "Offline")}</small></button>)}
-        {selected && state.machines.includes(selected) && <MachineBrowser key={selected.id} machine={selected} open={setActive} />}
+        {selected && state.machines.includes(selected) && <MachineBrowser newAgent={newAgent} key={selected.id} machine={selected} open={setActive} />}
       </>}
       {!active && localStorage.getItem(remember) && <div className="settings-actions">
         <button type="button" disabled={state.pending} onClick={() => {

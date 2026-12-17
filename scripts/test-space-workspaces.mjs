@@ -15,6 +15,11 @@ await cp('public/agents', root+'/agents', {recursive:true});
 await cp('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', root+'/pdf.worker.min.mjs');
 await build({bundle:true, stdin:{contents:`import './src/main';import{EditorView}from'@codemirror/view';import{openSearchPanel}from'@codemirror/search';import{undo,redo}from'@codemirror/commands';
   import{Terminal}from'@xterm/xterm';import{bindTerminalLinks}from'./src/terminal-links';
+  import { VeryHappy } from './src/very-happy-client';
+  if (new URLSearchParams(location.search).has('vh')) {
+    VeryHappy.prototype.connect = async () => [{id:'remote', name:'Remote Mac', active:true}];
+    VeryHappy.prototype.rpc = async () => ({terminals:[], sessions:[]});
+  }
   window.testLinks=async()=>{
     const host=document.createElement('div');host.style='position:fixed;top:0;left:400px;background:black;z-index:99';document.body.append(host);
     const term=new Terminal({cols:70,rows:5});term.open(host);
@@ -63,6 +68,27 @@ try {
   await cdp('Runtime.enable');
   await cdp('Network.setUserAgentOverride',{platform:'MacIntel',userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  // Start from the plugin with no existing terminals and a failed first machine probe.
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?vh'});
+  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+  await open();
+  await click('button[aria-label="Settings"]');
+  const clickDialogText = async text => {
+    const find = `[...document.querySelectorAll('dialog[open] button')].find(e=>!e.disabled && (e.getAttribute("aria-label") || e.textContent.trim()).startsWith(${JSON.stringify(text)}))`;
+    await wait(()=>read('!!'+find));
+    await read(find+'.click()');
+  };
+  await clickDialogText('Plugins');
+  await clickDialogText('Very Happy');
+  await clickDialogText('Remote Mac');
+  await clickDialogText('New agent session');
+  await wait(()=>read("document.querySelector('dialog[open]')?.textContent.includes('Fixture daemon unavailable')"));
+  await read("spaceFixture.daemonReady=true");
+  await clickDialogText('Retry connection');
+  await clickDialogText('Start Codex');
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='attach'&&c.args.machineId==='vh:remote')"));
+  await check("spaceFixture.calls.filter(c=>c.cmd==='create_session').length===1 && spaceFixture.calls.some(c=>c.cmd==='create_session'&&c.args.machineId==='vh:remote'&&c.args.agent==='codex'&&!c.args.cwd)", 'Very Happy targets the remote Mac after retry, without inheriting the local path');
+  console.log('PASS: Very Happy remote session creation and attachment after retry.');
   // HAPPIEST_TEST_THEME=light and HAPPIEST_TEST_LANGUAGE=zh rerun the desktop checks in the other theme or language.
   const look=new URLSearchParams({theme:process.env.HAPPIEST_TEST_THEME||'dark',language:process.env.HAPPIEST_TEST_LANGUAGE||'en'});
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?'+look});
