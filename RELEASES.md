@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.138 — 2026-12-17 (packaging pending)
+
+- Added browser-based Google sign-in to the Mac Very Happy plugin with fingerprint verification and cancellation. Approved accounts use the existing Keychain and machine connection flow.
+- Frontend build, 34 JavaScript tests, simulated password and browser sign-in flows and macOS ARM64 cargo check including tests passed. Live Google login and Keychain restore need verification on Mac.
+- No artifacts. Linux Tauri rejects the macOS app bundle target and the Android command-line tools are unavailable.
+
 ## 0.2.137 — 2026-12-17 (synced)
 
 - Added the Mac Very Happy plugin for account login, Keychain storage, Web terminal access and Happiest-managed sessions on existing daemons. Managed sessions share the workbench and Tied workflows.

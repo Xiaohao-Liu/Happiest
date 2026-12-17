@@ -89,7 +89,7 @@ Enable and manage features in **Settings → Plugins**. Bring browsing, paper ed
 | Plugin | How it works |
 | --- | --- |
 | **Dia browser** | Agents read signed-in pages, download files, and manage tabs through Dia. You authorize new sites; cookies stay in the browser. In **design mode** (⌥⇧D) you click page elements, write what should change, and send them with screenshots to a session; form values are never read. |
-| **Very Happy** | Sign in to veryhappy.dev on Mac to open Web terminals and tmux sessions on existing daemons. Create agents from the workbench machine list for Tied. Credentials are stored in Keychain. The Mac is never registered as a machine. |
+| **Very Happy** | Sign in to veryhappy.dev on Mac with Google or a username and password to open Web terminals and tmux sessions on existing daemons. Create agents from the workbench machine list for Tied. Credentials are stored in Keychain. The Mac is never registered as a machine. |
 | **Overleaf** | Manually grant a session access to a project. Work with the agent above, TeX files below, and a PDF on the right. Review agent proposals, compile from the workspace, and save the previewed PDF locally. |
 | **Todos** | Choose an agent session to maintain your plans. A top island shows the current or next item; actions link to sessions or Tied groups. |
 

@@ -336,7 +336,7 @@ Linux, isolated tmux 3.8 socket, Codex 0.177.3. The update picker reported brack
 
 ### Very Happy · 2026-12-17
 
-On Mac, open Settings → Plugins → Very Happy and sign in with a veryhappy.dev username and password. The plugin uses the account login endpoint, reads the machine list and opens a user-scoped Socket.IO connection. Keychain holds the token and account secret. Sign out removes this local entry. No CLI installation, daemon startup or machine enrollment is needed on the viewing Mac.
+On Mac, open Settings → Plugins → Very Happy and choose Continue with Google or enter a veryhappy.dev username and password. The Google option opens the official Very Happy terminal authorization page in the default browser. Choose Google if prompted, verify the 12-character fingerprint and approve. An existing browser session goes directly to approval. The plugin uses claim-secret pairing v3 with an ephemeral key pair. It requests the account-key response so it can decrypt existing machines. The browser URL carries only the public key. The plugin then reads the machine list and opens a user-scoped Socket.IO connection. Keychain holds the token and account secret. Sign out removes this local entry. No CLI installation, daemon startup or machine enrollment is needed on the viewing Mac.
 
 Open an existing Web terminal from the plugin to attach to its shell. Use the machine list to create and resume Happiest agents in the remote happiest-prototype tmux server. These managed sessions carry the agent IDs and hooks used by Tied. Opening a pre-existing Web terminal leaves it outside the Tied roster.
 
