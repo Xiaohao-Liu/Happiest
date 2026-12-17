@@ -43,11 +43,15 @@ impl Daemon {
     }
 
     pub async fn terminal(&self, command: Option<String>, cols: u32, rows: u32) -> Result<Stream, SshError> {
+        self.open_stream(command, cols, rows, false).await
+    }
+
+    async fn open_stream(&self, command: Option<String>, cols: u32, rows: u32, binary: bool) -> Result<Stream, SshError> {
         let id = Uuid::new_v4().simple().to_string();
         let (send, receive) = mpsc::channel(256);
         STREAMS.lock().unwrap().insert(id.clone(), send);
         let stream = Stream { daemon: self.clone(), id, receive };
-        stream.call(json!({"op":"open","command":command,"cols":cols,"rows":rows})).await?;
+        stream.call(json!({"op":"open","binary":binary,"command":command,"cols":cols,"rows":rows})).await?;
         Ok(stream)
     }
 }
@@ -198,7 +202,7 @@ impl Daemon {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let script = STANDARD.encode(include_bytes!("vh-service.py"));
         let command = format!("exec python3 -c 'import base64;exec(base64.b64decode(\"{script}\"))' {args}");
-        let mut stream = self.terminal(Some(command), 180, 30).await?;
+        let mut stream = self.open_stream(Some(command), 180, 30, true).await?;
         let (local, mut pipe) = tokio::io::duplex(65536);
         let (started, handshake) = oneshot::channel();
         tokio::spawn(async move {

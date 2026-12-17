@@ -353,3 +353,7 @@ A local relay fixture with Very Happy CLI 0.2.276 WebTerminalManager attached to
 ### Very Happy agent creation · 2026-12-17
 
 The Chromium 149 workbench fixture starts on a local session, simulates a remote Mac with no terminals, fails the initial probe and retries with only Codex installed. It verifies one create_session request with the remote ID and an empty directory, followed by attachment to the same machine. On Linux, exercised the Rust launch command templates with isolated tmux 3.0a and 3.8 sockets and stand-in Claude, Codex and Antigravity executables. A separate local Socket.IO fixture ran the Codex command through the Very Happy WebTerminalManager, verified terminal input and detached. No live account or model was used.
+
+### Very Happy terminal startup · 2026-12-17
+
+On Linux, the Very Happy 0.2.279 terminal manager with tmux 3.8 emitted a geometry frame before the initial encrypted open response for a 199×62 pane. The nested Happiest 3.0a session remained attached when the old client closed its stream. With a local relay fixture and a stand-in Claude command, replay from sequence zero recovered the frame, subsequent encrypted output arrived and UTF-8 input reached the same pane. Also exercised an early two-frame burst with the 0.2.276 manager. The fixture follows the daemon's encryption negotiation timing.
