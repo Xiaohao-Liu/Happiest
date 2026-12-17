@@ -50,6 +50,26 @@ export async function machineCipher(secret: string, envelope?: string | null) {
   };
 }
 
+export type SessionIndex = { secret: string; sessions: Array<{
+  id: string; active: boolean; metadata: string; dataEncryptionKey?: string | null;
+}> };
+export async function agentSessions(index: SessionIndex, machine: string) {
+  const rows = await Promise.all(index.sessions.map(async row => {
+    if (!/^[a-zA-Z0-9_-]+$/.test(row.id)) return;
+    try {
+      const cipher = await machineCipher(index.secret, row.dataEncryptionKey);
+      const meta = await cipher.open(row.metadata);
+      if (meta?.machineId !== machine || meta.flavor === "terminal-mirror") return;
+      const label = String(meta.summary?.text || meta.name || meta.path || row.id);
+      return { id: row.id, label, active: row.active, flavor: String(meta.flavor || "Agent") };
+    } catch { return null; }
+  }));
+  return {
+    sessions: rows.filter(row => row != null).sort((a, b) => Number(b.active) - Number(a.active)),
+    unreadable: rows.filter(row => row === null).length,
+  };
+}
+
 type Cipher = Awaited<ReturnType<typeof machineCipher>>;
 type Frame = { machineId: string; terminalId: string; data: string; seq: number; enc?: boolean };
 type Stream = { machine: string; sequence: number; early: Frame[]; writes: Promise<void>; owned: boolean };
@@ -66,7 +86,7 @@ export class VeryHappy {
   constructor(token: string, private output: (id: string, data?: string) => Promise<void>) {
     this.socket = io("https://veryhappy.dev", {
       path: "/v1/updates", forceNew: true, transports: ["websocket"], autoConnect: false,
-      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.139", appState: "active" },
+      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.140", appState: "active" },
     });
     this.socket.on("terminal-output", (frame: Frame) => this.frame(frame));
     this.socket.on("terminal-exit", ({ machineId, terminalId }) => {
