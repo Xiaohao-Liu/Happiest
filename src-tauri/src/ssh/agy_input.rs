@@ -41,6 +41,12 @@ impl Machine {
         if Agent::from_session(id) != Some(Agent::Antigravity) {
             return Err("无效的 Antigravity 会话。".into());
         }
+        self.stage_ready_tied(id, text).await
+    }
+
+    pub(crate) async fn stage_ready_tied(&self, id: &str, text: &str) -> Result<bool, SshError> {
+        self.require_agent_machine()?;
+        let agent = Agent::from_session(id).ok_or("无效的 Tied 会话。")?;
         validate_tied_text(text)?;
         let target = shell_quote(&format!("={id}:"));
         let ssh = if self.is_local() {
@@ -56,10 +62,18 @@ impl Machine {
         };
         let metadata = metadata.trim();
         let fields: Vec<_> = metadata.split('|').collect();
-        let [pane, "2", row, "0", "0", "1", bracket, "agy", "0"] = fields.as_slice() else {
+        let [pane, "2", row, "0", "0", cursor, bracket, command, "0"] = fields.as_slice() else {
             return Ok(false);
         };
-        if !can_paste(bracket, text) {
+        let known_command = match agent {
+            Agent::Antigravity => *command == "agy",
+            Agent::Claude => matches!(*command, "claude" | "node"),
+            // The Codex socket launcher remains the foreground shell on some hosts.
+            Agent::Codex => matches!(*command, "codex" | "node" | "sh"),
+        };
+        if !known_command || !matches!(*cursor, "0" | "1")
+            || (agent == Agent::Antigravity && *cursor != "1")
+            || !matches!(*bracket, "0" | "1" | "") || !can_paste(bracket, text) {
             return Ok(false);
         }
         if !pane
@@ -87,7 +101,13 @@ impl Machine {
         let Some((fingerprint, body)) = snapshot.split_once('\n') else {
             return Ok(false);
         };
-        if !ready_composer(body) {
+        // The five-row capture is centered on the cursor. Reuse the model
+        // settings check for the Codex placeholder and Claude input borders.
+        let ready = match agent {
+            Agent::Antigravity => ready_composer(body),
+            _ => super::agent_settings::input_matches(body, 2, agent, ""),
+        };
+        if !ready {
             return Ok(false);
         }
 
@@ -119,6 +139,15 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_requires_the_empty_composer_even_when_bracketed_paste_is_on() {
+        let ready = "\n\n\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\n\nfooter";
+        let accepts = |screen| super::super::agent_settings::input_matches(screen, 2, Agent::Codex, "");
+        assert!(accepts(ready));
+        assert!(!accepts("\n\n› existing draft\n\nfooter"));
+        assert!(!accepts("\n\n  2. Skip\n\n  enter continue · esc skip"));
+    }
 
     #[test]
     fn distinguishes_an_empty_antigravity_composer_from_a_busy_or_focused_overlay() {
