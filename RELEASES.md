@@ -2,17 +2,18 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.140 — 2026-12-17 (packaging pending)
+## 0.2.140 — 2026-12-17 (synced)
 
 - Very Happy now lists the selected machine's Agent conversations alongside Web terminals and attachable tmux sessions. Conversations open in the browser. A new Web terminal can be created from the machine view and reattached after disconnecting.
 - A failed tmux query displays an error and leaves other results accessible. Verified empty terminal lists and a failed tmux lookup with a simulated Mac in the settings UI. 36 JavaScript tests and macOS ARM64 cargo check including test targets passed.
-- Linux Tauri rejected app bundling and Android command-line tools were unavailable. No native artifacts.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 36 JavaScript tests, the Python Tied bridge, exchange and tmux client tests (the mixed-version test skipped: one tmux on this Mac) and 110 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.140/Happiest.app` and `dist-mobile/releases/0.2.140/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2140 and retained upgrade signer verified.
 
-## 0.2.139 — 2026-12-17 (packaging pending)
+## 0.2.139 — 2026-12-17 (synced)
 
 - Resolve a compatible tmux client for the existing Happiest socket when different tmux versions are installed. Very Happy uses its absolute path to attach. Session management, Tied and agent hooks use the same client selection.
 - Verified the 3.8 client / 3.0a server regression, 3 tmux selection tests, 9 Python Tied checks, 34 JavaScript tests, local relay integration and ARM64 macOS cargo check including tests.
-- Native packaging blocked on Linux. Tauri rejected the macOS app bundle and Android command-line tools were unavailable.
+- Not packaged separately; included in the 0.2.140 artifacts.
 
 ## 0.2.138 — 2026-12-17 (synced)
 
