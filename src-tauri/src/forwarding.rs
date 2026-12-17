@@ -42,6 +42,7 @@ pub struct Forward {
 }
 
 struct Tunnel {
+    machine: Arc<Mutex<Machine>>,
     error: Arc<Mutex<Option<String>>>,
     task: JoinHandle<()>,
 }
@@ -85,7 +86,11 @@ impl TunnelState {
                 .bind_errors
                 .get(&config.id)
                 .cloned()
-                .or_else(|| Some("等待 SSH 连接。".into())),
+                .or_else(|| Some(if config.machine_id.starts_with("vh:") {
+                    "等待 Very Happy 连接。".into()
+                } else {
+                    "等待 SSH 连接。".into()
+                })),
         };
         Forward {
             config: config.clone(),
@@ -96,11 +101,11 @@ impl TunnelState {
 
     fn restore(&mut self, config: &ForwardConfig, machine: Machine) -> Result<Forward, SshError> {
         machine.require_agent_machine()?;
-        if self
-            .running
-            .get(&config.id)
-            .is_some_and(|tunnel| !tunnel.task.is_finished())
-        {
+        if let Some(tunnel) = self.running.get(&config.id).filter(|t| !t.task.is_finished()) {
+            // Re-authentication replaces the daemon IPC channel. Keep the
+            // listener bound but use the current connection for new requests.
+            *tunnel.machine.lock().unwrap() = machine;
+            *tunnel.error.lock().unwrap() = None;
             return Ok(self.describe(config));
         }
         match bind(config.local_port) {
@@ -153,6 +158,19 @@ impl Tunnels {
 
     pub fn clear(&self) {
         self.0.lock().unwrap().running.clear();
+    }
+
+    pub fn sync_very_happy(&self, machines: &HashMap<String, Machine>) {
+        let mut state = self.0.lock().unwrap();
+        let configs: Vec<_> = state.saved.iter().filter(|c| c.machine_id.starts_with("vh:")).cloned().collect();
+        for config in configs {
+            if let Some(machine) = machines.get(&config.machine_id) {
+                let _ = state.restore(&config, machine.clone());
+            } else {
+                state.running.remove(&config.id);
+                state.bind_errors.remove(&config.id);
+            }
+        }
     }
 
     pub fn restore_machine(&self, machine_id: &str, machine: &Machine) {
@@ -369,12 +387,14 @@ fn listen(
     let error = Arc::new(Mutex::new(None));
     let status = error.clone();
     let (remote_host, remote_port) = (config.remote_host.clone(), config.remote_port);
+    let current = Arc::new(Mutex::new(machine));
+    let machine = current.clone();
     let task = tokio::spawn(async move {
         let mut connections = JoinSet::new();
         if check_target {
             if let Ok(address) = listener.local_addr() {
                 let (machine, status, remote_host) =
-                    (machine.clone(), status.clone(), remote_host.clone());
+                    (machine.lock().unwrap().clone(), status.clone(), remote_host.clone());
                 connections.spawn(async move {
                     match machine
                         .preview_channel(&remote_host, remote_port, address)
@@ -399,7 +419,7 @@ fn listen(
                             break;
                         }
                     };
-                    let (machine, status, remote_host) = (machine.clone(), status.clone(), remote_host.clone());
+                    let (machine, status, remote_host) = (machine.lock().unwrap().clone(), status.clone(), remote_host.clone());
                     connections.spawn(async move {
                         if machine.is_group_member() { return; }
                         match machine.preview_channel(&remote_host, remote_port, peer).await {
@@ -414,7 +434,7 @@ fn listen(
             }
         }
     });
-    Tunnel { error, task }
+    Tunnel { machine: current, error, task }
 }
 
 #[tauri::command]

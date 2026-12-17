@@ -192,7 +192,12 @@ export function VeryHappyProbe({ refresh, machine }: {
   </>;
 }
 
-function MachineBrowser({ machine, open, newAgent }: { newAgent?: (id: string) => void; machine: Machine; open: (target: Target) => void }) {
+export type VeryHappyActions = {
+  newAgent?: (id: string) => void;
+  inspect: (machineId: string, tab: "files" | "forwarding") => void;
+};
+
+function MachineBrowser({ machine, open, newAgent, inspect }: VeryHappyActions & { machine: Machine; open: (target: Target) => void }) {
   const [web, setWeb] = useState<Target[]>();
   const [tmux, setTmux] = useState<Target[]>();
   const [agents, setAgents] = useState<Awaited<ReturnType<typeof agentSessions>>>();
@@ -228,6 +233,8 @@ function MachineBrowser({ machine, open, newAgent }: { newAgent?: (id: string) =
       <button type="button" onClick={() => open({
         machine: machine.id, id: crypto.randomUUID(), label: "Web", create: true,
       })}>{uiText("新建 Web 终端", "New Web terminal")}</button>
+      <button type="button" onClick={() => inspect(machine.id, "files")}>{uiText("文件", "Files")}</button>
+      <button type="button" onClick={() => inspect(machine.id, "forwarding")}>{uiText("端口转发", "Port forwarding")}</button>
     </div>}
     {[...(web ?? []), ...(tmux ?? [])].map(target => <button className="settings-row" type="button"
       key={target.id} onClick={() => open(target)}>{target.label}</button>)}
@@ -247,7 +254,7 @@ function MachineBrowser({ machine, open, newAgent }: { newAgent?: (id: string) =
   </section>;
 }
 
-export function VeryHappySettings({ close, newAgent }: { newAgent?: (id: string) => void; close: () => void }) {
+export function VeryHappySettings({ close, newAgent, inspect }: VeryHappyActions & { close: () => void }) {
   const state = useSyncExternalStore(subscribe, () => status);
   const [selected, setSelected] = useState<Machine>();
   const [active, setActive] = useState<Target>();
@@ -280,7 +287,7 @@ export function VeryHappySettings({ close, newAgent }: { newAgent?: (id: string)
         {state.machines.map(machine => <button key={machine.id} type="button" className="settings-row"
           disabled={machine.locked || state.pending} aria-pressed={selected === machine} onClick={() => setSelected(machine)}>{machine.name}
           <small>{machine.locked ? uiText("无法解密", "Locked") : machine.active ? uiText("在线", "Online") : uiText("离线", "Offline")}</small></button>)}
-        {selected && state.machines.includes(selected) && <MachineBrowser newAgent={newAgent} key={selected.id} machine={selected} open={setActive} />}
+        {selected && state.machines.includes(selected) && <MachineBrowser inspect={inspect} newAgent={newAgent} key={selected.id} machine={selected} open={setActive} />}
       </>}
       {!active && localStorage.getItem(remember) && <div className="settings-actions">
         <button type="button" disabled={state.pending} onClick={() => {

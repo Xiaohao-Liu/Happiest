@@ -1,4 +1,4 @@
-import { VeryHappyEntry, VeryHappySettings } from "./very-happy";
+import { VeryHappyEntry, VeryHappySettings, type VeryHappyActions } from "./very-happy";
 import { ArrowLeft, Bookmark, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Dot, Link2, RefreshCw, Send } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -80,7 +80,7 @@ function sharedStatus(shared: NonNullable<TodosController["shared"]>) {
   return uiText("已与 Mac 同步。", "Synced with Mac.");
 }
 
-export function PluginsSettings({ todo, dia, experiments, openSync, newAgent }: { newAgent?: (id: string) => void; todo: TodosController; dia: boolean; experiments?: ExperimentsController; openSync: () => void }) {
+export function PluginsSettings({ todo, dia, experiments, openSync, newAgent, inspect }: VeryHappyActions & { todo: TodosController; dia: boolean; experiments?: ExperimentsController; openSync: () => void }) {
   const [showVeryHappy, setShowVeryHappy] = useState(false);
   const [showTodos, setShowTodos] = useState(false);
   const [showOverleaf, setShowOverleaf] = useState(false);
@@ -91,7 +91,7 @@ export function PluginsSettings({ todo, dia, experiments, openSync, newAgent }: 
     if (!showTodos && restoreFocus.current) { restoreFocus.current = false; entry.current?.focus(); }
   }, [showTodos]);
   const close = () => { restoreFocus.current = true; setShowTodos(false); };
-  if (showVeryHappy) return <VeryHappySettings newAgent={newAgent} close={() => setShowVeryHappy(false)} />;
+  if (showVeryHappy) return <VeryHappySettings inspect={inspect} newAgent={newAgent} close={() => setShowVeryHappy(false)} />;
   if (showExperiments && experiments) return <ExperimentSettings controller={experiments} close={() => setShowExperiments(false)} />;
   if (showOverleaf) return <OverleafSettings close={() => setShowOverleaf(false)} />;
   if (showTodos && todo.shared) return <PluginDetail close={close}>

@@ -2002,11 +2002,12 @@ dependencies = [
 
 [[package]]
 name = "happiest"
-version = "0.2.142"
+version = "0.2.143"
 dependencies = [
  "base64 0.22.1",
  "block2",
  "bytes",
+ "flate2",
  "futures-util",
  "glob",
  "if-addrs",
