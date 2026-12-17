@@ -12,7 +12,7 @@ import types
 os.umask(0o077)
 home = Path.home() / ".local/share/happiest"
 base = home / "archives"
-tmux = ["tmux", "-L", "happiest-prototype"]
+tmux = [os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype"]
 
 
 def read(path):

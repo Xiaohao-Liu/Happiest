@@ -1,6 +1,6 @@
 # Reap only detached Happiest app-servers. A live tmux pane owns its server even
 # while no Happiest window is running.
-registered=$(tmux -L happiest-prototype list-panes -a -F '#{pane_dead} #{@happiest-codex-socket}' 2>&1) || {
+registered=$("${HAPPIEST_TMUX:-tmux}" -L happiest-prototype list-panes -a -F '#{pane_dead} #{@happiest-codex-socket}' 2>&1) || {
     case "$registered" in
         *'no server running'*|*'No such file or directory'*) registered= ;;
         *) exit 0 ;;

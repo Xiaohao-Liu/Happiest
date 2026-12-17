@@ -20,7 +20,7 @@ ROOT = Path.home() / ".local/share/happiest/todos"
 LIMIT = 96 * 1024
 SHORT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}\Z")
 WATCH_ENTRY = re.compile(r"watch-[a-f0-9]{32}\.json\Z")
-TMUX = ["tmux", "-u", "-L", "happiest-prototype", "-f", "/dev/null"]
+TMUX = [os.environ.get("HAPPIEST_TMUX", "tmux"), "-u", "-L", "happiest-prototype", "-f", "/dev/null"]
 SGR = re.compile(r"\x1b\[[\d;]*m")
 UPDATE = (
     "[Happiest Todos] Update the plan using the user's agreed priorities. The app's local date is {today}. "

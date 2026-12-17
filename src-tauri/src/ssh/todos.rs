@@ -103,7 +103,7 @@ impl Machine {
         let ssh = self.open().await?;
         let mut channel = tokio::time::timeout(SSH_TIMEOUT, ssh.channel_open_session()).await
             .map_err(|_| "连接 Todos 超时。")?.map_err(|_| "无法连接 Todos。")?;
-        channel.exec(true, format!("{}{}", super::REMOTE_PATH, app_command("_watch"))).await
+        channel.exec(true, super::prepare_command(&app_command("_watch"))).await
             .map_err(|_| "无法订阅 Todos。")?;
         let mut buffer = Vec::new();
         let mut error = Vec::new();

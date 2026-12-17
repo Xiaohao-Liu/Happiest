@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 15
+# Happiest Tied helper version: 16
 """Event-driven, read-only Tied board on the development machine."""
 import concurrent.futures
 import fcntl
@@ -773,7 +773,7 @@ def transcript_tail(path, snapshot_end):
 
 
 def capture_lines(member, require_reply=False):
-    screen = sh(["tmux", "-L", SOCK, "capture-pane", "-p", "-J",
+    screen = sh([os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", SOCK, "capture-pane", "-p", "-J",
                  "-t", "=" + member + ":", "-S", "-150"], timeout=2)
     lines = last_turn(screen or "")
     if require_reply and not any(re.match(r"^\s*[●•⏺] ", line) for line in lines):
@@ -782,7 +782,7 @@ def capture_lines(member, require_reply=False):
 
 
 def native_transcript_paths(member):
-    native_id = sh(["tmux", "-L", SOCK, "display-message", "-p", "-t", "=" + member + ":",
+    native_id = sh([os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", SOCK, "display-message", "-p", "-t", "=" + member + ":",
                     "#{@happiest-agent-session-id}"], timeout=2)
     try:
         native_id = str(uuid.UUID((native_id or "").strip()))
@@ -910,7 +910,7 @@ def last_turn_events(events):
 def activity(root_members, events, pending, previous, now, finished, remote=None):
     fmt = "#{session_name}|#{pane_dead}|#{pane_pid}|#{@happiest-agent-activity}"
     panes = {}
-    for line in (sh(["tmux", "-L", SOCK, "list-panes", "-a", "-F", fmt], timeout=2) or "").splitlines():
+    for line in (sh([os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", SOCK, "list-panes", "-a", "-F", fmt], timeout=2) or "").splitlines():
         member, *data = line.split("|")
         if member in root_members and len(data) == 3:
             if member not in panes or panes[member][0] != "0":

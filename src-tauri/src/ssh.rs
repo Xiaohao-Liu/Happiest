@@ -55,7 +55,17 @@ if printf '%s\\n' \"$_happiest_locales\" | grep -Fixq \"$_happiest_loc\"; then _
 done; \
 [ -n \"$_happiest_locale\" ] || _happiest_locale=$(printf '%s\\n' \"$_happiest_locales\" | grep -iE '(^|[._])utf-?8(@.*)?$' | head -n 1); \
 fi; export LANG=\"${_happiest_locale:-C}\" LC_CTYPE=\"${_happiest_locale:-C}\"; unset _happiest_loc _happiest_locale _happiest_locales; ";
-const TMUX: &str = "tmux -u -L happiest-prototype -f /dev/null";
+const TMUX_CLIENT: &str = include_str!("ssh/tmux-client.sh");
+const TMUX: &str = r#""${HAPPIEST_TMUX:-tmux}" -u -L happiest-prototype -f /dev/null"#;
+fn prepare_command(command: &str) -> String {
+    let select = if command.contains("happiest-prototype") || command.contains("HAPPIEST_TMUX") {
+        TMUX_CLIENT
+    } else {
+        ""
+    };
+    format!("{REMOTE_PATH}{select}{command}")
+}
+
 const KEY_LOGIN_REJECTED: &str = "SSH 免密登录被拒绝。请检查本机 SSH agent、身份文件和机器的公钥授权。";
 const SSH_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -902,13 +912,13 @@ impl Machine {
         max_output: usize,
     ) -> Result<String, SshError> {
         let handle = match handle {
-            Execution::Daemon(client) => return client.capture(format!("{REMOTE_PATH}{command}"), input, limit, max_output).await,
+            Execution::Daemon(client) => return client.capture(prepare_command(&command), input, limit, max_output).await,
             Execution::Ssh(handle) => handle,
         };
         let output = timeout(limit, async {
             let mut channel = handle.channel_open_session().await?;
             channel
-                .exec(true, format!("{REMOTE_PATH}{command}"))
+                .exec(true, prepare_command(&command))
                 .await?;
             if let Some(input) = input {
                 channel.data(input).await?;
@@ -1273,8 +1283,8 @@ impl Machine {
         const SOURCE: &str = include_str!("ssh/tied-exchange.py");
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
-        const VERSION: u64 = 15;
-        const BOARD_REVISION: u64 = 15;
+        const VERSION: u64 = 16;
+        const BOARD_REVISION: u64 = 16;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
@@ -1686,7 +1696,7 @@ impl Machine {
         let mouse_setup = codex_mouse_setup(id);
         let relay_env = if self.relay().is_some() { "export HAPPIEST_VH=1; " } else { "" };
         let launch = shell_quote(&format!(
-            "{REMOTE_PATH}{mouse_setup}{relay_env}export HAPPIEST_TIED_LAUNCH={tied_launch}; {}",
+            "{REMOTE_PATH}{TMUX_CLIENT}{mouse_setup}{relay_env}export HAPPIEST_TIED_LAUNCH={tied_launch}; {}",
             agent_activity::launch(agent, id, history, pick_history)
         ));
         let initial_agent_id = history
@@ -1825,16 +1835,22 @@ impl Machine {
         let option = if read_only { "-r" } else { "-d" };
         let attach = format!("attach-session {option} -t '={id}'");
         if self.relay().is_some() {
-            let command = format!("exec env -u TMUX -u TMUX_PANE {TMUX} {attach}");
+            // A Web terminal starts a fresh shell with its own PATH.
+            let binary = self.capture(r#"command -v "${HAPPIEST_TMUX:-tmux}""#.into()).await?;
+            let binary = binary.trim_end();
+            if !binary.starts_with('/') || binary.chars().any(char::is_control) {
+                return Err("无法确定远端 tmux 客户端路径。".into());
+            }
+            let command = format!("exec env -u TMUX -u TMUX_PANE {} -u -L happiest-prototype -f /dev/null {attach}", shell_quote(binary));
             return self.open_terminal(cols, rows, Some(command)).await;
         }
         let mouse_setup = codex_mouse_setup(id);
         let command = format!(
-            "{REMOTE_PATH}{mouse_setup}stty iutf8 2>/dev/null || :; \
+            "{REMOTE_PATH}{TMUX_CLIENT}{mouse_setup}stty iutf8 2>/dev/null || :; \
              {TMUX} set-environment -g LANG \"$LANG\" \\; set-environment -g LC_CTYPE \"$LC_CTYPE\" >/dev/null 2>&1 || :; \
              {TMUX} set-option -s set-clipboard on >/dev/null 2>&1 || :; \
              {TMUX} set-option -s get-clipboard off >/dev/null 2>&1 || :; \
-             case \"$(tmux -V)\" in \
+             case \"$(\"${{HAPPIEST_TMUX:-tmux}}\" -V)\" in \
              'tmux 1.'*|'tmux 2.'*|'tmux 3.'[0-3]|'tmux 3.'[0-3][a-z]*) exec {TMUX} {attach} ;; \
              *) exec {TMUX} -T clipboard,hyperlinks {attach} ;; esac"
         );

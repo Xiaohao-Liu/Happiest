@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.139 — 2026-12-17 (packaging pending)
+
+- Resolve a compatible tmux client for the existing Happiest socket when different tmux versions are installed. Very Happy uses its absolute path to attach. Session management, Tied and agent hooks use the same client selection.
+- Verified the 3.8 client / 3.0a server regression, 3 tmux selection tests, 9 Python Tied checks, 34 JavaScript tests, local relay integration and ARM64 macOS cargo check including tests.
+- Native packaging blocked on Linux. Tauri rejected the macOS app bundle and Android command-line tools were unavailable.
+
 ## 0.2.138 — 2026-12-17 (synced)
 
 - Added browser-based Google sign-in to the Mac Very Happy plugin with fingerprint verification and cancellation. Approved accounts use the existing Keychain and machine connection flow.

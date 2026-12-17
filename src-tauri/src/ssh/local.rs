@@ -8,7 +8,7 @@ use std::{
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use tokio::{io::AsyncWriteExt, process::Command, sync::mpsc, time::timeout};
 
-use super::{FileConnection, SshError, REMOTE_PATH};
+use super::{FileConnection, SshError, prepare_command};
 
 fn has_utf8_locale() -> bool {
     ["LC_ALL", "LC_CTYPE", "LANG"]
@@ -36,7 +36,7 @@ pub(super) async fn capture_bounded(
 ) -> Result<String, SshError> {
     let mut child = Command::new("/bin/sh");
     child
-        .args(["-c", &format!("{REMOTE_PATH}{command}")])
+        .args(["-c", &prepare_command(&command)])
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
         .kill_on_drop(true);

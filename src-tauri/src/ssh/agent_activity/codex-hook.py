@@ -17,7 +17,7 @@ try:
     if event == "SessionStart":
         native_id = str(uuid.UUID(payload["session_id"]))
         subprocess.run(
-            ["tmux", "-L", "happiest-prototype", "set-option", "-t", session,
+            [os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype", "set-option", "-t", session,
              "@happiest-agent-session-id", native_id, ";", "set-option", "-t", session,
              "@happiest-codex-hook-session-id", native_id],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=0.7,
@@ -26,10 +26,10 @@ try:
         updates = ["set-option", "-t", session, "@happiest-agent-activity", "idle"]
         if event == "Stop":
             updates += [";", "set-option", "-t", session, "@happiest-agent-completion", uuid.uuid4().hex]
-        subprocess.run(["tmux", "-L", "happiest-prototype", *updates], capture_output=True, timeout=0.7)
+        subprocess.run([os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype", *updates], capture_output=True, timeout=0.7)
     elif event == "UserPromptSubmit":
         subprocess.run(
-            ["tmux", "-L", "happiest-prototype", "set-option", "-t", session,
+            [os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype", "set-option", "-t", session,
              "@happiest-agent-activity", "running"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=0.7,
         )
