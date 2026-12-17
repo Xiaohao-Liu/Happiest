@@ -2,6 +2,97 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.135 — 2026-12-17 (synced)
+
+- Each space restores its Tied groups' expanded or collapsed state, selected session and sidebar scroll position on return. Returning to a space shows the saved layout immediately. Clicking a search result or activity item still reveals its Tied member.
+- Checks. Frontend build and rules, 109 Rust library tests, Tied queue tests, and headless workbench checks passed. The new space-switching regression reproduced the unwanted expansion before the fix and verified folded and expanded restoration, the retained terminal attachment, scroll position, and no replay animation.
+- Artifacts. `dist-mobile/releases/0.2.135/Happiest.app` and `dist-mobile/releases/0.2.135/Happiest-Android-arm64.apk`. Both Mac signatures verified. Android versionCode 2135, package `dev.happiest.prototype`, ARM64 ABI and existing upgrade signer verified.
+
+## 0.2.134 — 2026-12-17 (synced)
+
+- Mac web preview design mode now offers Copy instruction in both the right panel and a separate window. It saves the notes on the selected session's machine and copies a one-line pointer to `request.md` for manual paste and Enter. If filling the terminal fails after saving, the draft stays open and Copy instruction reuses that file.
+- A batch with oversized screenshots keeps its text annotations and reports the omitted screenshots.
+- Checks. Frontend build and rules, 109 Rust library tests, and headless preview and workbench flows passed. The new fill-failure regression failed against the previous preview. Tests cover copy without terminal input, reuse of the saved request, and a selectable pointer if clipboard access fails.
+- Artifacts. `dist-mobile/releases/0.2.134/Happiest.app` and `dist-mobile/releases/0.2.134/Happiest-Android-arm64.apk`. Both Mac signatures verified. Android versionCode 2134, package `dev.happiest.prototype`, ARM64 ABI and existing upgrade signer verified.
+
+## 0.2.133 — 2026-12-17 (synced)
+
+- The Tied inbox entry at the bottom of the sidebar (desktop and the Android/HD rail) now counts member requests to add or end a member alongside messages. A group with only member requests shows the entry, and clicking it opens that group. The approval order mixes both by creation time, and the list of other groups awaiting approval in Tied settings includes these groups. The phone already receives member requests through the Mac relay. Session Activity has no approval alerts, so no other reminder was missing them.
+- Checks. Frontend build and rules passed. A new queue regression test covers a group with only spawn and retire requests showing the entry and receiving the click; it failed with member requests excluded. No real group requests were approved or changed, and nothing was delivered to sessions.
+- Artifacts. `dist-mobile/releases/0.2.133/Happiest.app` and `dist-mobile/releases/0.2.133/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2133 and retained upgrade signer verified.
+
+## 0.2.132 — 2026-12-17 (synced)
+
+- Local and SSH HTML files on Mac use the same browser preview as web links. They support the right panel, separate windows, the open pages list, refresh, and design annotations that retain the original file path. When the right panel is showing an Overleaf PDF, HTML opens in a separate window.
+- The preview loads relative styles, scripts and media from the file directory and its subdirectories. Refresh reads the current file.
+- Checks. Frontend build and rules, 109 Rust library tests, headless workbench and web preview flows, and off-screen WebKit rendering with Chinese text, relative CSS and JavaScript passed. File tests cover path encoding, view isolation, refresh and resource scope.
+- Artifacts. `dist-mobile/releases/0.2.132/Happiest.app` and `dist-mobile/releases/0.2.132/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2132 and retained upgrade signer verified.
+
+## 0.2.131 — 2026-12-16 (synced)
+
+- Design mode selects one element at a time in the Mac web preview and Dia Browser 1.3.1. Picking leaves annotations available for editing and sending. Use Pick element to select another.
+- Checks. Frontend build and rules, 107 Rust library tests, preview and Dia browser tests, and off-screen WKWebView passed. Verified that the selection click cannot activate the webpage, the next click reaches the page, and a second annotation requires rearming.
+- Artifacts. `dist-mobile/releases/0.2.131/Happiest.app` and `dist-mobile/releases/0.2.131/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2131 and retained upgrade signer verified.
+
+## 0.2.130 — 2026-12-16 (synced)
+
+- Mac sidebar swipes can switch Spaces when WebKit delivers horizontal motion without a usable AppKit gesture sample, including with a right-hand webpage open. Browser wheel hit testing provides a fallback, and native release and momentum information still separates successive gestures.
+- Checks. Frontend build and rules, 107 Rust library tests, headless workbench and shortcut suites, and an off-screen macOS WebKit wheel fixture passed. The browser-only regression failed on the previous version. Covered left and right swipes, sidebar headings, vertical and webpage scrolling, momentum and rapid reversal.
+- Artifacts. `dist-mobile/releases/0.2.130/Happiest.app` and `dist-mobile/releases/0.2.130/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2130 and retained upgrade signer verified.
+
+## 0.2.129 — 2026-12-16 (synced)
+
+- Mac Space shortcuts now work while the webpage or its floating annotation editor has keyboard focus. A standalone preview sends configured Space shortcuts to the most recently focused workbench. The workbench regains keyboard focus when its focused docked preview is hidden.
+- Checks. Frontend build and rules, 107 Rust library tests, headless workbench and keyboard suites, and an off-screen AppKit focus probe passed. The workbench regression covers Space preview and release, numbered navigation, sidebar swiping with a docked webpage, and restoring that preview when returning to its Space.
+- Artifacts. `dist-mobile/releases/0.2.129/Happiest.app` and `dist-mobile/releases/0.2.129/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2129 and retained upgrade signer verified.
+
+## 0.2.128 — 2026-12-16 (synced)
+
+- Web preview annotations now use rounded dashed outlines with a 25% tint. Numbered notes float beside the annotated elements and expand on click, giving the full preview width back to the page. The top overview still jumps to annotations, selects a session and sends notes.
+- Dia Browser 1.3.0 adopts the same outlines, floating notes and top overview. The Happiest update refreshes the installed extension files.
+- Checks. Frontend build and rules, 106 Rust library tests, headless Dia and web preview flows, and off-screen WKWebView selection, pin clicks, positioning, screenshots and cleanup passed.
+- Artifacts. `dist-mobile/releases/0.2.128/Happiest.app` and `dist-mobile/releases/0.2.128/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2128 and retained upgrade signer verified.
+
+## 0.2.127 — 2026-12-16 (synced)
+
+- Fixed missed or delayed Space switches on quick Mac trackpad swipes. Horizontal movement and finger release now arrive in one native stream, so delayed webpage wheel events and post-release momentum cannot hold up the next swipe.
+- Checks. Frontend build and rules, 106 Rust library tests, and the headless workbench and shortcut suites passed. The old gesture missed the quick-flick regression. The new flow handles immediate reversals, multi-Space swipes, axis locking, cancellation and boundaries.
+- Artifacts. `dist-mobile/releases/0.2.127/Happiest.app` and `dist-mobile/releases/0.2.127/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2127 and retained upgrade signer verified.
+
+## 0.2.126 — 2026-12-16 (synced)
+
+- Web preview design mode gives each picked element a numbered, rounded dashed outline and an editable note beside the page. Picking the same element opens its existing note.
+- The top overview shows screenshots and note summaries, jumps to annotated elements, and sends the current page’s notes to the selected session. Drafts are kept per page. Escape stops picking while keeping the annotations available for review.
+- Checks. Frontend build and rules, 105 Rust library tests, design capture and component tests, and headless UI checks in both themes and languages passed. Verified the narrow preview, note restoration, jump and send flows, and captured an annotated element on the Physical AI report with off-screen WebKit.
+- Artifacts. `dist-mobile/releases/0.2.126/Happiest.app` and `dist-mobile/releases/0.2.126/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2126 and retained upgrade signer verified.
+
+## 0.2.125 — 2026-12-16 (synced)
+
+- Fixed element screenshots and overlapping highlights in the docked and standalone web previews. Happiest now retains the WebKit content world between selection, screenshot and cancellation calls, so each click reaches the top list and leaving design mode immediately clears the outline.
+- Checks. Frontend build and rules, 105 Rust library tests, design capture and component tests, and the headless preview suite passed. Off-screen WebKit reproduced the lost selection state and duplicate outline, then verified native clicks, screenshots and cancellation on both a fixture and the Physical AI report.
+- Artifacts. `dist-mobile/releases/0.2.125/Happiest.app` and `dist-mobile/releases/0.2.125/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2125 and retained upgrade signer verified.
+
+## 0.2.124 — 2026-12-16 (synced)
+
+- The docked and standalone web previews pick elements on mouse press. Screenshots run in a separate queue so the next selection can appear while an earlier capture is pending. The picker keeps keyboard focus in the preview during selection.
+- Escape stops selection from both the webpage and the Happiest controls. The outline clears when selection stops or the page loses focus.
+- Checks. Frontend builds and rules, design capture and component tests, and the headless preview suite in both themes and languages passed. A trusted mouse event reproduced the old behavior in an off-screen WKWebView. The updated picker registered the mouse press and cleared the outline on the Physical AI report.
+- Artifacts. `dist-mobile/releases/0.2.124/Happiest.app` and `dist-mobile/releases/0.2.124/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2124 and retained upgrade signer verified.
+
+## 0.2.123 — 2026-12-16 (synced)
+
+- Web preview design mode captures elements on pointer release and shows them while screenshots are prepared. Stopping selection clears the outline and prevents an earlier page read from restarting it.
+- Dia and web preview design requests fill a one-line draft into an empty Antigravity composer on tmux versions that do not report bracketed paste. The draft stays in the input box for review and submission. A failed terminal delivery reports where the request file was saved.
+- Checks. Frontend builds and rules, 105 Rust library tests, the isolated Antigravity paste test, headless design and workspace suites, and off-screen WKWebView snapshots passed. The picker regression reproduced on the previous script. An isolated tmux 3.4 pane on the affected machine received the draft with no Enter or newline bytes.
+- Artifacts. `dist-mobile/releases/0.2.123/Happiest.app` and `dist-mobile/releases/0.2.123/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2123 and retained upgrade signer verified.
+
+## 0.2.122 — 2026-12-16 (synced)
+
+- Web preview design mode. The Mac web preview's arrow button (or ⌥⇧D in a window showing the preview, including while the page has focus; configurable in Settings → Shortcuts) now opens the same design mode as Dia: hover outlines with size, click to add elements to a list, one request per element, Esc stops picking. The list lives in Happiest between the toolbar and the page, never in the page DOM; only an isolated-world script outlines and reads the clicked element, with the same privacy rules as Dia. Element screenshots come from WKWebView `takeSnapshotWithConfiguration` on the element's view rect, scrolling it into view first. Unsent lists are kept per preview tab across session switches and reloads, the arrow shows the unsent count, and closing, popping out or opening externally warns once first. Sending writes `request.md` and screenshots to the session's machine and fills a pointer into its terminal through the same path as Dia; floating preview windows send through the focused workbench. The old single-element "insert into session" picker is replaced.
+- Design-mode target picker (Dia and the preview) is organised like the sidebar: by Space, then group, with Tied members together and shown by role. Search matches session or role name, machine, Space and group. Dia connector version 3 passes the new fields through; extension 1.2.0 (reload it in `chrome://extensions`).
+- Checks. `npm run build` (rules, tsc, vite), 104 Rust library tests including the new snapshot rect validation, Dia connector tests, `node --test scripts/preview-design.test.mjs` (rect conversion with pinch zoom, scroll and clipping; app and Dia target logic identical; per-tab persistence; batch assembly), `scripts/orca-features.test.mjs`, the headless Dia tray test (target search through the closed shadow root), the new headless preview panel test in Chinese and English, light and dark, and the headless workspace suite (sidebar-ordered targets, preview batch staged as request.md plus screenshot and only filled into the terminal). `scripts/test-preview-snapshot.swift` verified the real page script and snapshot settings in a never-shown off-screen WKWebView: exact element bounds, top-left orientation, scroll-into-view, clipping and 2× output.
+- Artifacts. `dist-mobile/releases/0.2.122/Happiest.app` and `dist-mobile/releases/0.2.122/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2122 and retained upgrade signer verified.
+
 ## 0.2.121 — 2026-12-16 (synced)
 
 - New-member requests in the Tied inbox display each Agent's name next to its logo and preview the group's collaboration mode. In a directed group, the preview shows the route from the requester to the new member.

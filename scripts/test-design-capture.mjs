@@ -11,6 +11,7 @@ const binary = process.env.HAPPIEST_TEST_BROWSER || join(homedir(), 'Library/Cac
 const source = await readFile(new URL('../extensions/dia-browser/design-capture.js', import.meta.url), 'utf8');
 const root = await mkdtemp(join(tmpdir(), 'happiest-capture-'));
 const mode = await readFile(new URL('../extensions/dia-browser/design-mode.js', import.meta.url), 'utf8');
+const targetsScript = await readFile(new URL('../extensions/dia-browser/design-targets.js', import.meta.url), 'utf8');
 const artifacts = process.env.HAPPIEST_TEST_ARTIFACTS;
 const chrome = spawn(binary, ['--no-sandbox', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + root, 'about:blank'], { stdio: 'ignore' });
 const page = `<!doctype html><body><main id="app"><form class="login">
@@ -51,13 +52,63 @@ try {
   }
   assert.equal(form.styles.display, 'block');
   console.log('design capture: privacy, truncation and selectors ok');
+  const previewPicker = await readFile(new URL('../src-tauri/src/web-preview-design.js', import.meta.url), 'utf8');
+  // A page can consume click in capture before it reaches the document.
+  await read("window.blockClick = event => { event.preventDefault(); event.stopImmediatePropagation(); }; window.addEventListener('click', blockClick, true)");
+  await read(previewPicker + "\n;happiestPreviewDesign.resume()");
+  const point = await read("(() => { const r = document.querySelector('#u').getBoundingClientRect(); return { x: r.left + 5, y: r.top + 5 }; })()");
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  assert.equal(await read("!!document.querySelector('happiest-preview-design')"), true);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+  const first = await read("happiestPreviewDesign.read()");
+  assert.equal(JSON.parse(first).items[0]?.selector, '#u');
+  assert.equal(JSON.parse(first).picking, false, 'native picker stops after the first click');
+  await read("window.removeEventListener('click', blockClick, true); window.pageClicks = 0; document.querySelector('#u').addEventListener('click', () => pageClicks++)");
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+  assert.equal(await read("pageClicks"), 1, 'the next click is available to the page');
+  assert.equal(await read("JSON.parse(happiestPreviewDesign.read()).items.length"), 0, 'the next click adds no annotation');
+  await read("happiestPreviewDesign.resume()");
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+  assert.equal(await read("pageClicks"), 1, 'the selection click cannot also activate the page');
+  assert.equal(await read("JSON.parse(happiestPreviewDesign.read()).items.length"), 1, 'rearming allows one further selection');
+
+
+  await read("happiestPreviewDesign.annotations({ marks:[{key:'first',selector:'#u',number:1}],selected:'first',dark:true })");
+  await cdp('DOM.enable');
+  const annotationTree = (await cdp('DOM.getDocument', { depth: -1, pierce: true })).root;
+  const findAnnotationHost = (node) => node.nodeName === 'HAPPIEST-PREVIEW-DESIGN' ? node : (node.children ?? []).map(findAnnotationHost).find(Boolean);
+  const { nodeId: annotationBox } = await cdp('DOM.querySelector', {
+    nodeId: findAnnotationHost(annotationTree).shadowRoots[0].nodeId, selector: 'div > div',
+  });
+  const { attributes } = await cdp('DOM.getAttributes', { nodeId: annotationBox });
+  assert.match(attributes[attributes.indexOf('style') + 1], /dashed/);
+  assert.match(attributes[attributes.indexOf('style') + 1], /border-radius: 7px/);
+  assert.match(attributes[attributes.indexOf('style') + 1], /background: var\(--annotation-fill\)/);
+
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  assert.equal(await read("!!document.querySelector('happiest-preview-design') && !happiestPreviewDesign.picking"), true, 'Escape preserves existing annotations');
+  await read("happiestPreviewDesign.clear()");
+  assert.equal(await read("!!document.querySelector('happiest-preview-design')"), false, 'closing design mode removes annotations');
+  await read("window.removeEventListener('click', blockClick, true)");
+  console.log('web preview picker: trusted pointer selection and Escape cleanup ok');
   // Design mode tray with a stubbed extension runtime: pick two elements, write a request, check what is sent.
   await read(`window.sent = []; window.chrome = { runtime: { sendMessage: async (message) => { sent.push(message);
-    if (message.type === 'design-targets') return { targets: [{ key: 'k1', title: 'Frontend', detail: 'Mac', focused: true }, { key: 'k2', title: 'Docs' }] };
+    if (message.type === 'design-targets') return { targets: [{ key: 'k1', title: 'Frontend', detail: 'Mac', focused: true, space: 'Work', group: 'Pinned' },
+      { key: 'k2', title: 'Planner', detail: 'GPU box', space: 'Work', group: 'Paper', tie: 'Planner · Reviewer' },
+      { key: 'k3', title: 'Reviewer', detail: 'GPU box', space: 'Work', group: 'Paper', tie: 'Planner · Reviewer' },
+      { key: 'k4', title: 'Docs', detail: 'Mac', space: 'Personal', group: '' }] };
     if (message.type === 'design-load') return { items: [] };
     if (message.type === 'design-send') return { ok: true };
     return null; } } }`);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+  await read(targetsScript);
+  await read("document.body.style.paddingTop = '160px'");
   await read(mode);
   await sleep(150);
   const clickAt = async (selector) => {
@@ -68,12 +119,50 @@ try {
   };
   await clickAt('button[type=submit]');
   await clickAt('label');
+  assert.equal(await read(`sent.filter((m) => m.type === 'design-save').at(-1)?.items.length`), 1, 'Dia ignores other elements as annotations until rearmed');
+  assert.equal(await read(`sent.filter((m) => m.type === 'design-save').at(-1)?.items.every((item) => !item.note)`), true, 'picking adds empty notes without opening the editor');
+  assert.equal(await read(`document.querySelector('#u').value`), 'typed-secret', 'clicks in design mode do not reach the page');
+  // The editing card appears only when its pin or overview item is opened.
+  const shadowBox = async (selector) => {
+    const { root: tree } = await cdp('DOM.getDocument', { depth: -1, pierce: true });
+    const find = (node) => node.nodeName === 'HAPPIEST-DESIGN' ? node : (node.children ?? []).map(find).find(Boolean);
+    const { nodeId } = await cdp('DOM.querySelector', { nodeId: find(tree).shadowRoots[0].nodeId, selector });
+    const quad = (await cdp('DOM.getBoxModel', { nodeId })).model.content;
+    return { x: (quad[0] + quad[4]) / 2, y: (quad[1] + quad[5]) / 2 };
+  };
+  const clickShadow = async (selector) => {
+    const { x, y } = await shadowBox(selector);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    await sleep(150);
+  };
+  await clickShadow('.pick');
+  await clickAt('label');
+  await clickShadow('.pin[aria-label$="2"]');
   await cdp('Input.insertText', { text: 'Make the label bold' });
   await sleep(400);
-  const saved = await read(`sent.filter((m) => m.type === 'design-save').at(-1)`);
-  assert.equal(saved.items.length, 2);
+  const saved = await read(`sent.filter((message) => message.type === 'design-save').at(-1)`);
   assert.equal(saved.items[1].note, 'Make the label bold');
-  assert.equal(await read(`document.querySelector('#u').value`), 'typed-secret', 'clicks in design mode do not reach the page');
+  if (artifacts) await writeFile(join(artifacts, 'dia-floating-note.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+
+  await clickShadow('.note-close');
+  await clickShadow('li:first-child button');
+  await cdp('Input.insertText', { text: 'Add more contrast' });
+  await sleep(400);
+  assert.equal(await read(`sent.filter((message) => message.type === 'design-save').at(-1).items[0].note`), 'Add more contrast');
+  await clickShadow('.note-close');
+  await clickShadow('.target');
+  await cdp('Input.insertText', { text: 'paper review' });
+  await sleep(100);
+  if (artifacts) await writeFile(join(artifacts, 'dia-design-targets.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await sleep(100);
+  await clickShadow('.send');
+  await sleep(200);
+  const delivered = await read(`sent.filter((m) => m.type === 'design-send').at(-1)`);
+  assert.equal(delivered.target, 'k3', 'searching by group and role picks the Tied reviewer');
+  assert.equal(delivered.items.length, 2);
+  console.log('design mode: target search by space, group and role ok');
   if (artifacts) {
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 60, y: 30 });
     await sleep(100);

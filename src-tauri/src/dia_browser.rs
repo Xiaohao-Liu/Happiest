@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 const SCRIPT: &str = include_str!("dia-browser.py");
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 const HOST_NAME: &str = "dev.happiest.dia_browser";
 const EXTENSION_ID: &str = "caehegedeikdcljpfoolicpleeejbcnk";
 static INSTALLATION: Mutex<()> = Mutex::new(());
@@ -25,7 +25,7 @@ macro_rules! extension_files {
 }
 const EXTENSION: &[(&str, &[u8])] = extension_files![
     "manifest.json", "background.js", "page.js", "i18n.js", "popup.html", "popup.css", "popup.js",
-    "approve.html", "approve.js", "design-capture.js", "design-mode.js", "README.md",
+    "approve.html", "approve.js", "design-capture.js", "design-targets.js", "design-mode.js", "README.md",
     "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png",
 ];
 
@@ -264,10 +264,12 @@ fn take_design_batches(base: &Path) -> Vec<Value> {
 }
 
 #[tauri::command]
-pub async fn dia_design_publish(targets: Value) -> Result<(), String> {
+pub async fn dia_design_publish(app: tauri::AppHandle, webview: tauri::Webview, targets: Value) -> Result<(), String> {
     if !targets.is_array() {
         return Err("Invalid targets.".into());
     }
+    // The web preview's design mode offers the same list, without going through Dia.
+    crate::web_preview_design::remember_targets(&app, webview.label(), &targets);
     blocking(move || publish_design_targets(&paths()?.base, &targets)).await
 }
 

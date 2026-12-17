@@ -1671,7 +1671,6 @@ dialog.detail-drawer,
   grid-template-columns: 16px minmax(0, 1fr);
   min-width: 0;
   border-radius: var(--control-radius);
-  transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 .tied-session-block[data-active-tie]:not([data-folded]) {
   background-color: color-mix(in srgb, var(--sidebar), var(--accent) 14%);
@@ -2083,17 +2082,15 @@ button.tied-board-button:hover, button.tied-board-button:focus-visible { color: 
   grid-column: 2; grid-row: 2; margin-inline-end: calc(var(--tied-action-width, 28px) + 1px);
 }
 .tied-mainline-track, .tied-member-strip-track {
-  display: grid; grid-template-rows: 0fr; opacity: 0;
-  transition: grid-template-rows 150ms ease, opacity 150ms ease;
+  display: none;
 }
 .tied-session-block[data-active-tie]:not([data-folded]) :is(.tied-mainline-track, .tied-member-strip-track) {
-  grid-template-rows: 1fr; opacity: 1;
+  display: block;
 }
 .tied-member-strip-inner { min-height: 0; min-width: 0; overflow: clip; }
 .tied-session-members .session-row { grid-area: 1 / 1; position: relative; }
 .tied-session-members .session-more { grid-area: 1 / 2; position: relative; }
 .tied-member-strip-track { grid-column: 1; grid-row: 2; min-width: 0; }
-.sidebar-scroll[data-tied-anchoring] { overflow-anchor: none; }
 button.tied-member-strip, button.tied-mainline-button {
   display: flex; align-items: center; justify-content: flex-start; gap: 5px;
   width: 100%; min-width: 0; min-height: 24px; margin: 0;
@@ -2124,7 +2121,7 @@ button.tied-mainline-button:hover, button.tied-mainline-button[aria-expanded="tr
   .tied-session-block { --tied-action-width: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tied-session-block, .tied-mainline-track, .tied-member-strip-track, button.tied-member-strip { transition: none; }
+  button.tied-member-strip { transition: none; }
 }
 .tied-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tied-two-lines { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
@@ -3027,17 +3024,6 @@ button.rail-activity-pill svg {
 .ssh-config-entry { width: 100%; display: flex; gap: 8px; align-items: center; text-align: start; }
 .ssh-config-entry small { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
 .ssh-config-entry span { color: var(--muted); flex: none; }
-
-.web-preview-picker-hint { margin: 4px 8px; color: var(--muted); font-size: 12px; }
-.web-preview-picker-result {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px;
-  padding: 4px 8px; border-block-end: 1px solid var(--edge); color: var(--fg);
-}
-.web-preview-picker-result code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.web-preview-picker-result pre {
-  grid-column: 1 / -1; max-height: min(110px, 24vh); overflow: auto; margin: 2px 0;
-  font: 11px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
-}
 
 .shortcut-settings .settings-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .shortcut-binding { min-width: 105px; justify-content: center; font: 11px var(--mono); }

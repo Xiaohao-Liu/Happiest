@@ -2,6 +2,10 @@
 
 ## 工程检查与 CLI 实测
 
+2026-12-16 的 Mac 空间切换回归在无头工作台模拟原生抬手先于 WebKit 的合并滚动事件到达，复现旧版遗漏短促横滑。新版将位移和阶段放在同一原生事件流中，测试覆盖最后一段位移随抬手提交、连续反向横滑、多空间横滑、垂直滚动、取消和空间边界。Rust 测试验证抬手后的惯性事件不会进入空间切换流程。位移沿用 WebKit 的滚动方向约定。 [WebKit 滚动事件实现](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/WheelEvent.cpp)
+
+2026-12-16 在 Survey-Physical-AI 所在机器实测 tmux 3.4。该会话的输入框为空且显示空闲，`bracket_paste_flag` 返回空值。另起隔离的 tmux 套接字，用测试进程验证在相同状态下能填入单行设计文件路径，收到的字节不含回车或换行。运行中的请求和原会话输入框未用于投递测试。
+
 2026-12-15 在登记失败涉及的 Linux 机器上通过已有 SSH 配置实测 Python 3.6.8。用临时目录、测试进程和合成日志执行实验 helper 的远程 attach 和 collect，返回进程状态与指标。macOS 隔离 tmux 测试验证 `outcome` 可保留跟踪命令退出码并登记经查验的实验结论。SSH 替身还覆盖主机名解析失败、小写别名重试和远端拒绝时无本地登记。
 
 2026-12-15 的实验插件测试在 macOS 隔离 tmux 中执行 `happiest-exp`，覆盖会话授权、`run`、`attach`、预期更新、结果登记、取消授权与归档。短训练脚本验证进度、OOM/NaN、进程被杀和退出码；卡住判定使用有过期日志与低 GPU 利用率的固定样例。远程包装器以隔离 HOME 的 SSH 替身验证固定参数、启动、采集和退出状态，未连接用户的远程主机。模型复用 Tied Monitor 的非交互命令，在本机 CLI 替身上验证预期偏离、证据校验和 15 分钟／手动 1 分钟节流。未发送真实模型请求。
@@ -38,7 +42,9 @@
 
 Tied 新成员请求复用收件箱文件：`requests/` 存请求，`spawn-policy.json` 存允许的成员，`spawned.json` 记录谁开了谁。`scripts/test-tied-spawn.py` 覆盖默认关闭、8 人上限、角色和名称校验，以及只能结束自己开过的成员。
 
-Dia 设计模式不新增常驻服务。Happiest 在 Mac 上每 30 秒把会话列表写到 `~/.local/share/happiest/dia-browser/design/targets.json`，Dia 启动的连接程序把用户发送的内容写进 `outbox/`，Happiest 每 3 秒取走并删除。连接程序只接受 targets 里列出的会话，文件名由它自己生成。元素读取代码 `extensions/dia-browser/design-capture.js` 同时被 Happiest 网页预览的选择器复用（在 `web_preview.rs` 中拼接到 `web-preview-picker.js` 前面）；网页预览仍只把选择器、HTML 和样式插入输入框，不做截图和多元素列表，因为预览运行在 WKWebView 的隔离内容世界里，没有扩展的截图接口。`scripts/test-design-capture.mjs` 用无头 Chrome 检查表单值、密码框、脚本和事件属性不会带出，HTML 截断在 8 KB，选择器唯一，并用替身的扩展运行时驱动设计模式列表。
+Dia 设计模式不新增常驻服务。Happiest 在 Mac 上每 30 秒把会话列表写到 `~/.local/share/happiest/dia-browser/design/targets.json`，Dia 启动的连接程序把用户发送的内容写进 `outbox/`，Happiest 每 3 秒取走并删除。连接程序只接受 targets 里列出的会话，文件名由它自己生成。元素读取代码 `extensions/dia-browser/design-capture.js` 同时被 Happiest 网页预览的设计模式复用（在 `web_preview_design.rs` 中拼接到 `web-preview-design.js` 前面，运行在名为 `dev.happiest.preview-design` 的隔离 WKContentWorld 里）。预览截图不需要扩展接口：页面脚本把元素滚动到可见处，用 `viewRect` 把 `getBoundingClientRect()` 换成 WKWebView 自身坐标（pt，左上为原点，按 visualViewport 的缩放和偏移换算并裁到可见区域；devicePixelRatio 只影响输出像素），Rust 用 `takeSnapshotWithConfiguration:`（`rect` 为该区域、`snapshotWidth` 最多 1200、`afterScreenUpdates`）截图并转成 PNG。预览窗口和工作台之间不新增服务：工作台发布会话列表时同时存在内存里供预览读取，预览发送时 Rust 把批次转给所属或最近聚焦的工作台，工作台复用 Dia 的写入和填入代码后回复结果（最多等 120 秒）。会话列表加了 space、group、tie 字段，连接程序升到第 3 版透传它们，插件升到 1.2.0。`scripts/test-design-capture.mjs` 用无头 Chrome 检查表单值、密码框、脚本和事件属性不会带出，HTML 截断在 8 KB，选择器唯一，并用替身的扩展运行时驱动设计模式列表，并通过 DevTools 穿透封闭的 shadow root 按分组和角色搜索目标会话。`node --test scripts/preview-design.test.mjs` 覆盖矩形换算（双指缩放、滚动、超出视口）、Dia 与应用两份目标分组逻辑一致、侧栏展开为目标、按预览标签页保存与清理、发送内容组装。`node scripts/test-preview-design-ui.mjs` 渲染真实的 WebPreview，中英文、深浅色各走一遍选择、写要求、搜索目标、关闭提示、恢复和发送。`scripts/test-space-workspaces.mjs` 检查工作台发布的目标按侧栏空间排列，并把预览批次写成 request.md 和截图、只填入终端。
+
+2026-12-16，macOS 27.0 arm64：`scripts/test-preview-snapshot.swift` 在从不显示的离屏窗口里加载测试页，运行真实页面脚本和与 Rust 相同的截图配置。可见元素量得 40,30 200×100，截图四角和中心都是该元素的颜色；折叠线以下的元素先滚动到可见处，截图左上角是元素左上角的标记（坐标与 CSS 同向，不需要翻转）；2× 屏幕输出 320 px 宽的 160 pt 元素；比视口宽的元素被裁到可见宽度；页面自己的脚本看不到 `happiestPreviewDesign`。颜色有色彩管理带来的轻微偏差（纯蓝读回约 4,50,255）。
 
 ### Codex 双指滚动（2026-12-13，macOS arm64）
 

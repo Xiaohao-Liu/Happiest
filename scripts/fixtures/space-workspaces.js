@@ -165,7 +165,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'machine_status') return {os: 'Fixture OS', arch: 'arm64', cores: 8, uptime: 60, load: 0, memoryTotal: 17179869184, memoryUsed: 1073741824, gpus: []};
     if (cmd === 'remote_directory') return {path: '/fixture', partial: false, entries: [
       {name:'sample.py',path:'/fixture/sample.py',kind:'file',size:64,modifiedAt:null},
+      {name:'中文 #.html',path:'/fixture/中文 #.html',kind:'file',size:100,modifiedAt:null},
     ]};
+    if (cmd === 'remote_browse_path' && args.path === '/fixture/中文 #.html') return {
+      kind:'file', value:{name:'中文 #.html',path:'/fixture/中文 #.html',kind:'file',size:100,modifiedAt:null},
+    };
+    if (cmd === 'open_web_preview_window') return {label:'web-preview-window-test-html',url:args.url,source:args.source,minimized:false};
     if (cmd === 'remote_preview' && args.path === '/fixture/sample.py') {
       return [...new TextEncoder().encode('# fixtures\ndef greet():\n    return "hello"\n')];
     }

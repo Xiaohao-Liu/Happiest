@@ -17,6 +17,7 @@ import { agentAvailable, agentNames, agents, type AgentAvailability } from "./ag
 import { SessionOutputsPanel, type OutputContext } from "./session-outputs-panel";
 import { rememberOutput, type SessionOutput } from "./session-outputs";
 import { codeFileLanguage } from "./code-file-language";
+import { isHtmlFile } from "./html-page";
 
 const PdfPreview = lazy(() => import("./pdf-preview"));
 const CodeFilePreview = lazy(() => import("./code-file-preview"));
@@ -77,6 +78,7 @@ type DetailsProps = {
   chooseFile?: number;
   onReferenceFile?: (path: string) => boolean;
   allowForwarding?: boolean;
+  onOpenHtml?: (path: string, session?: string) => void;
   onOpenWebLink?: (url: string, forward: Forward) => Promise<void>;
   onForwardRenamed?: (forward: Forward) => void;
   pairedMac?: boolean;
@@ -386,7 +388,7 @@ function fileFormat(name: string) {
   const imageType = imageMime(name);
   if (imageType) return { kind: "image", imageType } as const;
   if (["md", "markdown", "mdx"].includes(extension)) return { kind: "markdown" } as const;
-  if (["html", "htm"].includes(extension)) return { kind: "html" } as const;
+  if (isHtmlFile(name)) return { kind: "html" } as const;
   if (extension === "pdf") return { kind: "pdf" } as const;
   const language = codeFileLanguage(name);
   if (language || ["txt", "csv", "tsv", "log"].includes(extension)
@@ -406,29 +408,6 @@ function StaticHtmlPreview({ bytes }: { bytes: Uint8Array }) {
   return <iframe className="preview-html" title={uiText("HTML 文件预览", "HTML preview")} sandbox="" srcDoc={document} />;
 }
 
-function HtmlPreview({ machineId, path, root }: { machineId: string; path: string; root: string | null }) {
-  const [url, setUrl] = useState("");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let disposed = false;
-    let token: string | undefined;
-    const close = (token: string) => void invoke("close_html_preview", { token }).catch(() => {});
-    void invoke<[string, string]>("start_html_preview", { machineId, path, root })
-      .then(([id, previewUrl]) => {
-        if (disposed) { close(id); return; }
-        token = id;
-        setUrl(previewUrl);
-      }).catch((cause) => { if (!disposed) setError(message(cause)); });
-    return () => {
-      disposed = true;
-      if (token) close(token);
-    };
-  }, [machineId, path, root]);
-  if (error) return <p className="detail-inline-error" role="alert">{error}</p>;
-  if (!url) return <p className="detail-empty">{uiText("正在准备 HTML 预览…", "Preparing HTML preview…")}</p>;
-  return <iframe className="preview-html" title={uiText("HTML 文件预览", "HTML preview")} sandbox="allow-scripts" src={url} />;
-}
-
 function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }: {
   entry: RemoteEntry; machineId: string; root: string | null; macSessionId?: string; checkSize?: boolean;
 }) {
@@ -436,12 +415,11 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
   const [error, setError] = useState("");
   const format = fileFormat(entry.name);
   const supported = format.kind !== "unsupported";
-  const html = format.kind === "html" && !macSessionId && isTauri() && navigator.platform.startsWith("Mac");
   const textPreview = ["markdown", "html", "text"].includes(format.kind);
   const tooLarge = checkSize && textPreview && entry.size !== null && entry.size > 2 * 1024 ** 2;
 
   useEffect(() => {
-    if (!supported || tooLarge || html) return;
+    if (!supported || tooLarge) return;
     let active = true;
     void readPreviewBytes({ machineId, root, macSessionId }, entry.path)
       .then((data) => {
@@ -450,9 +428,8 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
         else setBytes(data);
       }).catch((error) => { if (active) setError(message(error)); });
     return () => { active = false; };
-  }, [machineId, root, macSessionId, entry.path, supported, tooLarge, textPreview, html]);
+  }, [machineId, root, macSessionId, entry.path, supported, tooLarge, textPreview]);
 
-  if (html) return <HtmlPreview key={JSON.stringify([machineId, root, entry.path])} machineId={machineId} path={entry.path} root={root} />;
   if (error) return <p className="detail-inline-error" role="alert">{error}</p>;
   if (!supported) return <p className="detail-empty">{uiText("此格式可下载后查看。", "Download this file to view it.")}</p>;
   if (tooLarge) return <p className="detail-empty">{uiText("文本文件超过 2 MiB，可下载查看。", "This text file is larger than 2 MiB. Download it to view it.")}</p>;
@@ -657,8 +634,8 @@ function useFileDownload(machineId: string, root: string | null) {
   return { downloading, openingExternal, notice, setNotice, download, openExternal, openDirectory };
 }
 
-function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss, onOpened }: {
-  machineId: string; path: string; readOnly?: boolean; macSessionId?: string; onDismiss: () => void; onOpened?: OpenedFile;
+function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss, onOpened, onOpenHtml }: {
+  machineId: string; path: string; readOnly?: boolean; macSessionId?: string; onDismiss: () => void; onOpened?: OpenedFile; onOpenHtml?: (path: string) => void;
 }) {
   const [target, setTarget] = useState<BrowsePath>();
   const [error, setError] = useState("");
@@ -666,7 +643,9 @@ function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss,
   const { downloading, openingExternal, notice, download, openExternal } = useFileDownload(machineId, null);
   const layer = useRef<HTMLDivElement>(null);
   const opened = useRef(onOpened);
+  const openHtml = useRef(onOpenHtml);
   opened.current = onOpened;
+  openHtml.current = onOpenHtml;
   useAndroidBackLayer(layer, () => {
     if (!downloading && !openingExternal) onDismiss();
     return true;
@@ -678,6 +657,10 @@ function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss,
       : invoke<BrowsePath>("remote_browse_path", { machineId, path, base: "" });
     void request.then((result) => {
       if (!active) return;
+      if (result.kind === "file" && isHtmlFile(result.value.name) && openHtml.current) {
+        openHtml.current(result.value.path);
+        return;
+      }
       setTarget(result);
       opened.current?.(result.value.path, result.kind);
     })
@@ -693,7 +676,7 @@ function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss,
           <ArrowLeft aria-hidden="true" />{uiText("返回", "Back")}
         </button>
         <FileExplorer machineId={machineId} macSessionId={macSessionId} readOnly={readOnly}
-          linkedDirectory={target.value} onOpened={onOpened} />
+          linkedDirectory={target.value} onOpened={onOpened} onOpenHtml={onOpenHtml} />
       </>
     ) : entry ? (
       <FilePreviewPanel entry={entry} downloading={downloading} openingExternal={openingExternal} onDismiss={onDismiss}
@@ -713,9 +696,9 @@ function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss,
   </div>;
 }
 
-function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, choosing, onReferenceFile, linkedDirectory, onOpened }: {
+function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, choosing, onReferenceFile, linkedDirectory, onOpened, onOpenHtml }: {
   machineId: string; session?: SessionInfo; readOnly?: boolean; browsing?: FileBrowsing;
-  macSessionId?: string; choosing?: boolean; onReferenceFile?: (path: string) => boolean; linkedDirectory?: Directory; onOpened?: OpenedFile;
+  macSessionId?: string; choosing?: boolean; onReferenceFile?: (path: string) => boolean; linkedDirectory?: Directory; onOpened?: OpenedFile; onOpenHtml?: (path: string) => void;
 }) {
   const sessionDirectory = session?.cwd ?? "";
   const root = null;
@@ -824,6 +807,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
   }
 
   function openPreview(item: RemoteEntry) {
+    if (item.kind === "file" && onOpenHtml && isHtmlFile(item.name)) { onOpenHtml(item.path); return; }
     if (androidClient) setEditor(null);
     setNotice("");
     setEntry(item);
@@ -1032,7 +1016,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
   );
 }
 
-export default function RemoteDetails({ machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, chooseFile, onReferenceFile, allowForwarding, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing, sessionTitles, onSelectSession, outputs }: DetailsProps) {
+export default function RemoteDetails({ machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, chooseFile, onReferenceFile, allowForwarding, onOpenHtml, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing, sessionTitles, onSelectSession, outputs }: DetailsProps) {
   const macSessionId = pairedMac ? session?.id : undefined;
   const [outputPreview, setOutputPreview] = useState<SessionOutput | null>(null);
   const [tab, setTab] = useState<DetailsTab>(() => {
@@ -1079,7 +1063,7 @@ export default function RemoteDetails({ machineId, host, connected, session, onC
           <SessionOutputsPanel context={outputs} machineId={machineId} macSessionId={macSessionId} connected={connected}
             openFile={setOutputPreview} hidden={!!outputPreview && connected} />
           {outputPreview && connected && <LinkedFilePreview key={outputPreview.target} machineId={machineId} path={outputPreview.target}
-            readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId} onOpened={rememberFile} onDismiss={() => setOutputPreview(null)} />}
+            readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId} onOpened={rememberFile} onOpenHtml={onOpenHtml && ((path) => onOpenHtml(path, outputPreview.session))} onDismiss={() => setOutputPreview(null)} />}
         </>
       ) : !connected ? (
         <div className="details-disconnected"><p>{onConnect ? uiText("连接这台机器后即可查看详情。", "Connect to this machine to view details.") : uiText("请在 Mac 上恢复这台机器的连接。", "Reconnect this machine on your Mac.")}</p>
@@ -1091,10 +1075,13 @@ export default function RemoteDetails({ machineId, host, connected, session, onC
         <AgentUsage key={machineId} machineId={machineId} pairedMac={pairedMac} />
       </> : tab === "link" && linkedFile ? (
         <LinkedFilePreview key={linkedFile.request} machineId={machineId} path={linkedFile.path}
-          readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId} onOpened={rememberFile} onDismiss={() => setTab("files")} />
+          readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId} onOpened={rememberFile} onOpenHtml={onOpenHtml && ((path) => {
+            if (browsing) browsing.tab = "files";
+            onOpenHtml(path);
+          })} onDismiss={() => setTab("files")} />
       ) : (
         <FileExplorer key={choosing ? "choose:" + chooseFile : tab} machineId={machineId} session={session} readOnly={readOnlyFiles || pairedMac} macSessionId={macSessionId}
-          browsing={fileView} choosing={choosing} onReferenceFile={onReferenceFile} onOpened={rememberFile} />
+          browsing={fileView} choosing={choosing} onReferenceFile={onReferenceFile} onOpened={rememberFile} onOpenHtml={choosing ? undefined : onOpenHtml} />
       )}
     </div>
   );

@@ -1,15 +1,18 @@
-import { ChevronRight, Compass, Minus, PanelRightOpen, Pin, RefreshCw, SquareArrowOutUpRight, X } from "lucide-react";
+import { ChevronRight, Compass, Download, Minus, PanelRightOpen, Pin, RefreshCw, SquareArrowOutUpRight, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef, useState } from "react";
 import { invoke, mobileClient } from "./native";
 import { getUiLanguage, uiText } from "./ui-language";
-import { useWebPreviewPicker, type ElementCapture } from "./web-preview-picker";
+import { usePreviewDesign } from "./preview-design";
+import "./preview-design.css";
+import { htmlPagePath, isWebPreviewUrl } from "./html-page";
 import { shortcutAria, shortcutText, usePreviewBinding } from "./workbench-shortcuts";
 
 export type WebDestination = "preview" | "window";
-const nativePreviewShortcut = !mobileClient && isTauri() && navigator.platform.startsWith("Mac") ? "Meta+R" : undefined;
+const nativeShortcuts = !mobileClient && isTauri() && navigator.platform.startsWith("Mac");
+const nativePreviewShortcut = nativeShortcuts ? "Meta+R" : undefined;
 export type WebPreviewSource = {
   machineId: string;
   machineName: string;
@@ -20,10 +23,6 @@ export type WebPreviewSource = {
 };
 export type OpenWebLink = (url: string, destination: WebDestination, source: WebPreviewSource) => Promise<void>;
 export type FloatingPreview = { label: string; url: string; source?: WebPreviewSource; minimized: boolean };
-
-export function useWebElementInsert(receive: (capture: ElementCapture) => void, enabled: boolean) {
-  usePreviewEvents<ElementCapture>("web-preview-insert-element", receive, enabled);
-}
 
 export function openWebPreviewWindow(url: string, source?: WebPreviewSource, id?: string) {
   return invoke<FloatingPreview>("open_web_preview_window", { url, id, source, language: getUiLanguage() });
@@ -75,6 +74,7 @@ export function dockedWebPreview(url: string, key: string): WebPreviewEntry {
 }
 
 export function previewOutputUrl(source: WebPreviewSource, address: string) {
+  if (htmlPagePath(address)) return undefined;
   if (!source.forward) return address;
   return address === source.forwardedUrl ? source.originalUrl : undefined;
 }
@@ -83,7 +83,7 @@ export function readSavedWebPreviews(value: unknown): WebPreviewEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item): WebPreviewEntry[] => {
     const source = item?.source;
-    if (typeof item?.key !== "string" || typeof item.url !== "string" || !/^https?:\/\//i.test(item.url) ||
+    if (typeof item?.key !== "string" || typeof item.url !== "string" || !isWebPreviewUrl(item.url) ||
       typeof source?.machineId !== "string" || typeof source.machineName !== "string") return [];
     const forward = source.forward;
     const validForward = forward && typeof forward.id === "string" && Number.isInteger(forward.remotePort)
@@ -134,7 +134,8 @@ export function WebPreviewShelf({ items, onRestore, onClose }: {
     {expanded && <ul>
       {items.map((item) => {
         const address = item.address ?? item.url;
-        const label = address.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+        const path = htmlPagePath(address);
+        const label = path?.split("/").at(-1) ?? address.replace(/^https?:\/\//i, "").replace(/\/$/, "");
         const Icon = item.status === "window" ? SquareArrowOutUpRight : item.status === "right" ? PanelRightOpen : Minus;
         const status = item.status === "window" ? uiText("独立窗口", "Separate window")
           : item.status === "right" ? uiText("右侧窗口", "Right panel") : uiText("最小化", "Minimized");
@@ -144,7 +145,7 @@ export function WebPreviewShelf({ items, onRestore, onClose }: {
         return <li key={item.key} data-status={item.status}>
           <button type="button" className="web-preview-shelf-restore" disabled={busy !== undefined}
             aria-current={item.status === "right" || undefined} aria-label={[label, context, status].join(", ")}
-            title={address + "\n" + context + " · " + status} onClick={() => void manage(item.key, onRestore)}>
+            title={(path ?? address) + "\n" + context + " · " + status} onClick={() => void manage(item.key, onRestore)}>
             <Icon aria-hidden="true" />
             <span className="web-preview-shelf-address">{label}</span>
             <span className="web-preview-shelf-context">
@@ -162,8 +163,10 @@ export function WebPreviewShelf({ items, onRestore, onClose }: {
   </section>;
 }
 
-export function WebPreview({ url, source, activation, standalone = false, close, minimize, onNavigate, onTitle, onPopOut }: {
+export function WebPreview({ url, source, storageKey, activation, standalone = false, close, minimize, onNavigate, onTitle, onPopOut }: {
   url: string;
+  /** Keeps this preview's unsent design list across session switches and reloads. */
+  storageKey?: string;
   source?: WebPreviewSource;
   activation?: number;
   standalone?: boolean;
@@ -181,7 +184,9 @@ export function WebPreview({ url, source, activation, standalone = false, close,
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const picker = useWebPreviewPicker(id, ready, address);
+  const [title, setTitle] = useState<string>();
+  const design = usePreviewDesign({ id, ready, address, title, storageKey: storageKey ?? getCurrentWebview().label,
+    surface: () => area.current, surfaceVisible: () => Boolean(area.current?.getClientRects().length) });
   const binding = usePreviewBinding();
   usePreviewRefreshShortcut(standalone);
   usePreviewEvents<[string, string]>("web-preview-page", ([source, current]) => {
@@ -190,8 +195,11 @@ export function WebPreview({ url, source, activation, standalone = false, close,
     onNavigate?.(current);
   });
   usePreviewEvents<[string, string, string]>("web-preview-title", ([source, current, title]) => {
-    if (source === id) onTitle?.(current, title);
-  }, Boolean(onTitle));
+    if (source !== id) return;
+    setTitle(title);
+    onTitle?.(current, title);
+  });
+  usePreviewEvents("preview-design", design.toggle, nativeShortcuts);
 
   useEffect(() => {
     const surface = area.current;
@@ -285,9 +293,10 @@ export function WebPreview({ url, source, activation, standalone = false, close,
 
   useEffect(() => { if (activation !== undefined) relayout.current?.(); }, [activation]);
 
-  async function act(action: "refresh" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
+  async function act(action: "refresh" | "download" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
     if (busy) return;
-    if (action !== "pin" && action !== "unpin") picker.cancel();
+    if (["close", "browser", "window", "dock"].includes(action) && !design.confirmClose()) return;
+    if (action !== "pin" && action !== "unpin" && action !== "download") design.stop();
     if (action === "close" && !standalone) {
       close?.();
       return;
@@ -328,10 +337,12 @@ export function WebPreview({ url, source, activation, standalone = false, close,
       aria-pressed={pressed} onClick={() => void act(action)}><Icon aria-hidden="true" /></button>;
   }
 
+  const file = htmlPagePath(address);
   return <section className="web-preview" aria-label={uiText("网页预览", "Web preview")}>
     <header className="web-preview-controls" data-tauri-drag-region={standalone ? "" : undefined}>
-      <span className="web-preview-address" title={address} data-tauri-drag-region={standalone ? "" : undefined}>{address}</span>
-      {picker.button}
+      <span className="web-preview-address" title={file ?? address} data-tauri-drag-region={standalone ? "" : undefined}>{file?.split("/").at(-1) ?? address}</span>
+      {design.button}
+      {file && tool(uiText("下载文件", "Download file"), "download", Download)}
       {tool(uiText("刷新网页", "Refresh page"), "refresh", RefreshCw)}
       {standalone ? tool(uiText("移到右侧预览", "Move to right preview"), "dock", PanelRightOpen)
         : tool(uiText("在独立窗口打开", "Open in separate window"), "window", SquareArrowOutUpRight)}
@@ -341,7 +352,7 @@ export function WebPreview({ url, source, activation, standalone = false, close,
       {tool(uiText("关闭网页预览", "Close web preview"), "close", X)}
     </header>
     {error && <p className="web-preview-error" role="alert">{error}</p>}
-    {picker.panel}
+    {design.panel}
     <div ref={area} className="web-preview-surface" />
   </section>;
 }

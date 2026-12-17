@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type SetStateAction } from "react";
 import { invoke } from "./native";
+import { uiText } from "./ui-language";
+import { htmlPageUrl, htmlPagePath, isWebPreviewUrl } from "./html-page";
 import { readPreference } from "./preferences";
 import { rememberOutput, setOutputTitle } from "./session-outputs";
 import { loopbackLink, type Forward } from "./port-links";
 import {
   dockedWebPreview, openWebPreviewWindow, previewOutputUrl, readSavedWebPreviews, savedWebPreviews, usePreviewEvents,
-  type FloatingPreview, type OpenWebLink, type WebPreviewEntry, type WebPreviewSource,
+  type FloatingPreview, type OpenWebLink, type WebDestination, type WebPreviewEntry, type WebPreviewSource,
 } from "./web-preview";
 
 type PreviewPage = { source?: WebPreviewSource; url: string };
@@ -13,7 +15,7 @@ type PreviewTitle = PreviewPage & { title: string };
 
 export function initialDockedPreview(params: URLSearchParams) {
   const url = params.get("dock-web-preview");
-  if (!url || !/^https?:\/\//i.test(url)) return;
+  if (!url || !isWebPreviewUrl(url)) return;
   const entry = dockedWebPreview(url, crypto.randomUUID());
   try {
     const source: unknown = JSON.parse(params.get("dock-web-source") ?? "null");
@@ -43,7 +45,7 @@ export function useWorkbenchWebPreviews(enabled: boolean, storageKey: string, sp
     if (source) updateTitle(source, url, title);
   }, enabled);
   usePreviewEvents<PreviewPage>("web-preview-address-changed", ({ source, url }) => {
-    if (source?.session && !source.forward) rememberOutput(source.session, { kind: "web", target: url });
+    if (source?.session && !source.forward && !htmlPagePath(url)) rememberOutput(source.session, { kind: "web", target: url });
   }, enabled);
 
   useEffect(() => {
@@ -129,10 +131,26 @@ export function useWorkbenchWebPreviews(enabled: boolean, storageKey: string, sp
   }
 
   return {
-    docked, floating, activeKey, activation, open, manage, close, setActiveKey, setDocked, updateTitle,
+    docked, floating, activeKey, activation, open,
+    openForward(url: string, source: WebPreviewSource, closeDetails?: () => void) {
+      closeDetails?.();
+      return open(url, "preview", { ...source, session: undefined });
+    },
+    htmlOpener(source: WebPreviewSource, destination: WebDestination, closeDetails: () => void, report: (error: unknown) => void) {
+      if (!enabled) return undefined;
+      return (path: string, owner?: string) => {
+        const url = htmlPageUrl(source.machineId, path);
+        if (!url) { report(new Error(uiText("HTML 文件路径无效。", "Invalid HTML file path."))); return; }
+        const session = owner ?? source.session;
+        if (session) rememberOutput(session, { kind: "file", target: path });
+        closeDetails();
+        void open(url, destination, { ...source, session }).catch(report);
+      };
+    },
+    manage, close, setActiveKey, setDocked, updateTitle,
     popOut(key: string, window: FloatingPreview) { close(key); addFloating(window); },
     navigate(preview: WebPreviewEntry, address: string) {
-      if (preview.source.session && !preview.source.forward && address !== preview.url) {
+      if (preview.source.session && !preview.source.forward && address !== preview.url && !htmlPagePath(address)) {
         rememberOutput(preview.source.session, { kind: "web", target: address });
       }
       setDocked((current) => current.map((item) => item.key === preview.key ? { ...item, address } : item));

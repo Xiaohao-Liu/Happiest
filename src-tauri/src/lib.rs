@@ -29,9 +29,13 @@ mod skills;
 #[cfg(target_os = "macos")]
 mod trackpad;
 #[cfg(target_os = "macos")]
+mod space_keys;
+#[cfg(target_os = "macos")]
 mod web_preview;
 #[cfg(target_os = "macos")]
-mod web_preview_element;
+mod web_preview_design;
+#[cfg(target_os = "macos")]
+mod web_preview_note;
 mod windows;
 
 use std::{
@@ -1055,15 +1059,17 @@ fn terminal_resize(
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn set_preview_accelerator(app: tauri::AppHandle, accelerator: Option<String>) -> Result<(), SshError> {
-    if accelerator.as_ref().is_some_and(|value| value.len() > 64 || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '+')) {
+fn set_preview_accelerator(app: tauri::AppHandle, accelerator: Option<String>, design: Option<String>) -> Result<(), SshError> {
+    let valid = |value: &Option<String>| !value.as_ref().is_some_and(|value| value.len() > 64 || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '+'));
+    if !valid(&accelerator) || !valid(&design) {
         return Err("预览快捷键无效。".into());
     }
     if let Some(menu) = app.menu() {
         for entry in menu.items().map_err(|error| error.to_string())? {
-            if let Some(item) = entry.as_submenu().and_then(|submenu| submenu.get("refresh-preview")) {
-                if let Some(item) = item.as_menuitem() {
-                    return item.set_accelerator(accelerator.as_deref()).map_err(|error| error.to_string().into());
+            let Some(submenu) = entry.as_submenu() else { continue };
+            for (id, value) in [("refresh-preview", &accelerator), ("preview-design", &design)] {
+                if let Some(item) = submenu.get(id).as_ref().and_then(|item| item.as_menuitem()) {
+                    item.set_accelerator(value.as_deref()).map_err(|error| error.to_string())?;
                 }
             }
         }
@@ -1095,6 +1101,7 @@ pub fn run() {
                         submenu.prepend(&MenuItem::with_id(app, "new-window", "New Window", true, Some("Super+Shift+N"))?)?;
                     } else if text == "View" {
                         submenu.append(&MenuItem::with_id(app, "refresh-preview", "Refresh Preview", true, Some("Super+R"))?)?;
+                        submenu.append(&MenuItem::with_id(app, "preview-design", "Web Preview Design Mode", true, Some("Alt+Shift+D"))?)?;
                     }
                 }
             }
@@ -1103,9 +1110,9 @@ pub fn run() {
         .on_menu_event(|app, event| {
             use tauri::{Emitter, EventTarget};
 
-            if event.id() == "refresh-preview" {
+            if event.id() == "refresh-preview" || event.id() == "preview-design" {
                 if let Some(window) = app.get_focused_window() {
-                    let _ = app.emit_to(EventTarget::webview(window.label()), "refresh-preview", ());
+                    let _ = app.emit_to(EventTarget::webview(window.label()), event.id().as_ref(), ());
                 }
             } else if event.id() == "new-window" {
                 if let Some(window) = app.get_focused_window().filter(|w| windows::is_workbench_window(w.label())) {
@@ -1125,7 +1132,7 @@ pub fn run() {
         .plugin(terminal_clipboard::plugin());
     let builder = builder.manage(forwarding::Tunnels::default()).manage(todos::Watch::default()).manage(todos_model::Monitor::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.manage(skills::Skills::default()).manage(web_preview::PreviewWindows::default());
+    let builder = builder.manage(skills::Skills::default()).manage(web_preview::PreviewWindows::default()).manage(web_preview_design::PreviewDesign::default()).manage(web_preview_note::PreviewNotes::default()).manage(space_keys::SpaceKeys::default());
     #[cfg(target_os = "macos")]
     let builder = builder.manage(overleaf::Overleaf::default());
 
@@ -1240,10 +1247,10 @@ pub fn run() {
                         lan::release_bridge_relay(&window.state::<lan::LanState>(), label);
                         window.state::<AppState>().terminal.lock().unwrap().retain(|_, a| a.window != label);
                         window.state::<AppState>().temporary_terminal.lock().unwrap().retain(|_, a| a.window != label);
+                        #[cfg(target_os = "macos")]
+                        space_keys::forget(window.app_handle(), label);
                         let remaining = windows::handle_window_destroyed(window.app_handle(), label);
                         if remaining == 0 {
-                            #[cfg(target_os = "macos")]
-                            trackpad::remove();
                             window.state::<forwarding::Tunnels>().clear();
                         }
                     }
@@ -1341,7 +1348,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             web_preview::web_preview_action,
             #[cfg(target_os = "macos")]
-            web_preview::web_preview_picker,
+            web_preview_design::web_preview_design,
+            #[cfg(target_os = "macos")]
+            space_keys::set_space_preview_keys,
             #[cfg(target_os = "macos")]
             web_preview::open_web_preview_window,
             #[cfg(target_os = "macos")]
@@ -1371,10 +1380,6 @@ pub fn run() {
             remote_preview,
             remote_read_text,
             remote_save_text,
-            #[cfg(target_os = "macos")]
-            html_preview::start_html_preview,
-            #[cfg(target_os = "macos")]
-            html_preview::close_html_preview,
             remote_download,
             remote_open_external,
             open_local_directory,
@@ -1422,6 +1427,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Happiest failed to launch")
         .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Exit) { trackpad::remove(); }
             #[cfg(target_os = "macos")]
             if matches!(_event, tauri::RunEvent::ExitRequested { .. }) {
                 let windows = _app.webview_windows();

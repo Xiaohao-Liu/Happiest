@@ -1,3 +1,4 @@
+import { AnnotationEditor } from "./preview-annotation-notes";
 import { AboutSettings } from "./about-settings";
 import { SkillsSettings, useSkills } from "./skills-settings";
 import { getUiLanguage, setUiLanguage, uiText, type UiLanguage } from "./ui-language";
@@ -23,8 +24,9 @@ import type { SessionFileBrowsing, SessionStats } from "./remote-details";
 import { machineStateLabels } from "./machine-state";
 import { AddContextFile, clipboardImageName, ContextFileList, ContextFilePicker, fileData, fileReference, type ContextFiles } from "./terminal-tools";
 import { TerminalContextMenu } from "./terminal-clipboard";
-import { RetainedSpaceViews, useRetainedSpaceFocus, useSpaceState } from "./retained-space";
+import { RetainedSpaceViews, useRetainedSpaceFocus, useRetainedSpaceScroll, useSpaceState } from "./retained-space";
 import { useRestoreSpaceTerminals } from "./space-terminal-restore";
+import { runWorkspaceOperation } from "./workspace-operation";
 import { fitTerminalPane, sessionDragType, slots, TerminalDeck, TerminalPaneView, useTerminalLayout, useTerminalPanes, type Slot, type TerminalPane } from "./terminal-deck";
 import { broadcastSharedSync, currentWindowLabel, openNewWorkbenchWindow, PaneTakenOverlay, useMultiWindowBridge, windowStorageKey } from "./multi-window";
 import { createSharedSyncGuard, serializeSharedSpaces, stripActiveSpace, writePerWindowActiveSpace } from "./shared-sync";
@@ -39,17 +41,20 @@ import { archivedKey, useSessionArchives } from "./session-archives";
 import { SessionActions } from "./session-actions";
 import { SessionIdCopy } from "./session-id-copy";
 import { useTrackpadSpaces } from "./trackpad-scroll";
+import { useNativeSpaceKeys } from "./native-space-keys";
 import { SessionManagement } from "./session-management";
 import { SessionSearch } from "./session-search";
 import { EphemeralSessionHint, MachineRenameDialog, SessionEditDialog, SessionExitDialog } from "./session-dialogs";
 import { removeWorktree, useWorktreeDraft, WorktreeStatus, WorktreeTag, type WorktreeRemovalChoice } from "./worktree-ui";
 import { forgetReviews, ReviewButton, ReviewHost } from "./review-panel";
+import { otherTiedQueues, tiedApprovalQueue } from "./tied-queue";
 import { useTiedMemberRequests } from "./tied-spawn";
 import { useDiaDesign } from "./dia-design";
+import { sidebarDesignTargets } from "./design-targets";
 import { jumpPlaces, SessionNameField, setNewSessionName, takeNewSessionName, type SettingsPage } from "./jump-places";
 import { forgetSessionGit, groupingDirectory, rememberSessionGit, sessionGit } from "./worktrees";
 import { SpaceSwitcher, useSpaceSwipe } from "./space-switcher";
-import { interfaceScaleOptions, layoutRect } from "./workbench-scale";
+import { interfaceScaleOptions } from "./workbench-scale";
 import { archiveSpace, defaultSpace, defaultSpaceView, mergeWorkspaceTies, pruneRemovedSessions, noteTieEdits, readSpaces, sessionSpace, spacesKey, type Spaces } from "./spaces";
 import { mergeTiedTags, readTiedGroups, type TiedGroup } from "./tied-sessions";
 import { TiedBranches, TiedMemberStrip, TiedMonitorSummary, TiedMonitorTime, useTiedBoardClock, type TiedBoardSession } from "./tied-board";
@@ -80,11 +85,10 @@ import { PanelResize, type SidebarWidths } from "./panel-resize";
 import { terminalFilePath } from "./terminal-links";
 import { useSessionFileDrop } from "./session-file-drop";
 import { formatDroppedPath } from "./terminal-drop-path";
-import { elementContextLine } from "./web-preview-picker";
 import { SelectField } from "./select-field";
 import { PortLinkPrompt, loopbackLink, type LoopbackLink } from "./port-links";
 import {
-  readSavedWebPreviews, usePreviewRefreshShortcut, useWebElementInsert, WebPreview, WebPreviewShelf,
+  readSavedWebPreviews, usePreviewRefreshShortcut, WebPreview, WebPreviewShelf,
   type ListedWebPreview, type WebPreviewEntry,
 } from "./web-preview";
 import { initialDockedPreview, useWorkbenchWebPreviews } from "./workbench-web-previews";
@@ -566,10 +570,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     return () => { mounted = false; unlisten?.(); };
   }, []);
 
-  const spaceSessionList = useRef<HTMLDivElement>(null);
-  const sidebarScroll = useRef<HTMLDivElement>(null);
-  const spacePreviewAnimation = useRef<Animation | null>(null);
-  const previousSidebarSpace = useRef(sidebarSpaceId);
+  const sidebarScroll = useRetainedSpaceScroll(sidebarSpaceId, spaceIds);
   const terminalCache = useRef(new Map<string, { screen: string; cols: number; rows: number }>());
   const controlBusy = useRef(false);
   const controlRevision = useRef(0);
@@ -1222,20 +1223,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
 
-  async function run(operation: () => Promise<unknown>) {
-    if (controlBusy.current) return;
-    controlBusy.current = true;
-    controlRevision.current += 1;
-    setBusy(true);
-    setError("");
-    try {
-      await operation();
-    } catch (error) {
-      setError(describe(error));
-    } finally {
-      controlBusy.current = false;
-      setBusy(false);
-    }
+  function run(operation: () => Promise<unknown>, propagate = false) {
+    return runWorkspaceOperation(operation, { busy: controlBusy, revision: controlRevision, setBusy,
+      report: (error) => setError(error === undefined ? "" : describe(error)) }, propagate);
   }
 
   async function connectToMachine(target: Endpoint, login: Login | null, remember: boolean, trusted?: string, interactive = false) {
@@ -1664,7 +1654,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const oldAttachment = active.current;
     const xterm = terminal.current;
     if (!xterm) return;
-    if (session) revealTiedMember(session);
+    if (session && forceClaim) revealTiedMember(session);
     xterm.blur();
     if (shellMachine && liveTemporary.current) {
       if (ephemeral || liveTemporary.current.agent || endpointId(liveTemporary.current.machine) !== endpointId(shellMachine)) {
@@ -1913,11 +1903,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         throw new Error(uiText("CLI 未能继续该会话。请确认 CLI 已登录并且原对话仍在。", "The CLI could not resume this session. Check that it is signed in and the original conversation still exists."));
       }
       setConnectedMachine(session.machine);
-      await openTerminal({ ...session, ...resumed, agentSessionId: resumed.agentSessionId || session.agentSessionId }, resumed.attached, true, undefined, pane);
+      await openTerminal({ ...session, ...resumed, agentSessionId: resumed.agentSessionId || session.agentSessionId }, resumed.attached, true, undefined, pane, forceClaim);
       return;
     }
     if (pane.active.current?.sessionKey === key && pane.active.current.ready && (!takeControl || !pane.active.current.readOnly)) {
-      revealTiedMember(session);
+      if (forceClaim) revealTiedMember(session);
       restoreSessionInspector(session);
       agentCompletions.review(key);
       return;
@@ -2099,12 +2089,15 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
   /** Fills text into a session's terminal without submitting it; the user presses Enter. */
   async function stageIntoSession(key: string, text: string, tip = uiText("已填入终端，检查后按回车提交。", "Filled into the terminal. Review it, then press Enter.")) {
-    const target = sessions.find((item) => sessionKey(item) === key);
-    if (!target || target.exited) throw new Error(uiText("请先恢复目标会话。", "Resume the target session first."));
-    await selectSession(target, undefined, focusedSlot, true, true);
-    const attachmentId = await stageExperimentReport(() => paneBank.get(sessionSpace(sharedSpacesRef.current, key)).panes.find((item) => item.active.current?.sessionKey === key)?.active.current, target.id, text);
-    setTerminalTip({ attachmentId, text: tip });
-    requestAnimationFrame(() => { const pane = paneBank.get(sharedSpacesRef.current.active).panes.find((item) => item.active.current?.id === attachmentId); if (pane) typeInTerminal(pane); });
+    await run(async () => {
+      const target = sessions.find((item) => sessionKey(item) === key);
+      if (!target || target.exited) throw new Error(uiText("请先恢复目标会话。", "Resume the target session first."));
+      await selectSession(target, undefined, undefined, false, true);
+      const pane = paneBank.get(sessionSpace(sharedSpacesRef.current, key)).panes.find((item) => item.active.current?.sessionKey === key);
+      if (pane) { typeInTerminal(pane); await pane.inputWait.current; }
+      const attachmentId = await stageExperimentReport(() => pane?.active.current?.sessionKey === key ? pane.active.current : null, target.id, text);
+      setTerminalTip({ attachmentId, text: tip });
+    }, true);
   }
 
   function insertTerminalText(text: string, status: string) {
@@ -2126,14 +2119,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       paths: [...new Set([...paths, ...current.paths])],
     }));
   }
-
-  useWebElementInsert((capture) => {
-    if (!active.current?.sessionKey || !active.current.ready || active.current.readOnly) {
-      setError(uiText("请先打开可输入的 Agent 会话。", "Open a writable agent session first."));
-      return;
-    }
-    insertTerminalText(elementContextLine(capture), uiText("网页元素已填入，可编辑后提交。", "Element context inserted. Review it before submitting."));
-  }, nativeChrome);
 
   async function addSessionFile(session: WorkspaceSession, source: "local" | { dropId: string } | { files: File[]; clipboard: boolean; dropped?: boolean }) {
     const key = sessionKey(session);
@@ -2402,35 +2387,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const otherPaneSession = splitTerminals ? panes[focusedSlot === 0 ? 1 : 0].state.current.selected : null;
   const otherPaneKey = otherPaneSession ? sessionKey(otherPaneSession) : undefined;
   const activeTieId = highlightedKey ? tiedByKey.get(highlightedKey)?.id : undefined;
-  const [foldedActiveTie, setFoldedActiveTie] = useState<string>();
   const tiedClock = useTiedBoardClock(Boolean(activeTieId));
-  useLayoutEffect(() => {
-    setFoldedActiveTie((previous) => previous === activeTieId ? previous : undefined);
-  }, [activeTieId]);
-  useLayoutEffect(() => {
-    const container = sidebarScroll.current;
-    const row = highlightedKey ? container?.querySelector<HTMLElement>(`[data-session-key="${CSS.escape(highlightedKey)}"]`) : undefined;
-    if (!container || !row?.getClientRects().length || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const top = layoutRect(row).top;
-    const start = performance.now();
-    let frame = 0;
-    container.dataset.tiedAnchoring = "";
-    const hold = () => {
-      if (!row.isConnected || !row.getClientRects().length) return;
-      container.scrollTop += layoutRect(row).top - top;
-      if (performance.now() - start < 180) frame = requestAnimationFrame(hold);
-      else delete container.dataset.tiedAnchoring;
-    };
-    const release = () => { cancelAnimationFrame(frame); delete container.dataset.tiedAnchoring; };
-    frame = requestAnimationFrame(hold);
-    container.addEventListener("wheel", release, { passive: true });
-    container.addEventListener("touchstart", release, { passive: true });
-    return () => {
-      release();
-      container.removeEventListener("wheel", release);
-      container.removeEventListener("touchstart", release);
-    };
-  }, [activeTieId]);
   const terminalRole = currentSession && tiedRole(sessionKey(currentSession));
   useLayoutEffect(() => {
     const key = revealTiedKey.current;
@@ -2493,7 +2450,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
   };
   useDiaDesign({ enabled: nativeChrome, stage: stageIntoSession, report: setError, machineOf: (key) => sessions.find((item) => sessionKey(item) === key && !item.exited)?.machineId,
-    targets: sessions.filter((item) => !item.exited).map((item) => ({ key: sessionKey(item), title: titleOf(item), detail: machineName(item.machine), focused: sessionKey(item) === viewedKey })) });
+    targets: sidebarDesignTargets(displaySpaces, (id) => groupsForSpace(id, { ...(spaces.views[id] ?? defaultSpaceView), tag: "" }), (item, tied) => item.exited ? null : { key: sessionKey(item), title: tied ? memberDisplayName(item) : titleOf(item), detail: machineName(item.machine), focused: sessionKey(item) === viewedKey }) });
 
   const memberRequests = useTiedMemberRequests({ inbox: (group) => tiedInboxes[group.id], stage: stageIntoSession, endMember: confirmEndSession,
     onPolicySaved: (id, spawnPolicy) => { tiedInboxRevision.current++; setTiedInboxes((current) => current[id] ? { ...current, [id]: { ...current[id], spawnPolicy } } : current); },
@@ -2506,20 +2463,15 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         ties: (current.ties ?? []).map((item) => item.id !== group.id ? item : { ...item, members: [...item.members, member],
           routes: item.routes && routeFrom ? [...item.routes, { from: routeFrom, to: member.key }] : item.routes }) }));
     } });
-  const tiedQueue = ties.flatMap((group) => requestsFor(group).map((request) => ({ group, request })));
-  tiedQueue.sort((left, right) => Number(Boolean(left.request.receipt)) - Number(Boolean(right.request.receipt)) ||
-    left.request.createdAt - right.request.createdAt);
+  const tiedQueue = tiedApprovalQueue(ties, requestsFor, memberRequests.list);
   const nextTiedRequest = tiedQueue[0];
-  const otherTiedInboxes = [...new Set(tiedQueue.filter(({ request }) => !request.receipt).map(({ group }) => group))]
-    .filter((group) => group.id !== tiedSettingsId)
-    .map((group) => {
-      const names = group.members.map(({ key }) => {
-        const session = sessions.find((item) => sessionKey(item) === key);
-        return session ? titleOf(session) : spaces.assignments[key]?.session.title || uiText("会话暂不可用", "Session unavailable");
-      });
-      return { id: group.id, label: group.members.map(({ role }, index) => role.trim() || names[index]).join(" · "),
-        title: names.join(" · "), count: tiedQueue.filter((item) => item.group.id === group.id && !item.request.receipt).length };
+  const otherTiedInboxes = otherTiedQueues(tiedQueue, tiedSettingsId).map(({ group, count }) => {
+    const names = group.members.map(({ key }) => {
+      const session = sessions.find((item) => sessionKey(item) === key);
+      return session ? titleOf(session) : spaces.assignments[key]?.session.title || uiText("会话暂不可用", "Session unavailable");
     });
+    return { id: group.id, label: group.members.map(({ role }, index) => role.trim() || names[index]).join(" · "), title: names.join(" · "), count };
+  });
   const sessionMachines = sessionForm === "temporary" ? temporaryMachines : readyMachines;
   const selectedAgents = listings[sessionTarget]?.agents;
   const showLocalHistory = sessionForm === "agent" && sessionTarget === "local" && sessionMode === "history" && agentAvailable(agent, selectedAgents);
@@ -2600,6 +2552,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
   function detailsContent(machine: Profile, close: () => void, target?: NonNullable<typeof inspector>, session?: WorkspaceSession) {
     const id = endpointId(machine);
+    const source = { machineId: id, machineName: machineName(machine), session: session && sessionKey(session) };
     return <Suspense fallback={<p className="detail-empty">{uiText("正在打开详情…", "Opening details…")}</p>}>
       {session && !machine.syncMac && <WorktreeStatus machineId={id} sessionKey={sessionKey(session)} />}
       {session && !machine.syncMac && <ReviewHost machineId={id} sessionKey={sessionKey(session)} cwd={session.cwd} stage={stageIntoSession}
@@ -2616,12 +2569,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         outputs={session ? outputContext(session) : undefined}
         machineId={id} host={machine.host}
         linkedFile={target?.file} pairedMac={machine.syncMac} chooseFile={target?.chooseFile}
-        onReferenceFile={session && !machine.syncMac
-          ? (path) => referenceSessionFile(session, path) : undefined}
-        onOpenWebLink={nativeChrome ? (url, forward) => {
-          if (!target) close();
-          return previews.open(url, "preview", { machineId: id, machineName: machineName(machine), forward });
-        } : undefined}
+        onOpenHtml={machine.syncMac ? undefined : previews.htmlOpener(source, overleafMode ? "window" : "preview", close, (error) => setError(describe(error)))}
+        onReferenceFile={session && !machine.syncMac ? (path) => referenceSessionFile(session, path) : undefined}
+        onOpenWebLink={nativeChrome ? (url, forward) => previews.openForward(url, { ...source, forward }, target ? undefined : close) : undefined}
         onForwardRenamed={nativeChrome ? (forward) => previews.setDocked((current) => current.map((preview) =>
           preview.source.machineId === id && preview.source.forward?.id === forward.id
             ? { ...preview, source: { ...preview.source, forward } } : preview)) : undefined}
@@ -3091,26 +3041,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     });
   }
   function focusSpace(id: string) {
-    if (id === spaces.active || !spaces.items.some((space) => space.id === id)) return;
-    terminal.current?.blur();
-    setSpaces((current) => ({ ...current, active: id }));
-    if (sidebarScroll.current) sidebarScroll.current.scrollTop = 0;
+    if (!spaces.items.some((space) => space.id === id)) return;
+    if (id !== spaces.active) terminal.current?.blur();
+    setSpaces((current) => current.active === id ? current : { ...current, active: id });
   }
 
-  useEffect(() => {
-    const previous = previousSidebarSpace.current;
-    if (previous === sidebarSpaceId) return;
-    previousSidebarSpace.current = sidebarSpaceId;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const fromIndex = spaces.items.findIndex((space) => space.id === previous);
-    const toIndex = spaces.items.findIndex((space) => space.id === sidebarSpaceId);
-    const offset = toIndex >= fromIndex ? 10 : -10;
-    spacePreviewAnimation.current?.cancel();
-    spacePreviewAnimation.current = spaceSessionList.current?.animate(
-      [{ opacity: 0.48, translate: `${offset}px 0` }, { opacity: 1, translate: "0 0" }],
-      { duration: 100, easing: "ease-out" },
-    ) ?? null;
-  }, [sidebarSpaceId]);
   function focusTerminalPane(slot: Slot, typing = false) { focusRetainedPane(panes[slot], typing); }
   function focusNativePane(address: number, typing = true) { const pane = allPanes.find((pane) => pane.address === address); if (pane) focusRetainedPane(pane, typing); }
   function focusRetainedPane(pane: WorkspacePane, typing = false) {
@@ -3365,8 +3300,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     fontLess: () => { if (!hasTerminal) return false; changeTerminalFont(-1); },
     fontReset: () => { if (!hasTerminal) return false; setFontSize(defaultTerminalFont); },
   });
+  useNativeSpaceKeys(nativeChrome, shortcuts);
   const railShortcut = shortcutText(shortcutBinding(shortcuts, "sidebar"));
-  const previewAccelerator = shortcutAccelerator(shortcutBinding(shortcuts, "refresh"));
+  const previewAccelerator = shortcutAccelerator(shortcutBinding(shortcuts, "refresh")), designAccelerator = shortcutAccelerator(shortcutBinding(shortcuts, "previewDesign"));
   const ownership = useMultiWindowBridge({
     enabled: nativeChrome, panes: allPanes.map((pane) => ({ ...pane, slot: pane.address })), space: spaces.active, layout: deckLayout.value,
     newWindowAccelerator: shortcutAccelerator(shortcutBinding(shortcuts, "newWindow")), sessionKeyOf: sessionKey,
@@ -3401,8 +3337,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       if (destination !== spaces.active) { pendingTodoJump.current = session; focusSpace(destination); }
       else void run(() => selectSession(session, undefined, focusedSlot, true)); } });
   useEffect(() => {
-    if (nativeChrome) void invoke("set_preview_accelerator", { accelerator: previewAccelerator ?? null }).catch(() => {});
-  }, [previewAccelerator]);
+    if (nativeChrome) void invoke("set_preview_accelerator", { accelerator: previewAccelerator ?? null, design: designAccelerator ?? null }).catch(() => {});
+  }, [previewAccelerator, designAccelerator]);
   const sidebarActivity = [...activeSessionsInSidebar.filter((item) => !overleaf.bindings[item.id]?.pending).map((session) => ({
               key: sessionKey(session), title: memberDisplayName(session), context: [tiedRole(sessionKey(session)) && titleOf(session), activityContext(session)].filter(Boolean).join(" · "),
               waitingReason: session.waitingReason, instruction: session.instruction, state: session.activity === "waiting" || session.activity === "background" ? session.activity : "running" as const,
@@ -3605,7 +3541,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               </button>
             )}
             <div ref={sidebarScroll} className={"space-carousel sidebar-scroll" + (railMode ? " rail-scroll" : "")} aria-label={uiText("空间会话列表", "Sessions in this space")} onScroll={railMode ? () => { if (railCard && !railCard.pinned) closeRailCard(); } : undefined}>
-              <div ref={spaceSessionList} className={"space-session-list" + (railMode ? " rail-session-list" : "")}>
+              <div className={"space-session-list" + (railMode ? " rail-session-list" : "")}>
                     {sidebarSpaceId === archiveSpace && archives.list}
                     {temporaryShell?.space === sidebarSpaceId && (railMode ? (
                       <RailSessionTile
@@ -3708,9 +3644,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                   {group.blocks.map((block) => {
                                     const tied = block.tied;
                                     const collapseKey = tied && tiedCollapseKey(tied.id);
-                                    const activeTie = Boolean(tied && tied.id === activeTieId);
-                                    const folded = activeTie ? foldedActiveTie === activeTieId
-                                      : Boolean(collapseKey && collapsedGroups.includes(collapseKey));
+                                    const folded = Boolean(collapseKey && collapsedGroups.includes(collapseKey));
                                     const membersId = tied && `${groupId}-rail-tied-${tied.id}`;
                                     const statusOrder = ["waiting", "running", "background", "idle", "exited"] as const;
                                     const blockState = statusOrder.find((status) => block.sessions.some((session) => spaceSessionState(session) === status));
@@ -3760,10 +3694,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                       statusLabel: blockStateLabel,
                                       needsReview: blockReview,
                                       tiedInfo: railTiedInfo,
-                                      onExpand: () => {
-                                        if (activeTie) setFoldedActiveTie(undefined);
-                                        else if (collapseKey) toggleCollapseKey(collapseKey);
-                                      },
+                                      onExpand: () => { if (collapseKey) toggleCollapseKey(collapseKey); },
                                     } : undefined;
                                     return (
                                       <div key={block.key} className={tied ? "rail-tied-block" : undefined} data-folded={folded || undefined}>
@@ -3776,10 +3707,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                             aria-current={blockHasCurrent || undefined}
                                             data-pane-open={!blockHasCurrent && block.sessions.some((session) => sessionKey(session) === otherPaneKey) || undefined}
                                             aria-label={[uiText("展开 Tied 组", "Expand Tied group"), blockLabel, uiText(`${block.sessions.length} 名成员`, `${block.sessions.length} members`), blockReview && uiText("待检查", "Ready for review")].filter(Boolean).join(" · ")}
-                                            onClick={() => {
-                                              if (activeTie) setFoldedActiveTie(undefined);
-                                              else toggleCollapseKey(collapseKey);
-                                            }}
+                                            onClick={() => toggleCollapseKey(collapseKey)}
                                             onPointerEnter={(event) => {
                                               if (event.pointerType === "mouse" && foldedTiedCard) scheduleRailHoverOpen(event.currentTarget, foldedTiedCard);
                                             }}
@@ -3812,10 +3740,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                             <button type="button" className="icon-button rail-tied-fold"
                                               aria-expanded={true} aria-controls={membersId}
                                               aria-label={uiText("收起 Tied 组", "Collapse Tied group")} title={uiText("收起 Tied 组", "Collapse Tied group")}
-                                              onClick={() => {
-                                                if (activeTie) setFoldedActiveTie(tied.id);
-                                                else toggleCollapseKey(collapseKey);
-                                              }}><ChevronDown aria-hidden="true" /></button>
+                                              onClick={() => toggleCollapseKey(collapseKey)}><ChevronDown aria-hidden="true" /></button>
                                           </div>
                                         ))}
                                         <div className={tied ? "rail-tied-members" : undefined} id={membersId} hidden={folded}>
@@ -3920,8 +3845,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                 const monitorEnabled = Boolean(tiedInbox?.monitor?.enabled);
                                 const board = tiedInbox?.board;
                                 const mainline = board?.mainline.line ?? board?.mainline.summary;
-                                const folded = activeTie ? foldedActiveTie === activeTieId
-                                  : Boolean(collapseKey && collapsedGroups.includes(collapseKey));
+                                const folded = Boolean(collapseKey && collapsedGroups.includes(collapseKey));
                                 const tiedSessions = tied ? block.sessions.map(tiedBoardSession) : [];
                                 const summaryProps = tied && {
                                   board, sessions: tiedSessions, approvals: requestsFor(tied).length + memberRequests.count(tied), bridge: bridge.counts[tied.id],
@@ -3963,10 +3887,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                 aria-label={[folded ? uiText("展开 Tied 组", "Expand Tied group") : uiText("收起 Tied 组", "Collapse Tied group"),
                                   foldedTitle, label, machineLabel, folded && stateLabel, review && uiText("待检查", "Ready for review")].filter(Boolean).join(" · ")}
                                 title={[foldedTitle, label, machineLabel, ...tied.tags, folded && stateLabel].filter(Boolean).join(" · ")}
-                                onClick={() => {
-                                  if (activeTie) setFoldedActiveTie(folded ? undefined : tied.id);
-                                  else toggleCollapseKey(collapseKey);
-                                }}>
+                                onClick={() => toggleCollapseKey(collapseKey)}>
                                 {folded ? <>
                                   <span className={"session-status " + (state === "exited" ? "unavailable" : state ?? "unknown")} aria-hidden="true" />
                                   <span className="tied-folded-link" aria-hidden="true"><Link2 /></span>
@@ -4587,7 +4508,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         const { url, key, source } = preview;
         const active = !overleafMode && preview.space === spaces.active && key === previews.activeKey;
         return <aside key={key} ref={active ? previewPanel : undefined} hidden={!active} className="detail-docked web-preview-docked">
-          <WebPreview url={url} source={source} activation={active ? previews.activation : undefined} close={() => previews.close(key)}
+          <WebPreview url={url} source={source} storageKey={key} activation={active ? previews.activation : undefined} close={() => previews.close(key)}
             onPopOut={(window) => previews.popOut(key, window)}
             minimize={() => previews.setActiveKey((current) => current === key ? null : current)}
             onTitle={(address, title) => previews.updateTitle(source, address, title)}
@@ -4657,7 +4578,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 const previewParams = new URLSearchParams(location.search);
 const windowPreviewUrl = nativeChrome ? previewParams.get("web-preview") : null;
 const root = createRoot(document.getElementById("root")!);
-if (windowPreviewUrl) {
+if (nativeChrome && previewParams.has("preview-note")) {
+  document.documentElement.classList.add("preview-note-window");
+  root.render(<AnnotationEditor />);
+} else if (windowPreviewUrl) {
   setUiLanguage(previewParams.get("preview-language") === "en" ? "en" : "zh");
   const theme = readPreference<"system" | "dark" | "light">(themeKey, "system");
   document.documentElement.dataset.theme = theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;

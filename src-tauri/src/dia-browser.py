@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Happiest dia-browser version: 2
+# Happiest dia-browser version: 3
 """dia-browser: let local agents read pages and manage tabs in Dia through the Happiest extension.
 
 Dia starts this file as a native messaging host (its first argument is the extension origin).
@@ -147,8 +147,10 @@ def design_targets(now=None):
     targets = []
     for item in data["targets"][:200]:
         if isinstance(item, dict) and isinstance(item.get("key"), str) and isinstance(item.get("title"), str):
+            # space, group and tie follow the Happiest sidebar so the picker can be searched by them.
             targets.append({"key": item["key"][:300], "title": item["title"][:120], "detail": str(item.get("detail") or "")[:120],
-                            "focused": item.get("focused") is True})
+                            "space": str(item.get("space") or "")[:120], "group": str(item.get("group") or "")[:120],
+                            "tie": str(item.get("tie") or "")[:200], "focused": item.get("focused") is True})
     return targets
 
 

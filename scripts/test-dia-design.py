@@ -34,7 +34,9 @@ class DesignMailboxTest(unittest.TestCase):
 
     def test_targets_expire_when_happiest_stops_publishing(self):
         self.publish([{"key": "k", "title": "Session", "focused": True}])
-        self.assertEqual(self.dia.design({"op": "targets"})["result"], [{"key": "k", "title": "Session", "detail": "", "focused": True}])
+        self.assertEqual(self.dia.design({"op": "targets"})["result"], [{"key": "k", "title": "Session", "detail": "", "space": "", "group": "", "tie": "", "focused": True}])
+        self.publish([{"key": "k", "title": "Reviewer", "space": "Work", "group": "Pinned", "tie": "Planner · Reviewer", "x": "dropped"}])
+        self.assertEqual(self.dia.design({"op": "targets"})["result"], [{"key": "k", "title": "Reviewer", "detail": "", "space": "Work", "group": "Pinned", "tie": "Planner · Reviewer", "focused": False}])
         self.publish([{"key": "k", "title": "Session"}], age=600)
         self.assertEqual(self.dia.design({"op": "targets"})["result"], [])
 

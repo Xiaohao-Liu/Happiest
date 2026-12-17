@@ -29,6 +29,7 @@ export const shortcutEntries: Entry[] = [
   { id: "fontLess", zh: "缩小终端字号", en: "Decrease terminal font", default: primary + "+Minus", group: "terminal" },
   { id: "fontReset", zh: "恢复默认终端字号", en: "Reset terminal font", default: primary + "+Digit0", group: "terminal" },
   { id: "refresh", zh: "刷新文件或网页预览", en: "Refresh file or web preview", default: "Meta+KeyR", group: "general", macOnly: true },
+  { id: "previewDesign", zh: "网页预览设计模式", en: "Web preview design mode", default: "Alt+Shift+KeyD", group: "general", macOnly: true },
   ...Array.from({ length: 9 }, (_, i): Entry => ({
     id: "space" + (i + 1), zh: "转到第 " + (i + 1) + " 个空间", en: "Go to space " + (i + 1),
     default: (macShortcuts ? "Control" : "Alt") + "+Digit" + (i + 1), group: "spaces",
@@ -209,13 +210,13 @@ export function useNavigationShortcuts({ spaceIds, space, sessionKeys, current, 
   };
 }
 
-export function usePreviewBinding() {
-  const [binding, setBinding] = useState(() => shortcutBinding(readShortcuts(), "refresh"));
+export function usePreviewBinding(id = "refresh") {
+  const [binding, setBinding] = useState(() => shortcutBinding(readShortcuts(), id));
   useEffect(() => {
-    const update = () => setBinding(shortcutBinding(readShortcuts(), "refresh"));
+    const update = () => setBinding(shortcutBinding(readShortcuts(), id));
     window.addEventListener("storage", update);
     window.addEventListener("happiest-shortcuts", update);
     return () => { window.removeEventListener("storage", update); window.removeEventListener("happiest-shortcuts", update); };
-  }, []);
+  }, [id]);
   return macShortcuts ? binding : undefined;
 }

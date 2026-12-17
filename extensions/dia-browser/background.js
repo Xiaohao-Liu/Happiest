@@ -413,7 +413,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 // Design mode ------------------------------------------------------------------------------
 // The user points at elements and writes requests; Happiest fills them into a session terminal.
 // Unsent requests are kept per tab and restored after a reload. Only the clicked element is captured.
-const DESIGN_FILES = ['design-capture.js', 'design-mode.js'];
+const DESIGN_FILES = ['design-capture.js', 'design-targets.js', 'design-mode.js'];
 const designWaiters = new Map();
 let designCounter = 0;
 

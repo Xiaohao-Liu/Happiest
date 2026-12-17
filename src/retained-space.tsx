@@ -34,6 +34,23 @@ export function useRetainedSpaceFocus(enabled: boolean, space: string, spaces: r
   }, [enabled, space]);
 }
 
+export function useRetainedSpaceScroll(space: string, spaces: readonly string[]) {
+  const element = useRef<HTMLDivElement>(null);
+  const positions = useRef(new Map<string, number>());
+  useEffect(() => {
+    for (const id of positions.current.keys()) if (!spaces.includes(id)) positions.current.delete(id);
+  }, [JSON.stringify(spaces)]);
+  useLayoutEffect(() => {
+    const scroller = element.current;
+    if (!scroller) return;
+    scroller.scrollTop = positions.current.get(space) ?? 0;
+    const remember = () => { positions.current.set(space, scroller.scrollTop); };
+    scroller.addEventListener("scroll", remember, { passive: true });
+    return () => scroller.removeEventListener("scroll", remember);
+  }, [space]);
+  return element;
+}
+
 export function RetainedSpaceViews({ space, spaces, children }: { space: string; spaces: readonly string[]; children: ReactNode }) {
   const views = useRef(new Map<string, ReactNode>());
   for (const key of views.current.keys()) if (!spaces.includes(key)) views.current.delete(key);

@@ -6,6 +6,12 @@ use uuid::Uuid;
 
 const PANE: &str = "#{pane_id}|#{cursor_x}|#{cursor_y}|#{pane_dead}|#{pane_in_mode}|#{cursor_flag}|#{bracket_paste_flag}|#{pane_current_command}|#{==:#{@happiest-agent-activity},waiting}";
 
+fn can_paste(flag: &str, text: &str) -> bool {
+    // Older tmux versions return an empty value for this format. A printable
+    // single-line draft is safe with or without bracketed paste in the verified composer.
+    flag == "1" || flag.is_empty() && !text.contains(['\n', '\t', '\u{2028}', '\u{2029}'])
+}
+
 fn ready_composer(screen: &str) -> bool {
     let lines: Vec<_> = screen.lines().map(plain).collect();
     let [status, top, input, bottom, footer] = lines.as_slice() else {
@@ -50,9 +56,12 @@ impl Machine {
         };
         let metadata = metadata.trim();
         let fields: Vec<_> = metadata.split('|').collect();
-        let [pane, "2", row, "0", "0", "1", "1", "agy", "0"] = fields.as_slice() else {
+        let [pane, "2", row, "0", "0", "1", bracket, "agy", "0"] = fields.as_slice() else {
             return Ok(false);
         };
+        if !can_paste(bracket, text) {
+            return Ok(false);
+        }
         if !pane
             .strip_prefix('%')
             .is_some_and(|value| value.parse::<u32>().is_ok())
@@ -128,5 +137,15 @@ mod tests {
         assert!(!ready_composer(
             &screen.replace(">", "> Yes, I trust this folder")
         ));
+    }
+
+    #[test]
+    fn unreported_bracket_mode_only_allows_a_single_line_draft() {
+        assert!(can_paste("", "Read the design request at /tmp/request.md"));
+        assert!(!can_paste("", "first line\nsecond line"));
+        assert!(!can_paste("", "a\tb"));
+        assert!(!can_paste("", "first line\u{2028}second line"));
+        assert!(!can_paste("0", "one line"));
+        assert!(can_paste("1", "first line\nsecond line"));
     }
 }

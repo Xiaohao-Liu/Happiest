@@ -106,7 +106,7 @@ Give development, research, and writing their own Spaces. Customize each Space's
 - **Pick up where you left off.** Switch with shortcuts, Space navigation, or Mac trackpad gestures. Each Space retains its sessions and layout; the last terminal snapshot appears before live output reconnects.
 - **Choose your layout.** Use one terminal or a stacked split, resize the sidebar, and open multiple Mac windows. Hide the Mac sidebar and reveal it temporarily from the left edge.
 - **Keep your place on each screen.** Space and session records are shared; the Space you are viewing stays independent in each window and on each device.
-- **Keep output nearby.** Browse files, PDFs, Markdown, and images, or open remote web previews through SSH port forwarding.
+- **Keep output nearby.** Browse files, PDFs, Markdown, and images, or open remote web previews through SSH port forwarding. On the Mac, the preview's arrow button (⌥⇧D) opens the same design mode as Dia: pick several elements, write one request each, and send them with screenshots to a session you find by space, group or Tied role.
 
 ## Continue the same session on your phone
 

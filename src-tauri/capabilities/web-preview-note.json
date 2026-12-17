@@ -1,0 +1,7 @@
+{
+  "identifier": "web-preview-note",
+  "description": "Events for the trusted local annotation editor",
+  "platforms": ["macOS"],
+  "webviews": ["web-preview-note-*"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

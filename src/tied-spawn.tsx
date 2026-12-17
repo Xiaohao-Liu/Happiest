@@ -193,7 +193,7 @@ export function useTiedMemberRequests({ member, inbox, adopt, stage, endMember, 
     </section>;
     return { inbox: inboxSection, collaboration: policySection, count: list.length };
   }
-  return { sections, count: (group: TiedGroup) => requests(group).length };
+  return { sections, list: requests, count: (group: TiedGroup) => requests(group).length };
 }
 
 function SpawnCard({ request, from, busy, disabled, error, progress, full, directed, approve, reject }: {

@@ -119,5 +119,23 @@
     };
   }
 
-  globalThis.happiestDesignCapture = { selector, snippet, styles, ancestors, capture, MAX_HTML };
+  // Converts a getBoundingClientRect() rect to the visible view's coordinates (the WKWebView snapshot space, in points):
+  // pinch zoom scales and offsets the visual viewport; the result is clipped to what is on screen, or null when nothing is.
+  // devicePixelRatio does not enter here: the snapshot is taken in points and rendered at the screen's backing scale.
+  function viewRect(rect, viewport) {
+    const scale = Number(viewport.scale) > 0 ? Number(viewport.scale) : 1;
+    const left = (rect.left - (Number(viewport.offsetLeft) || 0)) * scale, top = (rect.top - (Number(viewport.offsetTop) || 0)) * scale;
+    const x = Math.max(0, Math.floor(left)), y = Math.max(0, Math.floor(top));
+    const right = Math.min(viewport.width * scale, Math.ceil(left + rect.width * scale));
+    const bottom = Math.min(viewport.height * scale, Math.ceil(top + rect.height * scale));
+    return right - x >= 1 && bottom - y >= 1 ? { x, y, width: right - x, height: bottom - y } : null;
+  }
+
+  // True when the whole element is inside the visual viewport, so it can be captured without scrolling.
+  function fullyVisible(rect, viewport) {
+    const left = Number(viewport.offsetLeft) || 0, top = Number(viewport.offsetTop) || 0;
+    return rect.left >= left && rect.top >= top && rect.right <= left + viewport.width && rect.bottom <= top + viewport.height;
+  }
+
+  globalThis.happiestDesignCapture = { selector, snippet, styles, ancestors, capture, viewRect, fullyVisible, MAX_HTML };
 })();

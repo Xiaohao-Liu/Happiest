@@ -8,7 +8,7 @@ use tauri::{
     AppHandle, Emitter, EventTarget, Manager, Url, Webview, WebviewUrl, WebviewWindow,
 };
 
-use crate::{ssh::SshError, web_preview_element::{self, ElementCapture}, windows::is_workbench_window};
+use crate::{html_preview::{FilePage, Previews}, ssh::SshError, windows::is_workbench_window, AppState};
 
 const WINDOW_PREFIX: &str = "web-preview-window-";
 const CONTENT_PREFIX: &str = "web-preview-content-";
@@ -16,7 +16,7 @@ const CONTENT_PREFIX: &str = "web-preview-content-";
 #[derive(Default)]
 pub struct PreviewWindows(Mutex<HashMap<String, PreviewWindow>>);
 
-fn focused_workbench(app: &AppHandle) -> Option<WebviewWindow> {
+pub(crate) fn focused_workbench(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_focused_window().filter(|window| is_workbench_window(window.label()))
         .and_then(|window| app.get_webview_window(window.label()))
         .or_else(|| app.state::<crate::windows::WindowManager>().focused_workbench(&app.webview_windows()))
@@ -88,16 +88,25 @@ fn update_window(app: &AppHandle, label: &str, url: Option<&Url>, minimized: Opt
     emit_workbenches(app, "web-preview-windows", window_list(app));
 }
 
-fn workbench_unavailable() -> SshError {
+pub(crate) fn workbench_unavailable() -> SshError {
     "请先打开一个 Happiest 工作台。".into()
 }
 
+pub(crate) fn is_preview_child(label: &str) -> bool {
+    label.starts_with(CONTENT_PREFIX) || crate::web_preview_note::is_editor(label)
+}
+
+pub(crate) fn is_floating_preview(label: &str) -> bool {
+    label.starts_with(WINDOW_PREFIX)
+}
+
 pub fn allows_app_command(label: &str, command: &str) -> bool {
+    if crate::web_preview_note::is_editor(label) { return command == "web_preview_design"; }
     if label.starts_with(CONTENT_PREFIX) {
         return false;
     }
     !label.starts_with(WINDOW_PREFIX)
-        || matches!(command, "web_preview_layout" | "web_preview_action" | "web_preview_picker" | "open_web_preview_window")
+        || matches!(command, "web_preview_layout" | "web_preview_action" | "web_preview_design" | "open_web_preview_window" | "terminal_clipboard_write")
 }
 
 fn permitted(app: &AppHandle, url: &Url) -> bool {
@@ -110,12 +119,18 @@ fn permitted(app: &AppHandle, url: &Url) -> bool {
         && !app.config().build.dev_url.as_ref().is_some_and(|dev| dev.origin() == url.origin())
 }
 
-fn validated(app: &AppHandle, url: &str) -> Result<Url, SshError> {
-    let url = Url::parse(url).map_err(|_| "网址无效。")?;
-    permitted(app, &url).then_some(url).ok_or_else(|| "此网址无法在应用内预览。".into())
+fn same_document(first: &Url, second: &Url) -> bool {
+    first.scheme() == second.scheme() && first.host_str() == second.host_str()
+        && first.port() == second.port() && first.path() == second.path() && first.query() == second.query()
+        && second.username().is_empty() && second.password().is_none()
 }
 
-fn content_label(caller: &str, id: &str) -> Result<String, SshError> {
+fn validated(app: &AppHandle, url: &str) -> Result<Url, SshError> {
+    let url = Url::parse(url).map_err(|_| "网址无效。")?;
+    (permitted(app, &url) || FilePage::parse(&url).is_some()).then_some(url).ok_or_else(|| "此网址无法在应用内预览。".into())
+}
+
+pub(crate) fn content_label(caller: &str, id: &str) -> Result<String, SshError> {
     let id = uuid::Uuid::parse_str(id).map_err(|_| "预览标识无效。")?;
     if !is_workbench_window(caller) && !caller.starts_with(WINDOW_PREFIX) {
         return Err("此窗口无法打开预览。".into());
@@ -132,7 +147,7 @@ pub struct PreviewBounds {
 }
 
 impl PreviewBounds {
-    fn logical(self) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), SshError> {
+    pub(super) fn logical(self) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), SshError> {
         if ![self.x, self.y, self.width, self.height].into_iter().all(|n| n.is_finite() && (0.0..=32_768.0).contains(&n))
             || self.width < 1.0 || self.height < 1.0
         {
@@ -158,7 +173,14 @@ fn round_surface(view: &AnyObject, radius: f64) {
     }
 }
 
-fn emit_page_title(view: &Webview, chrome: String, id: String, url: String) {
+pub(super) fn round_preview_note(view: &Webview) -> Result<(), SshError> {
+    view.with_webview(|platform| {
+        let view: &AnyObject = unsafe { &*platform.inner().cast() };
+        round_surface(view, 9.0);
+    }).map_err(preview_error)
+}
+
+fn emit_page_title(view: &Webview, chrome: String, id: String, url: String, display_url: String) {
     let app = view.app_handle().clone();
     let _ = view.with_webview(move |platform| {
         // Read the title from WKWebView itself, with no script or page IPC.
@@ -177,10 +199,10 @@ fn emit_page_title(view: &Webview, chrome: String, id: String, url: String) {
         if chrome.starts_with(WINDOW_PREFIX) {
             if let Some(window) = floating_preview(&app, &chrome) {
                 emit_workbenches(&app, "web-preview-title-changed",
-                    serde_json::json!({"source":window.source,"url":url,"title":title}));
+                    serde_json::json!({"source":window.source,"url":display_url,"title":title}));
             }
         } else {
-            let _ = app.emit_to(EventTarget::webview(&chrome), "web-preview-title", (id, url, title));
+            let _ = app.emit_to(EventTarget::webview(&chrome), "web-preview-title", (id, display_url, title));
         }
     });
 }
@@ -196,7 +218,18 @@ pub async fn web_preview_layout(
     let label = content_label(webview.label(), &id)?;
     let existing = app.get_webview(&label);
     let Some(bounds) = bounds else {
-        return existing.map_or(Ok(()), |view| view.hide().map_err(preview_error));
+        let chrome = webview.clone();
+        let handle = app.clone();
+        let (send, result) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let restore_focus = existing.as_ref().is_some_and(crate::space_keys::child_has_focus)
+                || crate::web_preview_note::has_focus(&handle, chrome.label(), &id);
+            crate::web_preview_note::hide(&handle, chrome.label(), &id, false);
+            let hidden = existing.map_or(Ok(()), |view| view.hide().map_err(preview_error));
+            if hidden.is_ok() && restore_focus { let _ = chrome.set_focus(); }
+            let _ = send.send(hidden);
+        }).map_err(preview_error)?;
+        return result.await.map_err(|_| SshError::from("网页预览操作失败。"))?;
     };
     let (position, size) = bounds.logical()?;
     if let Some(view) = existing {
@@ -204,47 +237,66 @@ pub async fn web_preview_layout(
         return view.show().map_err(preview_error);
     }
 
-    let url = validated(&app, &url)?;
+    let address = validated(&app, &url)?;
+    let file_url = if let Some(file) = FilePage::parse(&address) {
+        let state = app.state::<AppState>();
+        Some(app.state::<Previews>().open(&state, &label, file).await?)
+    } else {
+        None
+    };
+    let view_url = file_url.as_ref().unwrap_or(&address).clone();
     let navigation_app = app.clone();
     let popup_app = app.clone();
     let chrome_label = webview.label().to_owned();
-    let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(url))
+    let allowed_file_url = file_url.clone();
+    let popup_content = label.clone();
+    let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(view_url))
         .incognito(true)
         .devtools(false)
         .disable_drag_drop_handler()
-        .on_navigation(move |url| permitted(&navigation_app, url))
+        .on_navigation(move |url| {
+            permitted(&navigation_app, url) || allowed_file_url.as_ref().is_some_and(|file| same_document(file, url))
+        })
         .on_new_window(move |url, _| {
             // Keep target=_blank inside the preview. The page never creates app windows.
             if permitted(&popup_app, &url) {
-                if let Some(view) = popup_app.get_webview(&label) {
+                if let Some(view) = popup_app.get_webview(&popup_content) {
                     let _ = view.navigate(url);
                 }
             }
             NewWindowResponse::Deny
         })
         .on_page_load(move |view, page| {
-            let _ = view.emit_to(EventTarget::webview(&chrome_label), "web-preview-page",
-                (&id, page.url().as_str()));
+            let url = page.url();
+            let display = if file_url.as_ref().is_some_and(|file| same_document(file, url)) { &address } else { url };
+            let _ = view.emit_to(EventTarget::webview(&chrome_label), "web-preview-page", (&id, display.as_str()));
             if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
                 if chrome_label.starts_with(WINDOW_PREFIX) {
                     if let Some(window) = floating_preview(view.app_handle(), &chrome_label) {
-                        if window.url != page.url().as_str() {
+                        if window.url != display.as_str() {
                             emit_workbenches(view.app_handle(), "web-preview-address-changed",
-                                serde_json::json!({"source":window.source,"url":page.url()}));
+                                serde_json::json!({"source":window.source,"url":display}));
                         }
                     }
-                    update_window(view.app_handle(), &chrome_label, Some(page.url()), None);
+                    update_window(view.app_handle(), &chrome_label, Some(display), None);
                 }
-                let (view, chrome, id, address) = (view, chrome_label.clone(), id.clone(), page.url().to_string());
+                let (view, chrome, id, address, display) =
+                    (view, chrome_label.clone(), id.clone(), url.to_string(), display.to_string());
                 tauri::async_runtime::spawn(async move {
                     // WKWebView may publish its title just after the load callback.
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    emit_page_title(&view, chrome, id, address);
+                    emit_page_title(&view, chrome, id, address, display);
                 });
             }
         });
 
-    let view = webview.window().add_child(builder, position, size).map_err(preview_error)?;
+    let view = match webview.window().add_child(builder, position, size) {
+        Ok(view) => view,
+        Err(error) => {
+            app.state::<Previews>().close(&label);
+            return Err(preview_error(error));
+        }
+    };
     view.with_webview(|platform| {
         // The platform handle is a live WKWebView on the main thread.
         let view: &AnyObject = unsafe { &*platform.inner().cast() };
@@ -316,6 +368,9 @@ pub struct PreviewWindow {
 }
 
 pub fn window_destroyed(window: &tauri::Window) {
+    crate::web_preview_design::forget_workbench(window.app_handle(), window.label());
+    crate::web_preview_note::forget_owner(window.app_handle(), window.label());
+    window.state::<Previews>().close_window(window.label());
     if window.label().starts_with(WINDOW_PREFIX) {
         window.state::<PreviewWindows>().0.lock().unwrap().remove(window.label());
         emit_workbenches(window.app_handle(), "web-preview-windows", window_list(window.app_handle()));
@@ -374,9 +429,25 @@ pub async fn web_preview_action(
     let label = content_label(webview.label(), &id)?;
     let view = app.get_webview(&label);
     match action.as_str() {
-        "dispose" => view.map_or(Ok(()), |view| view.close().map_err(preview_error)),
+        "dispose" => {
+            crate::web_preview_note::hide(&app, webview.label(), &id, true);
+            app.state::<Previews>().close(&label);
+            view.map_or(Ok(()), |view| view.close().map_err(preview_error))
+        }
         "refresh" => view.ok_or("网页尚未就绪。")?.reload().map_err(preview_error),
-        "browser" => crate::open_web_link(app.clone(), current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?.to_string()),
+        "download" => {
+            let address = current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?;
+            let file = FilePage::parse(&address).ok_or("只能下载 HTML 文件。")?;
+            file.download(app).await
+        }
+        "browser" => {
+            let address = current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?;
+            if let Some(file) = FilePage::parse(&address) {
+                file.open_external(&app).await
+            } else {
+                crate::open_web_link(app, address.to_string())
+            }
+        }
         "dock" if webview.label().starts_with(WINDOW_PREFIX) => {
             let url = current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?;
             let source = floating_preview(&app, webview.label()).and_then(|window| window.source);
@@ -393,8 +464,6 @@ pub async fn web_preview_action(
                 }
                 let route = format!("index.html?{}", location.query().unwrap_or_default());
                 crate::windows::open_workbench_window(&app, webview.label(), None, None, &route)?;
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || crate::trackpad::install(handle));
             }
             webview.window().close().map_err(preview_error)?;
             forget_window(&app, webview.label());
@@ -417,30 +486,6 @@ pub async fn web_preview_action(
     }
 }
 
-#[tauri::command]
-pub async fn web_preview_picker(
-    app: AppHandle,
-    webview: Webview,
-    id: String,
-    action: String,
-    capture: Option<ElementCapture>,
-) -> Result<Option<ElementCapture>, SshError> {
-    let label = content_label(webview.label(), &id)?;
-    let view = app.get_webview(&label).ok_or("网页尚未就绪。")?;
-    match action.as_str() {
-        "start" => web_preview_element::evaluate(&view, concat!(include_str!("../../extensions/dia-browser/design-capture.js"), include_str!("web-preview-picker.js"))).await,
-        "read" => web_preview_element::evaluate(&view, "JSON.stringify(globalThis.happiestPicker?.result ?? null)").await,
-        "cancel" => web_preview_element::evaluate(&view, "(globalThis.happiestPicker?.stop(), 'null')").await,
-        "insert" => {
-            let owner = if is_workbench_window(webview.label()) { webview.label().to_owned() }
-                else { focused_workbench(&app).ok_or_else(workbench_unavailable)?.label().to_owned() };
-            web_preview_element::send_to_terminal(&app, &owner, capture.ok_or("没有选中的网页元素。")?)?;
-            Ok(None)
-        }
-        _ => Err("网页元素选择操作无效。".into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{allows_app_command, content_label};
@@ -456,10 +501,15 @@ mod tests {
     #[test]
     fn isolates_preview_content_from_app_commands() {
         assert!(!allows_app_command("web-preview-content-main-id", "list_sessions"));
-        assert!(!allows_app_command("web-preview-content-main-id", "web_preview_picker"));
+        assert!(!allows_app_command("web-preview-content-main-id", "web_preview_design"));
         assert!(!allows_app_command("web-preview-window-id", "list_sessions"));
         assert!(!allows_app_command("web-preview-window-id", "manage_web_preview_window"));
         assert!(allows_app_command("web-preview-window-id", "web_preview_layout"));
+        assert!(allows_app_command("web-preview-window-id", "terminal_clipboard_write"));
+        assert!(!allows_app_command("web-preview-content-main-id", "terminal_clipboard_write"));
+        assert!(!allows_app_command("web-preview-note-id", "terminal_clipboard_write"));
+        assert!(allows_app_command("web-preview-note-id", "web_preview_design"));
+        assert!(!allows_app_command("web-preview-note-id", "list_sessions"));
         assert!(allows_app_command("main", "list_sessions"));
     }
 }
