@@ -72,12 +72,12 @@ export async function agentSessions(index: SessionIndex, machine: string) {
 
 type Cipher = Awaited<ReturnType<typeof machineCipher>>;
 type Frame = { machineId: string; terminalId: string; data: string; seq: number; enc?: boolean };
-type Stream = { machine: string; sequence: number; early: Frame[]; writes: Promise<void>; owned: boolean };
+type Stream = { machine: string; cols: number; rows: number; binary: boolean; sequence: number; early: Frame[]; writes: Promise<void>; owned: boolean };
 export type Account = { token: string; secret: string; machines: {
   id: string; metadata: string; active: boolean; dataEncryptionKey?: string;
 }[] };
 export type Request = { op: string; terminalId: string; command?: string; input?: string; timeout: number;
-  cols: number; rows: number; data: string; existing?: boolean; attachTmux?: {id: string; name: string} };
+  cols: number; rows: number; data: string; binary?: boolean; existing?: boolean; attachTmux?: {id: string; name: string} };
 
 export class VeryHappy {
   private socket: Socket;
@@ -86,7 +86,7 @@ export class VeryHappy {
   constructor(token: string, private output: (id: string, data?: string) => Promise<void>) {
     this.socket = io("https://veryhappy.dev", {
       path: "/v1/updates", forceNew: true, transports: ["websocket"], autoConnect: false,
-      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.141", appState: "active" },
+      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.142", appState: "active" },
     });
     this.socket.on("terminal-output", (frame: Frame) => this.frame(frame));
     this.socket.on("terminal-exit", ({ machineId, terminalId }) => {
@@ -121,12 +121,56 @@ export class VeryHappy {
     const stream = this.streams.get(frame.terminalId);
     if (!stream || stream.machine !== frame.machineId) return;
     if (stream.sequence < 0) { stream.early.push(frame); return; }
-    if (frame.seq <= stream.sequence) return;
-    if (!frame.enc || frame.seq !== stream.sequence + 1) { this.end(frame.terminalId); return; }
-    stream.sequence = frame.seq;
-    stream.writes = stream.writes.then(async () =>
-      this.output(frame.terminalId, await this.keys.get(frame.machineId)!.open(frame.data))
-    ).catch(() => this.end(frame.terminalId));
+    const id = frame.terminalId;
+    // The daemon can emit output before open-terminal has enabled encryption.
+    // Recover those bytes from its encrypted ring. Serialize live frames behind
+    // the replay so an overlap is discarded against the updated sequence.
+    stream.writes = stream.writes.then(async () => {
+      if (this.streams.get(id) !== stream || frame.seq <= stream.sequence) return;
+      if (!frame.enc || frame.seq !== stream.sequence + 1) {
+        await this.catchUp(id, stream, frame.seq);
+        return;
+      }
+      await this.writeFrame(id, stream, frame);
+    }).catch(() => {
+      if (this.streams.get(id) === stream) this.end(id);
+    });
+  }
+
+  private async writeFrame(id: string, stream: Stream, chunk: { seq: number; data: string }) {
+    if (chunk.seq !== stream.sequence + 1) throw Error("Incomplete terminal replay");
+    const data = await this.keys.get(stream.machine)!.open(chunk.data);
+    if (this.streams.get(id) !== stream) return;
+    await this.output(id, data);
+    stream.sequence = chunk.seq;
+  }
+
+  private async catchUp(id: string, stream: Stream, missing: number) {
+    const reply = await this.rpc(stream.machine, "open-terminal", {
+      terminalId: id, cols: stream.cols, rows: stream.rows, fromSeq: stream.sequence,
+      streamMode: "lines", resub: true, attachOnly: true, encStream: true,
+    });
+    if (this.streams.get(id) !== stream) return;
+    if (reply.terminalId !== id || !reply.encStream || !Number.isSafeInteger(reply.seq)) {
+      throw Error("Invalid terminal recovery response");
+    }
+    if (reply.mode === "snapshot" && !stream.binary) {
+      // A screen can be rebuilt after ring eviction. Binary services require
+      // every byte and must never receive a terminal screen as file data.
+      const snapshot = await this.keys.get(stream.machine)!.open(reply.data);
+      if (this.streams.get(id) !== stream) return;
+      await this.output(id, btoa("\x1bc" + atob(snapshot)));
+      stream.sequence = reply.seq;
+      return;
+    }
+    if (reply.mode !== "replay" || !Array.isArray(reply.chunks) || reply.seq < missing) {
+      throw Error("Terminal replay unavailable");
+    }
+    for (const chunk of reply.chunks) {
+      if (this.streams.get(id) !== stream) return;
+      await this.writeFrame(id, stream, chunk);
+    }
+    if (stream.sequence !== reply.seq) throw Error("Incomplete terminal replay");
   }
 
   async rpc(machine: string, method: string, payload: object, timeout = 20000) {
@@ -176,7 +220,7 @@ export class VeryHappy {
     if (op === "open") {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(terminalId)) throw Error("Invalid terminal ID");
       if (this.streams.has(terminalId)) throw Error("Terminal already open");
-      const stream: Stream = { machine, sequence: -1, early: [], writes: Promise.resolve(), owned: !request.existing && !!request.command };
+      const stream: Stream = { machine, cols, rows, binary: !!request.binary, sequence: -1, early: [], writes: Promise.resolve(), owned: !request.existing && !!request.command };
       this.streams.set(terminalId, stream);
       try {
         let startupCommand = request.command ?? undefined;
@@ -203,8 +247,11 @@ export class VeryHappy {
         const data = await this.keys.get(machine)!.seal(request.data);
         if (!this.socket.connected || this.streams.get(terminalId) !== stream) throw Error("Terminal closed");
         this.socket.emit("terminal-input", { ...target, data, enc: true });
-      } else if (op === "resize") this.socket.emit("terminal-resize", { ...target, cols, rows });
-      else if (op === "close") {
+      } else if (op === "resize") {
+        stream.cols = cols;
+        stream.rows = rows;
+        this.socket.emit("terminal-resize", { ...target, cols, rows });
+      } else if (op === "close") {
         this.end(terminalId);
         this.socket.emit("terminal-close", target);
         if (stream.owned) await this.rpc(machine, "kill-terminal", { terminalId });

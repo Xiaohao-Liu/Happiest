@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.142 — 2026-12-17 (packaging pending)
+
+- Recover early Very Happy output and sequence gaps with encrypted, attach-only replay. Deduplicate overlapping live output. Use a new snapshot for interactive screens when history expires and fail closed for binary streams.
+- Frontend build, 38 JavaScript tests, macOS ARM64 cargo check including test targets and isolated Linux tmux integration passed.
+- No native artifacts. Linux Tauri rejected the macOS app bundle and Android command-line tools were unavailable.
+
 ## 0.2.141 — 2026-12-17 (synced)
 
 - Start a Happiest Agent session from a Very Happy machine in plugin settings. The new session form retains the remote target during a connection failure, offers retry and selects an available CLI on recovery.

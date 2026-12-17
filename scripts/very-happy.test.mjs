@@ -167,3 +167,68 @@ test("a user-created Web terminal persists after detaching", async () => {
   app.socket.connected = false;
   app.dispose();
 });
+
+test("daemon frames before encryption negotiation and a later gap use encrypted attach-only replay", async () => {
+  const key = await machineCipher(secret);
+  const output = [];
+  const app = new VeryHappy("fixture", async (_, data) => output.push(data));
+  app.keys.set("remote", key);
+  const target = { machineId: "remote", terminalId: "claude" };
+  const frame = async seq => app.frame({ ...target, seq, enc: true, data: await key.seal("frame" + seq) });
+  const calls = [];
+  app.rpc = async (machine, method, request) => {
+    assert.equal(machine, "remote");
+    assert.equal(method, "open-terminal");
+    calls.push(request);
+    const response = { terminalId: "claude", encStream: true };
+    if (calls.length === 1) {
+      app.frame({ ...target, seq: 1, data: "unverified early frame" });
+      await frame(2);
+      return { ...response, mode: "snapshot", seq: 0, data: await key.seal("initial") };
+    }
+    assert.equal(request.resub, true);
+    assert.equal(request.attachOnly, true);
+    assert.equal(request.encStream, true);
+    assert.equal(request.terminalId, target.terminalId);
+    assert.equal(request.startupCommand, undefined);
+    assert.equal(request.attachTmux, undefined);
+    const start = request.fromSeq;
+    const chunks = await Promise.all([start + 1, start + 2].map(async seq => ({ seq, data: await key.seal("frame" + seq) })));
+    return { ...response, mode: "replay", chunks, seq: start + 2 };
+  };
+  await app.handle("remote", { op: "open", terminalId: "claude", command: "attach once", cols: 199, rows: 62 });
+  const stream = app.streams.get("claude");
+  assert.ok(stream, "early terminal output must not detach the client");
+  await stream.writes;
+  await frame(4);
+  await frame(5);
+  await stream.writes;
+  assert.deepEqual(output, ["initial", "frame1", "frame2", "frame3", "frame4", "frame5"]);
+  assert.deepEqual(calls.map(call => call.fromSeq), [undefined, 0, 2]);
+  app.dispose();
+});
+
+test("ring eviction resets the display but never injects a snapshot into a binary transfer", async () => {
+  const key = await machineCipher(secret);
+  for (const binary of [false, true]) {
+    const output = [];
+    const app = new VeryHappy("fixture", async (_, data) => output.push(data));
+    app.keys.set("remote", key);
+    app.rpc = async (_, method, args) => ({
+      terminalId: "test", encStream: true, mode: "snapshot", seq: args.resub ? 12 : 0,
+      data: await key.seal(btoa(args.resub ? "restored" : "initial")),
+    });
+    await app.handle("remote", { op: "open", terminalId: "test", binary });
+    const stream = app.streams.get("test");
+    app.frame({ machineId: "remote", terminalId: "test", seq: 10, enc: true, data: "gap" });
+    await stream.writes;
+    if (binary) {
+      assert.equal(app.streams.has("test"), false);
+      assert.deepEqual(output.filter(Boolean), [btoa("initial")]);
+    } else {
+      assert.equal(stream.sequence, 12);
+      assert.deepEqual(output.map(atob), ["initial", "\x1bcrestored"]);
+    }
+    app.dispose();
+  }
+});
