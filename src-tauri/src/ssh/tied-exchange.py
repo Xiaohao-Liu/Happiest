@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 15
+# Happiest Tied helper version: 16
 import argparse
 import concurrent.futures
 import fcntl
@@ -19,8 +19,8 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 15
-BOARD_REVISION = 15
+VERSION = 16
+BOARD_REVISION = 16
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
@@ -650,7 +650,7 @@ def briefing_states(base, members):
         context = runpy.run_path(str(base / "context.approval.py"))["context"]
         fields = "#{q:session_name}|#{q:pane_dead}|#{q:@happiest-tied-launch}|#{q:@happiest-tied-codex-hook}|#{q:@happiest-codex-socket}|#{q:pane_current_path}"
         panes = subprocess.check_output(
-            ["tmux", "-L", "happiest-prototype", "list-panes", "-a", "-F", fields],
+            [os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype", "list-panes", "-a", "-F", fields],
             encoding="utf-8", stderr=subprocess.DEVNULL, timeout=1,
         )
     except (OSError, KeyError, subprocess.SubprocessError):
@@ -1167,7 +1167,7 @@ def member_status(member):
     fields = "#{q:pane_dead}|#{q:@happiest-agent-activity}|#{q:@happiest-agent-instruction}|#{q:pane_current_path}"
     try:
         result = subprocess.run(
-            ["tmux", "-L", "happiest-prototype", "display-message", "-p", "-t", "=" + member + ":", fields],
+            [os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype", "display-message", "-p", "-t", "=" + member + ":", fields],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
         )
     except (OSError, subprocess.TimeoutExpired):

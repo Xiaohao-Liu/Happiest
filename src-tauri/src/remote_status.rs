@@ -41,7 +41,7 @@ if command -v nvidia-smi >/dev/null 2>&1; then
                     printf 'gpu-pid-isolated\t1\n'
                 fi
                 if command -v tmux >/dev/null 2>&1; then
-                    tmux -L happiest-prototype list-panes -a -F '#{session_name} #{pane_pid}' 2>/dev/null | awk 'NF >= 2 && $2 ~ /^[0-9]+$/ {print "tmux-pane\t" $1 "\t" $2}'
+                    "${HAPPIEST_TMUX:-tmux}" -L happiest-prototype list-panes -a -F '#{session_name} #{pane_pid}' 2>/dev/null | awk 'NF >= 2 && $2 ~ /^[0-9]+$/ {print "tmux-pane\t" $1 "\t" $2}'
                 fi
                 (ps -eo user:64=,pid=,ppid=,args= 2>/dev/null || ps -eo user=,pid=,ppid=,args= 2>/dev/null) | awk -v me="$me" -v pids=" $gpu_pids " '
                     $1 == me && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {

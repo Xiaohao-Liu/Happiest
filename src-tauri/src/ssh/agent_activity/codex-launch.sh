@@ -3,7 +3,7 @@ history="$2"
 pick_history="$3"
 hook_source="$4"
 set --
-tmux -L happiest-prototype set-option -u -t "$session" @happiest-codex-hook-session-id >/dev/null 2>&1 || :
+"${HAPPIEST_TMUX:-tmux}" -L happiest-prototype set-option -u -t "$session" @happiest-codex-hook-session-id >/dev/null 2>&1 || :
 if command -v python3 >/dev/null 2>&1; then
     export HAPPIEST_CODEX_SESSION_ID="$session"
     case "$XDG_DATA_HOME" in
@@ -16,7 +16,7 @@ if command -v python3 >/dev/null 2>&1; then
         printf '%s\n' "$hook_source" >"$tmp" && mv -f "$tmp" "$HAPPIEST_CODEX_HOOK_PATH" || { rm -f "$tmp"; exit 1; }
     ); then
         if [ -n "$HAPPIEST_TIED_LAUNCH" ]; then
-            tmux -L happiest-prototype set-option -t "$session" @happiest-tied-codex-hook "$HAPPIEST_TIED_LAUNCH" >/dev/null 2>&1 || :
+            "${HAPPIEST_TMUX:-tmux}" -L happiest-prototype set-option -t "$session" @happiest-tied-codex-hook "$HAPPIEST_TIED_LAUNCH" >/dev/null 2>&1 || :
         fi
         hook_command='python3 "$HAPPIEST_CODEX_HOOK_PATH" "$HAPPIEST_CODEX_SESSION_ID"'
         set -- -c "hooks.SessionStart=[{hooks=[{type=\"command\",timeout=2,command='$hook_command SessionStart'}]}]" \
@@ -55,7 +55,7 @@ while [ ! -S "$socket" ] && kill -0 "$server" 2>/dev/null && [ "$i" -lt 40 ]; do
     i=$((i + 1))
 done
 if [ ! -S "$socket" ] ||
-   ! tmux -L happiest-prototype set-option -t "$session" @happiest-codex-socket "$socket"; then
+   ! "${HAPPIEST_TMUX:-tmux}" -L happiest-prototype set-option -t "$session" @happiest-codex-socket "$socket"; then
     cleanup
     trap - EXIT HUP TERM
     plain "$@"

@@ -26,7 +26,7 @@ HOST = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]
 VALUE = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 MARKS = {"archived", "deleted"}
 DENIED = "本会话未开启实验记录，请让用户在 Happiest 终端标题栏开启。 / This session has not enabled experiment tracking. Ask the user to enable it in the Happiest terminal toolbar."
-TMUX = ["tmux", "-L", "happiest-prototype"]
+TMUX = [os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype"]
 
 
 def now():

@@ -16,7 +16,7 @@ try:
     background = event == "Stop" and payload.get("fullyIdle") is False
     running = event == "PreInvocation"
     activity = "running" if running else "background" if background else "idle"
-    command = ["tmux", "-L", "happiest-prototype", "set-option", "-t", session,
+    command = [os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype", "set-option", "-t", session,
                "@happiest-agent-activity", activity]
     prompt = payload.get("lastUserInput")
     if event == "SessionStart" or (event == "PreInvocation" and isinstance(prompt, str)):

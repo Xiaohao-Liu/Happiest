@@ -343,3 +343,9 @@ Open an existing Web terminal from the plugin to attach to its shell. Use the ma
 The remote daemon needs a Unix shell, tmux, Python 3 and the desired agent CLIs. The file browser uses the OpenSSH sftp-server executable. Temporary Web terminals carry the interactive client and individual file, loopback preview and model streams. They can appear in the account terminal list. The client closes its own wrappers on normal detach. Reconnect and refresh machines in plugin settings after a daemon change.
 
 Tested on Linux with the Very Happy CLI 0.2.276 terminal manager, tmux 3.8, an isolated socket and a local Socket.IO relay fixture. Confirmed Unicode input, detach with inner session preserved, Tied helper setup/send/ack/finish, SFTP version negotiation and loopback data transfer. The fixture used synthetic account keys and a local shell RPC handler. Production account login, Keychain persistence, and signed app behavior require device verification.
+
+### Mixed tmux versions · 2026-12-17
+
+On Linux with tmux 3.8 first on PATH and an isolated 3.0a Happiest server, list-sessions and display-message printed “server version is too old for client” on stderr with exit status 0. The selected 3.0a client read the existing pane with the original PID. The default socket continued using 3.8. Run python3 scripts/test-tmux-client.py to exercise fallback, first launch and stdin preservation. The mixed-version test uses a separate TMUX_TMPDIR and skips if the two clients are unavailable.
+
+A local relay fixture with Very Happy CLI 0.2.276 WebTerminalManager attached to the 3.0a session via its resolved executable, sent UTF-8 input and detached with the session still running.

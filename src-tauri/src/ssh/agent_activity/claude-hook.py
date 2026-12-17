@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -34,7 +35,7 @@ try:
         state = "waiting" if event == "PreToolUse" and payload.get("tool_name") == "AskUserQuestion" else "running"
     else:
         state = "idle"
-    command = ["tmux", "-L", "happiest-prototype", "set-option", "-t", session, "@happiest-agent-activity", state]
+    command = [os.environ.get("HAPPIEST_TMUX", "tmux"), "-L", "happiest-prototype", "set-option", "-t", session, "@happiest-agent-activity", state]
     reason = ""
     if state == "waiting":
         reason = "approval" if event == "PermissionRequest" or (
