@@ -6,7 +6,7 @@ import { uiText } from "./ui-language";
 export type SessionActivity = "idle" | "running" | "background" | "waiting" | "unknown";
 export type Session = { id: string; agentSessionId?: string; title: string | null; createdAt: number | null; agent: Agent; cwd: string; attached: boolean; exited: boolean; activity?: SessionActivity; waitingReason?: WaitingReason; activitySource?: "cli" | "terminal" | "unavailable"; completionToken?: string; instruction?: string; windowCols?: number | null };
 export type TailscaleIdentity = { nodeId: string; dnsName: string };
-export type Endpoint = { host: string; port: string; username: string; local?: boolean; sshAlias?: string; proxyJump?: string; gatewayId?: string; name?: string; tailscale?: TailscaleIdentity };
+export type Endpoint = { veryHappy?: string; host: string; port: string; username: string; local?: boolean; sshAlias?: string; proxyJump?: string; gatewayId?: string; name?: string; tailscale?: TailscaleIdentity };
 export type Profile = Endpoint & { remembered: boolean; updatedAt?: number; syncMac?: boolean; machineGroup?: string };
 export type TmuxInstall = { command: string | null };
 export type SessionListing = { sessions: Session[]; tmuxInstall: TmuxInstall | null; agents?: AgentAvailability; guardedTiedPaste?: boolean };
@@ -41,6 +41,7 @@ export function readProfiles(): Profile[] {
 }
 
 export function endpointId(endpoint: Endpoint) {
+  if (endpoint.veryHappy) return "vh:" + endpoint.veryHappy;
   if (endpoint.local) return "local";
   return JSON.stringify([endpoint.host.trim().toLowerCase(), Number(endpoint.port), endpoint.username.trim()]);
 }
@@ -51,6 +52,7 @@ export function machineName(machine: Endpoint & { name?: string }) {
 
 export function machineAddress(machine: Endpoint) {
   if (machine.local) return machine.host + " · " + machine.username;
+  if (machine.veryHappy) return "Very Happy · " + machine.host;
   return machine.username + "@" + machine.host + (machine.port !== "22" ? ":" + machine.port : "");
 }
 

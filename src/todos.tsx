@@ -1,3 +1,4 @@
+import { VeryHappyEntry, VeryHappySettings } from "./very-happy";
 import { ArrowLeft, Bookmark, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Dot, Link2, RefreshCw, Send } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -80,6 +81,7 @@ function sharedStatus(shared: NonNullable<TodosController["shared"]>) {
 }
 
 export function PluginsSettings({ todo, dia, experiments, openSync }: { todo: TodosController; dia: boolean; experiments?: ExperimentsController; openSync: () => void }) {
+  const [showVeryHappy, setShowVeryHappy] = useState(false);
   const [showTodos, setShowTodos] = useState(false);
   const [showOverleaf, setShowOverleaf] = useState(false);
   const [showExperiments, setShowExperiments] = useState(false);
@@ -89,6 +91,7 @@ export function PluginsSettings({ todo, dia, experiments, openSync }: { todo: To
     if (!showTodos && restoreFocus.current) { restoreFocus.current = false; entry.current?.focus(); }
   }, [showTodos]);
   const close = () => { restoreFocus.current = true; setShowTodos(false); };
+  if (showVeryHappy) return <VeryHappySettings close={() => setShowVeryHappy(false)} />;
   if (showExperiments && experiments) return <ExperimentSettings controller={experiments} close={() => setShowExperiments(false)} />;
   if (showOverleaf) return <OverleafSettings close={() => setShowOverleaf(false)} />;
   if (showTodos && todo.shared) return <PluginDetail close={close}>
@@ -108,7 +111,7 @@ export function PluginsSettings({ todo, dia, experiments, openSync }: { todo: To
       {todo.settings.enabled ? uiText("关闭", "Turn off") : uiText("启用", "Enable")}
     </button>} />;
   const experimentEntry = experiments && <ExperimentSettingsEntry controller={experiments} open={() => setShowExperiments(true)} />;
-  return dia ? <DiaBrowserSettings listPrefix={<>{todos}<OverleafEntry open={() => setShowOverleaf(true)} />{experimentEntry}</>} />
+  return dia ? <DiaBrowserSettings listPrefix={<><VeryHappyEntry open={() => setShowVeryHappy(true)} />{todos}<OverleafEntry open={() => setShowOverleaf(true)} />{experimentEntry}</>} />
     : <PluginList>{todos}{experimentEntry}</PluginList>;
 }
 

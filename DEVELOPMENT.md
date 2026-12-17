@@ -333,3 +333,13 @@ Visited Space views stay mounted under hidden/inert containers. Each Space owns 
 ### Tied Auto Mode · 2026-12-17
 
 Linux, isolated tmux 3.8 socket, Codex 0.177.3. The update picker reported bracketed paste enabled and tmux returned staged, but the draft was absent. After dismissing the picker the idle composer had cursor column 2 and a dim placeholder. A guarded paste of two UTF-8 lines appeared in the composer without submission. No model request was submitted.
+
+### Very Happy · 2026-12-17
+
+On Mac, open Settings → Plugins → Very Happy and sign in with a veryhappy.dev username and password. The plugin uses the account login endpoint, reads the machine list and opens a user-scoped Socket.IO connection. Keychain holds the token and account secret. Sign out removes this local entry. No CLI installation, daemon startup or machine enrollment is needed on the viewing Mac.
+
+Open an existing Web terminal from the plugin to attach to its shell. Use the machine list to create and resume Happiest agents in the remote happiest-prototype tmux server. These managed sessions carry the agent IDs and hooks used by Tied. Opening a pre-existing Web terminal leaves it outside the Tied roster.
+
+The remote daemon needs a Unix shell, tmux, Python 3 and the desired agent CLIs. The file browser uses the OpenSSH sftp-server executable. Temporary Web terminals carry the interactive client and individual file, loopback preview and model streams. They can appear in the account terminal list. The client closes its own wrappers on normal detach. Reconnect and refresh machines in plugin settings after a daemon change.
+
+Tested on Linux with the Very Happy CLI 0.2.276 terminal manager, tmux 3.8, an isolated socket and a local Socket.IO relay fixture. Confirmed Unicode input, detach with inner session preserved, Tied helper setup/send/ack/finish, SFTP version negotiation and loopback data transfer. The fixture used synthetic account keys and a local shell RPC handler. Production account login, Keychain persistence, and signed app behavior require device verification.

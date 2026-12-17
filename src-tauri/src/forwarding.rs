@@ -377,7 +377,7 @@ fn listen(
                     (machine.clone(), status.clone(), remote_host.clone());
                 connections.spawn(async move {
                     match machine
-                        .forward_channel(&remote_host, remote_port, address)
+                        .preview_channel(&remote_host, remote_port, address)
                         .await
                     {
                         Ok((_connection, mut channel)) => {
@@ -402,7 +402,7 @@ fn listen(
                     let (machine, status, remote_host) = (machine.clone(), status.clone(), remote_host.clone());
                     connections.spawn(async move {
                         if machine.is_group_member() { return; }
-                        match machine.forward_channel(&remote_host, remote_port, peer).await {
+                        match machine.preview_channel(&remote_host, remote_port, peer).await {
                             Ok((_connection, mut channel)) => {
                                 *status.lock().unwrap() = None;
                                 let _ = io::copy_bidirectional(&mut stream, &mut channel).await;

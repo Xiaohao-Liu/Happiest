@@ -96,7 +96,7 @@ fn claude_settings() -> String {
     json!({"hooks": hooks}).to_string()
 }
 
-pub(super) fn is_codex_socket(socket: &str) -> bool {
+pub(crate) fn is_codex_socket(socket: &str) -> bool {
     socket
         .strip_prefix("/tmp/happiest-codex.")
         .and_then(|tail| tail.strip_suffix("/server.sock"))
@@ -229,7 +229,7 @@ pub(super) async fn codex_monitor_hook_untrusted(
     }).await.ok().flatten().unwrap_or(false)
 }
 
-async fn read_models<T: AsyncRead + AsyncWrite + Unpin>(stream: T) -> Option<Vec<CodexModel>> {
+pub(super) async fn read_models<T: AsyncRead + AsyncWrite + Unpin>(stream: T) -> Option<Vec<CodexModel>> {
     let config = WebSocketConfig::default().max_message_size(Some(262_144));
     let (socket, _) = client_async_with_config("ws://localhost/", stream, Some(config))
         .await

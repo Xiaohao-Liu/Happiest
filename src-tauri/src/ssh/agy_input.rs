@@ -52,7 +52,7 @@ impl Machine {
         let ssh = if self.is_local() {
             None
         } else {
-            Some(self.open().await?)
+            Some(self.execution().await?)
         };
         let limit = Duration::from_secs(4);
         let query = format!("{TMUX} display-message -p -t {target} '{PANE}' 2>/dev/null || :");

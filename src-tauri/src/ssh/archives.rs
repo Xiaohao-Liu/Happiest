@@ -37,7 +37,7 @@ impl Machine {
         let output = if self.is_local() {
             local::capture_with_input(command, limit, Some(input.as_bytes())).await?
         } else {
-            Self::capture_on_with_input(&*self.open().await?, command, limit, Some(input.as_bytes())).await?
+            Self::capture_on_with_input(&*self.execution().await?, command, limit, Some(input.as_bytes())).await?
         };
         serde_json::from_str(&output).map_err(|_| "无法读取归档结果。".into())
     }

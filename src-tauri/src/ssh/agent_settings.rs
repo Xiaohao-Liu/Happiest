@@ -105,7 +105,7 @@ impl Machine {
         }
         let query = format!("{TMUX} display-message -p -t '{id}:' '#{{@happiest-codex-socket}}'");
         let ssh = if self.0.is_some() {
-            Some(self.open().await?)
+            Some(self.execution().await?)
         } else {
             None
         };
@@ -117,7 +117,15 @@ impl Machine {
         if !agent_activity::is_codex_socket(socket) {
             return Err("此会话没有可读取的 Codex 模型列表。".into());
         }
-        agent_activity::codex_models(ssh.as_deref(), socket)
+        if let Some(super::Execution::Daemon(client)) = ssh.as_deref() {
+            let stream = client.models(socket).await?;
+            return tokio::time::timeout(Duration::from_secs(12), agent_activity::read_models(stream))
+                .await.ok().flatten().filter(|m| !m.is_empty()).ok_or_else(|| "无法读取 Codex 模型".into());
+        }
+        agent_activity::codex_models(match ssh.as_deref() {
+            Some(super::Execution::Ssh(handle)) => Some(handle.as_ref()),
+            _ => None,
+        }, socket)
             .await
             .filter(|models| !models.is_empty())
             .ok_or_else(|| "无法读取此 Codex 会话的模型列表。".into())
@@ -144,7 +152,7 @@ impl Machine {
             "{TMUX} display-message -p -t {target} '#{{cursor_x}},#{{cursor_y}},#{{pane_width}},#{{pane_in_mode}},#{{pane_dead}},#{{@happiest-agent-activity}}' \\; capture-pane -p -e -t {target}"
         );
         let ssh = if self.0.is_some() {
-            Some(self.open().await?)
+            Some(self.execution().await?)
         } else {
             None
         };

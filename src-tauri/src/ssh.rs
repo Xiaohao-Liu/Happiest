@@ -1,6 +1,6 @@
 #[cfg(desktop)]
 mod experiments;
-mod agent_activity;
+pub(crate) mod agent_activity;
 mod archives;
 mod git_tools;
 pub mod agent_settings;
@@ -111,6 +111,7 @@ pub struct Machine(Option<RemoteMachine>);
 
 #[derive(Clone)]
 struct RemoteMachine {
+    daemon: Option<Arc<crate::very_happy::Daemon>>,
     host: String,
     port: u16,
     username: String,
@@ -121,6 +122,14 @@ struct RemoteMachine {
     group_member: Arc<AtomicBool>,
     connection: Arc<tokio::sync::Mutex<Option<Arc<ConnectionHandle>>>>,
     provisioning: Arc<tokio::sync::Mutex<()>>,
+}
+
+pub(crate) trait PreviewStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> PreviewStream for T {}
+
+enum Execution {
+    Ssh(Arc<ConnectionHandle>),
+    Daemon(Arc<crate::very_happy::Daemon>),
 }
 
 pub(crate) type ConnectionHandle = client::Handle<HostVerifier>;
@@ -564,6 +573,7 @@ impl Machine {
         };
 
         Ok(Self(Some(RemoteMachine {
+            daemon: None,
             host: host.to_owned(),
             port,
             username: username.to_owned(),
@@ -575,6 +585,23 @@ impl Machine {
             connection: Default::default(),
             provisioning: Default::default(),
         })))
+    }
+
+    pub(crate) fn daemon(daemon: Arc<crate::very_happy::Daemon>) -> Self {
+        let mut machine = Self::new("veryhappy.invalid".into(), 22, "daemon".into(), Login::Interactive, None).expect("static endpoint");
+        machine.0.as_mut().unwrap().daemon = Some(daemon);
+        machine
+    }
+
+    fn relay(&self) -> Option<&Arc<crate::very_happy::Daemon>> {
+        self.0.as_ref()?.daemon.as_ref()
+    }
+
+    async fn execution(&self) -> Result<Arc<Execution>, SshError> {
+        Ok(Arc::new(match self.relay() {
+            Some(client) => Execution::Daemon(client.clone()),
+            None => Execution::Ssh(self.open().await?),
+        }))
     }
 
     pub fn local() -> Self {
@@ -616,6 +643,16 @@ impl Machine {
             return Err("组内机器仅支持临时终端和作为 Tied 远程主机。".into());
         }
         Ok(())
+    }
+
+    pub(crate) async fn preview_channel(
+        &self, host: &str, port: u16, peer: std::net::SocketAddr,
+    ) -> Result<(Option<Arc<ConnectionHandle>>, Box<dyn PreviewStream>), SshError> {
+        if let Some(client) = self.relay() {
+            return Ok((None, Box::new(client.preview(host, port).await?)));
+        }
+        let (handle, channel) = self.forward_channel(host, port, peer).await?;
+        Ok((Some(handle), Box::new(channel)))
     }
 
     pub(crate) async fn forward_channel(
@@ -677,6 +714,7 @@ impl Machine {
         interactive: Option<(&interactive_auth::Challenges, &tauri::ipc::Channel<interactive_auth::Challenge>)>,
     ) -> Result<Arc<ConnectionHandle>, SshError> {
         let remote = self.0.as_ref().ok_or("本机无需 SSH。")?;
+        if remote.daemon.is_some() { return Err("此功能需要原生 SSH 通道。".into()); }
         let mut connection = remote.connection.lock().await;
         if let Some(handle) = connection.as_ref().filter(|handle| !handle.is_closed()) {
             return Ok(handle.clone());
@@ -749,7 +787,7 @@ impl Machine {
         let handle = self.open().await?;
         let command = format!("exec /bin/sh -c {}", shell_quote(include_str!("ssh/authorized-key.sh")));
         let key = format!("{public_key}\n");
-        Self::capture_on_with_input(&handle, command, SSH_TIMEOUT, Some(key.as_bytes())).await?;
+        Self::capture_on_with_input(&Execution::Ssh(handle), command, SSH_TIMEOUT, Some(key.as_bytes())).await?;
         upgraded.verify_login().await?;
         Ok((upgraded, login))
     }
@@ -835,12 +873,12 @@ impl Machine {
         if self.0.is_none() {
             return local::capture(command, limit).await;
         }
-        let handle = self.open().await?;
+        let handle = self.execution().await?;
         Self::capture_on(&handle, command, limit).await
     }
 
     async fn capture_on(
-        handle: &client::Handle<HostVerifier>,
+        handle: &Execution,
         command: String,
         limit: Duration,
     ) -> Result<String, SshError> {
@@ -848,7 +886,7 @@ impl Machine {
     }
 
     async fn capture_on_with_input(
-        handle: &client::Handle<HostVerifier>,
+        handle: &Execution,
         command: String,
         limit: Duration,
         input: Option<&[u8]>,
@@ -857,12 +895,16 @@ impl Machine {
     }
 
     async fn capture_bounded(
-        handle: &client::Handle<HostVerifier>,
+        handle: &Execution,
         command: String,
         limit: Duration,
         input: Option<&[u8]>,
         max_output: usize,
     ) -> Result<String, SshError> {
+        let handle = match handle {
+            Execution::Daemon(client) => return client.capture(format!("{REMOTE_PATH}{command}"), input, limit, max_output).await,
+            Execution::Ssh(handle) => handle,
+        };
         let output = timeout(limit, async {
             let mut channel = handle.channel_open_session().await?;
             channel
@@ -920,7 +962,7 @@ impl Machine {
         let output = if self.is_local() {
             local::capture_bounded(command, limit, Some(&input), max_output).await?
         } else {
-            let ssh = self.open().await?;
+            let ssh = self.execution().await?;
             Self::capture_bounded(&ssh, command, limit, Some(&input), max_output).await?
         };
         serde_json::from_str(&output).map_err(|_| "无法读取 Skills 响应。".into())
@@ -928,13 +970,13 @@ impl Machine {
 
     pub async fn sessions(&self) -> Result<SessionListing, SshError> {
         if self.is_group_member() {
-            self.open().await?;
+            self.execution().await?;
             return Ok(SessionListing {
                 guarded_tied_paste: false, agents: Default::default(), sessions: Vec::new(), tmux_install: None,
             });
         }
         let ssh = if self.0.is_some() {
-            Some(self.open().await?)
+            Some(self.execution().await?)
         } else {
             None
         };
@@ -1039,6 +1081,7 @@ impl Machine {
                     _ if exited => None,
                     Agent::Claude => agent_activity::claude_activity(claude_states.get(pane_pid).copied(), reported),
                     Agent::Antigravity => agent_activity::parse_activity(reported),
+                    Agent::Codex if self.relay().is_some() => agent_activity::parse_activity(reported),
                     Agent::Codex if !exited && agent_activity::is_codex_socket(socket) => {
                         sockets.push((id.to_owned(), socket.to_owned(), marker.to_owned()));
                         codex_status.insert(id.to_owned(), (reported, marker, instruction.clone()));
@@ -1072,7 +1115,11 @@ impl Machine {
         let ssh = ssh.as_deref();
         let mut probes = stream::iter(sockets)
             .map(move |(id, socket, completion): (String, String, String)| async move {
-                agent_activity::codex_activity(ssh, &socket, &completion)
+                agent_activity::codex_activity(match ssh {
+                    Some(Execution::Ssh(handle)) => Some(handle.as_ref()),
+                    Some(Execution::Daemon(_)) => return None,
+                    None => None,
+                }, &socket, &completion)
                     .await
                     .map(|activity| (id, activity))
             })
@@ -1480,7 +1527,7 @@ impl Machine {
                 (Agent::from_session(&member) == Some(Agent::Codex))
                     .then(|| (member, socket.to_owned(), cwd.to_owned()))
             }).collect();
-            if !candidates.is_empty() {
+            if !candidates.is_empty() && self.relay().is_none() {
                 let ssh = if self.0.is_some() { self.open().await.ok() } else { None };
                 if self.0.is_none() || ssh.is_some() {
                     let ssh = ssh.as_deref();
@@ -1507,7 +1554,7 @@ impl Machine {
         );
         let input = payload.to_string();
         let output = if self.0.is_some() {
-            let ssh = self.open().await?;
+            let ssh = self.execution().await?;
             Self::capture_on_with_input(&ssh, command, timeout, Some(input.as_bytes())).await?
         } else {
             local::capture_with_input(command, timeout, Some(input.as_bytes())).await?
@@ -1637,8 +1684,9 @@ impl Machine {
         let executable = agent.executable();
         let tied_launch = Uuid::new_v4();
         let mouse_setup = codex_mouse_setup(id);
+        let relay_env = if self.relay().is_some() { "export HAPPIEST_VH=1; " } else { "" };
         let launch = shell_quote(&format!(
-            "{REMOTE_PATH}{mouse_setup}export HAPPIEST_TIED_LAUNCH={tied_launch}; {}",
+            "{REMOTE_PATH}{mouse_setup}{relay_env}export HAPPIEST_TIED_LAUNCH={tied_launch}; {}",
             agent_activity::launch(agent, id, history, pick_history)
         ));
         let initial_agent_id = history
@@ -1736,6 +1784,9 @@ impl Machine {
         if self.0.is_none() {
             return local::sftp().await;
         }
+        if let Some(client) = self.relay() {
+            return Ok(FileConnection { _connection: None, _process: None, sftp: client.sftp().await? });
+        }
         let handle = self.open().await?;
         let sftp = timeout(SSH_TIMEOUT, async {
             let mut channel = handle
@@ -1773,6 +1824,10 @@ impl Machine {
         }
         let option = if read_only { "-r" } else { "-d" };
         let attach = format!("attach-session {option} -t '={id}'");
+        if self.relay().is_some() {
+            let command = format!("exec env -u TMUX -u TMUX_PANE {TMUX} {attach}");
+            return self.open_terminal(cols, rows, Some(command)).await;
+        }
         let mouse_setup = codex_mouse_setup(id);
         let command = format!(
             "{REMOTE_PATH}{mouse_setup}stty iutf8 2>/dev/null || :; \
@@ -1842,9 +1897,14 @@ impl Machine {
                 .await
                 .map(|terminal| Terminal(TerminalTransport::Local(terminal)));
         }
+        if let Some(client) = self.relay() {
+            let (cols, rows) = terminal_size(cols, rows);
+            let stream = client.terminal(command, cols, rows).await?;
+            return Ok(Terminal(TerminalTransport::Daemon(client.clone(), stream)));
+        }
         let handle = self.open().await?;
         let shell_locale = if command.is_none() {
-            Self::capture_on(&handle, "printf '%s' \"$LC_CTYPE\"".into(), SSH_TIMEOUT).await.ok()
+            Self::capture_on(&Execution::Ssh(handle.clone()), "printf '%s' \"$LC_CTYPE\"".into(), SSH_TIMEOUT).await.ok()
                 .filter(|locale| !locale.is_empty() && locale.len() < 64 && locale.bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"_.@-".contains(&byte)))
         } else { None };
@@ -1927,6 +1987,7 @@ fn terminal_size(cols: u32, rows: u32) -> (u32, u32) {
 pub struct Terminal(TerminalTransport);
 
 enum TerminalTransport {
+    Daemon(Arc<crate::very_happy::Daemon>, crate::very_happy::Stream),
     Remote {
         _connection: Arc<ConnectionHandle>,
         channel: russh::Channel<client::Msg>,
@@ -1951,6 +2012,7 @@ impl Terminal {
             TerminalTransport::Remote { channel, .. } => {
                 let _ = timeout(Duration::from_secs(2), channel.close()).await;
             }
+            TerminalTransport::Daemon(..) => {},
             TerminalTransport::Local(terminal) => terminal.close(),
             TerminalTransport::Paired(terminal) => terminal.close().await,
         }
@@ -1959,6 +2021,7 @@ impl Terminal {
     pub async fn receive(&mut self) -> Option<ChannelMsg> {
         match &mut self.0 {
             TerminalTransport::Remote { channel, .. } => channel.wait().await,
+            TerminalTransport::Daemon(_, stream) => stream.receive.recv().await.map(|data| ChannelMsg::Data { data: data.into() }),
             TerminalTransport::Local(terminal) => terminal
                 .receive()
                 .await
@@ -1974,6 +2037,10 @@ impl Terminal {
                     .await
                     .map_err(|_| "SSH 终端输入超时。")?
                     .map_err(|error| error.to_string().into())
+            }
+            TerminalTransport::Daemon(_, stream) => {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                stream.call(serde_json::json!({"op":"input","data":STANDARD.encode(bytes)})).await
             }
             TerminalTransport::Local(terminal) => terminal.input(bytes).await,
             TerminalTransport::Paired(terminal) => {
@@ -2000,7 +2067,8 @@ impl Terminal {
         lines: i32,
     ) -> impl std::future::Future<Output = Result<(), SshError>> + Send + 'static {
         let (connection, paired) = match &self.0 {
-            TerminalTransport::Remote { _connection, .. } => (Some(_connection.clone()), None),
+            TerminalTransport::Remote { _connection, .. } => (Some(Arc::new(Execution::Ssh(_connection.clone()))), None),
+            TerminalTransport::Daemon(client, _) => (Some(Arc::new(Execution::Daemon(client.clone()))), None),
             TerminalTransport::Local(_) => (None, None),
             TerminalTransport::Paired(terminal) => (
                 None,
@@ -2024,6 +2092,7 @@ impl Terminal {
                 .window_change(cols, rows, 0, 0)
                 .await
                 .map_err(|error| error.to_string().into()),
+            TerminalTransport::Daemon(_, stream) => stream.call(serde_json::json!({"op":"resize","cols":cols,"rows":rows})).await,
             TerminalTransport::Local(terminal) => terminal.resize(cols, rows),
             TerminalTransport::Paired(terminal) => {
                 terminal
@@ -2043,7 +2112,7 @@ fn codex_mouse_setup(id: &str) -> String {
 }
 
 async fn scroll_tmux_history(
-    connection: Option<Arc<ConnectionHandle>>,
+    connection: Option<Arc<Execution>>,
     id: &str,
     lines: i32,
 ) -> Result<(), SshError> {
