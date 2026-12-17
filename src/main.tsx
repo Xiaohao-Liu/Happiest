@@ -507,7 +507,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const spacesRef = useRef(spaces); spacesRef.current = spaces;
   const sharedSync = useRef(createSharedSyncGuard(localStorage, (key) => { if (nativeChrome) broadcastSharedSync(key); }));
   const [editing, setEditing] = useState<WorkspaceSession | null>(null);
-  const [inspector, setInspector, spaceInspectors] = useSpaceState<{ machine: Profile; session?: WorkspaceSession; file?: { path: string; request: number }; chooseFile?: number } | null>(spaces.active, null);
+  const [inspector, setInspector, spaceInspectors] = useSpaceState<{ machine: Profile; session?: WorkspaceSession; initialTab?: "files" | "forwarding"; file?: { path: string; request: number }; chooseFile?: number } | null>(spaces.active, null);
   const sessionBrowsing = useRef(new Map<string, SessionFileBrowsing>());
   const sessionInspectors = useRef(new Map<string, {
     open: boolean; docked: boolean; width?: number; session: WorkspaceSession; file?: { path: string; request: number };
@@ -2553,11 +2553,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     setSessionMode(!preferNew && id === "local" && agentAvailable(next, availability) ? "history" : "new");
     setAgent(next);
   }
-  function showMachineDetails(machine: Profile) {
+  function showMachineDetails(machine: Profile, initialTab?: "files" | "forwarding") {
     setFleetOpen(false);
     setInspectorDocked(false);
     previews.setActiveKey(null);
-    setInspector({ machine });
+    setInspector({ machine, initialTab });
   }
 
   function startMachineRename(machine: Profile) {
@@ -2601,7 +2601,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         onForwardRenamed={nativeChrome ? (forward) => previews.setDocked((current) => current.map((preview) =>
           preview.source.machineId === id && preview.source.forward?.id === forward.id
             ? { ...preview, source: { ...preview.source, forward } } : preview)) : undefined}
-        allowForwarding={!session && !machine.local && !machine.syncMac}
+        initialTab={target?.initialTab}
+        allowForwarding={(!session || !!machine.veryHappy) && !machine.local && !machine.syncMac}
         onRenameMachine={() => startMachineRename(machine)}
         onRemoveMachine={machine.veryHappy || machine.local || machine.syncMac ? undefined : () => { setError(""); setMachineRemoval(machine); }}
         machineInfo={fleet.find((item) => item.id === id)}
@@ -2614,7 +2615,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           void selectSession(selected);
         }}
         onInstallAgents={machine.syncMac ? undefined : () => void provisionMachine(id)}
-        connected={Boolean(listings[id]) && !unreachable.has(id)} session={session}
+        connected={machine.veryHappy ? profiles.includes(machine) : Boolean(listings[id]) && !unreachable.has(id)} session={session}
         onConnect={() => {
           if (target) close();
           selectMachine(machine);
@@ -4355,7 +4356,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 })}
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
             : settingsTab === "machines" ? machineManagement
-            : settingsTab === "plugins" ? <PluginsSettings newAgent={spaces.active === archiveSpace || busy ? undefined : id => openSessionForm("agent", id)} todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />
+            : settingsTab === "plugins" ? <PluginsSettings inspect={(id, tab) => {
+                const machine = profiles.find(item => item.veryHappy === id);
+                if (machine) { setSettingsTab(null); showMachineDetails(machine, tab); }
+              }} newAgent={spaces.active === archiveSpace || busy ? undefined : id => openSessionForm("agent", id)} todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />
             : settingsTab === "skills" ? <SkillsSettings controller={skills} />
             : settingsTab === "shortcuts" ? <ShortcutSettings settings={shortcuts} change={setShortcuts} split={layoutSupported} />
             : settingsTab === "about" ? <AboutSettings />

@@ -2,6 +2,13 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.143 — 2026-12-17 (packaging pending)
+
+- Open Files and Port forwarding from a Very Happy machine in plugin settings. Session details also expose forwarding. Saved forwards follow machine reconnections and stop on sign-out.
+- Frame file and loopback traffic separately from terminal redraws, preserve the final response before exit, and report missing SFTP components.
+- Frontend build, 38 JavaScript tests, full Chromium workbench checks, macOS ARM64 cargo check including test targets, and isolated file and HTTP forwarding checks passed.
+- No native artifacts. Linux Tauri rejected the macOS app target and Android command-line tools were unavailable.
+
 ## 0.2.142 — 2026-12-17 (synced)
 
 - Recover early Very Happy output and sequence gaps with encrypted, attach-only replay. Deduplicate overlapping live output. Use a new snapshot for interactive screens when history expires and fail closed for binary streams.

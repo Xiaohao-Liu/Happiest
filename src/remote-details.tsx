@@ -77,6 +77,7 @@ type DetailsProps = {
   linkedFile?: { path: string; request: number };
   chooseFile?: number;
   onReferenceFile?: (path: string) => boolean;
+  initialTab?: "files" | "forwarding";
   allowForwarding?: boolean;
   onOpenHtml?: (path: string, session?: string) => void;
   onOpenWebLink?: (url: string, forward: Forward) => Promise<void>;
@@ -1016,11 +1017,12 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
   );
 }
 
-export default function RemoteDetails({ machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, chooseFile, onReferenceFile, allowForwarding, onOpenHtml, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing, sessionTitles, onSelectSession, outputs }: DetailsProps) {
+export default function RemoteDetails({ initialTab, machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, chooseFile, onReferenceFile, allowForwarding, onOpenHtml, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing, sessionTitles, onSelectSession, outputs }: DetailsProps) {
   const macSessionId = pairedMac ? session?.id : undefined;
   const [outputPreview, setOutputPreview] = useState<SessionOutput | null>(null);
   const [tab, setTab] = useState<DetailsTab>(() => {
     if (chooseFile !== undefined) return "files";
+    if (initialTab) return initialTab;
     if (browsing?.tab && (browsing.tab !== "link" || linkedFile)) return browsing.tab;
     return linkedFile ? "link" : browsing?.tab === "link" ? "files" : session ? "recent" : "status";
   });

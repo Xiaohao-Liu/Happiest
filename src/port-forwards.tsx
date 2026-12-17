@@ -114,7 +114,7 @@ export function PortForwards({ machineId, onOpenWebLink, onForwardRenamed }: {
       <button className="primary" disabled={busy || !remote}><Plus aria-hidden="true" />{uiText("添加转发", "Add forward")}</button>
     </form>
     {error && <p className="detail-inline-error" role="alert">{error}</p>}
-    <p className="file-origin">{uiText("通过 SSH 访问这台机器的 127.0.0.1，转发地址仅供本设备访问。", "Access this machine’s 127.0.0.1 over SSH. The forwarded address is available on this device only.")}</p>
+    <p className="file-origin">{uiText("访问这台机器的 127.0.0.1，转发地址仅供本设备访问。", "Access this machine’s 127.0.0.1. The forwarded address is available on this device only.")}</p>
     {forwards.map((forward) => <article className="port-forward" key={forward.id}>
       <div>{forward.name && <strong>{forward.name}</strong>}<code>127.0.0.1:{forward.localPort}</code><small>{uiText("机器", "Machine")} {forward.remoteHost || "127.0.0.1"} · {forward.remotePort}</small></div>
       {forward.active

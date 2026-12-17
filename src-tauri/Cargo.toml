@@ -1,6 +1,6 @@
 [package]
 name = "happiest"
-version = "0.2.142"
+version = "0.2.143"
 edition = "2021"
 
 [lib]
@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.22"
+flate2 = "1"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 libc = "0.2"

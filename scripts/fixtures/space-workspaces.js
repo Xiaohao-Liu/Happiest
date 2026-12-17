@@ -77,6 +77,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (query.has('vh')) {
       if (cmd === 'vh_account') return args.action === 'sessions' ? {sessions: []} : {token: 'fixture'};
       if (cmd === 'vh_bind') return;
+      if (cmd === 'list_port_forwards') return f.forwards ?? [];
+      if (cmd === 'start_port_forward') {
+        const forward = {...args, id:'forward', localPort:41234, active:true};
+        f.forwards = [forward];
+        return forward;
+      }
       if (cmd === 'list_sessions' && args.machineId === 'vh:remote') {
         if (!f.daemonReady) throw {message: 'Fixture daemon unavailable'};
         return {sessions: [], agents: {codex: true, claude: false, antigravity: false}, tmuxInstall: null};

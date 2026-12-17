@@ -89,7 +89,7 @@ pub async fn vh_output(id: String, data: Option<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn vh_bind(state: State<'_, AppState>, ids: Vec<String>, events: Channel<Value>) -> Result<(), String> {
+pub async fn vh_bind(state: State<'_, AppState>, tunnels: State<'_, crate::forwarding::Tunnels>, ids: Vec<String>, events: Channel<Value>) -> Result<(), String> {
     if ids.iter().any(|id| id.is_empty() || id.len() > 160 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))) {
         return Err("无效的 Very Happy 机器标识".into());
     }
@@ -98,6 +98,7 @@ pub fn vh_bind(state: State<'_, AppState>, ids: Vec<String>, events: Channel<Val
     for id in ids {
         machines.insert(format!("vh:{id}"), Machine::daemon(Arc::new(Daemon { id, channel: events.clone() })));
     }
+    tunnels.sync_very_happy(&machines);
     Ok(())
 }
 
@@ -200,9 +201,14 @@ impl Daemon {
 
     async fn service(&self, args: &str) -> Result<tokio::io::DuplexStream, SshError> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let script = STANDARD.encode(include_bytes!("vh-service.py"));
-        let command = format!("exec python3 -c 'import base64;exec(base64.b64decode(\"{script}\"))' {args}");
+        // Very Happy limits startupCommand to 2,000 characters.
+        use std::io::Write;
+        let mut compressed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        compressed.write_all(include_bytes!("vh-service.py")).map_err(|e| e.to_string())?;
+        let script = STANDARD.encode(compressed.finish().map_err(|e| e.to_string())?);
+        let command = format!("exec python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"{script}\")))' {args}");
         let mut stream = self.open_stream(Some(command), 180, 30, true).await?;
+        let service = if args == "files" { "文件服务" } else if args.starts_with("preview ") { "端口转发" } else { "模型服务" };
         let (local, mut pipe) = tokio::io::duplex(65536);
         let (started, handshake) = oneshot::channel();
         tokio::spawn(async move {
@@ -223,22 +229,83 @@ impl Daemon {
                         incoming.extend(chunk);
                         while let Some(end) = incoming.iter().position(|b| *b == b'\n') {
                             let line: Vec<_> = incoming.drain(..=end).collect();
+                            let text = String::from_utf8_lossy(&line);
                             if !ready {
-                                ready = line.windows(14).any(|part| part == b"HAPPIEST-READY");
-                                if ready && started.take().unwrap().send(()).is_err() { return; }
+                                let error = if text.contains("HAPPIEST-NO-SFTP") {
+                                    Some("远端未找到 sftp-server，请安装 OpenSSH SFTP 服务组件。".to_string())
+                                } else {
+                                    text.split_once("HAPPIEST-ERROR:").map(|(_, reason)| format!("{service}启动失败：{}", reason.trim()))
+                                };
+                                if let Some(error) = error {
+                                    let _ = started.take().unwrap().send(Err(error));
+                                    return;
+                                }
+                                if text.contains("HAPPIEST-READY") {
+                                    ready = true;
+                                    if started.take().unwrap().send(Ok(())).is_err() { return; }
+                                }
                                 continue;
                             }
-                            let Ok(data) = STANDARD.decode(&line[..end]) else { return };
+                            // Shell redraws and tmux geometry markers may surround
+                            // the handshake. Only framed bytes belong to the service.
+                            if text.contains("HAPPIEST-EOF") { return; }
+                            let Some((_, payload)) = text.split_once("HAPPIEST-DATA:") else { continue };
+                            let Ok(data) = STANDARD.decode(payload.trim_end()) else { return };
                             if pipe.write_all(&data).await.is_err() { return; }
                         }
                         if incoming.len() > 65536 { break; }
                     }
-                    _ = tokio::time::sleep(Duration::from_secs(30)) => break,
+                    _ = tokio::time::sleep(Duration::from_secs(15)), if !ready => break,
                 }
             }
         });
         tokio::time::timeout(Duration::from_secs(10), handshake).await
-            .map_err(|_| "Very Happy 服务启动超时")?.map_err(|_| "Very Happy 服务已退出")?;
+            .map_err(|_| format!("Very Happy {service}启动超时，请检查远端 Python 3 和 tmux。"))?
+            .map_err(|_| format!("Very Happy {service}启动前已退出，请检查远端 Python 3。"))??;
         Ok(local)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    fn fixture(chunks: &'static [&'static [u8]]) -> Daemon {
+        let channel = Channel::new(move |body| {
+            let tauri::ipc::InvokeResponseBody::Json(text) = body else { panic!("expected JSON") };
+            let request: Value = serde_json::from_str(&text).unwrap();
+            let payload = &request["payload"];
+            if payload["op"] == "open" {
+                assert!(payload["command"].as_str().unwrap().len() <= 2000);
+                let id = payload["terminalId"].as_str().unwrap();
+                let sender = STREAMS.lock().unwrap().get(id).unwrap().clone();
+                for chunk in chunks {
+                    sender.try_send(chunk.to_vec()).unwrap();
+                }
+                vh_reply(request["request"].as_str().unwrap().to_owned(), Value::Null, None);
+            }
+            Ok(())
+        });
+        Daemon { id: "fixture".into(), channel }
+    }
+
+    #[tokio::test]
+    async fn framed_service_ignores_redraws_and_delivers_the_last_bytes_before_eof() {
+        let client = fixture(&[
+            b"prompt\r\nHAPPIEST-RE", b"ADY  \r\n\r\n\x1b]6121;180;30\x07\n",
+            b"HAPPIEST-DATA:Y", b"WJj\r\nHAPPIEST-DATA:AP8=\nHAPPIEST-EOF\n",
+        ]);
+        let mut stream = client.preview("127.0.0.1", 8000).await.unwrap();
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).await.unwrap();
+        assert_eq!(bytes, b"abc\0\xff");
+    }
+
+    #[tokio::test]
+    async fn missing_sftp_is_reported_before_starting_the_file_protocol() {
+        let client = fixture(&[b"HAPPIEST-NO-SFTP\r\n"]);
+        let Err(SshError::Message { message }) = client.sftp().await else { panic!("expected startup error") };
+        assert!(message.contains("sftp-server"));
     }
 }
