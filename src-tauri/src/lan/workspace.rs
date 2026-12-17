@@ -116,6 +116,8 @@ pub struct TiedGroup {
     pub tags: Vec<String>,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) routes: Option<Vec<crate::ssh::TiedRoute>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external: Option<TiedExternal>,
@@ -632,7 +634,7 @@ mod tied_sync_tests {
         }
         spaces.ties.push(TiedGroup {
             id: GROUP.to_owned(), tags: vec!["Latent".to_owned()], pinned: false,
-            members, routes: None, external: None,
+            members, auto_mode: None, routes: None, external: None,
         });
         spaces.tie_edits.insert(GROUP.to_owned(), 10);
         assert!(spaces.valid());

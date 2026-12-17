@@ -53,6 +53,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   const [tab, setTab] = useState(initialTab);
   useEffect(() => setTab(initialTab), [initialTab]);
   const [draft, setDraft] = useTiedField(group.members);
+  const [autoMode, setAutoMode] = useTiedField(group.autoMode !== false);
   const [external, setExternal] = useTiedField(group.external ?? emptyExternal);
   const [externalError, setExternalError] = useState("");
   const [routes, setRoutes] = useTiedField<TiedRoute[] | undefined>(group.routes);
@@ -118,7 +119,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
       return;
     }
     const hasExternal = !!group.external || !!(name || external.description || external.liaison || external.targets.length);
-    save({ ...group, routes, members: draft.map((member) => ({ ...member, role: member.role.trim() })), tags: parseTags(tags),
+    save({ ...group, autoMode: autoMode ? undefined : false, routes, members: draft.map((member) => ({ ...member, role: member.role.trim() })), tags: parseTags(tags),
       external: hasExternal ? { ...external, name, description: external.description.trim(),
         liaison: draft.some(({ key }) => key === external.liaison) ? external.liaison : "" } : undefined }, monitor);
   }}>
@@ -160,6 +161,13 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
             <ProjectMemoryEditor state={memory} enabled={Boolean(inbox?.monitor?.enabled && monitorValue.enabled)}
               action={onMemory} memberTitle={memberTitle} />}
         </MonitorFields>
+        <label className="settings-row">
+          <span>{uiText("Tied 自动准入", "Tied Auto Mode")}</span>
+          <input type="checkbox" checked={autoMode} onChange={(event) => setAutoMode(event.currentTarget.checked)} />
+        </label>
+        <p className="tied-settings-note">{uiText(
+          "Mac 自动将本组发出的任务填入空闲 CLI，按回车提交。跨组需双方开启。增减成员仍需审批。",
+          "Mac fills an empty, idle CLI with outgoing tasks. Press Enter to submit. Bridges require both groups to opt in. Member changes need approval.")}</p>
         {memberRequests?.collaboration}
       </div>
       <div className="settings-content tied-settings-content" hidden={tab !== "external"}>

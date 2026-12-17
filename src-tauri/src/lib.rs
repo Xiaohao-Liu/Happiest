@@ -922,7 +922,7 @@ async fn start_terminal(
                                 tokio::select! {
                                     biased;
                                     _ = &mut stopped => break,
-                                    result = machine.stage_antigravity_tied(&session_id, &text) => result,
+                                    result = machine.stage_ready_tied(&session_id, &text) => result,
                                 }
                             } else {
                                 terminal.stage_tied(text).await
@@ -998,6 +998,22 @@ fn terminal_input(
 }
 
 #[tauri::command]
+async fn terminal_auto_tied(
+    state: State<'_, AppState>,
+    machine_id: String,
+    session_id: String,
+    text: String,
+) -> Result<bool, SshError> {
+    let key = format!("{machine_id}:{session_id}");
+    if state.terminal.lock().unwrap().values().any(|item| {
+        item.read_only && item.session_key.as_deref() == Some(key.as_str())
+    }) {
+        return Ok(false);
+    }
+    state.machine(&machine_id)?.stage_ready_tied(&session_id, &text).await
+}
+
+#[tauri::command]
 async fn terminal_stage_tied(
     webview: tauri::Webview,
     state: State<'_, AppState>,
@@ -1012,7 +1028,7 @@ async fn terminal_stage_tied(
             && item.session.as_ref().is_some_and(|session| session.id == session_id))
             else { return Ok(false); };
         let target = attachment.session.as_ref().and_then(|session| {
-            (Agent::from_session(&session.id) == Some(Agent::Antigravity))
+            (cfg!(target_os = "macos") || Agent::from_session(&session.id) == Some(Agent::Antigravity))
                 .then(|| session.settings_machine.clone()).flatten().map(|machine| (machine, session_id))
         });
         attachment.sender.try_send(TerminalCommand::StageTied(text, target, reply))
@@ -1397,6 +1413,7 @@ pub fn run() {
             terminal_clipboard::terminal_clipboard_write,
             #[cfg(target_os = "macos")]
             set_preview_accelerator,
+            terminal_auto_tied,
             terminal_stage_tied,
             lan::tied_publish_bridges,
             lan::tied_read_bridges,

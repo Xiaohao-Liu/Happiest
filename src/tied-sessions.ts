@@ -3,7 +3,7 @@ import { parseTags } from "./preferences";
 export type TiedMember = { key: string; role: string };
 export type TiedRoute = { from: string; to: string };
 export type TiedExternal = { name: string; description: string; liaison: string; targets: string[] };
-export type TiedGroup = { id: string; members: TiedMember[]; tags: string[]; pinned: boolean; routes?: TiedRoute[]; external?: TiedExternal };
+export type TiedGroup = { id: string; members: TiedMember[]; tags: string[]; pinned: boolean; autoMode?: boolean; routes?: TiedRoute[]; external?: TiedExternal };
 export const validBridgeName = (name: string) => /^[\p{L}\p{N}_-]{1,32}$/u.test(name);
 
 export function readTiedGroups(value: unknown): TiedGroup[] {
@@ -30,7 +30,7 @@ export function readTiedGroups(value: unknown): TiedGroup[] {
       ? { name: data.name, description: data.description.slice(0, 80), liaison: data.liaison,
           targets: [...new Set<string>(data.targets.filter((target: unknown) => typeof target === "string" && target !== group.id))].slice(0, 32) }
       : undefined;
-    groups.push({ id: group.id, members, tags: mergeTiedTags(tags), pinned: group.pinned === true, routes: readTiedRoutes(group.routes, members), external });
+    groups.push({ ...(group.autoMode === false ? { autoMode: false } : {}), id: group.id, members, tags: mergeTiedTags(tags), pinned: group.pinned === true, routes: readTiedRoutes(group.routes, members), external });
   }
   return groups;
 }

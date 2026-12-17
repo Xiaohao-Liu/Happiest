@@ -2,6 +2,13 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.136 — 2026-12-17 (local, packaging pending)
+
+- Tied Auto Mode defaults on per group. A visible Mac workbench can fill idle CLI drafts in the background. Press Enter to submit. Both groups must enable automatic bridge delivery. Flagged bridge text and member requests stay in manual review.
+- Mac manual and automatic delivery check the tmux composer before pasting. An uncertain delivery keeps its receipt for manual recovery.
+- Frontend build, rules, six Tied JavaScript tests, CLI contract and headless settings toggle passed. Isolated Codex 0.177.3 and tmux 3.8 reproduced the update picker issue and confirmed multiline paste in an empty prompt.
+- No native artifacts. Linux Tauri rejected the macOS app bundle. Rust tests and Android packaging require the missing Cargo toolchain.
+
 ## 0.2.135 — 2026-12-17 (synced)
 
 - Each space restores its Tied groups' expanded or collapsed state, selected session and sidebar scroll position on return. Returning to a space shows the saved layout immediately. Clicking a search result or activity item still reveals its Tied member.

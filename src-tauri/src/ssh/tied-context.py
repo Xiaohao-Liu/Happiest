@@ -115,7 +115,7 @@ def context(session):
             "A liaison can use --forward TASK_ID to forward a received task, subject to approval.",
             "Do not ask the recipient to reply or report back. Check their activity with: " + command + " status --of MEMBER_ID",
             "Once they are idle, verify the result in the shared worktree, git log, or artifact path, or let the user review it.",
-            "The user approves each delivery. A message headed [Tied from …] is a task for you to complete in this session. "
+            "Tied may fill tasks automatically. The user submits them. A message headed [Tied from …] is a task for you to complete in this session. "
             "Do not send the sender a completion message unless the user asks.",
             *spawn_lines(folder, session, command),
             *host_lines(folder, session, members[session]),

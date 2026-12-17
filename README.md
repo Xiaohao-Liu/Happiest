@@ -16,7 +16,7 @@ Shape your workspace with Spaces and plugins for browsing, papers, and plans. Wh
 | Core feature | What you can do |
 | --- | --- |
 | **Tied groups and cross-group collaboration** | Mix agents and connect teams across projects and machines through Happiest. |
-| **You review each handoff** | Edit, approve, or reject tasks. Approved text is staged in the destination terminal; you press Enter to submit it. |
+| **Tied Auto Mode** | Mac fills idle terminals by default. Turn it off per group for manual review. Press Enter to submit. |
 | **Plugins for your workflow** | Enable Dia browser, Overleaf, and Todos, or develop plugins for the way you work. |
 | **Spaces you can make your own** | Customize names, colors, and appearance; organize sessions, teams, and pages; move smoothly between tasks. |
 | **Phone and desktop sync** | Pair Mac and Android by QR code, sync workspace and session records, and resume terminals from your phone. |
@@ -41,7 +41,8 @@ flowchart LR
   Codex --> H
   Agy --> H
   Analyst --> H
-  H --> Review{"You review the task"}
+  H -->|Auto Mode| Terminal
+  H -->|Manual| Review{"You review the task"}
   Review -->|Approve| Terminal["Stage in the member or liaison terminal"]
   Terminal --> Enter["You press Enter to begin"]
   Review -->|Reject| Stop["No delivery"]
@@ -64,7 +65,7 @@ Happiest on the Mac relays cross-group work, so the Mac must stay online for del
 
 ## Agents propose. You review.
 
-Every task within or between groups enters the **inbox** first. Edit it, approve it, or reject it. Approval stages the text in the target terminal; **you still press Enter to submit**. Forwarding a task to another group requires a fresh approval.
+Tied Auto Mode is on by default for new and existing groups. Turn it off under Tied settings → Collaboration and save to review each task. While the Mac workbench is visible and Tied settings are closed, it fills an empty, idle CLI without switching tabs. Click Filled in the sidebar to inspect the draft and **press Enter to submit**. Both groups must enable Auto Mode for a bridge. Flagged cross-group text and member changes require manual review.
 
 ![Tied inbox showing a cross-group task, its route and content, and review actions](docs/images/readme-approval-en.png)
 
@@ -133,7 +134,7 @@ Mac sessions and the cross-group relay need the Mac online. Direct SSH sessions 
 2. **Create your Spaces.** Organize sessions by project or type of work, then choose appearance and layout.
 3. **Build a Tied group.** Tie a new session to an existing one, or add sessions on the same machine and in the same Space. Assign roles and allowed routes.
 4. **Connect other groups.** In Tied's **External** settings, set a group name, choose a liaison, and allow destination groups. When the other group's profile is ready, start handing work across groups.
-5. **Review and continue.** Approve a task in the inbox, then press Enter in its destination terminal. Enable plugins and pair your phone as needed.
+5. **Continue in the terminal.** Inspect the filled task and press Enter. Review pending items in the inbox.
 
 Session machines need the relevant agent CLI, tmux, and Python 3 for status tracking. Local sessions do not require an SSH server.
 

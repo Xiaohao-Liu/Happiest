@@ -214,6 +214,10 @@ fn composer_matches(screen: &str, agent: Agent, expected: &str, command_len: usi
     if x != 2 + expected.len() {
         return false;
     }
+    input_matches(screen, y, agent, expected)
+}
+
+pub(super) fn input_matches(screen: &str, y: usize, agent: Agent, expected: &str) -> bool {
     let rows: Vec<_> = screen.lines().collect();
     let Some(row) = rows.get(y) else { return false };
     let input = plain(row);

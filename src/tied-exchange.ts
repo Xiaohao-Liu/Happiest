@@ -83,6 +83,6 @@ export function tiedBrief(path: string, session: string, targets: string[]) {
     "Do not ask the recipient to reply or report back. Check their activity with: " + command + " status --of MEMBER_ID",
     "Once they are idle, verify the result in the shared worktree, git log, or artifact path, or let me review it.",
     "For cross-group tasks, use @group from team. State the goal, known conditions, artifact reference, and completion criteria. Share references only. A liaison can use --forward TASK_ID when forwarding a received task.",
-    "I approve each delivery. A message headed [Tied from …] is a task for you to complete here. Do not send the sender a completion message unless I ask.",
+    "Tied may fill tasks automatically. I submit them. A message headed [Tied from …] is a task for you to complete here. Do not send the sender a completion message unless I ask.",
   ].join("\n");
 }
