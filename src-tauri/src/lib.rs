@@ -7,6 +7,7 @@ mod agent_usage;
 #[cfg(target_os = "android")]
 mod android_back;
 mod credentials;
+mod very_happy;
 #[cfg(target_os = "macos")]
 mod dia_browser;
 mod forwarding;
@@ -1413,6 +1414,11 @@ pub fn run() {
             terminal_clipboard::terminal_clipboard_write,
             #[cfg(target_os = "macos")]
             set_preview_accelerator,
+            #[cfg(target_os = "macos")]
+            very_happy::vh_account,
+            very_happy::vh_bind,
+            very_happy::vh_reply,
+            very_happy::vh_output,
             terminal_auto_tied,
             terminal_stage_tied,
             lan::tied_publish_bridges,

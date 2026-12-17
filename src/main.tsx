@@ -64,6 +64,7 @@ import { SessionTiedFields } from "./session-tied-fields";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
+import { useVeryHappy } from "./very-happy";
 import { PluginsSettings, TodosIsland } from "./todos";
 import { useOverleaf } from "./overleaf-controller";
 import { OverleafChooser, OverleafIcon } from "./overleaf-settings";
@@ -442,9 +443,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const pendingSession = useRef<WorkspaceSession | null>(null);
   const outgoingMetadata = useRef<WorkspaceMetadata>({ profiles: [], recent: [] });
   outgoingMetadata.current = {
-    profiles: profiles.filter((profile) => !profile.local && !profile.syncMac).slice(0, 128)
+    profiles: profiles.filter((profile) => !profile.local && !profile.syncMac && !profile.veryHappy).slice(0, 128)
       .map(({ host, port, username, name, updatedAt, tailscale }) => ({ host, port, username, name, updatedAt, tailscale })),
-    recent: recent.filter((session) => session.machineId !== "local" && !profiles.some((profile) => profile.syncMac && endpointId(profile) === session.machineId)).slice(0, 64),
+    recent: recent.filter((session) => !session.machineId.startsWith("vh:") && session.machineId !== "local" && !profiles.some((profile) => profile.syncMac && endpointId(profile) === session.machineId)).slice(0, 64),
     machineRemovals,
   };
   const [keychain, setKeychain] = useState(false);
@@ -725,6 +726,12 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     });
   }, [listings, removalsReady, syncedSessionData.pendingLegacyRemovalKeys, syncMacProfileId]);
   const profile = profiles.find((candidate) => endpointId(candidate) === endpointId(endpoint));
+  useVeryHappy(nativeChrome, machines => {
+    setProfiles(current => [...current.filter(m => !m.veryHappy), ...machines]);
+    setListings(current => Object.fromEntries(Object.entries(current).filter(([id]) => !id.startsWith("vh:"))));
+    if (!machines.length && connectedMachine?.veryHappy) setConnectedMachine(null);
+    for (const machine of machines) void checkMachineConnection(machine);
+  });
   const hasSavedLogin = keychain && Boolean(profile?.remembered);
   const usingSavedLogin = hasSavedLogin && useSaved;
 
@@ -852,7 +859,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
   useEffect(() => {
-    const saved = profiles.filter((profile) => !profile.local);
+    const saved = profiles.filter((profile) => !profile.local && !profile.veryHappy);
     localStorage.setItem(profilesKey, JSON.stringify(saved));
     if (machineStoreReady) void invoke("machine_store_save", { profiles: saved }).catch(() => {});
   }, [profiles, machineStoreReady]);
@@ -863,13 +870,13 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       let store = await invoke<MachineStoreSnapshot>("machine_store_load");
       if (!store.profiles) {
         store = await invoke<MachineStoreSnapshot>("machine_store_import", {
-          profiles: currentProfiles.current.filter((profile) => !profile.local), hostKeys: readLegacyPins(),
+          profiles: currentProfiles.current.filter((profile) => !profile.local && !profile.veryHappy), hostKeys: readLegacyPins(),
         });
       }
       for (const id of store.pinnedHosts) pinnedHosts.current.add(id);
       const stored = store.profiles;
       if (stored) {
-        const merge = (current: Profile[]) => [...current.filter((profile) => profile.local),
+        const merge = (current: Profile[]) => [...current.filter((profile) => profile.local || profile.veryHappy),
           ...stored.filter((profile) => !profile.local && !removedMachine(currentMachineRemovals.current, profile, endpointId(profile)))];
         // Auto-connect runs right after this resolves, before React re-renders.
         currentProfiles.current = merge(currentProfiles.current);
@@ -1231,6 +1238,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
   async function connectToMachine(target: Endpoint, login: Login | null, remember: boolean, trusted?: string, interactive = false) {
+    if (target.veryHappy) return { ...await listMachineSessions(endpointId(target)), remembered: false, warning: null };
     for (const gateway of gatewayChain(target, currentProfiles.current)) {
       if (!currentListings.current[endpointId(gateway)]) {
         const listing = await connectToMachine(gateway, null, false);
@@ -1259,14 +1267,14 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     setMachineChecks((checks) => ({ ...checks, [id]: "checking" }));
     const pending = (async () => {
       if (machine.tailscale && await checkTailnetOffline(machine, nativeChrome)) { setMachineChecks((checks) => ({ ...checks, [id]: "unreachable" })); return; }
-      if (machine.local || machine.syncMac || currentListings.current[id]) {
+      if (machine.veryHappy || machine.local || machine.syncMac || currentListings.current[id]) {
         try {
           const listing = await listMachineSessions(id);
           updateListing(id, listing);
           return listing;
         } catch {
           markUnreachable(id);
-          if (machine.local || machine.syncMac) return;
+          if (machine.veryHappy || machine.local || machine.syncMac) return;
         }
       } else if (autoConnect && await keychainCheck.current) {
         try {
@@ -1325,7 +1333,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         const saved = { ...previous, host, port, username, gatewayId, proxyJump, sshAlias, name, tailscale, updatedAt, remembered: result.remembered || Boolean(previous?.remembered) };
         setProfiles((current) => {
           const next = [...current.filter((item) => item.local), saved, ...current.filter((item) => !item.local && endpointId(item) !== machineId)];
-          localStorage.setItem(profilesKey, JSON.stringify(next));
+          localStorage.setItem(profilesKey, JSON.stringify(next.filter(p => !p.veryHappy)));
           return next;
         });
         localStorage.setItem(endpointKey, JSON.stringify(target));
@@ -1432,6 +1440,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     void run(() => openTerminal(machine));
   }
   async function connectForSelection(machine: Profile, session?: WorkspaceSession) {
+    if (machine.veryHappy) return refreshMachine(endpointId(machine));
     const id = endpointId(machine);
     if (machine.syncMac) {
       if (!syncPaired || macTerminalAccess === false) {
@@ -1537,7 +1546,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       const next = profiles.map((item) => endpointId(item) === endpointId(endpoint)
         ? { ...item, remembered: false } : item);
       setProfiles(next);
-      localStorage.setItem(profilesKey, JSON.stringify(next));
+      localStorage.setItem(profilesKey, JSON.stringify(next.filter(p => !p.veryHappy)));
     });
   }
 
@@ -2549,7 +2558,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const id = endpointId(renamingMachine);
     const name = machineDraft.trim() || undefined;
     const next = profiles.map((machine) => endpointId(machine) === id ? { ...machine, name, updatedAt: Date.now() } : machine);
-    localStorage.setItem(profilesKey, JSON.stringify(next));
+    localStorage.setItem(profilesKey, JSON.stringify(next.filter(p => !p.veryHappy)));
     setProfiles(next);
     setRenamingMachine(null);
   }
@@ -2581,7 +2590,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             ? { ...preview, source: { ...preview.source, forward } } : preview)) : undefined}
         allowForwarding={!session && !machine.local && !machine.syncMac}
         onRenameMachine={() => startMachineRename(machine)}
-        onRemoveMachine={machine.local || machine.syncMac ? undefined : () => { setError(""); setMachineRemoval(machine); }}
+        onRemoveMachine={machine.veryHappy || machine.local || machine.syncMac ? undefined : () => { setError(""); setMachineRemoval(machine); }}
         machineInfo={fleet.find((item) => item.id === id)}
         sessionStats={session ? undefined : machineSessionStats(id)}
         sessionTitles={Object.fromEntries(sessions.filter((item) => item.machineId === id).map((item) => [item.id, titleOf(item)]))}
@@ -2596,7 +2605,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         onConnect={() => {
           if (target) close();
           selectMachine(machine);
-        }} onConnectionOptions={machine.local || machine.syncMac ? undefined : () => {
+        }} onConnectionOptions={machine.veryHappy || machine.local || machine.syncMac ? undefined : () => {
           if (target) close();
           openMachineForm("connect", machine);
         }} />
@@ -3409,7 +3418,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             const state = machineStates.get(id) ?? "offline";
             return (
               <div className="machine-item" key={id}>
-                {!machine.local && !machine.syncMac && <button type="button" className="icon-button machine-mute" aria-pressed={connectionOptions.autoConnect(id)}
+                {!machine.veryHappy && !machine.local && !machine.syncMac && <button type="button" className="icon-button machine-mute" aria-pressed={connectionOptions.autoConnect(id)}
                   aria-label={uiText("启动时自动重连", "Reconnect on startup")} title={uiText("启动时自动重连", "Reconnect on startup")}
                   onClick={() => connectionOptions.toggleAutoConnect(id)}><RefreshCw /></button>}
                 <button type="button" className="icon-button machine-mute" aria-pressed={agentCompletions.isMuted(id)}

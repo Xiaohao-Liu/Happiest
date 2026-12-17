@@ -26,7 +26,7 @@ export function registeredHosts(profiles: Profile[], source: string) {
   let sourceHost: string | undefined;
   try { sourceHost = JSON.parse(source)[0]; } catch { /* Local Mac has no remote host. */ }
   return profiles.flatMap((p, i) => {
-    if (p.local || p.syncMac || p.host.trim().toLowerCase() === sourceHost || endpointId(p) === source) return [];
+    if (p.veryHappy || p.local || p.syncMac || p.host.trim().toLowerCase() === sourceHost || endpointId(p) === source) return [];
     let chain: Profile[];
     try { chain = gatewayChain(p, profiles); } catch { return []; }
     const root = chain[0] ?? (p.machineGroup?.trim() || gatewayIds.has(endpointId(p)) ? p : undefined);

@@ -1,0 +1,195 @@
+import nacl from "tweetnacl";
+import { io, type Socket } from "socket.io-client";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+export function encode(bytes: Uint8Array) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.subarray(i, i + 16384));
+  return btoa(text);
+}
+const decode = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+async function hmac(key: Uint8Array, data: Uint8Array) {
+  const material = await crypto.subtle.importKey("raw", key.slice(), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", material, data.slice()));
+}
+
+// Very Happy uses a legacy secretbox or a machine-specific AES key, sealed to
+// the account content key. A malformed envelope must never fall back to legacy.
+export async function machineCipher(secret: string, envelope?: string | null) {
+  const seed = decode(secret);
+  if (seed.length !== 32) throw Error("Invalid account key");
+  let aes: CryptoKey | undefined;
+  if (envelope != null) {
+    const root = await hmac(encoder.encode("Happy EnCoder Master Seed"), seed);
+    const child = await hmac(root.slice(32), encoder.encode("\0content"));
+    const privateKey = nacl.hash(child.slice(0, 32)).slice(0, 32);
+    const box = decode(envelope);
+    const key = box[0] === 0 && box.length === 105 && nacl.box.open(box.slice(57), box.slice(33, 57), box.slice(1, 33), privateKey);
+    if (!key) throw Error("Invalid machine key");
+    aes = await crypto.subtle.importKey("raw", key.slice(), "AES-GCM", false, ["encrypt", "decrypt"]);
+  }
+  return {
+    async seal(value: unknown) {
+      const plain = encoder.encode(JSON.stringify(value));
+      if (!aes) {
+        const nonce = nacl.randomBytes(24);
+        return encode(new Uint8Array([...nonce, ...nacl.secretbox(plain, nonce, seed)]));
+      }
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const body = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, plain);
+      return encode(new Uint8Array([0, ...iv, ...new Uint8Array(body)]));
+    },
+    async open(value: string) {
+      const bytes = decode(value);
+      const plain = aes ? bytes[0] === 0 && await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(1, 13) }, aes, bytes.slice(13))
+        : nacl.secretbox.open(bytes.slice(24), bytes.slice(0, 24), seed);
+      if (!plain) throw Error("Invalid encrypted response");
+      return JSON.parse(decoder.decode(plain));
+    },
+  };
+}
+
+type Cipher = Awaited<ReturnType<typeof machineCipher>>;
+type Frame = { machineId: string; terminalId: string; data: string; seq: number; enc?: boolean };
+type Stream = { machine: string; sequence: number; early: Frame[]; writes: Promise<void>; owned: boolean };
+export type Account = { token: string; secret: string; machines: {
+  id: string; metadata: string; active: boolean; dataEncryptionKey?: string;
+}[] };
+export type Request = { op: string; terminalId: string; command?: string; input?: string; timeout: number;
+  cols: number; rows: number; data: string; existing?: boolean; attachTmux?: {id: string; name: string} };
+
+export class VeryHappy {
+  private socket: Socket;
+  private streams = new Map<string, Stream>();
+  private keys = new Map<string, Cipher>();
+  constructor(token: string, private output: (id: string, data?: string) => Promise<void>) {
+    this.socket = io("https://veryhappy.dev", {
+      path: "/v1/updates", forceNew: true, transports: ["websocket"], autoConnect: false,
+      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.137", appState: "active" },
+    });
+    this.socket.on("terminal-output", (frame: Frame) => this.frame(frame));
+    this.socket.on("terminal-exit", ({ machineId, terminalId }) => {
+      if (this.streams.get(terminalId)?.machine === machineId) this.end(terminalId);
+    });
+    this.socket.on("disconnect", () => { for (const id of this.streams.keys()) this.end(id); });
+  }
+
+  async connect(account: Account) {
+    const machines = await Promise.all(account.machines.map(async row => {
+      try {
+        const key = await machineCipher(account.secret, row.dataEncryptionKey);
+        const metadata = row.metadata && await key.open(row.metadata);
+        this.keys.set(row.id, key);
+        return { id: row.id, active: row.active, name: String(metadata?.displayName || metadata?.host || row.id) };
+      } catch { return { id: row.id, active: false, name: row.id, locked: true }; }
+    }));
+    await new Promise<void>((resolve, reject) => {
+      const ready = () => { this.socket.off("connect_error", failed); resolve(); };
+      const failed = (error: Error) => { this.socket.off("connect", ready); reject(error); };
+      this.socket.once("connect", ready).once("connect_error", failed).connect();
+    });
+    return machines;
+  }
+  dispose() { this.socket.disconnect(); this.keys.clear(); }
+  private end(id: string) {
+    const stream = this.streams.get(id);
+    this.streams.delete(id);
+    if (stream) void stream.writes.then(() => this.output(id)).catch(() => {});
+  }
+  private frame(frame: Frame) {
+    const stream = this.streams.get(frame.terminalId);
+    if (!stream || stream.machine !== frame.machineId) return;
+    if (stream.sequence < 0) { stream.early.push(frame); return; }
+    if (frame.seq <= stream.sequence) return;
+    if (!frame.enc || frame.seq !== stream.sequence + 1) { this.end(frame.terminalId); return; }
+    stream.sequence = frame.seq;
+    stream.writes = stream.writes.then(async () =>
+      this.output(frame.terminalId, await this.keys.get(frame.machineId)!.open(frame.data))
+    ).catch(() => this.end(frame.terminalId));
+  }
+
+  async rpc(machine: string, method: string, payload: object, timeout = 20000) {
+    const key = this.keys.get(machine);
+    if (!key || !this.socket.connected) throw Error("Very Happy disconnected");
+    const params = await key.seal(payload);
+    if (!this.socket.connected) throw Error("Very Happy disconnected");
+    const reply = await this.socket.timeout(timeout).emitWithAck("rpc-call", { method: machine + ":" + method, params });
+    if (!reply.ok) throw Error(reply.error || "Very Happy RPC failed");
+    const result = await key.open(reply.result);
+    if (result?.type === "error") throw Error(result.errorMessage || "Very Happy RPC failed");
+    return result;
+  }
+
+  private async bash(machine: string, command: string, timeout: number) {
+    const reply = await this.rpc(machine, "bash", { cwd: "/", command, timeout }, timeout + 1500);
+    if (!reply.success) throw Error(reply.stderr?.trim().slice(0, 1000) || reply.error || "Daemon command failed");
+    return reply.stdout as string;
+  }
+
+  // bash RPC has no stdin. Keep large Tied setup payloads below the OS argv
+  // limit and preserve stdin bytes, including NUL, newlines and UTF-8.
+  private async execute(machine: string, request: Request) {
+    const script = request.command!;
+    if (request.input == null && encoder.encode(script).length < 100000) return this.bash(machine, script, request.timeout);
+    const bytes = encoder.encode(JSON.stringify([script, request.input ?? ""]));
+    const compress = bytes.length > 60000 && typeof CompressionStream !== "undefined";
+    const packed = compress ? encode(new Uint8Array(await new Response(
+      new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))
+    ).arrayBuffer())) : encode(bytes);
+    const decodeInput = compress ? "gzip.decompress(data)" : "data";
+    const run = "python3 -c 'import json,base64,sys,subprocess,gzip;data=base64.b64decode(sys.stdin.buffer.read());cmd,data=json.loads(" + decodeInput + ");sys.exit(subprocess.run([\"/bin/sh\",\"-c\",cmd],input=base64.b64decode(data)).returncode)'";
+    if (packed.length < 100000) return this.bash(machine, "printf %s " + packed + " | " + run, request.timeout);
+    const path = '"$HOME/.happiest-' + crypto.randomUUID() + '"';
+    try {
+      for (let i = 0; i < packed.length; i += 90000) {
+        await this.bash(machine, "umask 077; printf %s " + packed.slice(i, i + 90000) + " >> " + path, request.timeout);
+      }
+      return await this.bash(machine, run + " < " + path, request.timeout);
+    } finally { await this.bash(machine, "rm -f " + path, 5000).catch(() => {}); }
+  }
+
+  async handle(machine: string, request: Request) {
+    const { op, terminalId, cols, rows } = request;
+    const target = { machineId: machine, terminalId };
+    if (op === "bash") return this.execute(machine, request);
+    if (op === "open") {
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(terminalId)) throw Error("Invalid terminal ID");
+      if (this.streams.has(terminalId)) throw Error("Terminal already open");
+      const stream: Stream = { machine, sequence: -1, early: [], writes: Promise.resolve(), owned: !request.existing && !!request.command };
+      this.streams.set(terminalId, stream);
+      try {
+        let startupCommand = request.command ?? undefined;
+        if (startupCommand && (startupCommand.length > 2000 || /[\r\n]/.test(startupCommand))) {
+          // Anonymous CLI launches include cleanup traps and exceed the daemon's startup limit.
+          const path = '"$HOME/.happiest-launch-' + terminalId + '"';
+          await this.execute(machine, { ...request, command: "umask 077; set -C; cat > " + path,
+            input: encode(encoder.encode(startupCommand)), timeout: 9000 });
+          startupCommand = "exec sh -c 'script=$(cat \"$1\") || exit 1; rm -f \"$1\"; exec sh -c \"$script\"' sh " + path;
+        }
+        const reply = await this.rpc(machine, "open-terminal", { terminalId, cols, rows,
+          streamMode: "lines", startupCommand, attachOnly: request.existing, attachTmux: request.attachTmux, encStream: true });
+        if (reply.terminalId !== terminalId || !reply.encStream || reply.mode !== "snapshot") throw Error("Incompatible Very Happy terminal");
+        const snapshot = await this.keys.get(machine)!.open(reply.data);
+        if (this.streams.get(terminalId) !== stream) throw Error("Terminal closed");
+        await this.output(terminalId, snapshot);
+        stream.sequence = reply.seq;
+        for (const frame of stream.early.splice(0)) this.frame(frame);
+      } catch (error) { this.end(terminalId); throw error; }
+    } else {
+      const stream = this.streams.get(terminalId);
+      if (!stream || stream.machine !== machine || !this.socket.connected) throw Error("Terminal closed");
+      if (op === "input") {
+        const data = await this.keys.get(machine)!.seal(request.data);
+        if (!this.socket.connected || this.streams.get(terminalId) !== stream) throw Error("Terminal closed");
+        this.socket.emit("terminal-input", { ...target, data, enc: true });
+      } else if (op === "resize") this.socket.emit("terminal-resize", { ...target, cols, rows });
+      else if (op === "close") {
+        this.end(terminalId);
+        this.socket.emit("terminal-close", target);
+        if (stream.owned) await this.rpc(machine, "kill-terminal", { terminalId });
+      }
+    }
+    return null;
+  }
+}

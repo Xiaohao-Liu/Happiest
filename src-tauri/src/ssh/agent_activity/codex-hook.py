@@ -1,3 +1,4 @@
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -21,6 +22,11 @@ try:
              "@happiest-codex-hook-session-id", native_id],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=0.7,
         )
+    if event in ("SessionStart", "Stop") and os.environ.get("HAPPIEST_VH") == "1":
+        updates = ["set-option", "-t", session, "@happiest-agent-activity", "idle"]
+        if event == "Stop":
+            updates += [";", "set-option", "-t", session, "@happiest-agent-completion", uuid.uuid4().hex]
+        subprocess.run(["tmux", "-L", "happiest-prototype", *updates], capture_output=True, timeout=0.7)
     elif event == "UserPromptSubmit":
         subprocess.run(
             ["tmux", "-L", "happiest-prototype", "set-option", "-t", session,

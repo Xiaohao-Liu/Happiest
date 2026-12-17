@@ -29,7 +29,7 @@ impl Machine {
         let output = if self.is_local() {
             local::capture_bounded(command, limit, Some(input.as_bytes()), max_output).await?
         } else {
-            let ssh = self.open().await?;
+            let ssh = self.execution().await?;
             Self::capture_bounded(&ssh, command, limit, Some(input.as_bytes()), max_output).await?
         };
         let reply: Value = serde_json::from_str(&output).map_err(|_| "无法读取 git 结果。")?;

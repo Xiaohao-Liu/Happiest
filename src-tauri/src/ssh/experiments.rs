@@ -40,7 +40,7 @@ impl Machine {
         let text = if self.is_local() {
             local::capture_bounded(command, timeout, Some(input.as_bytes()), 2 * 1024 * 1024).await?
         } else {
-            Self::capture_bounded(&*self.open().await?, command, timeout, Some(input.as_bytes()), 2 * 1024 * 1024).await?
+            Self::capture_bounded(&*self.execution().await?, command, timeout, Some(input.as_bytes()), 2 * 1024 * 1024).await?
         };
         serde_json::from_str(&text).map_err(|_| "无法读取实验数据。".into())
     }

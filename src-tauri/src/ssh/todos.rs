@@ -26,7 +26,7 @@ impl Machine {
         if self.is_local() {
             local::capture_with_input(command, SSH_TIMEOUT, input).await
         } else {
-            let ssh = self.open().await?;
+            let ssh = self.execution().await?;
             Self::capture_on_with_input(&ssh, command, SSH_TIMEOUT, input).await
         }
     }
@@ -85,6 +85,20 @@ impl Machine {
             return crate::todos::watch_local(send).await;
             #[cfg(not(desktop))]
             return Err("本机 Todos 写入会话需要桌面版。".into());
+        }
+        if self.relay().is_some() {
+            let mut last = None;
+            loop {
+                let next = parse_snapshot(self.todos_command("_app_show", None).await?.as_bytes())?;
+                if last.as_ref() != Some(&next) {
+                    if send.send(next.clone()).await.is_err() { return Ok(()); }
+                    last = Some(next);
+                }
+                tokio::select! {
+                    _ = send.closed() => return Ok(()),
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+                }
+            }
         }
         let ssh = self.open().await?;
         let mut channel = tokio::time::timeout(SSH_TIMEOUT, ssh.channel_open_session()).await

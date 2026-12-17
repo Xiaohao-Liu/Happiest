@@ -1,7 +1,7 @@
 {
   "name": "happiest-prototype",
   "private": true,
-  "version": "0.2.136",
+  "version": "0.2.137",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -39,7 +39,9 @@
     "react-markdown": "^10.1.0",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
-    "remark-math": "^6.0.0"
+    "remark-math": "^6.0.0",
+    "socket.io-client": "^4.8.4",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.6",

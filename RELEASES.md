@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.137 — 2026-12-17 (packaging pending)
+
+- Added the Mac Very Happy plugin for account login, Keychain storage, Web terminal access and Happiest-managed sessions on existing daemons. Managed sessions share the workbench and Tied workflows.
+- Frontend build and rules, 32 JavaScript tests, two Python bridge tests, macOS ARM64 cargo check including test targets, a simulated settings flow and local daemon terminal integration passed. See DEVELOPMENT.md for coverage.
+- No packaged artifacts. Tauri on Linux rejected the macOS app bundle target. Android packaging stopped because the Android SDK was missing.
+
 ## 0.2.136 — 2026-12-17 (local, packaging pending)
 
 - Tied Auto Mode defaults on per group. A visible Mac workbench can fill idle CLI drafts in the background. Press Enter to submit. Both groups must enable automatic bridge delivery. Flagged bridge text and member requests stay in manual review.
