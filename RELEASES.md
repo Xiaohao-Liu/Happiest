@@ -2,11 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.141 — 2026-12-17 (packaging pending)
+## 0.2.141 — 2026-12-17 (synced)
 
 - Start a Happiest Agent session from a Very Happy machine in plugin settings. The new session form retains the remote target during a connection failure, offers retry and selects an available CLI on recovery.
 - Frontend build, 36 JavaScript tests, macOS ARM64 cargo check including tests, the Chromium remote creation flow and isolated launch fixtures passed.
-- Linux Tauri rejected the macOS app bundle. Android command-line tools were unavailable. No native artifacts.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 36 JavaScript tests, the Python Tied bridge, exchange and tmux client tests and 110 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.141/Happiest.app` and `dist-mobile/releases/0.2.141/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2141 and retained upgrade signer verified.
 
 ## 0.2.140 — 2026-12-17 (synced)
 
