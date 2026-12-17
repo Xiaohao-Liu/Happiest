@@ -71,3 +71,62 @@ test("Tied setup can carry large stdin including Unicode through daemon bash", a
   assert.equal(hash.trim(), createHash("sha256").update(input).digest("hex"));
   app.dispose();
 });
+
+const pairingCode = (await build({
+  entryPoints: ["src/very-happy-pairing.ts"], platform: "node", format: "cjs", bundle: true, packages: "external", write: false,
+})).outputFiles[0].text;
+
+function browserPairing(invoke) {
+  const module = { exports: {} };
+  const require = createRequire(import.meta.url);
+  const load = name => name === "@tauri-apps/api/core" ? { invoke } : require(name);
+  const run = new Function("module", "exports", "require", "localStorage", "document", "setTimeout", pairingCode);
+  run(module, module.exports, load, { getItem: () => "en" }, { documentElement: {} }, callback => queueMicrotask(callback));
+  return module.exports.pairInBrowser;
+}
+
+const requested = { state: "requested", protocolVersion: 3, claimSecretRequired: true };
+
+test("browser approval exposes only the public key, then opens the account response", async () => {
+  let request, fingerprint;
+  const calls = [];
+  const pair = browserPairing(async (command, { pairing, url }) => {
+    calls.push(command);
+    if (command === "open_web_link") {
+      const key = Buffer.from(request.publicKey, "base64").toString("base64url");
+      assert.equal(url, "https://veryhappy.dev/terminal/connect#key=" + key);
+      assert.equal(fingerprint, key.slice(0, 12));
+      return;
+    }
+    if (pairing.pairingAction === "create") {
+      request = pairing;
+      assert.equal(Buffer.from(request.claimSecret, "base64").length, 32);
+      return requested;
+    }
+    assert.deepEqual(pairing, { ...request, pairingAction: "poll" });
+    const sender = nacl.box.keyPair();
+    const nonce = randomBytes(24);
+    const box = nacl.box(master, nonce, Buffer.from(request.publicKey, "base64"), sender.secretKey);
+    return { ...requested, state: "authorized", token: "fixture",
+      response: Buffer.concat([sender.publicKey, nonce, box]).toString("base64") };
+  });
+  const result = await pair(new AbortController().signal, value => { fingerprint = value; });
+  assert.deepEqual(result, { token: "fixture", secret: master.toString("base64") });
+  assert.deepEqual(calls, ["vh_account", "open_web_link", "vh_account"]);
+});
+
+test("browser pairing rejects downgrade, corrupted responses and cancellation during a poll", async () => {
+  for (const scenario of ["downgrade", "corrupt", "cancel"]) {
+    const controller = new AbortController();
+    let opened = false;
+    const pair = browserPairing(async (command, { pairing }) => {
+      if (command === "open_web_link") { opened = true; return; }
+      if (scenario === "downgrade") return { ...requested, claimSecretRequired: false };
+      if (pairing.pairingAction === "create") return requested;
+      if (scenario === "cancel") controller.abort();
+      return { ...requested, state: "authorized", token: "fixture", response: randomBytes(104).toString("base64") };
+    });
+    await assert.rejects(pair(controller.signal, () => {}), scenario === "cancel" ? { name: "AbortError" } : /verify/);
+    assert.equal(opened, scenario !== "downgrade");
+  }
+});

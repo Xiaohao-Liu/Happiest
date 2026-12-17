@@ -6,13 +6,15 @@ import { Cloud } from "lucide-react";
 import type { Profile } from "./machines";
 import { PluginDetail, PluginEntry } from "./plugin-settings";
 import { uiText } from "./ui-language";
+import { pairInBrowser } from "./very-happy-pairing";
 import { VeryHappy, encode, type Account, type Request } from "./very-happy-client";
 
 type Machine = { id: string; active: boolean; name: string; locked?: boolean };
-type Status = { machines: Machine[]; connected: boolean; pending: boolean; error: string };
+type Status = { fingerprint?: string; machines: Machine[]; connected: boolean; pending: boolean; error: string };
 const empty: Status = { machines: [], connected: false, pending: false, error: "" };
 const listeners = new Set<() => void>();
 let status = empty;
+let browserLogin: AbortController | undefined;
 let client: VeryHappy | undefined;
 const previews = new Map<string, Terminal>();
 const remember = "happiest.veryHappy.enabled";
@@ -27,12 +29,27 @@ function subscribe(listener: () => void) {
 }
 
 type Event = { machine: string; request?: string; payload: Request };
-async function account(action: "restore" | "login" | "logout", username?: string, password?: string) {
+async function account(action: "restore" | "login" | "logout" | "google", username?: string, password?: string) {
   if (status.pending) return;
   update({ ...status, pending: true, error: "" });
   let next: VeryHappy | undefined;
   try {
-    const auth = await invoke<Account>("vh_account", { action, username, password });
+    let pairing;
+    if (action === "google") {
+      const controller = new AbortController();
+      browserLogin = controller;
+      try {
+        pairing = await pairInBrowser(controller.signal, fingerprint => update({ ...status, fingerprint }));
+        controller.signal.throwIfAborted();
+      } catch (error) {
+        if (controller.signal.aborted) { update(empty); return; }
+        throw error;
+      } finally {
+        browserLogin = undefined;
+        update({ ...status, fingerprint: undefined });
+      }
+    }
+    const auth = await invoke<Account>("vh_account", { action: pairing ? "paired" : action, username, password, pairing });
     const events = new Channel<Event>();
     if (action === "logout") {
       client?.dispose();
@@ -177,6 +194,14 @@ export function VeryHappySettings({ close }: { close: () => void }) {
         event.currentTarget.reset();
       }}>
         <p className="settings-note">{uiText("登录 veryhappy.dev，凭证存入 Mac 钥匙串。本机不会注册为机器。", "Sign in to veryhappy.dev. Credentials stay in Keychain. This Mac won't be registered.")}</p>
+        {state.fingerprint ? <div>
+          <p role="status" className="settings-note">{uiText(
+            "请在浏览器选择 Google 登录，核对指纹后批准连接。已登录时可直接批准。",
+            "Sign in with Google in the browser, then verify the fingerprint and approve. If signed in, approve directly.")} <code>{state.fingerprint}</code></p>
+          <button type="button" onClick={() => browserLogin?.abort()}>{uiText("取消授权", "Cancel sign-in")}</button>
+        </div> : <button type="button" disabled={state.pending} onClick={() => void account("google")}>
+          {uiText("使用 Google 登录", "Continue with Google")}
+        </button>}
         <label className="settings-row">{uiText("用户名", "Username")}<input name="username" autoComplete="username" required /></label>
         <label className="settings-row">{uiText("密码", "Password")}<input type="password" name="password" autoComplete="current-password" required /></label>
         <button disabled={state.pending} className="primary">{uiText("登录", "Sign in")}</button>

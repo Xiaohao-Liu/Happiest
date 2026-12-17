@@ -99,7 +99,7 @@ pub fn vh_bind(state: State<'_, AppState>, ids: Vec<String>, events: Channel<Val
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-pub async fn vh_account(app: tauri::AppHandle, action: String, username: Option<String>, password: Option<String>) -> Result<Value,String> {
+pub async fn vh_account(app: tauri::AppHandle, action: String, username: Option<String>, password: Option<String>, pairing: Option<Value>) -> Result<Value,String> {
     use crate::{credentials, ssh::Login};
     const ACCOUNT: &str = "very-happy.web.v1";
     const ROOT: &str = "https://veryhappy.dev";
@@ -109,14 +109,35 @@ pub async fn vh_account(app: tauri::AppHandle, action: String, username: Option<
     }
     let client = reqwest::Client::builder().timeout(Duration::from_secs(18))
         .redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
-    let login = action == "login";
-    let auth: Value = if login {
+    if action == "pair" {
+        let args = pairing.ok_or("缺少配对参数")?;
+        let step = args["pairingAction"].as_str().filter(|step| matches!(*step, "create" | "poll"))
+            .ok_or("无效的配对操作")?;
+        // The workbench needs the account key to open existing machines. The
+        // V2 machine enrollment bundle contains only the public content key.
+        let response = client.post(format!("{ROOT}/v1/auth/request"))
+            .header("X-Happy-Client", concat!("happiest/", env!("CARGO_PKG_VERSION")))
+            .json(&json!({
+                "publicKey": args["publicKey"], "claimSecret": args["claimSecret"],
+                "pairingAction": step, "supportsClaimSecret": true, "supportsV2": false
+            }))
+            .send().await.map_err(|_| "无法连接 Very Happy，请重试")?;
+        match response.status().as_u16() {
+            404 | 410 => return Err("授权已过期，请重新登录".into()),
+            429 => return Err("登录请求过于频繁，请稍后重试".into()),
+            200 => return response.json().await.map_err(|_| "Very Happy 配对响应无效".into()),
+            _ => return Err(format!("Very Happy 配对失败 ({})", response.status())),
+        }
+    }
+    let auth: Value = if action == "login" {
         let response = client.post(format!("{ROOT}/v1/account/login"))
-            .header("X-Happy-Client","happiest/0.2.137")
+            .header("X-Happy-Client",concat!("happiest/", env!("CARGO_PKG_VERSION")))
             .json(&json!({"username":username.ok_or("请输入用户名")?.trim().to_lowercase(),"password":password.ok_or("请输入密码")?}))
             .send().await.map_err(|_| "Very Happy 服务不可达")?;
         if !response.status().is_success() { return Err(format!("Very Happy 登录失败 ({})", response.status())); }
         response.json().await.map_err(|_| "Very Happy 登录响应无效")?
+    } else if action == "paired" {
+        pairing.ok_or("缺少授权结果")?
     } else if action == "restore" {
         let Login::Password { password } = credentials::load(&app, ACCOUNT).await? else { return Err("请重新登录".into()); };
         serde_json::from_str(&password).map_err(|_| "请重新登录")?
@@ -124,14 +145,14 @@ pub async fn vh_account(app: tauri::AppHandle, action: String, username: Option<
     let token = auth["token"].as_str().ok_or("登录令牌缺失")?;
     let secret = auth["secret"].as_str().ok_or("账号密钥缺失")?;
     let machines: Value = client.get(format!("{ROOT}/v1/machines")).bearer_auth(token)
-        .header("X-Happy-Client","happiest/0.2.137").send().await.and_then(|r| r.error_for_status())
+        .header("X-Happy-Client",concat!("happiest/", env!("CARGO_PKG_VERSION"))).send().await.and_then(|r| r.error_for_status())
         .map_err(|_| "Very Happy 机器列表读取失败，请检查登录状态")?.json().await.map_err(|_| "机器列表格式错误")?;
     if !machines.is_array() { return Err("机器列表格式错误".into()); }
     if token.is_empty() || ![&STANDARD, &base64::engine::general_purpose::URL_SAFE_NO_PAD, &base64::engine::general_purpose::URL_SAFE]
         .iter().any(|engine| engine.decode(secret).is_ok_and(|key| key.len() == 32)) {
         return Err("Very Happy 登录响应无效".into());
     }
-    if login {
+    if action != "restore" {
         let saved = Login::Password { password: json!({"token":token,"secret":secret}).to_string() };
         credentials::save(&app, ACCOUNT, &serde_json::to_vec(&saved).map_err(|_| "凭证编码失败")?).await?;
     }
