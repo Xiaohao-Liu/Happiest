@@ -2,11 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.138 — 2026-12-17 (packaging pending)
+## 0.2.138 — 2026-12-17 (synced)
 
 - Added browser-based Google sign-in to the Mac Very Happy plugin with fingerprint verification and cancellation. Approved accounts use the existing Keychain and machine connection flow.
 - Frontend build, 34 JavaScript tests, simulated password and browser sign-in flows and macOS ARM64 cargo check including tests passed. Live Google login and Keychain restore need verification on Mac.
-- No artifacts. Linux Tauri rejects the macOS app bundle target and the Android command-line tools are unavailable.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 34 JavaScript tests, the Python Tied bridge and exchange tests and 110 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.138/Happiest.app` and `dist-mobile/releases/0.2.138/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2138 and retained upgrade signer verified.
 
 ## 0.2.137 — 2026-12-17 (synced)
 
