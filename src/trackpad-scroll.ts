@@ -1,24 +1,23 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { currentWindowLabel } from "./multi-window";
 import { archiveSpace, type Space } from "./spaces";
 
 const distancePerSpace = 112;
+const boundaryMargin = 8;
 const sidebar = ".sidebar, .archive-dashboard";
 const wheelIdle = 135;
-const sidebarPreviewDelay = 90;
 const excluded = "dialog:modal, [popover]:popover-open, select, input, textarea, [contenteditable]";
 
 type ScrollSample = { stage: "begin" | "move" | "end" | "cancel" | "wheel" | "momentum-start" | "momentum-end"; x: number | null; y: number | null; dx: number; dy: number };
 type Gesture = {
   surface: HTMLElement;
-  list: HTMLElement | null;
   source: Element;
   origin: string;
   axis: "horizontal" | "vertical" | null;
   distance: number;
   vertical: number;
-  offset: number;
+  steps: number;
   target: string | null;
   native: boolean;
 };
@@ -37,7 +36,6 @@ function canScrollHorizontally(target: Element, panel: HTMLElement, dx: number) 
 
 export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPreview: string | null,
   preview: ((id: string | null) => void) | undefined, select: (id: string) => void) {
-  const [highlight, setHighlight] = useState<string | null>(null);
   const enabled = Boolean(preview);
   const latest = useRef({ spaces, active, keyboardPreview, preview, select });
   latest.current = { spaces, active, keyboardPreview, preview, select };
@@ -48,21 +46,17 @@ export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPrevi
     let previewed: string | null = null;
     let frame = 0;
     let idle = 0;
-    let dwell = 0;
     let suppressWheelUntil = 0;
     let followsNativeRelease = false;
 
     function finish(commit: boolean) {
       clearTimeout(idle);
-      clearTimeout(dwell);
       cancelAnimationFrame(frame);
       frame = 0;
       const { active, keyboardPreview, preview, select } = latest.current;
       const target = commit && gesture?.origin === active && !keyboardPreview ? gesture.target : null;
       gesture?.surface.removeAttribute("data-trackpad-gesture");
-      gesture?.list?.style.removeProperty("--space-swipe-offset");
       gesture = undefined;
-      setHighlight(null);
       preview?.(null);
       previewed = null;
       if (target) {
@@ -81,7 +75,7 @@ export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPrevi
       const { active, spaces, keyboardPreview } = latest.current;
       if (!surface || keyboardPreview || spaces.length < (active === archiveSpace ? 1 : 2) ||
         element.closest(excluded) || document.querySelector("dialog:modal")) return;
-      gesture = { surface, list: surface.querySelector(".space-session-list"), source: element, origin: active, axis: null, distance: 0, vertical: 0, offset: 0, target: null, native };
+      gesture = { surface, source: element, origin: active, axis: null, distance: 0, vertical: 0, steps: 0, target: null, native };
     }
 
     function waitForRelease() {
@@ -135,36 +129,28 @@ export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPrevi
         current.surface.setAttribute("data-trackpad-gesture", "");
       }
 
-      let displacement = 0;
       if (active === archiveSpace) {
-        current.target = current.distance >= distancePerSpace / 2 ? spaces.at(-1)?.id ?? null : null;
+        const threshold = distancePerSpace / 2 + (current.target ? -boundaryMargin : boundaryMargin);
+        current.target = current.distance >= threshold ? spaces.at(-1)?.id ?? null : null;
       } else {
         const index = spaces.findIndex((space) => space.id === active);
         if (index < 0) { finish(false); return; }
         const min = -index * distancePerSpace, max = (spaces.length - 1 - index) * distancePerSpace;
         current.distance = Math.max(min - 32, Math.min(max + 32, current.distance));
         const bounded = Math.max(min, Math.min(max, current.distance));
-        const offset = Math.round(bounded / distancePerSpace);
-        current.target = offset === 0 ? null : spaces[index + offset]?.id ?? null;
-        displacement = -24 * (bounded - offset * distancePerSpace) / distancePerSpace - (current.distance - bounded) * 0.18;
+        // Keep the current preview through small reversals around a boundary.
+        const delta = bounded - current.steps * distancePerSpace;
+        if (Math.abs(delta) >= distancePerSpace / 2 + boundaryMargin) {
+          current.steps += Math.sign(delta) * Math.round((Math.abs(delta) - boundaryMargin) / distancePerSpace);
+        }
+        current.target = current.steps === 0 ? null : spaces[index + current.steps]?.id ?? null;
       }
-      current.offset = displacement;
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        current.list?.style.setProperty("--space-swipe-offset", current.offset + "px");
         if (current.target !== previewed) {
           previewed = current.target;
-          const target = current.target;
-          setHighlight(target);
-          clearTimeout(dwell);
-          // Crossing a boundary only repaints the switcher. Build the session
-          // list if the finger stays on that target, or select it on release.
-          dwell = window.setTimeout(() => {
-            if (gesture === current && current.target === target && latest.current.active === current.origin && !latest.current.keyboardPreview) {
-              latest.current.preview?.(target);
-            }
-          }, sidebarPreviewDelay);
+          latest.current.preview?.(current.target);
         }
       });
     }
@@ -224,5 +210,4 @@ export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPrevi
       cancel();
     };
   }, [enabled]);
-  return highlight;
 }

@@ -1,6 +1,6 @@
 import { eventShortcut, shortcutAllowed, shortcutAria, shortcutText } from "./workbench-shortcuts";
 import { uiText } from "./ui-language";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Archive } from "lucide-react";
 import { useTrackpadSpaces } from "./trackpad-scroll";
 import { archiveSpace, type Space } from "./spaces";
@@ -59,32 +59,36 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
   return panel;
 }
 
-export function SpaceSwitcher({ spaces, active, activity, preview: keyboardPreview, select, onPreview, onTrackpadPreview, forwardKey, reverseKey, openArchive, archiveActive = false }: {
+export function SpaceSwitcher({ spaces, active, activity, preview: keyboardPreview, trackpadPreview, select, onPreview, onTrackpadPreview, forwardKey, reverseKey, openArchive, archiveActive = false }: {
   spaces: Space[];
   active: string;
   activity: { running: ReadonlySet<string>; waiting: ReadonlySet<string>; unseen: ReadonlySet<string> };
   preview: string | null;
+  trackpadPreview: string | null;
   select: (id: string) => void;
   onPreview: (id: string | null) => void;
   onTrackpadPreview?: (id: string | null) => void;
   forwardKey?: string | null; reverseKey?: string | null; openArchive?: () => void; archiveActive?: boolean;
 }) {
-  const trackpadPreview = useTrackpadSpaces(spaces, active, keyboardPreview, onTrackpadPreview, select);
+  useTrackpadSpaces(spaces, active, keyboardPreview, onTrackpadPreview, select);
   const preview = keyboardPreview ?? trackpadPreview;
   const navRef = useRef<HTMLElement>(null);
+  const wasTrackpadPreview = useRef(false);
   const previewRef = useRef<string | null>(null);
   const latest = useRef({ spaces, active, select, onPreview });
   latest.current = { spaces, active, select, onPreview };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const behavior = preview || wasTrackpadPreview.current ? "instant" : "smooth";
+    wasTrackpadPreview.current = Boolean(trackpadPreview);
     const nav = navRef.current;
     if (!nav || nav.scrollWidth <= nav.clientWidth + 1) return;
     const target = nav.querySelector<HTMLElement>('[data-preview="true"]') ?? nav.querySelector<HTMLElement>('[aria-current="true"]');
     if (!target) return;
     const left = target.offsetLeft, right = left + target.offsetWidth;
-    if (left < nav.scrollLeft) nav.scrollTo({ left, behavior: preview ? "auto" : "smooth" });
-    else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollTo({ left: right - nav.clientWidth, behavior: preview ? "auto" : "smooth" });
-  }, [active, preview, spaces.length]);
+    if (left < nav.scrollLeft) nav.scrollTo({ left, behavior });
+    else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollTo({ left: right - nav.clientWidth, behavior });
+  }, [active, preview, trackpadPreview, spaces.length]);
 
   useEffect(() => {
     let required = "";

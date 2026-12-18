@@ -3551,7 +3551,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
           <section className="nav-section session-section" aria-labelledby="sessions-title">
             <SpaceSwitcher spaces={displaySpaces.filter(({ id }) => id !== archiveSpace)} active={spaces.active} preview={keyboardSpacePreview} activity={spaceActivity}
-              onTrackpadPreview={nativeChrome ? setTrackpadSpacePreview : undefined}
+              trackpadPreview={trackpadSpacePreview} onTrackpadPreview={nativeChrome ? setTrackpadSpacePreview : undefined}
               archiveActive={spaces.active === archiveSpace} openArchive={() => {
                 if (mobileClient) setShowTerminal(false, archiveSpace);
                 if (spaceIds.includes(archiveSpace)) focusSpace(archiveSpace);
