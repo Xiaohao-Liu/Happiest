@@ -2,12 +2,13 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.146 — 2026-12-18
+## 0.2.146 — 2026-12-18 (synced)
 
 - Mac trackpad swipes highlight each space in the switcher immediately. A 90 ms dwell previews its session list. Release selects the final space immediately, including when the last movement and release arrive together.
 - In the headless Chromium workbench with nine spaces and 24 seeded sessions per space plus three fixture sessions, a sweep over eight targets produced zero intermediate sidebar heading changes, down from eight. Median script time during the sweep fell from 64 ms to 4 ms across five runs on each build.
 - Frontend build and rules, 40 JavaScript tests, the workspace interaction suite and keyboard shortcut checks passed. The macOS ARM64 app passed ad-hoc signature verification.
-- Artifacts at `dist-mobile/releases/0.2.146/Happiest.app` and `dist-mobile/releases/0.2.146/Happiest-macOS.zip`. Android packaging stopped because the SDK lacks command-line tools.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 40 JavaScript tests, the Python Tied bridge, exchange and tmux client tests and 115 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.146/Happiest.app` and `dist-mobile/releases/0.2.146/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2146 and retained upgrade signer verified.
 
 ## 0.2.145 — 2026-12-18 (synced)
 
