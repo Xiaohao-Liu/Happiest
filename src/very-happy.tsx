@@ -267,7 +267,7 @@ export function VeryHappySettings({ close, newAgent, inspect }: VeryHappyActions
         void account("login", String(form.get("username")), String(form.get("password")));
         event.currentTarget.reset();
       }}>
-        <p className="settings-note">{uiText("登录 veryhappy.dev，凭证存入 Mac 钥匙串。本机不会注册为机器。", "Sign in to veryhappy.dev. Credentials stay in Keychain. This Mac won't be registered.")}</p>
+        <p className="settings-note">{uiText("登录 veryhappy.dev，同步账号下的机器。凭证保存在此设备的安全存储中。", "Sign in to veryhappy.dev to sync your machines. Credentials stay in this device’s secure storage.")}</p>
         {state.fingerprint ? <div>
           <p role="status" className="settings-note">{uiText(
             "请在浏览器选择 Google 登录，核对指纹后批准连接。已登录时可直接批准。",

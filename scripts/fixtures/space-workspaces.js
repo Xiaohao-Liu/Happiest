@@ -2,7 +2,7 @@ localStorage.clear();
 window.isTauri = true;
 const query = new URLSearchParams(location.search);
 const layout = query.get('layout');
-if (query.has('vh')) localStorage.setItem('happiest.veryHappy.enabled', '1');
+if (query.has('vh') && query.get('vh') !== 'login') localStorage.setItem('happiest.veryHappy.enabled', '1');
 if (layout) localStorage.setItem('happiest.mobileLayout', JSON.stringify(layout));
 localStorage.setItem('happiest.language', query.get('language') || 'en');
 localStorage.setItem('happiest.theme', JSON.stringify(query.get('theme') || 'dark'));

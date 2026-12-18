@@ -80,7 +80,7 @@ function sharedStatus(shared: NonNullable<TodosController["shared"]>) {
   return uiText("已与 Mac 同步。", "Synced with Mac.");
 }
 
-export function PluginsSettings({ todo, dia, experiments, openSync, newAgent, inspect }: VeryHappyActions & { todo: TodosController; dia: boolean; experiments?: ExperimentsController; openSync: () => void }) {
+export function PluginsSettings({ todo, dia, veryHappy, experiments, openSync, newAgent, inspect }: VeryHappyActions & { todo: TodosController; dia: boolean; veryHappy: boolean; experiments?: ExperimentsController; openSync: () => void }) {
   const [showVeryHappy, setShowVeryHappy] = useState(false);
   const [showTodos, setShowTodos] = useState(false);
   const [showOverleaf, setShowOverleaf] = useState(false);
@@ -111,8 +111,9 @@ export function PluginsSettings({ todo, dia, experiments, openSync, newAgent, in
       {todo.settings.enabled ? uiText("关闭", "Turn off") : uiText("启用", "Enable")}
     </button>} />;
   const experimentEntry = experiments && <ExperimentSettingsEntry controller={experiments} open={() => setShowExperiments(true)} />;
-  return dia ? <DiaBrowserSettings listPrefix={<><VeryHappyEntry open={() => setShowVeryHappy(true)} />{todos}<OverleafEntry open={() => setShowOverleaf(true)} />{experimentEntry}</>} />
-    : <PluginList>{todos}{experimentEntry}</PluginList>;
+  const veryHappyEntry = veryHappy && <VeryHappyEntry open={() => setShowVeryHappy(true)} />;
+  return dia ? <DiaBrowserSettings listPrefix={<>{veryHappyEntry}{todos}<OverleafEntry open={() => setShowOverleaf(true)} />{experimentEntry}</>} />
+    : <PluginList>{veryHappyEntry}{todos}{experimentEntry}</PluginList>;
 }
 
 function UpdateButton({ todo }: { todo: TodosController }) {

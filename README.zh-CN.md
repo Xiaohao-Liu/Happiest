@@ -89,7 +89,7 @@ Happiest 在 Mac 上负责跨组中转，跨机器时 Mac 需要保持在线。�
 | 插件 | 工作方式 |
 | --- | --- |
 | **Dia 浏览器** | Agent 借助你的 Dia 登录状态读取网页、下载文件、管理标签页。新网站由你授权，Cookie 留在浏览器里。**设计模式**（⌥⇧D）下点选网页元素、写下要求，连同截图交给会话；不读取任何表单内容。 |
-| **Very Happy** | 在 Mac 使用 Google 或用户名和密码登录 veryhappy.dev，通过账号下已有的 daemon 打开 Web 终端、连接 tmux，或从 Happiest 机器列表创建 Agent 并使用 Tied。登录凭证保存在 macOS 钥匙串，本机不会注册为新机器。 |
+| **Very Happy** | 在 Mac 或 Android 的「设置 → 插件 → Very Happy」使用同一账号登录 veryhappy.dev，通过账号下已有的 daemon 打开 Web 终端、连接 tmux，或从 Happiest 机器列表创建 Agent 并使用 Tied。手机可独立刷新账号机器列表；各设备通过系统安全存储保存自己的凭证。 |
 | **Overleaf** | 手动为会话开启项目权限，上方 Agent、下方 TeX 文件编辑、右侧 PDF。查看并审批 Agent 的修改建议，在工作台编译并下载预览的 PDF。 |
 | **Todos** | 选择一个 Agent 会话维护计划，顶部浮岛显示当前或下一项，点击具体动作跳转到相关会话或 Tied 组。 |
 

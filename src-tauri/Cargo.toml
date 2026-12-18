@@ -1,6 +1,6 @@
 [package]
 name = "happiest"
-version = "0.2.150"
+version = "0.2.151"
 edition = "2021"
 
 [lib]
@@ -57,6 +57,7 @@ semver = "1"
 tauri = { version = "2", features = ["unstable"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tauri-plugin-barcode-scanner = "2"
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]

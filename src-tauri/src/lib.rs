@@ -1414,7 +1414,7 @@ pub fn run() {
             terminal_clipboard::terminal_clipboard_write,
             #[cfg(target_os = "macos")]
             set_preview_accelerator,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", mobile))]
             very_happy::vh_account,
             very_happy::vh_bind,
             very_happy::vh_reply,
