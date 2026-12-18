@@ -2,11 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.151 — 2026-12-18
+## 0.2.151 — 2026-12-18 (synced)
 
 - Sign in on the phone under Settings → Plugins → Very Happy to access the account's machines directly. The phone stores its own credentials and can restore the account while the paired Mac is offline.
 - Headless Android phone and HD layout tests passed using a simulated account on an unpaired device, covering login, account restore, machine refresh, remote file access and sign-out. The frontend build, workspace suite and all 40 JavaScript tests passed.
-- Verified the ad-hoc signature of `dist-mobile/releases/0.2.151/Happiest.app` and archived it at `dist-mobile/releases/0.2.151/Happiest-macOS.zip`. Android packaging stopped during SDK initialization because command-line tools are missing. APK and physical device verification are pending.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 40 JavaScript tests, the Python Tied bridge, exchange and tmux client tests and 115 Rust library tests passed. The Android build compiled the mobile Very Happy sign-in; physical device verification is pending.
+- Artifacts. `dist-mobile/releases/0.2.151/Happiest.app` and `dist-mobile/releases/0.2.151/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2151 and retained upgrade signer verified.
 
 ## 0.2.150 — 2026-12-18 (synced)
 
