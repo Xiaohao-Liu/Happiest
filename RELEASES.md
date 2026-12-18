@@ -2,19 +2,20 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.145 — 2026-12-18
+## 0.2.145 — 2026-12-18 (synced)
 
 - Stage long binary service commands before opening them through a short PTY input line. File browsing shares one initialized SFTP session per machine connection and replaces it when the transport exits. Allow 30 seconds for the relay service and SFTP handshake on slow connections.
 - On macOS ARM64 with Very Happy CLI 0.2.279 using its direct PTY, 0.2.144 timed out waiting for the file service. Through the live relay, 0.2.145 read a byte-exact 96 KiB file in 462 ms and received a byte-exact 96 KiB HTTP 200 response in 362 ms.
 - Frontend build and rules passed. All 40 JavaScript tests passed. Rust library tests reported 115 passed and 27 ignored.
-- Verified ad-hoc signed `dist-mobile/releases/0.2.145/Happiest.app` and `dist-mobile/releases/0.2.145/Happiest-macOS.zip`. Android build stopped because the local Android SDK lacks command-line tools.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 40 JavaScript tests, the Python Tied bridge, exchange and tmux client tests and 115 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.145/Happiest.app` and `dist-mobile/releases/0.2.145/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2145 and retained upgrade signer verified.
 
-## 0.2.144 — 2026-12-18
+## 0.2.144 — 2026-12-18 (synced)
 
 - Start Very Happy file and forwarding services after encrypted terminal subscription. Drain queued output on terminal exit and acknowledge blocks of remote output as the consumer reads.
 - Preserve TCP responses after the local writer shuts down. Retry saved forwards using the same lock order as machine reconnection.
 - Frontend build and repository rules passed. All 39 JavaScript tests passed. Rust library tests reported 114 passed and 27 ignored. A real PTY and macOS SFTP server returned a byte-exact 1 MiB file preview. The installed Very Happy CLI 0.2.279 terminal manager on a private tmux socket delivered a byte-exact 512 KiB response after TCP half-close.
-- macOS ARM64 ad-hoc signed app and archive at `dist-mobile/releases/0.2.144/Happiest.app` and `dist-mobile/releases/0.2.144/Happiest-macOS.zip`. Android packaging stopped at SDK discovery on this Mac.
+- Mac app at `dist-mobile/releases/0.2.144/Happiest.app`. No separate APK or GitHub release; the changes ship in 0.2.145.
 
 ## 0.2.143 — 2026-12-17 (synced)
 
