@@ -224,11 +224,35 @@ test("ring eviction resets the display but never injects a snapshot into a binar
     await stream.writes;
     if (binary) {
       assert.equal(app.streams.has("test"), false);
-      assert.deepEqual(output.filter(Boolean), [btoa("initial")]);
+      assert.deepEqual(output.filter(Boolean), []);
     } else {
       assert.equal(stream.sequence, 12);
       assert.deepEqual(output.map(atob), ["initial", "\x1bcrestored"]);
     }
     app.dispose();
   }
+});
+
+test("binary services start after subscription and drain encrypted frames before terminal exit", async () => {
+  const key = await machineCipher(secret);
+  const output = [], sent = [];
+  const app = new VeryHappy("fixture", async (_, data) => output.push(data));
+  app.keys.set("mac", key);
+  app.socket.connected = true;
+  app.socket.emit = (event, payload) => sent.push([event, payload]);
+  app.rpc = async (_, method, args) => {
+    assert.equal(method, "open-terminal");
+    assert.equal(args.startupCommand, undefined);
+    return { terminalId: "service", mode: "snapshot", seq: 1, encStream: true, data: await key.seal(btoa("shell screen")) };
+  };
+  await app.handle("mac", { op: "open", binary: true, terminalId: "service", command: "exec python3 helper" });
+  assert.equal(sent[0][0], "terminal-input");
+  assert.equal(atob(await key.open(sent[0][1].data)), "exec python3 helper\r");
+  const data = btoa("HAPPIEST-DATA:AP8=\nHAPPIEST-EOF\n");
+  app.frame({ terminalId: "service", machineId: "mac", seq: 2, enc: true, data: await key.seal(data) });
+  app.socket.emitReserved("terminal-exit", { terminalId: "service", machineId: "mac" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(output, [data, undefined]);
+  app.socket.connected = false;
+  app.dispose();
 });

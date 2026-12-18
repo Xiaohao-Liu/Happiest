@@ -86,11 +86,14 @@ export class VeryHappy {
   constructor(token: string, private output: (id: string, data?: string) => Promise<void>) {
     this.socket = io("https://veryhappy.dev", {
       path: "/v1/updates", forceNew: true, transports: ["websocket"], autoConnect: false,
-      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.143", appState: "active" },
+      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.144", appState: "active" },
     });
     this.socket.on("terminal-output", (frame: Frame) => this.frame(frame));
     this.socket.on("terminal-exit", ({ machineId, terminalId }) => {
-      if (this.streams.get(terminalId)?.machine === machineId) this.end(terminalId);
+      const stream = this.streams.get(terminalId);
+      if (stream && stream.machine === machineId) void stream.writes.then(() => {
+        if (this.streams.get(terminalId) === stream) this.end(terminalId);
+      });
     });
     this.socket.on("disconnect", () => { for (const id of this.streams.keys()) this.end(id); });
   }
@@ -232,13 +235,18 @@ export class VeryHappy {
           startupCommand = "exec sh -c 'script=$(cat \"$1\") || exit 1; rm -f \"$1\"; exec sh -c \"$script\"' sh " + path;
         }
         const reply = await this.rpc(machine, "open-terminal", { terminalId, cols, rows,
-          streamMode: "lines", startupCommand, attachOnly: request.existing, attachTmux: request.attachTmux, encStream: true });
+          streamMode: "lines", startupCommand: stream.binary ? undefined : startupCommand, attachOnly: request.existing, attachTmux: request.attachTmux, encStream: true });
         if (reply.terminalId !== terminalId || !reply.encStream || reply.mode !== "snapshot") throw Error("Incompatible Very Happy terminal");
         const snapshot = await this.keys.get(machine)!.open(reply.data);
         if (this.streams.get(terminalId) !== stream) throw Error("Terminal closed");
-        await this.output(terminalId, snapshot);
+        if (!stream.binary) await this.output(terminalId, snapshot);
         stream.sequence = reply.seq;
         for (const frame of stream.early.splice(0)) this.frame(frame);
+        // A newly opened tmux pane is restored from a rendered screen. Launch
+        // binary services only after the encrypted live stream has a baseline.
+        if (stream.binary && startupCommand) {
+          await this.handle(machine, { ...request, op: "input", data: encode(encoder.encode(startupCommand + "\r")) });
+        }
       } catch (error) { this.end(terminalId); throw error; }
     } else {
       const stream = this.streams.get(terminalId);

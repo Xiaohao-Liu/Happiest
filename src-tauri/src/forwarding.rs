@@ -312,6 +312,8 @@ pub async fn retry_port_forward(
     tunnels: State<'_, Tunnels>,
     id: Uuid,
 ) -> Result<Forward, SshError> {
+    // vh_bind also locks machines before tunnels when refreshing saved listeners.
+    let machines = state.machines.lock().unwrap();
     let mut forwards = tunnels.0.lock().unwrap();
     let config = forwards
         .saved
@@ -319,8 +321,9 @@ pub async fn retry_port_forward(
         .find(|config| config.id == id)
         .cloned()
         .ok_or("找不到端口转发。")?;
-    let machine = state.machine(&config.machine_id)?;
-    machine.require_agent_machine()?;
+    let machine = machines.get(&config.machine_id).cloned().ok_or_else(|| {
+        if config.machine_id.starts_with("vh:") { "请先连接 Very Happy。" } else { "请先连接 SSH。" }
+    })?;
     forwards.restore(&config, machine)
 }
 
