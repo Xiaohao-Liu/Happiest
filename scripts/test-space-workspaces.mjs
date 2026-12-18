@@ -605,6 +605,33 @@ try {
   await cdp('Network.setUserAgentOverride',{platform:'Linux armv8l',userAgent:'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36'});
   for(const layout of ['phone','hd']){
     await cdp('Emulation.setDeviceMetricsOverride',{width:layout==='phone'?400:1160,height:820,deviceScaleFactor:1,mobile:true});
+    const fresh = layout === 'phone';
+    await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?layout='+layout+'&vh='+(fresh?'login':'restore')});
+    const openMobileAccount = async () => {
+      await wait(()=>read("!!document.querySelector('.settings-toggle')"));
+      await click('.settings-toggle');
+      await clickDialogText('Plugins');
+      await clickDialogText('Very Happy');
+    };
+    await openMobileAccount();
+    if (fresh) {
+      await read("document.querySelector('input[name=username]').value='fixture';document.querySelector('input[name=password]').value='fixture-pass'");
+      await clickDialogText('Sign in');
+      await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='vh_account'&&c.args.action==='login'&&c.args.username==='fixture'&&c.args.password==='fixture-pass')"));
+    } else {
+      await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='vh_account'&&c.args.action==='restore')"));
+    }
+    await clickDialogText('Remote Mac');
+    await clickDialogText('Files');
+    await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='remote_directory'&&c.args.machineId==='vh:remote')"));
+    await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
+    await wait(()=>read("!document.querySelector('dialog[open]')"));
+    await openMobileAccount();
+    await clickDialogText('Reconnect and refresh machines');
+    await wait(()=>read("spaceFixture.calls.filter(c=>c.cmd==='vh_bind'&&c.args.ids.includes('remote')).length>=2"));
+    await clickDialogText('Sign out and remove credentials');
+    await wait(()=>read("!localStorage.getItem('happiest.veryHappy.enabled')&&spaceFixture.calls.some(c=>c.cmd==='vh_bind'&&!c.args.ids.length)&&!!document.querySelector('input[name=username]')"));
+    console.log('PASS: unpaired '+layout+' Very Happy account, remote files, refresh and sign-out.');
     await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?layout='+layout});
     await wait(()=>read(`!!document.querySelector('.mobile-workbench.layout-${layout} .space-archive')`));
     await click('.space-archive');

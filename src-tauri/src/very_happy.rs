@@ -102,7 +102,7 @@ pub async fn vh_bind(state: State<'_, AppState>, tunnels: State<'_, crate::forwa
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", mobile))]
 #[tauri::command]
 pub async fn vh_account(app: tauri::AppHandle, action: String, username: Option<String>, password: Option<String>, pairing: Option<Value>) -> Result<Value,String> {
     use crate::{credentials, ssh::Login};

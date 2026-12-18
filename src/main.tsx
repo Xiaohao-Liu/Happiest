@@ -113,6 +113,7 @@ import "./style.css";
 
 const RemoteDetails = lazy(() => import("./remote-details"));
 const nativeChrome = !mobileClient && isTauri() && navigator.platform.startsWith("Mac");
+const supportsVeryHappy = nativeChrome || (isTauri() && mobileClient);
 const windowDrag = nativeChrome ? "deep" : undefined;
 const wideWorkbench = matchMedia("(min-width: 721px)");
 
@@ -726,7 +727,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     });
   }, [listings, removalsReady, syncedSessionData.pendingLegacyRemovalKeys, syncMacProfileId]);
   const profile = profiles.find((candidate) => endpointId(candidate) === endpointId(endpoint));
-  useVeryHappy(nativeChrome, machines => {
+  useVeryHappy(supportsVeryHappy, machines => {
     setProfiles(current => [...current.filter(m => !m.veryHappy), ...machines]);
     setListings(current => Object.fromEntries(Object.entries(current).filter(([id]) => !id.startsWith("vh:"))));
     if (!machines.length && connectedMachine?.veryHappy) setConnectedMachine(null);
@@ -4355,7 +4356,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 })}
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
             : settingsTab === "machines" ? machineManagement
-            : settingsTab === "plugins" ? <PluginsSettings inspect={(id, tab) => {
+            : settingsTab === "plugins" ? <PluginsSettings veryHappy={supportsVeryHappy} inspect={(id, tab) => {
                 const machine = profiles.find(item => item.veryHappy === id);
                 if (machine) { setSettingsTab(null); showMachineDetails(machine, tab); }
               }} newAgent={spaces.active === archiveSpace || busy ? undefined : id => openSessionForm("agent", id)} todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />
