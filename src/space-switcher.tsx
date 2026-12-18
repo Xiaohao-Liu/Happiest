@@ -2,6 +2,7 @@ import { eventShortcut, shortcutAllowed, shortcutAria, shortcutText } from "./wo
 import { uiText } from "./ui-language";
 import { useEffect, useRef } from "react";
 import { Archive } from "lucide-react";
+import { useTrackpadSpaces } from "./trackpad-scroll";
 import { archiveSpace, type Space } from "./spaces";
 
 export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string, select: (id: string) => void) {
@@ -58,15 +59,18 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
   return panel;
 }
 
-export function SpaceSwitcher({ spaces, active, activity, preview, select, onPreview, forwardKey, reverseKey, openArchive, archiveActive = false }: {
+export function SpaceSwitcher({ spaces, active, activity, preview: keyboardPreview, select, onPreview, onTrackpadPreview, forwardKey, reverseKey, openArchive, archiveActive = false }: {
   spaces: Space[];
   active: string;
   activity: { running: ReadonlySet<string>; waiting: ReadonlySet<string>; unseen: ReadonlySet<string> };
   preview: string | null;
   select: (id: string) => void;
   onPreview: (id: string | null) => void;
+  onTrackpadPreview?: (id: string | null) => void;
   forwardKey?: string | null; reverseKey?: string | null; openArchive?: () => void; archiveActive?: boolean;
 }) {
+  const trackpadPreview = useTrackpadSpaces(spaces, active, keyboardPreview, onTrackpadPreview, select);
+  const preview = keyboardPreview ?? trackpadPreview;
   const navRef = useRef<HTMLElement>(null);
   const previewRef = useRef<string | null>(null);
   const latest = useRef({ spaces, active, select, onPreview });

@@ -371,6 +371,7 @@ button.running-session-row[aria-current="true"] { background: var(--selected-bg)
     85%, 100% { transform: translateX(var(--marquee-distance)); }
   }
 }
+@property --space-swipe-offset { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @media (prefers-reduced-motion: no-preference) {
   .native-chrome .space-session-list { transform: translateX(var(--space-swipe-offset, 0px)); transition: transform 110ms ease-out; }
   .native-chrome .session-section[data-trackpad-gesture] .space-session-list { transition: none; }

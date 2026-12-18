@@ -40,7 +40,6 @@ import { SessionCloudBackground } from "./session-cloud-background";
 import { archivedKey, useSessionArchives } from "./session-archives";
 import { SessionActions } from "./session-actions";
 import { SessionIdCopy } from "./session-id-copy";
-import { useTrackpadSpaces } from "./trackpad-scroll";
 import { useNativeSpaceKeys } from "./native-space-keys";
 import { SessionManagement } from "./session-management";
 import { SessionSearch } from "./session-search";
@@ -369,7 +368,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const [trackpadSpacePreview, setTrackpadSpacePreview] = useState<string | null>(null);
   const spacePreview = keyboardSpacePreview ?? trackpadSpacePreview;
   const spaceSwipePanel = useSpaceSwipe(mobileClient, navigableSpaces, spaces.active, focusSpace);
-  useTrackpadSpaces(nativeChrome, navigableSpaces, spaces.active, keyboardSpacePreview, setTrackpadSpacePreview, focusSpace);
   const [moving, setMoving] = useState<{ session: WorkspaceSession; destination: string } | null>(null);
   const lastSpaceSession = useRef(new Map<string, string>());
   const [defaults, setDefaults] = useState<WorkbenchDefaults>(() => ({
@@ -3552,7 +3550,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         )}
 
           <section className="nav-section session-section" aria-labelledby="sessions-title">
-            <SpaceSwitcher spaces={displaySpaces.filter(({ id }) => id !== archiveSpace)} active={spaces.active} preview={spacePreview} activity={spaceActivity}
+            <SpaceSwitcher spaces={displaySpaces.filter(({ id }) => id !== archiveSpace)} active={spaces.active} preview={keyboardSpacePreview} activity={spaceActivity}
+              onTrackpadPreview={nativeChrome ? setTrackpadSpacePreview : undefined}
               archiveActive={spaces.active === archiveSpace} openArchive={() => {
                 if (mobileClient) setShowTerminal(false, archiveSpace);
                 if (spaceIds.includes(archiveSpace)) focusSpace(archiveSpace);

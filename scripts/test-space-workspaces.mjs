@@ -261,6 +261,31 @@ try {
     spaceFixture.emit('trackpad-space-scroll', {stage, dx, dy, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
   };`);
   await space('Alpha');
+  // Cross a boundary on successive frames without releasing the trackpad.
+  const crossing = await cdp('Runtime.evaluate', {awaitPromise:true, returnByValue:true, expression:`(async () => {
+    const heading = document.querySelector('#sessions-title');
+    const seen = [];
+    const observer = new MutationObserver(() => seen.push(heading.textContent));
+    observer.observe(heading, {subtree:true, characterData:true, childList:true});
+    const pill = () => document.querySelector('.space-switcher [data-preview=true]')?.textContent.trim();
+    const route = [[112, 'Paper'], [112, 'Gamma'], [-112, 'Paper'], [112, 'Gamma'], [-112, 'Paper'], [112, 'Gamma']];
+    spaceScroll('begin');
+    for (const [delta, name] of route) {
+      spaceScroll('move', delta);
+      for (let frame = 0; pill() !== name && frame < 10; frame++)
+        await new Promise(requestAnimationFrame);
+      if (pill() !== name) throw Error('Missing swipe preview: ' + name);
+    }
+    observer.disconnect();
+    return seen;
+  })()`});
+  if (crossing.exceptionDetails) throw Error(crossing.exceptionDetails.exception?.description);
+  console.log('Sidebar heading updates while crossing six preview targets:', crossing.result.value);
+  if (crossing.result.value.length) throw Error('Passing spaces rebuilt the session list during a fast swipe');
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Gamma'"));
+  await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Alpha'",'pausing previews the session list without switching workspaces');
+  await read("spaceScroll('cancel')");
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Alpha'"));
   await read("spaceScroll('begin');spaceScroll('end',120);document.querySelector('.session-section').dispatchEvent(new WheelEvent('wheel',{deltaX:120,bubbles:true,cancelable:true}))");
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper'",'the last native delta and release commit together despite a late DOM wheel');
   await read("spaceScroll('begin');spaceScroll('move',-120);spaceScroll('end');spaceScroll('begin');spaceScroll('move',120);spaceScroll('end');spaceScroll('begin');spaceScroll('end',120)");

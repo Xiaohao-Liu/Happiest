@@ -1,16 +1,18 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { currentWindowLabel } from "./multi-window";
 import { archiveSpace, type Space } from "./spaces";
 
 const distancePerSpace = 112;
 const sidebar = ".sidebar, .archive-dashboard";
 const wheelIdle = 135;
+const sidebarPreviewDelay = 90;
 const excluded = "dialog:modal, [popover]:popover-open, select, input, textarea, [contenteditable]";
 
 type ScrollSample = { stage: "begin" | "move" | "end" | "cancel" | "wheel" | "momentum-start" | "momentum-end"; x: number | null; y: number | null; dx: number; dy: number };
 type Gesture = {
   surface: HTMLElement;
+  list: HTMLElement | null;
   source: Element;
   origin: string;
   axis: "horizontal" | "vertical" | null;
@@ -33,8 +35,10 @@ function canScrollHorizontally(target: Element, panel: HTMLElement, dx: number) 
   return false;
 }
 
-export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: string,
-  keyboardPreview: string | null, preview: (id: string | null) => void, select: (id: string) => void) {
+export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPreview: string | null,
+  preview: ((id: string | null) => void) | undefined, select: (id: string) => void) {
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const enabled = Boolean(preview);
   const latest = useRef({ spaces, active, keyboardPreview, preview, select });
   latest.current = { spaces, active, keyboardPreview, preview, select };
 
@@ -44,19 +48,22 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
     let previewed: string | null = null;
     let frame = 0;
     let idle = 0;
+    let dwell = 0;
     let suppressWheelUntil = 0;
     let followsNativeRelease = false;
 
     function finish(commit: boolean) {
       clearTimeout(idle);
+      clearTimeout(dwell);
       cancelAnimationFrame(frame);
       frame = 0;
       const { active, keyboardPreview, preview, select } = latest.current;
       const target = commit && gesture?.origin === active && !keyboardPreview ? gesture.target : null;
       gesture?.surface.removeAttribute("data-trackpad-gesture");
-      gesture?.surface.style.removeProperty("--space-swipe-offset");
+      gesture?.list?.style.removeProperty("--space-swipe-offset");
       gesture = undefined;
-      if (previewed) preview(null);
+      setHighlight(null);
+      preview?.(null);
       previewed = null;
       if (target) {
         latest.current.active = target;
@@ -74,7 +81,7 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
       const { active, spaces, keyboardPreview } = latest.current;
       if (!surface || keyboardPreview || spaces.length < (active === archiveSpace ? 1 : 2) ||
         element.closest(excluded) || document.querySelector("dialog:modal")) return;
-      gesture = { surface, source: element, origin: active, axis: null, distance: 0, vertical: 0, offset: 0, target: null, native };
+      gesture = { surface, list: surface.querySelector(".space-session-list"), source: element, origin: active, axis: null, distance: 0, vertical: 0, offset: 0, target: null, native };
     }
 
     function waitForRelease() {
@@ -90,7 +97,8 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
       const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY) * 1.2;
       const continuing = gesture?.surface === surface;
       if (!surface || (!horizontal && !continuing)) return;
-      if (canScrollHorizontally(event.target, surface, event.deltaX)) return;
+      const claimed = continuing && gesture?.axis === "horizontal" && gesture.source === event.target;
+      if (!claimed && canScrollHorizontally(event.target, surface, event.deltaX)) return;
       if (event.cancelable && (horizontal || gesture?.axis === "horizontal")) event.preventDefault();
       if (performance.now() < suppressWheelUntil) return;
       if (gesture?.native) {
@@ -144,10 +152,19 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        current.surface.style.setProperty("--space-swipe-offset", current.offset + "px");
+        current.list?.style.setProperty("--space-swipe-offset", current.offset + "px");
         if (current.target !== previewed) {
           previewed = current.target;
-          latest.current.preview(current.target);
+          const target = current.target;
+          setHighlight(target);
+          clearTimeout(dwell);
+          // Crossing a boundary only repaints the switcher. Build the session
+          // list if the finger stays on that target, or select it on release.
+          dwell = window.setTimeout(() => {
+            if (gesture === current && current.target === target && latest.current.active === current.origin && !latest.current.keyboardPreview) {
+              latest.current.preview?.(target);
+            }
+          }, sidebarPreviewDelay);
         }
       });
     }
@@ -207,4 +224,5 @@ export function useTrackpadSpaces(enabled: boolean, spaces: Space[], active: str
       cancel();
     };
   }, [enabled]);
+  return highlight;
 }
