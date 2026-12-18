@@ -263,31 +263,36 @@ try {
   await space('Alpha');
   // Cross a boundary on successive frames without releasing the trackpad.
   const crossing = await cdp('Runtime.evaluate', {awaitPromise:true, returnByValue:true, expression:`(async () => {
-    const heading = document.querySelector('#sessions-title');
-    const seen = [];
-    const observer = new MutationObserver(() => seen.push(heading.textContent));
-    observer.observe(heading, {subtree:true, characterData:true, childList:true});
+    const original = document.querySelector('[data-retained-space=default] .workspace');
+    const list = document.querySelector('.space-session-list');
+    const attachments = () => spaceFixture.calls.filter(c => ['attach', 'detach', 'terminal_resize'].includes(c.cmd)).length;
+    const before = attachments();
     const pill = () => document.querySelector('.space-switcher [data-preview=true]')?.textContent.trim();
-    const route = [[112, 'Paper'], [112, 'Gamma'], [-112, 'Paper'], [112, 'Gamma'], [-112, 'Paper'], [112, 'Gamma']];
+    let previewWidth;
+    const route = [[70, 'Paper'], [-16, 'Paper'], [17, 'Paper'], [153, 'Gamma'], [-112, 'Paper'], [112, 'Gamma']];
     spaceScroll('begin');
     for (const [delta, name] of route) {
       spaceScroll('move', delta);
-      for (let frame = 0; pill() !== name && frame < 10; frame++)
-        await new Promise(requestAnimationFrame);
-      if (pill() !== name) throw Error('Missing swipe preview: ' + name);
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const width = document.querySelector('.space-switcher [data-preview=true]')?.getBoundingClientRect().width;
+      if (previewWidth !== undefined && width !== previewWidth) throw Error('Changing the preview label resized the strip');
+      previewWidth = width;
+      if (pill() !== name || document.querySelector('#sessions-title').textContent !== name ||
+          !list.textContent.includes(name + ' CLI') || !original.getClientRects().length ||
+          original.closest('[inert]') || getComputedStyle(list).transform !== 'none')
+        throw Error('Expected a stable ' + name + ' sidebar preview with the original terminal before release');
     }
-    observer.disconnect();
-    return seen;
+    if (attachments() !== before) throw Error('Terminal previews changed native attachments or sizes');
   })()`});
   if (crossing.exceptionDetails) throw Error(crossing.exceptionDetails.exception?.description);
-  console.log('Sidebar heading updates while crossing six preview targets:', crossing.result.value);
-  if (crossing.result.value.length) throw Error('Passing spaces rebuilt the session list during a fast swipe');
+  console.log('PASS: sidebar previews follow crossings and stay stable at the boundary while the original terminal remains visible.');
   await wait(()=>read("document.querySelector('#sessions-title').textContent==='Gamma'"));
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Alpha'",'pausing previews the session list without switching workspaces');
   await read("spaceScroll('cancel')");
-  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Alpha'"));
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Alpha' && !!document.querySelector('[data-retained-space=default]:not([inert]) .workspace')"));
   await read("spaceScroll('begin');spaceScroll('end',120);document.querySelector('.session-section').dispatchEvent(new WheelEvent('wheel',{deltaX:120,bubbles:true,cancelable:true}))");
-  await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper'",'the last native delta and release commit together despite a late DOM wheel');
+  await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper' && !!document.querySelector('[data-retained-space=paper]:not([hidden]) .workspace')",'the last native delta and release commit the terminal together despite a late DOM wheel');
   await read("spaceScroll('begin');spaceScroll('move',-120);spaceScroll('end');spaceScroll('begin');spaceScroll('move',120);spaceScroll('end');spaceScroll('begin');spaceScroll('end',120)");
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Gamma'",'back-to-back flicks can reverse direction and accumulate without a quiet period');
   await read("spaceScroll('begin');spaceScroll('move',-224);spaceScroll('cancel');document.querySelector('.session-section').dispatchEvent(new WheelEvent('wheel',{deltaX:-400,bubbles:true,cancelable:true}))");

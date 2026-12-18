@@ -2,6 +2,11 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.149 — 2026-12-18
+
+- Mac trackpad swipes preview the sidebar at most once per frame and switch the terminal on release. A small margin around each boundary absorbs tiny reversals. Expanded preview labels keep a consistent width and the session list stays in place during the gesture.
+- The workspace regression test exercised quick crossings, boundary jitter, visible session rows, cancellation, and release with a final movement packet. It failed on 0.2.148 and passed on this build. The shortcut suite, frontend checks and 40 JavaScript tests passed.
+
 ## 0.2.146 — 2026-12-18 (synced)
 
 - Mac trackpad swipes highlight each space in the switcher immediately. A 90 ms dwell previews its session list. Release selects the final space immediately, including when the last movement and release arrive together.
