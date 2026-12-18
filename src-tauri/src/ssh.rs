@@ -121,7 +121,7 @@ pub struct Machine(Option<RemoteMachine>);
 
 #[derive(Clone)]
 struct RemoteMachine {
-    daemon: Option<Arc<crate::very_happy::Daemon>>,
+    daemon: Option<Arc<crate::very_happy::MachineRelay>>,
     host: String,
     port: u16,
     username: String,
@@ -599,12 +599,12 @@ impl Machine {
 
     pub(crate) fn daemon(daemon: Arc<crate::very_happy::Daemon>) -> Self {
         let mut machine = Self::new("veryhappy.invalid".into(), 22, "daemon".into(), Login::Interactive, None).expect("static endpoint");
-        machine.0.as_mut().unwrap().daemon = Some(daemon);
+        machine.0.as_mut().unwrap().daemon = Some(Arc::new(crate::very_happy::MachineRelay::new(daemon)));
         machine
     }
 
     fn relay(&self) -> Option<&Arc<crate::very_happy::Daemon>> {
-        self.0.as_ref()?.daemon.as_ref()
+        self.0.as_ref()?.daemon.as_ref().map(|relay| &relay.daemon)
     }
 
     async fn execution(&self) -> Result<Arc<Execution>, SshError> {
@@ -1794,7 +1794,7 @@ impl Machine {
         if self.0.is_none() {
             return local::sftp().await;
         }
-        if let Some(client) = self.relay() {
+        if let Some(client) = self.0.as_ref().and_then(|remote| remote.daemon.as_ref()) {
             return Ok(FileConnection { _connection: None, _process: None, sftp: client.sftp().await? });
         }
         let handle = self.open().await?;
@@ -1817,7 +1817,7 @@ impl Machine {
         Ok(FileConnection {
             _connection: Some(handle),
             _process: None,
-            sftp,
+            sftp: Arc::new(sftp),
         })
     }
 
@@ -2015,7 +2015,7 @@ enum TerminalTransport {
 pub struct FileConnection {
     _connection: Option<Arc<ConnectionHandle>>,
     _process: Option<tokio::process::Child>,
-    pub sftp: russh_sftp::client::SftpSession,
+    pub sftp: Arc<russh_sftp::client::SftpSession>,
 }
 
 impl Terminal {
