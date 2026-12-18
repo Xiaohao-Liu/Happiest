@@ -2,6 +2,13 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.144 — 2026-12-18
+
+- Start Very Happy file and forwarding services after encrypted terminal subscription. Drain queued output on terminal exit and acknowledge blocks of remote output as the consumer reads.
+- Preserve TCP responses after the local writer shuts down. Retry saved forwards using the same lock order as machine reconnection.
+- Frontend build and repository rules passed. All 39 JavaScript tests passed. Rust library tests reported 114 passed and 27 ignored. A real PTY and macOS SFTP server returned a byte-exact 1 MiB file preview. The installed Very Happy CLI 0.2.279 terminal manager on a private tmux socket delivered a byte-exact 512 KiB response after TCP half-close.
+- macOS ARM64 ad-hoc signed app and archive at `dist-mobile/releases/0.2.144/Happiest.app` and `dist-mobile/releases/0.2.144/Happiest-macOS.zip`. Android packaging stopped at SDK discovery on this Mac.
+
 ## 0.2.143 — 2026-12-17 (synced)
 
 - Open Files and Port forwarding from a Very Happy machine in plugin settings. Session details also expose forwarding. Saved forwards follow machine reconnections and stop on sign-out.

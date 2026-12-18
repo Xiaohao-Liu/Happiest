@@ -21,7 +21,7 @@ def start():
             print("HAPPIEST-NO-SFTP", flush=True)
             sys.exit(1)
         child = subprocess.Popen([server], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        return child.stdout, child.stdin
+        return child.stdout, child.stdin, None
     if service == "models":
         client = socket.socket(socket.AF_UNIX)
         client.connect(sys.argv[2])
@@ -30,7 +30,7 @@ def start():
         client.settimeout(None)
     else:
         sys.exit(1)
-    return client.makefile("rb"), client.makefile("wb")
+    return client.makefile("rb"), client.makefile("wb"), client
 
 
 def read_requests():
@@ -38,18 +38,28 @@ def read_requests():
     # buffered lock would abort the interpreter on remote HTTP EOF.
     with os.fdopen(os.dup(0), "rb") as reader, sink:
         for line in reader:
+            if line == b"HAPPIEST-ACK\n":
+                credit.set()
+                continue
+            if line == b"HAPPIEST-FIN\n":
+                if client is not None:
+                    client.shutdown(socket.SHUT_WR)
+                sink.close()
+                continue
             sink.write(base64.b64decode(line.strip(), validate=True))
             sink.flush()
 
 
 tty.setraw(0)
 try:
-    source, sink = start()
+    source, sink, client = start()
 except OSError as error:
     print("HAPPIEST-ERROR:", error.strerror, flush=True)
     sys.exit(1)
 
 print("HAPPIEST-READY", flush=True)
+credit = threading.Event()
+window = 0
 reader = threading.Thread(target=read_requests, daemon=True)
 reader.start()
 while True:
@@ -57,6 +67,13 @@ while True:
     if not chunk:
         break
     print("HAPPIEST-DATA:" + base64.b64encode(chunk).decode(), flush=True)
+    window += len(chunk)
+    if window >= 49152:
+        print("HAPPIEST-WINDOW", flush=True)
+        if not credit.wait(60):
+            sys.exit(1)
+        credit.clear()
+        window = 0
 print("HAPPIEST-EOF", flush=True)
 # The daemon coalesces terminal output. Let the client close this owned
 # terminal after it receives EOF, or reap it if the client disappeared.

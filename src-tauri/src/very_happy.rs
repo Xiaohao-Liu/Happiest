@@ -177,6 +177,33 @@ pub async fn vh_account(app: tauri::AppHandle, action: String, username: Option<
     Ok(json!({"token":token,"secret":secret,"machines":machines}))
 }
 
+// Keep the relay lifetime tied to its consumer, including after a TCP half-close.
+pub struct ServiceStream {
+    pipe: tokio::io::DuplexStream,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for ServiceStream {
+    fn drop(&mut self) { self.task.abort(); }
+}
+use std::{io, pin::Pin, task::{Context, Poll}};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+impl AsyncRead for ServiceStream {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.pipe).poll_read(cx, buf)
+    }
+}
+impl AsyncWrite for ServiceStream {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.pipe).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.pipe).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.pipe).poll_shutdown(cx)
+    }
+}
+
 // The daemon supports text terminals. Frame binary data on an owned, temporary
 // terminal and wait for the service handshake before sending any input.
 impl Daemon {
@@ -187,82 +214,94 @@ impl Daemon {
             .map_err(|e| format!("Very Happy SFTP: {e}").into())
     }
 
-    pub async fn preview(&self, host: &str, port: u16) -> Result<tokio::io::DuplexStream, SshError> {
+    pub async fn preview(&self, host: &str, port: u16) -> Result<ServiceStream, SshError> {
         let host = if host == "localhost" { "127.0.0.1" } else { host };
         let address = host.parse::<std::net::IpAddr>().map_err(|_| "无效的预览地址")?;
         if !address.is_loopback() || port == 0 { return Err("预览仅支持回环地址".into()); }
         self.service(&format!("preview {address} {port}")).await
     }
 
-    pub async fn models(&self, socket: &str) -> Result<tokio::io::DuplexStream, SshError> {
+    pub async fn models(&self, socket: &str) -> Result<ServiceStream, SshError> {
         if !crate::ssh::agent_activity::is_codex_socket(socket) { return Err("无效的 Codex 连接".into()); }
         self.service(&format!("models {socket}")).await
     }
 
-    async fn service(&self, args: &str) -> Result<tokio::io::DuplexStream, SshError> {
+    async fn service(&self, args: &str) -> Result<ServiceStream, SshError> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         // Very Happy limits startupCommand to 2,000 characters.
         use std::io::Write;
-        let mut compressed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut compressed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
         compressed.write_all(include_bytes!("vh-service.py")).map_err(|e| e.to_string())?;
         let script = STANDARD.encode(compressed.finish().map_err(|e| e.to_string())?);
         let command = format!("exec python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"{script}\")))' {args}");
         let mut stream = self.open_stream(Some(command), 180, 30, true).await?;
         let service = if args == "files" { "文件服务" } else if args.starts_with("preview ") { "端口转发" } else { "模型服务" };
-        let (local, mut pipe) = tokio::io::duplex(65536);
+        let (local, pipe) = tokio::io::duplex(65536);
         let (started, handshake) = oneshot::channel();
-        tokio::spawn(async move {
-            let mut started = Some(started);
-            let mut incoming = Vec::new();
-            let mut ready = false;
-            let mut request = [0; 12288];
-            loop {
-                tokio::select! {
-                    result = pipe.read(&mut request), if ready => {
-                        let Ok(n) = result else { break };
-                        if n == 0 { break; }
-                        let line = STANDARD.encode(&request[..n]) + "\n";
-                        if stream.call(json!({"op":"input","data":STANDARD.encode(line)})).await.is_err() { break; }
-                    }
-                    chunk = stream.receive.recv() => {
-                        let Some(chunk) = chunk else { break };
-                        incoming.extend(chunk);
-                        while let Some(end) = incoming.iter().position(|b| *b == b'\n') {
-                            let line: Vec<_> = incoming.drain(..=end).collect();
-                            let text = String::from_utf8_lossy(&line);
-                            if !ready {
-                                let error = if text.contains("HAPPIEST-NO-SFTP") {
-                                    Some("远端未找到 sftp-server，请安装 OpenSSH SFTP 服务组件。".to_string())
-                                } else {
-                                    text.split_once("HAPPIEST-ERROR:").map(|(_, reason)| format!("{service}启动失败：{}", reason.trim()))
-                                };
-                                if let Some(error) = error {
-                                    let _ = started.take().unwrap().send(Err(error));
-                                    return;
-                                }
-                                if text.contains("HAPPIEST-READY") {
-                                    ready = true;
-                                    if started.take().unwrap().send(Ok(())).is_err() { return; }
-                                }
-                                continue;
-                            }
-                            // Shell redraws and tmux geometry markers may surround
-                            // the handshake. Only framed bytes belong to the service.
-                            if text.contains("HAPPIEST-EOF") { return; }
-                            let Some((_, payload)) = text.split_once("HAPPIEST-DATA:") else { continue };
-                            let Ok(data) = STANDARD.decode(payload.trim_end()) else { return };
-                            if pipe.write_all(&data).await.is_err() { return; }
-                        }
-                        if incoming.len() > 65536 { break; }
-                    }
-                    _ = tokio::time::sleep(Duration::from_secs(15)), if !ready => break,
+        let (mut read, mut write) = tokio::io::split(pipe);
+        let daemon = self.clone();
+        let id = stream.id.clone();
+        let controls = (daemon.clone(), id.clone());
+        let task = tokio::spawn(async move {
+            let upstream = async move {
+                let mut request = [0; 12288];
+                loop {
+                    let n = read.read(&mut request).await.ok()?;
+                    let line = if n == 0 { "HAPPIEST-FIN\n".into() }
+                        else { STANDARD.encode(&request[..n]) + "\n" };
+                    daemon.request(json!({"op":"input","terminalId":id,"data":STANDARD.encode(line)}),
+                        Duration::from_secs(25)).await.ok()?;
+                    if n == 0 { return Some(()); }
                 }
+            };
+            let downstream = async move {
+                let mut started = Some(started);
+                let mut incoming = Vec::new();
+                while let Some(chunk) = stream.receive.recv().await {
+                    incoming.extend(chunk);
+                    while let Some(end) = incoming.iter().position(|b| *b == b'\n') {
+                        let line: Vec<_> = incoming.drain(..=end).collect();
+                        let text = String::from_utf8_lossy(&line);
+                        if let Some(handshake) = started.take() {
+                            let reply = if text.contains("HAPPIEST-NO-SFTP") {
+                                Err("远端未找到 sftp-server，请安装 OpenSSH SFTP 服务组件。".to_string())
+                            } else if let Some((_, reason)) = text.split_once("HAPPIEST-ERROR:") {
+                                Err(format!("{service}启动失败：{}", reason.trim()))
+                            } else if text.contains("HAPPIEST-READY") {
+                                Ok(())
+                            } else {
+                                started = Some(handshake);
+                                continue;
+                            };
+                            let failed = reply.is_err();
+                            if handshake.send(reply).is_err() || failed { return; }
+                            continue;
+                        }
+                        if text.trim_end().ends_with("HAPPIEST-WINDOW") {
+                            let (daemon, id) = &controls;
+                            if daemon.request(json!({"op":"input","terminalId":id,"data":STANDARD.encode("HAPPIEST-ACK\n")}),
+                                Duration::from_secs(25)).await.is_err() { return; }
+                            continue;
+                        }
+                        if text.contains("HAPPIEST-EOF") { return; }
+                        let Some((_, payload)) = text.split_once("HAPPIEST-DATA:") else { continue };
+                        let Ok(data) = STANDARD.decode(payload.trim_end()) else { return };
+                        if write.write_all(&data).await.is_err() { return; }
+                    }
+                    if incoming.len() > 65536 { return; }
+                }
+            };
+            tokio::pin!(downstream);
+            tokio::select! {
+                _ = &mut downstream => {},
+                result = upstream => if result.is_some() { downstream.await; },
             }
         });
+        let service_stream = ServiceStream { pipe: local, task };
         tokio::time::timeout(Duration::from_secs(10), handshake).await
             .map_err(|_| format!("Very Happy {service}启动超时，请检查远端 Python 3 和 tmux。"))?
             .map_err(|_| format!("Very Happy {service}启动前已退出，请检查远端 Python 3。"))??;
-        Ok(local)
+        Ok(service_stream)
     }
 }
 
@@ -309,3 +348,6 @@ mod tests {
         assert!(message.contains("sftp-server"));
     }
 }
+
+#[cfg(all(test, unix))]
+mod service_tests;
