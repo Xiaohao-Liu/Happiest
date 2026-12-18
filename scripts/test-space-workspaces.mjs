@@ -268,7 +268,11 @@ try {
     const attachments = () => spaceFixture.calls.filter(c => ['attach', 'detach', 'terminal_resize'].includes(c.cmd)).length;
     const before = attachments();
     const pill = () => document.querySelector('.space-switcher [data-preview=true]')?.textContent.trim();
-    let previewWidth;
+    const widths = new Map();
+    const motions = [];
+    const animate = list.animate.bind(list);
+    list.animate = (...args) => { const motion = animate(...args); motions.push(motion); return motion; };
+    let previous = 'Alpha';
     const route = [[70, 'Paper'], [-16, 'Paper'], [17, 'Paper'], [153, 'Gamma'], [-112, 'Paper'], [112, 'Gamma']];
     spaceScroll('begin');
     for (const [delta, name] of route) {
@@ -276,13 +280,26 @@ try {
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
       const width = document.querySelector('.space-switcher [data-preview=true]')?.getBoundingClientRect().width;
-      if (previewWidth !== undefined && width !== previewWidth) throw Error('Changing the preview label resized the strip');
-      previewWidth = width;
+      const oldWidth = widths.get(name);
+      if (!width || oldWidth && width !== oldWidth) throw Error('Unstable preview label width');
+      widths.set(name, width);
+      if (previous !== name) {
+        const direction = name === 'Paper' && previous === 'Gamma' ? -1 : 1;
+        const effect = motions.at(-1)?.effect;
+        const frames = effect?.getKeyframes();
+        if (!frames || Math.sign(new DOMMatrix(frames[0].transform).m41) !== direction ||
+            effect.getTiming().delay !== 0 || list.getAnimations().length > 1)
+          throw Error('Expected one immediate directional slide for ' + name);
+      }
+      previous = name;
       if (pill() !== name || document.querySelector('#sessions-title').textContent !== name ||
           !list.textContent.includes(name + ' CLI') || !original.getClientRects().length ||
-          original.closest('[inert]') || getComputedStyle(list).transform !== 'none')
+          original.closest('[inert]'))
         throw Error('Expected a stable ' + name + ' sidebar preview with the original terminal before release');
     }
+    if (widths.get('Gamma') <= widths.get('Paper') || motions.length !== 4)
+      throw Error('Preview labels must fit their titles and only slide on actual crossings');
+    delete list.animate;
     if (attachments() !== before) throw Error('Terminal previews changed native attachments or sizes');
   })()`});
   if (crossing.exceptionDetails) throw Error(crossing.exceptionDetails.exception?.description);
@@ -291,6 +308,12 @@ try {
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Alpha'",'pausing previews the session list without switching workspaces');
   await read("spaceScroll('cancel')");
   await wait(()=>read("document.querySelector('#sessions-title').textContent==='Alpha' && !!document.querySelector('[data-retained-space=default]:not([inert]) .workspace')"));
+  await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await read("spaceScroll('begin',120)");
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Paper'"));
+  await check("!document.querySelector('.space-session-list').getAnimations().length && !!document.querySelector('[data-retained-space=default]:not([hidden]) .workspace')",'reduced motion previews immediately without sliding');
+  await read("spaceScroll('cancel')");
+  await cdp('Emulation.setEmulatedMedia',{features:[]});
   await read("spaceScroll('begin');spaceScroll('end',120);document.querySelector('.session-section').dispatchEvent(new WheelEvent('wheel',{deltaX:120,bubbles:true,cancelable:true}))");
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper' && !!document.querySelector('[data-retained-space=paper]:not([hidden]) .workspace')",'the last native delta and release commit the terminal together despite a late DOM wheel');
   await read("spaceScroll('begin');spaceScroll('move',-120);spaceScroll('end');spaceScroll('begin');spaceScroll('move',120);spaceScroll('end');spaceScroll('begin');spaceScroll('end',120)");

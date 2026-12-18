@@ -70,17 +70,37 @@ export function SpaceSwitcher({ spaces, active, activity, preview: keyboardPrevi
   onTrackpadPreview?: (id: string | null) => void;
   forwardKey?: string | null; reverseKey?: string | null; openArchive?: () => void; archiveActive?: boolean;
 }) {
-  useTrackpadSpaces(spaces, active, keyboardPreview, onTrackpadPreview, select);
+  const trackpadCommit = useRef(false);
+  useTrackpadSpaces(spaces, active, keyboardPreview, onTrackpadPreview, id => {
+    trackpadCommit.current = true;
+    select(id);
+  });
   const preview = keyboardPreview ?? trackpadPreview;
   const navRef = useRef<HTMLElement>(null);
-  const wasTrackpadPreview = useRef(false);
+  const previousSidebar = useRef({ id: active, trackpad: false });
+  const slide = useRef<Animation | undefined>(undefined);
   const previewRef = useRef<string | null>(null);
   const latest = useRef({ spaces, active, select, onPreview });
   latest.current = { spaces, active, select, onPreview };
 
   useLayoutEffect(() => {
-    const behavior = preview || wasTrackpadPreview.current ? "instant" : "smooth";
-    wasTrackpadPreview.current = Boolean(trackpadPreview);
+    const id = preview ?? active;
+    const previous = previousSidebar.current;
+    const fromTrackpad = Boolean(trackpadPreview || previous.trackpad || trackpadCommit.current);
+    previousSidebar.current = { id, trackpad: Boolean(trackpadPreview) };
+    trackpadCommit.current = false;
+    if (id !== previous.id) {
+      slide.current?.cancel();
+      if (fromTrackpad && !keyboardPreview && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const items = latest.current.spaces;
+        const direction = Math.sign(items.findIndex(item => item.id === id) - items.findIndex(item => item.id === previous.id));
+        const list = navRef.current?.closest(".session-section")?.querySelector(".space-session-list");
+        if (list && direction) slide.current = list.animate([
+          { transform: `translateX(${direction * 10}px)` }, { transform: "translateX(0px)" },
+        ], { duration: 120, easing: "cubic-bezier(.2,.75,.25,1)" });
+      }
+    }
+    const behavior = preview || fromTrackpad ? "instant" : "smooth";
     const nav = navRef.current;
     if (!nav || nav.scrollWidth <= nav.clientWidth + 1) return;
     const target = nav.querySelector<HTMLElement>('[data-preview="true"]') ?? nav.querySelector<HTMLElement>('[aria-current="true"]');
@@ -88,7 +108,7 @@ export function SpaceSwitcher({ spaces, active, activity, preview: keyboardPrevi
     const left = target.offsetLeft, right = left + target.offsetWidth;
     if (left < nav.scrollLeft) nav.scrollTo({ left, behavior });
     else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollTo({ left: right - nav.clientWidth, behavior });
-  }, [active, preview, trackpadPreview, spaces.length]);
+  }, [active, preview, keyboardPreview, trackpadPreview, spaces.length]);
 
   useEffect(() => {
     let required = "";

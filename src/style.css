@@ -372,7 +372,6 @@ button.running-session-row[aria-current="true"] { background: var(--selected-bg)
   }
 }
 .session-section[data-trackpad-gesture] .space-item { transition: none; }
-.session-section[data-trackpad-gesture] .space-item[data-preview="true"] { width: min(100%, 10em); justify-content: flex-start; }
 .sidebar.is-rail .session-section[data-trackpad-gesture] .space-switcher { scroll-snap-type: none; }
 .nav-heading {
   display: flex;
