@@ -256,3 +256,35 @@ test("binary services start after subscription and drain encrypted frames before
   app.socket.connected = false;
   app.dispose();
 });
+
+test("binary launch preserves a command below the daemon limit but above the direct PTY line limit", async () => {
+  const key = await machineCipher(secret);
+  const app = new VeryHappy("fixture", async () => {});
+  const payload = "测试".repeat(240);
+  const command = "printf %s '" + payload + "'";
+  const fixture = await import("node:fs/promises");
+  const directory = await fixture.mkdtemp("/tmp/happiest-pty-line-");
+  const run = script => execFileSync("/bin/sh", ["-c", script], {
+    encoding: "utf8", env: { ...process.env, HOME: directory },
+  });
+  let line;
+  app.keys.set("mac", key);
+  app.socket.connected = true;
+  app.socket.emit = (_, message) => { line = message.data; };
+  app.rpc = async (_, method, args) => {
+    if (method === "bash") return { success: true, stdout: run(args.command) };
+    assert.equal(method, "open-terminal");
+    return { terminalId: "helper", mode: "snapshot", seq: 0, encStream: true, data: await key.seal("") };
+  };
+  try {
+    await app.handle("mac", { op: "open", terminalId: "helper", binary: true, command });
+    const launch = Buffer.from(await key.open(line), "base64");
+    assert.ok(launch.length < 1024);
+    assert.equal(run(launch.toString().trimEnd()), payload);
+    await assert.rejects(fixture.stat(directory + "/.happiest-launch-helper"), { code: "ENOENT" });
+  } finally {
+    app.socket.connected = false;
+    app.dispose();
+    await fixture.rm(directory, { recursive: true, force: true });
+  }
+});

@@ -206,14 +206,44 @@ impl AsyncWrite for ServiceStream {
 
 // The daemon supports text terminals. Frame binary data on an owned, temporary
 // terminal and wait for the service handshake before sending any input.
-impl Daemon {
-    pub async fn sftp(&self) -> Result<russh_sftp::client::SftpSession, SshError> {
-        let stream = self.service("files").await?;
-        tokio::time::timeout(Duration::from_secs(12), russh_sftp::client::SftpSession::new(stream))
-            .await.map_err(|_| "Very Happy 文件服务超时")?
-            .map_err(|e| format!("Very Happy SFTP: {e}").into())
+const SERVICE_START_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub struct MachineRelay {
+    pub daemon: Arc<Daemon>,
+    files: tokio::sync::Mutex<Option<FileSession>>,
+}
+
+struct FileSession {
+    sftp: Arc<russh_sftp::client::SftpSession>,
+    task: tokio::task::AbortHandle,
+}
+
+impl MachineRelay {
+    pub fn new(daemon: Arc<Daemon>) -> Self {
+        Self { daemon, files: Default::default() }
     }
 
+    pub async fn sftp(&self) -> Result<Arc<russh_sftp::client::SftpSession>, SshError> {
+        let mut files = self.files.lock().await;
+        if let Some(active) = files.as_ref().filter(|session| !session.task.is_finished()) {
+            return Ok(active.sftp.clone());
+        }
+        let stream = self.daemon.service("files").await?;
+        let task = stream.task.abort_handle();
+        let config = russh_sftp::client::Config {
+            request_timeout_secs: SERVICE_START_TIMEOUT.as_secs(), ..Default::default()
+        };
+        let session = tokio::time::timeout(SERVICE_START_TIMEOUT,
+            russh_sftp::client::SftpSession::new_with_config(stream, config)).await
+            .map_err(|_| "Very Happy SFTP 协议握手超时")?
+            .map_err(|e| format!("Very Happy SFTP: {e}"))?;
+        let sftp = Arc::new(session);
+        *files = Some(FileSession { sftp: sftp.clone(), task });
+        Ok(sftp)
+    }
+}
+
+impl Daemon {
     pub async fn preview(&self, host: &str, port: u16) -> Result<ServiceStream, SshError> {
         let host = if host == "localhost" { "127.0.0.1" } else { host };
         let address = host.parse::<std::net::IpAddr>().map_err(|_| "无效的预览地址")?;
@@ -298,8 +328,8 @@ impl Daemon {
             }
         });
         let service_stream = ServiceStream { pipe: local, task };
-        tokio::time::timeout(Duration::from_secs(10), handshake).await
-            .map_err(|_| format!("Very Happy {service}启动超时，请检查远端 Python 3 和 tmux。"))?
+        tokio::time::timeout(SERVICE_START_TIMEOUT, handshake).await
+            .map_err(|_| format!("Very Happy {service}在 30 秒内未收到远端服务就绪响应。"))?
             .map_err(|_| format!("Very Happy {service}启动前已退出，请检查远端 Python 3。"))??;
         Ok(service_stream)
     }
@@ -344,7 +374,7 @@ mod tests {
     #[tokio::test]
     async fn missing_sftp_is_reported_before_starting_the_file_protocol() {
         let client = fixture(&[b"HAPPIEST-NO-SFTP\r\n"]);
-        let Err(SshError::Message { message }) = client.sftp().await else { panic!("expected startup error") };
+        let Err(SshError::Message { message }) = MachineRelay::new(Arc::new(client)).sftp().await else { panic!("expected startup error") };
         assert!(message.contains("sftp-server"));
     }
 }

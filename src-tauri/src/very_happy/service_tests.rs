@@ -85,3 +85,20 @@ async fn file_preview_preserves_multiframe_binary_content() {
     assert_eq!(bytes.len(), payload.len());
     assert_eq!(bytes, payload);
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn concurrent_browsers_share_sftp_and_reopen_after_relay_exit() {
+    let relay = MachineRelay::new(Arc::new(pty_daemon()));
+    let (first, second) = tokio::join!(relay.sftp(), relay.sftp());
+    let first = first.unwrap();
+    assert!(Arc::ptr_eq(&first, &second.unwrap()));
+    let task = relay.files.lock().await.as_ref().unwrap().task.clone();
+    task.abort();
+    timeout(Duration::from_secs(2), async {
+        while !task.is_finished() { tokio::task::yield_now().await; }
+    }).await.unwrap();
+    let replacement = relay.sftp().await.unwrap();
+    assert!(!Arc::ptr_eq(&first, &replacement));
+    assert!(replacement.canonicalize(".").await.is_ok());
+}

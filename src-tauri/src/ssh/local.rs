@@ -112,7 +112,7 @@ pub(super) async fn sftp() -> Result<FileConnection, SshError> {
     Ok(FileConnection {
         _connection: None,
         _process: Some(child),
-        sftp,
+        sftp: Arc::new(sftp),
     })
 }
 

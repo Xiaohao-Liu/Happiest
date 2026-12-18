@@ -86,7 +86,7 @@ export class VeryHappy {
   constructor(token: string, private output: (id: string, data?: string) => Promise<void>) {
     this.socket = io("https://veryhappy.dev", {
       path: "/v1/updates", forceNew: true, transports: ["websocket"], autoConnect: false,
-      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.144", appState: "active" },
+      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.145", appState: "active" },
     });
     this.socket.on("terminal-output", (frame: Frame) => this.frame(frame));
     this.socket.on("terminal-exit", ({ machineId, terminalId }) => {
@@ -225,13 +225,18 @@ export class VeryHappy {
       if (this.streams.has(terminalId)) throw Error("Terminal already open");
       const stream: Stream = { machine, cols, rows, binary: !!request.binary, sequence: -1, early: [], writes: Promise.resolve(), owned: !request.existing && !!request.command };
       this.streams.set(terminalId, stream);
+      let stagedPath: string | undefined;
       try {
         let startupCommand = request.command ?? undefined;
-        if (startupCommand && (startupCommand.length > 2000 || /[\r\n]/.test(startupCommand))) {
-          // Anonymous CLI launches include cleanup traps and exceed the daemon's startup limit.
+        // A fresh direct PTY may still be in canonical mode. Darwin truncates
+        // a long input line at 1024 bytes before the shell can execute it.
+        const longCommand = startupCommand && (stream.binary
+          ? encoder.encode(startupCommand).length > 512 : startupCommand.length > 2000);
+        if (startupCommand && (longCommand || /[\r\n]/.test(startupCommand))) {
           const path = '"$HOME/.happiest-launch-' + terminalId + '"';
           await this.execute(machine, { ...request, command: "umask 077; set -C; cat > " + path,
             input: encode(encoder.encode(startupCommand)), timeout: 9000 });
+          stagedPath = path;
           startupCommand = "exec sh -c 'script=$(cat \"$1\") || exit 1; rm -f \"$1\"; exec sh -c \"$script\"' sh " + path;
         }
         const reply = await this.rpc(machine, "open-terminal", { terminalId, cols, rows,
@@ -247,7 +252,11 @@ export class VeryHappy {
         if (stream.binary && startupCommand) {
           await this.handle(machine, { ...request, op: "input", data: encode(encoder.encode(startupCommand + "\r")) });
         }
-      } catch (error) { this.end(terminalId); throw error; }
+      } catch (error) {
+        this.end(terminalId);
+        if (stagedPath) await this.bash(machine, "rm -f " + stagedPath, 5000).catch(() => {});
+        throw error;
+      }
     } else {
       const stream = this.streams.get(terminalId);
       if (!stream || stream.machine !== machine || !this.socket.connected) throw Error("Terminal closed");
