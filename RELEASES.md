@@ -2,11 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.2.150 — 2026-12-18
+## 0.2.150 — 2026-12-18 (synced)
 
 - Mac trackpad Space preview pills fit the title. The session list slides in 10 px over 120 ms as soon as the preview changes. Crossing another boundary replaces the slide, and releasing the trackpad switches the terminal immediately. Reduced Motion disables the slide.
 - The headless workspace suite checks title widths, forward and reverse slides, boundary jitter, reduced motion and terminal selection on release. The regression failed on 0.2.149. The workspace suite, shortcut suite, 40 JavaScript tests and frontend build passed.
-- Verified the ad-hoc signature of `dist-mobile/releases/0.2.150/Happiest.app` and archived it at `dist-mobile/releases/0.2.150/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because command-line tools are missing.
+- Packaged on Mac 2026-12-18. Frontend build and rules, 40 JavaScript tests, the Python Tied bridge, exchange and tmux client tests and 115 Rust library tests passed.
+- Artifacts. `dist-mobile/releases/0.2.150/Happiest.app` and `dist-mobile/releases/0.2.150/Happiest-Android-arm64.apk`. Mac ad-hoc and personal signatures verified. Android package `dev.happiest.prototype`, ARM64 ABI, versionCode 2150 and retained upgrade signer verified.
 
 ## 0.2.149 — 2026-12-18 (synced)
 
