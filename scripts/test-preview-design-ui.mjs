@@ -19,6 +19,7 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
     import './src/style.css';
     import { createRoot } from 'react-dom/client';
     import { setUiLanguage } from './src/ui-language';
+    import { PortLinkPrompt, loopbackLink } from './src/port-links';
     import { WebPreview } from './src/web-preview';
     import { AnnotationEditor } from './src/preview-annotation-notes';
     const floating = document.createElement('div');
@@ -36,6 +37,8 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
     const root = createRoot(host);
     window.mount = (key, standalone = false, width = 520, url = "http://localhost:5173/") => root.render(<aside className="detail-docked web-preview-docked" style={{ width, height: 760 }}>
       <WebPreview url={url} storageKey={key} standalone={standalone} close={() => window.closeCount = (window.closeCount || 0) + 1} /></aside>);
+    window.mountLink = () => root.render(<PortLinkPrompt machineId="remote" machineName="Fixture" link={loopbackLink("http://localhost:3000/mistake")}
+      onBusy={()=>{}} close={()=>{}} onOpen={async (url, destination, source)=>{native.opened={url, destination, source}}} onOpened={url=>native.remembered=url}/>);
     window.unmount = () => root.render(null);
     window.mount('tab-1');` } });
 const fixture = `
@@ -58,6 +61,8 @@ const fixture = `
       native.calls.push({ cmd, args });
       if (cmd === 'plugin:event|listen') { events.set(args.event, args.handler); return args.handler; }
       if (cmd === 'plugin:event|unlisten') return;
+      if (cmd === 'list_port_forwards') return [{id:'old',active:true,remoteHost:'localhost',remotePort:3000,localPort:4000}];
+      if (cmd === 'start_port_forward') return {...args, id:'new', active:true, localPort:4321};
       if (cmd === 'terminal_clipboard_write') {
         if (native.clipboardFailure) throw 'Clipboard unavailable';
         native.clipboard = args.text;
@@ -100,8 +105,11 @@ const fixture = `
           return shot();
         }
         if (args.action === 'send' || args.action === 'copy') {
-          if (args.action === 'send') native.sent.push(args.batch);
-          return { filled: args.action === 'send' && !native.fillFailure, omittedShots: 0,
+          if (args.batch.preparedId) {
+            if (args.batch.preparedId !== 'fixture-id' || args.batch.items) throw 'Unexpected upload';
+          } else native.saved = args.batch;
+          if (args.action === 'send') native.sent.push(native.saved);
+          return { preparedId: 'fixture-id', filled: args.action === 'send' && !native.fillFailure, omittedShots: 0,
             instruction: 'Apply the request in /fixture/.local/share/happiest/design/saved/request.md' };
         }
         return null;
@@ -134,6 +142,15 @@ try {
     await wait("!!document.querySelector('.preview-design-toggle:not(:disabled)')", 'preview ready');
     await read('localStorage.clear()');
     if (language === 'en' && theme === 'dark') {
+      const editAddress = async (value,key) => {
+        await read("document.querySelector('input.web-preview-address').focus()");
+        await cdp('Input.insertText',{text:value});
+        await cdp('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:key==='Enter'?13:27});
+      };
+      await editAddress('https://example.test/typo','Escape');
+      assert.equal(await read("document.querySelector('input.web-preview-address').value"), 'http://localhost:5173/');
+      await editAddress('https://example.test/fixed?q=1#part','Enter');
+      await wait("native.calls.some(c=>c.cmd==='web_preview_action'&&c.args.action==='navigate'&&c.args.url==='https://example.test/fixed?q=1#part')", 'corrected preview URL');
       await read('native.holdRead = true');
       await click('.preview-design-toggle');
       await wait('!!native.releaseRead', 'waiting on a page read');
@@ -221,9 +238,22 @@ try {
       assert.equal(await read("native.sent.length"), 0);
       assert.equal(await read("document.querySelectorAll('.preview-design li').length"), 2);
     }
+    if (!(language === 'en' && theme === 'dark')) await wait("!!document.querySelector('.preview-design-keep')", 'copy choices ready');
+    if (language === 'zh' && theme === 'light') {
+      await shoot('preview-design-copied');
+      await click('.preview-design-clear-copied');
+      await wait("!document.querySelector('.preview-design li')", 'clear copied notes on request');
+      assert.equal(await read("native.sent.length"), 0);
+      assert.deepEqual(errors, []);
+      continue;
+    }
+    if (language === 'en' && theme === 'dark') {
+      assert.equal(await read("!!document.querySelector('.preview-design-clear-copied')"), false, 'failed copy keeps drafts');
+    } else await click('.preview-design-keep');
     await wait("!!document.querySelector('.preview-design footer .primary:not(:disabled)')", 'copy is finished');
     await click('.preview-design footer .primary');
     await wait("native.sent.length === 1 && !document.querySelector('.preview-design li')", 'sent and cleared');
+    assert.equal(await read("native.calls.filter(c=>c.args.action==='send').at(-1).args.batch.preparedId"), 'fixture-id', 'reuse saved screenshots');
     const batch = await read('native.sent[0]');
     assert.equal(batch.target, 'k-review');
     assert.deepEqual(batch.items.map((item) => item.note), notes);
@@ -253,6 +283,22 @@ try {
       await read("native.stops = native.calls.filter(c => c.args.action === 'stop').length; document.querySelector('.preview-design-toggle').focus()");
       await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
       await wait("!!document.querySelector('.preview-design header button[aria-pressed=false]') && native.calls.filter(c => c.args.action === 'stop').length > native.stops", 'Escape in the app clears standalone selection');
+    }
+    if (language === 'en' && theme === 'dark') {
+      await read('mountLink()');
+      await wait("document.querySelector('form')?.textContent.includes('4000')", 'existing forward found');
+      const replaceUrl = async text => {
+        await read("document.querySelector('.forward-link-address').select()");
+        await cdp('Input.insertText',{text});
+      };
+      await replaceUrl('https://example.test');
+      await wait("document.querySelector('form .primary').disabled", 'prevent non-loopback forwarding');
+      await replaceUrl('http://localhost:3001/fixed?q=1#part');
+      await wait("!document.querySelector('form .primary').disabled && !document.querySelector('form').textContent.includes('4000')", 'match corrected port');
+      await click('form .primary');
+      await wait("native.remembered==='http://localhost:3001/fixed?q=1#part'", 'save corrected original URL');
+      assert.equal(await read('native.opened.url'),'http://localhost:4321/fixed?q=1#part');
+      assert.equal(await read('native.opened.source.forward.remotePort'),3001);
     }
     assert.deepEqual(errors, []);
     console.log(`preview design ${language}/${theme}: pick, notes, target search, close warning, restore and send ok`);

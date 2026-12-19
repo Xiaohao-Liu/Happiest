@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Copy, Crosshair, MousePointer2, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AnnotationNumber, type AnnotationAnchor } from "./preview-annotation-notes";
-import { limitDesignScreenshots, type DesignDelivery, type DesignItem } from "./dia-design";
+import { localPreviewDelivery, limitDesignScreenshots, type DesignDelivery, type DesignItem } from "./dia-design";
 import { htmlPagePath } from "./html-page";
 import { DesignTargetPicker } from "./design-target-picker";
 import type { DesignTarget } from "./design-targets";
@@ -83,6 +83,7 @@ export function usePreviewDesign({ id, ready, storageKey, address, title, surfac
   const [target, setTarget] = useState("");
   const [status, setStatus] = useState("");
   const [manualInstruction, setManualInstruction] = useState("");
+  const [copied, setCopied] = useState<PreviewDesignItem[]>([]);
   const prepared = useRef<{ target: string; address: string; items: PreviewDesignItem[]; delivery: DesignDelivery } | null>(null);
   const [busy, setBusy] = useState(false);
   const [capturing, setCapturing] = useState(0);
@@ -97,6 +98,8 @@ export function usePreviewDesign({ id, ready, storageKey, address, title, surfac
 
   useEffect(() => { saveDesign(localStorage, storageKey, items); }, [storageKey, items]);
   function setDrafts(next: PreviewDesignItem[]) {
+    setCopied([]);
+    prepared.current = null;
     queued.current = next;
     setItems(next);
   }
@@ -236,6 +239,7 @@ export function usePreviewDesign({ id, ready, storageKey, address, title, surfac
   useEffect(() => {
     if (lastAddress.current === address) return;
     lastAddress.current = address;
+    setCopied([]);
     setManualInstruction("");
     setStatus("");
     jump.current = "";
@@ -299,18 +303,28 @@ export function usePreviewDesign({ id, ready, storageKey, address, title, surfac
     setEditing("");
     hideNote();
     setManualInstruction("");
-    setStatus(uiText("正在保存批注…", "Saving notes…"));
+    setCopied([]);
+    const cached = prepared.current;
+    const same = cached?.target === target && cached.address === address && cached.items.length === pageItems.length &&
+      cached.items.every((item, index) => item === pageItems[index]);
+    const submit = (batch: unknown) => localPreviewDelivery
+      ? localPreviewDelivery({ batch, copyOnly: action === "copy" })
+      : call<DesignDelivery | { expired: true }>(action, { batch });
+    setStatus(action === "send" ? uiText("正在发送批注…", "Sending notes…")
+      : same ? uiText("正在复制指令…", "Copying instruction…") : uiText("正在保存批注…", "Saving notes…"));
     try {
-      const cached = prepared.current;
-      let delivery: DesignDelivery;
-      if (action === "copy" && cached?.target === target && cached.address === address &&
-        cached.items.length === pageItems.length && cached.items.every((item, index) => item === pageItems[index])) {
-        delivery = cached.delivery;
-      } else {
+      let delivery: DesignDelivery | undefined;
+      if (same && action === "copy") delivery = cached.delivery;
+      else if (same && cached.delivery.preparedId) {
+        const result = await submit({ target, preparedId: cached.delivery.preparedId });
+        if (!("expired" in result)) delivery = { ...result, omittedShots: cached.delivery.omittedShots };
+      }
+      if (!delivery) {
         const limited = limitDesignScreenshots(pageItems);
         const omitted = pageItems.filter(({ shot }, index) => shot && !limited[index].shot).length;
-        delivery = await call<DesignDelivery>(action, { batch: previewDesignBatch(target, { url: address, title }, limited) });
-        delivery.omittedShots += omitted;
+        const result = await submit(previewDesignBatch(target, { url: address, title }, limited));
+        if ("expired" in result) throw uiText("请重新保存批注。", "Save the notes again.");
+        delivery = { ...result, omittedShots: result.omittedShots + omitted };
         prepared.current = { target, address, items: pageItems, delivery };
       }
       const warning = delivery.omittedShots
@@ -319,20 +333,20 @@ export function usePreviewDesign({ id, ready, storageKey, address, title, surfac
       if (action === "copy") {
         try {
           await invoke("terminal_clipboard_write", { text: delivery.instruction });
+          if (lastAddress.current === address) setCopied(pageItems.filter(item => queued.current.includes(item)));
           setStatus(uiText("已复制指令。粘贴到目标会话后按回车。", "Instruction copied. Paste it into the target session and press Enter.") + warning);
         } catch {
           setManualInstruction(delivery.instruction);
           setStatus(uiText("请手动复制下方指令，粘贴到目标会话后按回车。", "Copy the instruction below, paste it into the target session, and press Enter.") + warning);
         }
       } else if (delivery.filled) {
-        const sent = new Set(pageItems.map(({ uid }) => uid));
-        setDrafts(queued.current.filter(({ uid }) => !sent.has(uid)));
+        setDrafts(queued.current.filter(item => !pageItems.includes(item)));
         setStatus(uiText("已写入要求，并在目标会话终端填入说明；按回车提交。", "Request written and filled into the target terminal; press Enter there to submit.") + warning);
       } else {
         setStatus(uiText("批注已保存，终端暂时无法填入。用「复制指令」手动提交。", "Notes saved. The terminal could not accept input. Use Copy instruction to submit manually.") + warning);
       }
     } catch (error) {
-      setStatus(typeof error === "string" ? error : uiText("未能保存批注。", "Could not save notes."));
+      setStatus(error instanceof Error ? error.message : typeof error === "string" ? error : uiText("未能保存批注。", "Could not save notes."));
     } finally {
       setBusy(false);
     }
@@ -405,6 +419,13 @@ export function usePreviewDesign({ id, ready, storageKey, address, title, surfac
         </button>
       </footer>
       {status && <p className="preview-design-status" role="status">{status}</p>}
+      {copied.length > 0 && <div className="preview-design-choice">
+        <button type="button" className="preview-design-keep" onClick={() => setCopied([])}>{uiText("保留批注", "Keep notes")}</button>
+        <button type="button" className="preview-design-clear-copied" onClick={() => {
+          setDrafts(queued.current.filter(item => !copied.includes(item)));
+          setStatus(uiText("已清空复制的批注。", "Copied notes cleared."));
+        }}>{uiText("清空已复制的批注", "Clear copied notes")}</button>
+      </div>}
       {manualInstruction && <input className="preview-design-instruction" aria-label={uiText("批注指令", "Annotation instruction")}
         value={manualInstruction} readOnly onFocus={(event) => event.currentTarget.select()} />}
     </section>,

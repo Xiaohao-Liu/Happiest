@@ -27,6 +27,7 @@ import { TerminalContextMenu } from "./terminal-clipboard";
 import { RetainedSpaceViews, useRetainedSpaceFocus, useRetainedSpaceScroll, useSpaceState } from "./retained-space";
 import { useRestoreSpaceTerminals } from "./space-terminal-restore";
 import { runWorkspaceOperation } from "./workspace-operation";
+import { TerminalPool, terminalStream, type TerminalEvent } from "./terminal-pool";
 import { fitTerminalPane, sessionDragType, slots, TerminalDeck, TerminalPaneView, useTerminalLayout, useTerminalPanes, type Slot, type TerminalPane } from "./terminal-deck";
 import { broadcastSharedSync, currentWindowLabel, openNewWorkbenchWindow, PaneTakenOverlay, useMultiWindowBridge, windowStorageKey } from "./multi-window";
 import { createSharedSyncGuard, serializeSharedSpaces, stripActiveSpace, writePerWindowActiveSpace } from "./shared-sync";
@@ -154,7 +155,7 @@ const interfaceScaleKey = "happiest.hdInterfaceScale";
 const defaultMobileLayout = import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT === "hd" || import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT === "phone"
   ? import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT
   : Math.min(screen.width, screen.height) >= 600 ? "hd" : "phone";
-type TerminalEvent = { kind: "data"; data: string } | { kind: "closed" };
+
 type TemporaryShell = { id: string; machine: Profile; space: string; screen: string; pending: string[]; pendingSize: number; agent?: Agent; cwd?: string };
 type Login = { method: "interactive" } | { method: "password"; password: string } | { method: "key"; privateKey: string; passphrase: string };
 
@@ -571,7 +572,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }, []);
 
   const sidebarScroll = useRetainedSpaceScroll(sidebarSpaceId, spaceIds);
-  const terminalCache = useRef(new Map<string, { screen: string; cols: number; rows: number }>());
+  const [terminals] = useState(() => new TerminalPool());
   const controlBusy = useRef(false);
   const controlRevision = useRef(0);
   const initialLoads = useRef(new Map<string, Promise<SessionListing | undefined>>());
@@ -665,7 +666,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     });
     if (inspector?.session && removedKeys.has(sessionKey(inspector.session))) closeInspector();
     for (const key of removedKeys) {
-      terminalCache.current.delete(key);
+      terminals.snapshots.delete(key);
+      void terminals.discard(key);
       sessionBrowsing.current.delete(key);
       sessionInspectors.current.delete(key);
     }
@@ -678,6 +680,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }, [spaces.sessionRemovals, syncMacProfileId]);
 
   useEffect(() => {
+    terminals.prune((key, pane) => sessionSpace(spaces, key) !== pane.homeSpace || archivedKey(spaces, key));
     for (const pane of allPanes) {
       const session = pane.state.current.selected;
       if (session && sessionSpace(spaces, sessionKey(session)) !== pane.homeSpace) void detachTerminal(true, false, pane).catch(() => {});
@@ -725,6 +728,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }, [listings, removalsReady, syncedSessionData.pendingLegacyRemovalKeys, syncMacProfileId]);
   const profile = profiles.find((candidate) => endpointId(candidate) === endpointId(endpoint));
   useVeryHappy(supportsVeryHappy, machines => {
+    terminals.prune((_, __, machine) => !!machine.veryHappy);
     setProfiles(current => [...current.filter(m => !m.veryHappy), ...machines]);
     setListings(current => Object.fromEntries(Object.entries(current).filter(([id]) => !id.startsWith("vh:"))));
     if (!machines.length && connectedMachine?.veryHappy) setConnectedMachine(null);
@@ -1189,7 +1193,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const surfaceOptions = {
     mac: nativeChrome, fontSize, theme: terminalThemes[effectiveTheme],
     clipboard: () => clipboardEnabled.current, webgl: androidClient && isTauri() && anyTerminal && showTerminal,
-    dispose: (pane: WorkspacePane) => { cacheTerminal(pane); saveTemporaryScreen(pane); const attachment = pane.active.current; pane.active.current = null; if (attachment && attachment.id !== liveTemporary.current?.id) void invoke("detach", { attachmentId: attachment.id }).catch(() => {}); const key = attachment?.sessionKey ?? (pane.state.current.selected ? sessionKey(pane.state.current.selected) : undefined); if (key) ownership.release(pane.address, key); },
+    dispose: (pane: WorkspacePane) => { terminals.prune((_, owner) => owner === pane); cacheTerminal(pane); saveTemporaryScreen(pane); const attachment = pane.active.current; pane.active.current = null; if (attachment && attachment.id !== liveTemporary.current?.id) void invoke("detach", { attachmentId: attachment.id }).catch(() => {}); const key = attachment?.sessionKey ?? (pane.state.current.selected ? sessionKey(pane.state.current.selected) : undefined); if (key) ownership.release(pane.address, key); },
     onData: sendKey, browse: browseTerminal, type: typeInTerminal, link: terminalLink,
     bell: (pane: WorkspacePane) => {
       const attachment = pane.active.current;
@@ -1502,6 +1506,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const onMachine = (key: string) => {
       try { return (JSON.parse(key) as [string, string])[0] === id; } catch { return false; }
     };
+    terminals.prune(onMachine);
     for (const pane of allPanes) if (pane.active.current && endpointId(pane.active.current.machine) === id) await detachTerminal(false, false, pane);
     if (connectedMachine && endpointId(connectedMachine) === id) setConnectedMachine(null);
     if (inspector && endpointId(inspector.machine) === id) closeInspector();
@@ -1609,18 +1614,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   });
 
   function cacheTerminal(pane = focusedPaneRef.current) {
-    const { terminal, active, serializer } = pane;
-    const { selected } = pane.state.current;
-    const xterm = terminal.current;
-    if (!selected || !xterm || !active.current?.painted || !serializer.current) return;
-    const key = sessionKey(selected);
-    if (sharedSpacesRef.current.sessionRemovals?.includes(key)) return;
-    const saved = serializer.current.serialize({ scrollback: 200, excludeModes: true });
-    const cache = terminalCache.current;
-    cache.delete(key);
-    if (saved.length > 512_000) return;
-    cache.set(key, { screen: saved, cols: xterm.cols, rows: xterm.rows });
-    if (cache.size > 8) cache.delete(cache.keys().next().value!);
+    terminals.snapshot(pane, sharedSpacesRef.current.sessionRemovals);
   }
 
   async function openTerminal(
@@ -1660,11 +1654,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         }
       }
     }
-    const oldAttachment = active.current;
-    const xterm = terminal.current;
-    if (!xterm) return;
+    const previousTerminal = terminal.current;
+    if (!previousTerminal) return;
     if (session && forceClaim) revealTiedMember(session);
-    xterm.blur();
+    previousTerminal.blur();
     if (shellMachine && liveTemporary.current) {
       if (ephemeral || liveTemporary.current.agent || endpointId(liveTemporary.current.machine) !== endpointId(shellMachine)) {
         const previous = liveTemporary.current;
@@ -1680,16 +1673,36 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
     if (shellMachine && active.current) await detachTerminal(true, false, pane);
     if (session && liveTemporary.current && liveTemporary.current.id === active.current?.id) {
-      await new Promise<void>((resolve) => xterm.write("", resolve));
+      await new Promise<void>((resolve) => previousTerminal.write("", resolve));
       saveTemporaryScreen(pane);
     }
     if (focusedPaneRef.current === pane) restoreSessionInspector(session);
     await touchControls.current?.leave()?.catch(() => {});
     touchControls.current?.reset();
-    cacheTerminal(pane);
     stopBrowsing(pane);
-    if (oldAttachment?.managed) await invoke("detach", { attachmentId: oldAttachment.id }).catch(() => {});
-    const cached = session && terminalCache.current.get(sessionKey(session));
+    function opened() {
+      if (session) agentCompletions.review(sessionKey(session));
+      if (session && !session.machine.local && !sharedSpacesRef.current.sessionRemovals?.includes(sessionKey(session))) {
+        const { machineId, id, agentSessionId, title, cwd, agent, createdAt } = session;
+        const entry = { machineId, id, agentSessionId, title, cwd, agent, createdAt, lastOpenedAt: Date.now() };
+        setRecent((current) => [entry, ...current.filter((item) => sessionKey(item) !== sessionKey(entry))].slice(0, 64));
+      }
+    }
+    const warm = await terminals.switchTo(pane, nativeChrome && session && !session.machine.syncMac ? session : null,
+      ownership.release, () => cacheTerminal(pane));
+    const xterm = terminal.current;
+    if (!xterm) return;
+    pane.set("space", paneSpace);
+    pane.set("selected", session);
+    pane.set("temporary", shellMachine);
+    pane.set("readOnly", warm ? false : viewOnly);
+    setShowTerminal(true, pane.homeSpace);
+    if (warm) {
+      pane.set("link", "live");
+      opened();
+      return;
+    }
+    const cached = session && terminals.snapshots.get(sessionKey(session));
     const reset = "\x1b[?1049l\x1bc";
     const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
     const shell = shellMachine
@@ -1702,12 +1715,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     active.current = { id, machine: ("machineId" in target ? target.machine : target), readOnly: viewOnly, ready: false, painted: false, managed: Boolean(session),
       sessionKey: session ? sessionKey(session) : undefined,
       sharedCols: mobileClient && viewOnly ? session?.windowCols ?? undefined : undefined };
-    pane.set("space", paneSpace);
-    pane.set("selected", session);
-    pane.set("temporary", shellMachine);
-    pane.set("readOnly", viewOnly);
     pane.set("link", "opening");
-    setShowTerminal(true, pane.homeSpace);
     xterm.write(reset);
     let showingSnapshot = false;
     if (cached && cached.cols === xterm.cols && cached.rows === xterm.rows) {
@@ -1717,52 +1725,33 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     if (terminalElement.current?.parentElement) terminalElement.current.parentElement.scrollLeft = 0;
 
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (active.current?.id !== id || terminal.current !== xterm) return;
     fitTerminal(pane);
 
     const events = new Channel<TerminalEvent>();
-    events.onmessage = (event) => {
-      if (shell && liveTemporary.current?.id !== id) return;
-      if (shell && event.kind === "closed") {
+    events.onmessage = terminalStream(terminals, pane, id, session, shell, liveTemporary, showingSnapshot ? reset : "", () => {
+      if (shell) {
         liveTemporary.current = null;
         setTemporaryShell(null);
       }
-      if (shell && event.kind === "data" && active.current?.id !== id) {
-        const buffer = liveTemporary.current!;
-        buffer.pending.push(event.data);
-        buffer.pendingSize += event.data.length;
-        while (buffer.pendingSize > 1_000_000 && buffer.pending.length) {
-          buffer.pendingSize -= buffer.pending.shift()!.length;
-        }
-        return;
-      }
       if (active.current?.id !== id) return;
-      if (event.kind === "closed") {
-        touchControls.current?.reset();
-        active.current = null;
-        if (shellMachine) {
-          xterm.reset();
-          pane.set("temporary", null);
-          if (!paneBank.groups.get(pane.homeSpace)?.panes.some((item) => item.active.current)) setShowTerminal(false, pane.homeSpace);
-          pane.set("link", "idle");
-        } else {
-          pane.set("link", "closed");
-          if (session) {
-            const revision = controlRevision.current;
-            void listMachineSessions(session.machineId).then((listing) => {
-              if (revision === controlRevision.current) updateListing(session.machineId, listing);
-            }).catch(() => {});
-          }
-        }
+      touchControls.current?.reset();
+      active.current = null;
+      if (shellMachine) {
+        xterm.reset();
+        pane.set("temporary", null);
+        if (!paneBank.groups.get(pane.homeSpace)?.panes.some((item) => item.active.current)) setShowTerminal(false, pane.homeSpace);
+        pane.set("link", "idle");
       } else {
-        if (showingSnapshot) {
-          xterm.write(reset);
-          showingSnapshot = false;
+        pane.set("link", "closed");
+        if (session) {
+          const revision = controlRevision.current;
+          void listMachineSessions(session.machineId).then((listing) => {
+            if (revision === controlRevision.current) updateListing(session.machineId, listing);
+          }).catch(() => {});
         }
-        xterm.write(Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0)), () => {
-          if (active.current?.id === id) active.current.painted = true;
-        });
       }
-    };
+    });
 
     try {
       if (session && verify) {
@@ -1771,7 +1760,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           ? await macTerminal<TerminalState>("state", { sessionId: session.id })
           : await invoke<TerminalState>("session_terminal_state", { machineId: session.machineId, sessionId: session.id });
         if (!latest) {
-          terminalCache.current.delete(sessionKey(session));
+          terminals.snapshots.delete(sessionKey(session));
           throw new Error(uiText("会话已退出或不存在。", "The remote session has exited or no longer exists."));
         }
         if (active.current?.id !== id) return;
@@ -1803,12 +1792,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           void invoke("terminal_resize", { attachmentId: id, cols: xterm.cols, rows: xterm.rows }).catch(() => {});
         }
         pane.set("link", "live");
-        if (session) agentCompletions.review(sessionKey(session));
-        if (session && !session.machine.local && !sharedSpacesRef.current.sessionRemovals?.includes(sessionKey(session))) {
-          const { machineId, id, agentSessionId, title, cwd, agent, createdAt } = session;
-          const entry = { machineId, id, agentSessionId, title, cwd, agent, createdAt, lastOpenedAt: Date.now() };
-          setRecent((current) => [entry, ...current.filter((item) => sessionKey(item) !== sessionKey(entry))].slice(0, 64));
-        }
+        opened();
       }
     } catch (error) {
       if (shell && liveTemporary.current?.id === id) {
@@ -1905,7 +1889,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       if (session.machine.syncMac) await macTerminal("resume", { sessionId: session.id, saved });
       else await invoke("resume_exited_session", { machineId: session.machineId, sessionId: session.id, saved });
       if (pane.active.current?.sessionKey === key) await detachTerminal(false, false, pane);
-      terminalCache.current.delete(key);
+      terminals.snapshots.delete(key);
+      void terminals.discard(key);
       const listing = await refreshMachine(session.machineId);
       const resumed = listing.sessions.find((item) => item.id === session.id);
       if (!resumed || resumed.exited) {
@@ -2090,6 +2075,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       await removeTiedMember(key);
       if (machine.syncMac) await macTerminal("end", { sessionId });
       else await invoke("end_session", { machineId, sessionId });
+      await terminals.discard(key);
       for (const pane of allPanes) if (pane.state.current.selected && sessionKey(pane.state.current.selected) === key) await detachTerminal(false, false, pane).catch(() => {});
       updateSpaces((current) => pruneRemovedSessions(current, [key]));
       forgetSessionGit([key]);
@@ -2346,6 +2332,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     ? { ...space, name: uiText("默认空间", "Default space") } : space);
   const activeSpaceName = displaySpaces.find((space) => space.id === activeSpace.id)?.name ?? activeSpace.name;
   const archives = useSessionArchives({ spaces, profiles, details: displayDetails, showBoard: () => setShowTerminal(true), update: updateSpaces, activate: focusSpace, detach: async (keys) => {
+    await Promise.all(keys.map(key => terminals.discard(key)));
     for (const pane of allPanes) if (pane.state.current.selected && keys.includes(sessionKey(pane.state.current.selected))) await detachTerminal(false, false, pane).catch(() => {});
   } });
   const archiveSession = (session: WorkspaceSession) => archives.request({ ...session, title: titleOf(session) }, tiedByKey.get(sessionKey(session)));
@@ -4373,8 +4360,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         <Dialog title={uiText("打开机器上的本地服务", "Open a localhost service on the machine")} busy={openingPortLink} close={() => setPortLink(null)}>
           <PortLinkPrompt machineId={endpointId(portLink.machine)} machineName={machineName(portLink.machine)} link={portLink.link}
             onBusy={setOpeningPortLink} close={() => setPortLink(null)} onOpen={nativeChrome ? (url, destination, source) =>
-              previews.open(url, destination, { ...source, session: portLink.session, originalUrl: portLink.link.url, forwardedUrl: url }) : undefined}
-            onOpened={() => { if (portLink.session) rememberOutput(portLink.session, { kind: "web", target: portLink.link.url }); }} />
+              previews.open(url, destination, { ...source, session: portLink.session }) : undefined}
+            onOpened={url => { if (portLink.session) rememberOutput(portLink.session, { kind: "web", target: url }); }} />
         </Dialog>
       )}
 

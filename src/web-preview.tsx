@@ -367,7 +367,32 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
     <header onPointerEnter={() => syncHistory.current?.()} onFocusCapture={() => syncHistory.current?.()} className="web-preview-controls" data-tauri-drag-region={standalone ? "" : undefined}>
       {tool(uiText("后退", "Go back"), "back", ArrowLeft)}
       {tool(uiText("前进", "Go forward"), "forward", ArrowRight)}
-      <span className="web-preview-address" title={file ?? address} data-tauri-drag-region={standalone ? "" : undefined}>{file?.split("/").at(-1) ?? address}</span>
+      {file ? <span className="web-preview-address" title={file}>{file.split("/").at(-1) ?? file}</span> :
+        <input className="web-preview-address" key={address} defaultValue={address} title={address}
+          aria-label={uiText("编辑网址，回车打开", "Edit URL and press Enter")} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+          onFocus={event => event.currentTarget.select()}
+          onBlur={event => { event.currentTarget.value = address; }}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
+            const input = event.currentTarget;
+            if (event.key === "Escape") { event.stopPropagation(); setError(""); input.blur(); }
+            if (event.key !== "Enter" || busy) return;
+            event.preventDefault();
+            let next: URL;
+            try {
+              next = new URL(input.value.trim());
+              if (!/^https?:$/.test(next.protocol) || next.username || next.password) throw Error();
+            } catch {
+              setError(uiText("请输入有效的 HTTP 或 HTTPS 网址。", "Enter a valid HTTP or HTTPS URL."));
+              return;
+            }
+            input.blur();
+            design.stop();
+            setError("");
+            setBusy(true);
+            void invoke("web_preview_action", { id, action: "navigate", url: next.href })
+              .catch(error => setError(failure(error))).finally(() => setBusy(false));
+          }} />}
       {design.button}
       {file && tool(uiText("下载文件", "Download file"), "download", Download)}
       {tool(uiText("刷新网页", "Refresh page"), "refresh", RefreshCw)}
