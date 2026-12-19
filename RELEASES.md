@@ -2,6 +2,28 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.158 — 2026-12-19
+
+- The Space credit bar shows the percentage remaining. A metered budget of 10,000 used out of 10,000 displays an empty bar, with used and total shown in the popover.
+- Docked and standalone web previews can navigate back and forward through their native WebKit history. On macOS 14 and later, web pages share a persistent Happiest preview profile for site sign-ins. Local HTML previews use ephemeral storage. Open in Dia sends the current HTTP or HTTPS URL to Dia for sites that need the existing Dia session.
+- The workbench regression suite verified partial and exhausted credit meters, history button state and routing the selected URL to Dia. An offscreen WKWebView test using a loopback site verified back, forward and sign-in persistence across views in a named store. No live Google account or Dia login was used.
+- Frontend build, 117 Rust library tests and 44 JavaScript tests passed. Verified the ad-hoc signed Mac app at `dist-mobile/releases/0.2.158/Happiest.app` and archived it at `dist-mobile/releases/0.2.158/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because command-line tools are missing.
+
+## 0.2.157 — 2026-12-19
+
+- Agent rotation copies the source agent and native session ID. The draft points the next agent to the source history and supplies a read-only tmux command for the source pane. If the CLI has not reported a native ID, the source pane still identifies the running session.
+- Rotation joins the source Tied group or creates a group for the pair. The editable default name uses the source member name plus “Next” (“接力” in Chinese). Subsequent rotations get numbered names. Directed groups add a route from the source to its successor.
+- Space quota badges show remaining five-hour quota on the outside and remaining weekly quota on the inside. A separate bar shows monthly credit use when Codex or Claude reports a measurable budget. The popover lists readings per machine.
+- Includes the Very Happy port-forwarding fix from the local 0.2.156 build. Verified with 117 Rust tests, 44 JavaScript tests, Tied join/spawn and credit parser fixtures, the headless workbench suite, and a read-only capture of an isolated tmux source pane. No live model turn was submitted.
+- Packaged the macOS build at `dist-mobile/releases/0.2.157/Happiest.app` and `dist-mobile/releases/0.2.157/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because command-line tools are missing.
+
+## 0.2.156 — 2026-12-19
+
+- A Very Happy port forward now uses one long-lived terminal to carry independent TCP connections to its loopback target. Refused connections leave the relay available, and a disconnected relay backs off before restarting. Stopping the listener releases the helper.
+- The listener regression ran 500 loopback connections with up to 24 in flight and large binary responses after TCP half-close. The shipped Python helper ran over pipes; instrumentation counted one terminal open and verified closure on stop. On 0.2.155 the same fixture needed three terminal opens for three connections. A second test covered target refusal and relay restart.
+- All 44 JavaScript tests passed. After recovering the local PTY pool, 117 Rust tests passed (27 ignored). An interactive shell opened through the live Very Happy 0.2.280 relay and returned the expected command output. Six independent HTTP requests to loopback port 8000 returned HTTP 200 through one multiplexed terminal. Android packaging stopped at SDK initialization because command-line tools are missing.
+- macOS debug artifacts: `dist-mobile/releases/0.2.156/Happiest.app` and `dist-mobile/releases/0.2.156/Happiest-macOS.zip`.
+
 ## 0.2.155 — 2026-12-19
 
 - Dia Browser 1.3.2 waits for the selected CLI to accept the design draft before clearing the annotations. The connector returns the workbench error if staging fails. Each workbench collects requests for its available targets, and a batch can only be collected once. Reload Dia Browser in Dia's extensions page after updating Happiest.

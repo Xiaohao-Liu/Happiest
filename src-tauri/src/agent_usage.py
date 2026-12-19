@@ -74,13 +74,13 @@ def quota_window(used, minutes, resets):
     }
 
 
-def codex_credit_amount(value):
-    if not isinstance(value, str) or not 0 < len(value) <= 40:
+def credit_amount(value):
+    if type(value) not in (int, float) and not (isinstance(value, str) and 0 < len(value) <= 40):
         return None
     try:
         amount = float(value)
         return amount if math.isfinite(amount) and 0 <= amount <= 2**53 - 1 else None
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -110,11 +110,13 @@ def codex_limits(result):
         if credits is None and isinstance(value, dict) and type(value.get("hasCredits")) is bool and type(value.get("unlimited")) is bool:
             balance = value.get("balance")
             credits = {"hasCredits": value["hasCredits"], "unlimited": value["unlimited"],
-                       "balance": balance if codex_credit_amount(balance) is not None else None}
+                       "balance": str(balance) if credit_amount(balance) is not None else None}
         value = snapshot.get("individualLimit")
         if monthly is None and isinstance(value, dict):
-            used, limit = (codex_credit_amount(value.get(field)) for field in ("used", "limit"))
+            used, limit = (credit_amount(value.get(field)) for field in ("used", "limit"))
             remaining = value.get("remainingPercent")
+            if used is not None and limit and remaining is None:
+                remaining = max(0, 100 - used / limit * 100)
             if used is not None and limit is not None and type(remaining) in (int, float) and 0 <= remaining <= 100:
                 resets = quota_window(0, None, value.get("resetsAt"))["resetsAt"]
                 monthly = {"used": used, "limit": limit, "remainingPercent": remaining, "resetsAt": resets}
@@ -168,6 +170,17 @@ def claude_windows(limits):
     return windows
 
 
+def claude_reading(limits, source, observed):
+    windows = claude_windows(limits)
+    result = {"source": source, "observedAt": observed, "windows": windows}
+    extra = limits.get("extra_usage") if isinstance(limits, dict) else None
+    if isinstance(extra, dict) and extra.get("is_enabled") is True:
+        used, limit = (credit_amount(extra.get(field)) for field in ("used_credits", "monthly_limit"))
+        if used is not None and limit:
+            result["creditUsedPercent"] = min(100, used / limit * 100)
+    return result if windows or "creditUsedPercent" in result else None
+
+
 def cached_claude_quota():
     override = os.environ.get("CLAUDE_CONFIG_DIR")
     config = os.path.expanduser(os.path.join(override, ".claude.json") if override else "~/.claude.json")
@@ -180,9 +193,7 @@ def cached_claude_quota():
         fetched = usage.get("fetchedAtMs")
         if type(fetched) not in (int, float) or not 0 <= time.time() - fetched / 1000 < 3600:
             return None
-        windows = claude_windows(usage.get("utilization"))
-        if windows:
-            return {"source": "cache", "observedAt": int(fetched / 1000), "windows": windows}
+        return claude_reading(usage.get("utilization"), "cache", int(fetched / 1000))
     except (OSError, ValueError, AttributeError, RecursionError):
         pass
     return None
@@ -205,15 +216,15 @@ def claude_quota(refresh):
         if control("happiest-init", {"subtype": "initialize"}) is None:
             return []
         report = control("happiest-usage", {"subtype": "get_usage", "skip_behaviors": True}) or {}
-        return claude_windows(report.get("rate_limits"))
+        return claude_reading(report.get("rate_limits"), "cli", int(time.time()))
 
     try:
-        windows = query_cli([
+        reading = query_cli([
             executable, "--print", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--no-session-persistence", "--safe-mode", "--tools", "",
         ], query)
-        if windows:
-            return {"source": "cli", "observedAt": int(time.time()), "windows": windows}
+        if reading:
+            return reading
     except (OSError, ValueError, AttributeError, RecursionError):
         pass
     return cached_claude_quota()

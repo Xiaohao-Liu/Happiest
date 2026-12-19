@@ -1376,6 +1376,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             web_preview::web_preview_action,
             #[cfg(target_os = "macos")]
+            web_preview::web_preview_history,
+            #[cfg(target_os = "macos")]
             web_preview_design::web_preview_design,
             #[cfg(target_os = "macos")]
             space_keys::set_space_preview_keys,

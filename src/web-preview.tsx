@@ -1,4 +1,4 @@
-import { ChevronRight, Compass, Download, Minus, PanelRightOpen, Pin, RefreshCw, SquareArrowOutUpRight, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronRight, Compass, Download, Minus, PanelRightOpen, Pin, RefreshCw, SquareArrowOutUpRight, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -183,6 +183,27 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
+  const [[canBack, canForward], setHistory] = useState<[boolean, boolean]>([false, false]);
+  const syncHistory = useRef<() => void>(undefined);
+  useEffect(() => {
+    setHistory([false, false]);
+    if (!ready) return;
+    let live = true, pending = false;
+    async function update() {
+      if (pending || document.hidden || !area.current?.getClientRects().length) return;
+      pending = true;
+      try {
+        const [back, forward] = await invoke<[boolean, boolean]>("web_preview_history", { id });
+        if (live) setHistory(previous => previous[0] === back && previous[1] === forward ? previous : [back, forward]);
+      } catch { /* The native view may be closing or awaiting its first layout. */ }
+      finally { pending = false; }
+    }
+    syncHistory.current = update;
+    void update();
+    // Same-document navigations can change WKWebView history without a page-load event.
+    const timer = window.setInterval(update, 1500);
+    return () => { live = false; clearInterval(timer); syncHistory.current = undefined; };
+  }, [ready, id]);
   const [pinned, setPinned] = useState(false);
   const [title, setTitle] = useState<string>();
   const design = usePreviewDesign({ id, ready, address, title, storageKey: storageKey ?? getCurrentWebview().label,
@@ -192,6 +213,7 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
   usePreviewEvents<[string, string]>("web-preview-page", ([source, current]) => {
     if (source !== id) return;
     setAddress(current);
+    syncHistory.current?.();
     onNavigate?.(current);
   });
   usePreviewEvents<[string, string, string]>("web-preview-title", ([source, current, title]) => {
@@ -293,10 +315,10 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
 
   useEffect(() => { if (activation !== undefined) relayout.current?.(); }, [activation]);
 
-  async function act(action: "refresh" | "download" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
+  async function act(action: "back" | "forward" | "dia" | "refresh" | "download" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
     if (busy) return;
-    if (["close", "browser", "window", "dock"].includes(action) && !design.confirmClose()) return;
-    if (action !== "pin" && action !== "unpin" && action !== "download") design.stop();
+    if (["back", "forward", "close", "browser", "window", "dock"].includes(action) && !design.confirmClose()) return;
+    if (action !== "pin" && action !== "unpin" && action !== "download" && action !== "dia") design.stop();
     if (action === "close" && !standalone) {
       close?.();
       return;
@@ -313,7 +335,10 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
     setBusy(true);
     setError("");
     try {
-      if (action === "window") {
+      if (action === "back" || action === "forward") {
+        await invoke("web_preview_history", { id, direction: action });
+        syncHistory.current?.();
+      } else if (action === "window") {
         onPopOut?.(await openWebPreviewWindow(address, source, id));
       } else {
         await invoke("web_preview_action", { id, action, url: address });
@@ -332,14 +357,16 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
 
   function tool(name: string, action: Parameters<typeof act>[0], Icon: typeof X, pressed?: boolean) {
     const shortcut = action === "refresh" ? binding : undefined;
-    return <button type="button" className="icon-button" aria-label={name} title={shortcut ? name + " · " + shortcutText(shortcut) : name} disabled={busy}
+    return <button type="button" className="icon-button" aria-label={name} title={shortcut ? name + " · " + shortcutText(shortcut) : name} disabled={busy || (action === "back" && !canBack) || (action === "forward" && !canForward)}
       data-preview-refresh={action === "refresh" ? "" : undefined} aria-keyshortcuts={shortcutAria(shortcut)}
       aria-pressed={pressed} onClick={() => void act(action)}><Icon aria-hidden="true" /></button>;
   }
 
   const file = htmlPagePath(address);
   return <section className="web-preview" aria-label={uiText("网页预览", "Web preview")}>
-    <header className="web-preview-controls" data-tauri-drag-region={standalone ? "" : undefined}>
+    <header onPointerEnter={() => syncHistory.current?.()} onFocusCapture={() => syncHistory.current?.()} className="web-preview-controls" data-tauri-drag-region={standalone ? "" : undefined}>
+      {tool(uiText("后退", "Go back"), "back", ArrowLeft)}
+      {tool(uiText("前进", "Go forward"), "forward", ArrowRight)}
       <span className="web-preview-address" title={file ?? address} data-tauri-drag-region={standalone ? "" : undefined}>{file?.split("/").at(-1) ?? address}</span>
       {design.button}
       {file && tool(uiText("下载文件", "Download file"), "download", Download)}
@@ -347,6 +374,9 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
       {standalone ? tool(uiText("移到右侧预览", "Move to right preview"), "dock", PanelRightOpen)
         : tool(uiText("在独立窗口打开", "Open in separate window"), "window", SquareArrowOutUpRight)}
       {standalone && tool(uiText("固定在 Happiest 上方", "Keep above Happiest"), pinned ? "unpin" : "pin", Pin, pinned)}
+      {!file && <button type="button" className="preview-open-dia" disabled={busy}
+        aria-label={uiText("在 Dia 中打开", "Open in Dia")} title={uiText("在 Dia 中打开，使用 Dia 的登录状态", "Open with your Dia sign-in")}
+        onClick={() => void act("dia")}>Dia ↗</button>}
       {tool(uiText("在外部浏览器打开", "Open in external browser"), "browser", Compass)}
       {tool(uiText("收起到侧栏", "Minimize to sidebar"), "minimize", Minus)}
       {tool(uiText("关闭网页预览", "Close web preview"), "close", X)}

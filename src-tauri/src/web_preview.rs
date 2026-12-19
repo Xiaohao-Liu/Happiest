@@ -106,7 +106,7 @@ pub fn allows_app_command(label: &str, command: &str) -> bool {
         return false;
     }
     !label.starts_with(WINDOW_PREFIX)
-        || matches!(command, "web_preview_layout" | "web_preview_action" | "web_preview_design" | "open_web_preview_window" | "terminal_clipboard_write")
+        || matches!(command, "web_preview_layout" | "web_preview_history" | "web_preview_action" | "web_preview_design" | "open_web_preview_window" | "terminal_clipboard_write")
 }
 
 fn permitted(app: &AppHandle, url: &Url) -> bool {
@@ -250,8 +250,15 @@ pub async fn web_preview_layout(
     let chrome_label = webview.label().to_owned();
     let allowed_file_url = file_url.clone();
     let popup_content = label.clone();
-    let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(view_url))
-        .incognito(true)
+    let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(view_url));
+    // A named WebKit store keeps site sign-ins independent of the workbench.
+    // Older systems lack named stores. Local file previews also use an ephemeral store.
+    let builder = if file_url.is_none() && objc2::available!(macos = 14.0) {
+        builder.data_store_identifier(*b"HappiestPreview1")
+    } else {
+        builder.incognito(true)
+    };
+    let builder = builder
         .devtools(false)
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
@@ -423,6 +430,30 @@ fn current_url(app: &AppHandle, caller: &Webview, id: &str, fallback: &str) -> R
 }
 
 #[tauri::command]
+pub async fn web_preview_history(
+    app: AppHandle, webview: Webview, id: String, direction: Option<String>,
+) -> Result<(bool, bool), SshError> {
+    let label = content_label(webview.label(), &id)?;
+    let view = app.get_webview(&label).ok_or("网页尚未就绪。")?;
+    let (send, result) = tokio::sync::oneshot::channel();
+    view.with_webview(move |platform| {
+        // These selectors operate on this preview's own WKBackForwardList on the main thread.
+        let native: &AnyObject = unsafe { &*platform.inner().cast() };
+        unsafe {
+            let back: Bool = msg_send![native, canGoBack];
+            let forward: Bool = msg_send![native, canGoForward];
+            match direction.as_deref() {
+                Some("back") if back.as_bool() => { let _: *mut AnyObject = msg_send![native, goBack]; }
+                Some("forward") if forward.as_bool() => { let _: *mut AnyObject = msg_send![native, goForward]; }
+                _ => {}
+            }
+            let _ = send.send((back.as_bool(), forward.as_bool()));
+        }
+    }).map_err(preview_error)?;
+    result.await.map_err(|_| "无法读取浏览历史。".into())
+}
+
+#[tauri::command]
 pub async fn web_preview_action(
     app: AppHandle, webview: Webview, id: String, action: String, url: Option<String>,
 ) -> Result<(), SshError> {
@@ -439,6 +470,14 @@ pub async fn web_preview_action(
             let address = current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?;
             let file = FilePage::parse(&address).ok_or("只能下载 HTML 文件。")?;
             file.download(app).await
+        }
+        "dia" => {
+            let address = current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?;
+            if !permitted(&app, &address) { return Err("只能在 Dia 中打开 HTTP 或 HTTPS 网页。".into()); }
+            let result = tokio::process::Command::new("/usr/bin/open").args(["-a", "Dia", address.as_str()])
+                .output().await.map_err(|e| e.to_string())?;
+            if !result.status.success() { return Err("无法打开 Dia，请确认已安装 Dia 浏览器。".into()); }
+            Ok(())
         }
         "browser" => {
             let address = current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?;

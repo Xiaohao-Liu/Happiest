@@ -25,9 +25,10 @@ def start():
     if service == "models":
         client = socket.socket(socket.AF_UNIX)
         client.connect(sys.argv[2])
-    elif service == "preview":
-        client = socket.create_connection((sys.argv[2], int(sys.argv[3])), timeout=8)
-        client.settimeout(None)
+    elif service == "forward":
+        client, transport = socket.socketpair()
+        threading.Thread(target=asyncio.run, args=(forward_connections(transport, sys.argv[2], int(sys.argv[3])),),
+                         daemon=True).start()
     else:
         sys.exit(1)
     return client.makefile("rb"), client.makefile("wb"), client
@@ -50,7 +51,8 @@ def read_requests():
             sink.flush()
 
 
-tty.setraw(0)
+if os.isatty(0):
+    tty.setraw(0)
 try:
     source, sink, client = start()
 except OSError as error:

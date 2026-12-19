@@ -118,8 +118,9 @@ try {
   await space('Paper');
   await click('.session-more');
   await read("[...document.querySelectorAll('.session-action-menu:popover-open button')].find(e=>e.textContent==='Switch agent').click()");
-  await wait(()=>read("document.querySelector('.session-rotation textarea')?.value.includes('Updated CSS')"));
-  await check("spaceFixture.calls.some(c=>c.cmd==='rotation_context'&&c.args.sessionId===spaceFixture.ids[1]) && !document.querySelector('.session-rotation .agent-choices').textContent.includes('Codex')",'read only the chosen source and offer other agents');
+  await wait(()=>read("document.querySelector('.rotation-reference')?.textContent.includes('20000000-0000-4000-8000-000000000002')"));
+  await click('.rotation-reference button');
+  await check("spaceFixture.clipboard==='Codex · session ID: 20000000-0000-4000-8000-000000000002' && !document.querySelector('.session-rotation .agent-choices').textContent.includes('Codex') && document.querySelector('.session-rotation input').value==='Paper CLI · Next'",'handoff copies the source native ID and defaults the member name');
   await screenshot('session-rotation');
   await read("document.querySelector('.session-rotation textarea').focus()");
   await cdp('Input.insertText',{text:'Check spacing. '});
@@ -133,14 +134,39 @@ try {
     const creates=calls.filter(c=>c.cmd==='create_session');
     return creates.length===1 && creates[0].args.cwd==='/fixture' && creates[0].args.agent==='claude' &&
       staged.machineId==='local' && staged.sessionId.startsWith('claude-') && staged.text.includes('Check spacing.') &&
-      staged.text.includes('Review the layout') && staged.text.includes('Updated CSS') &&
+      staged.text.includes(spaceFixture.clipboard) && staged.text.includes(ids[1]) &&
+      creates[0].args.tied.peerId===ids[1] && !creates[0].args.tied.joinExisting &&
+      creates[0].args.tied.role==='Paper CLI · Next' && !calls.some(c=>c.cmd==='rotation_context') &&
       Object.values(attachments).some(a=>a.sessionId===staged.sessionId) &&
       document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper' &&
       document.querySelectorAll('.session-row[data-session-key]').length===2 &&
       !calls.some(c=>['end_session','archive_workspace','terminal_write'].includes(c.cmd));
   })()`, 'rotation retries the same draft in the original directory and Space while preserving the source');
   await wait(()=>read("document.activeElement.matches('[data-retained-space=paper] .xterm textarea')"));
+  await wait(()=>read("document.querySelector('.space-quota-button[data-agent=codex] .quota-credit-bar i')?.style.height==='75%'"));
+  await check(`(() => {
+    const codex=document.querySelector('.space-quota-button[data-agent=codex]');
+    const fills=[...codex.querySelectorAll('.quota-fill')];
+    const claude=document.querySelector('.space-quota-button[data-agent=claude]');
+    return fills.length===2 && Number(fills[0].getAttribute('r'))>Number(fills[1].getAttribute('r')) &&
+      fills[0].getAttribute('stroke-dasharray')==='75 100' && fills[1].getAttribute('stroke-dasharray')==='40 100' &&
+      claude && !claude.querySelector('.quota-credit-bar');
+  })()`, 'Space shows remaining 5-hour and weekly quota and only a metered credit bar');
+  await screenshot('space-quota-rings');
+  await read("[...document.querySelectorAll('.session-item')].find(e=>e.querySelector('.session-row')?.dataset.sessionKey===spaceFixture.keys[1]).querySelector('.session-more').click()");
+  await read("[...document.querySelectorAll('.session-action-menu:popover-open button')].find(e=>e.textContent==='Switch agent').click()");
+  await wait(()=>read("document.querySelector('.session-rotation input')?.value==='Paper CLI · Next 2'"));
+  await click('.session-rotation .primary');
+  await wait(()=>read("!document.querySelector('.session-rotation') && spaceFixture.calls.filter(c=>c.cmd==='create_session').length===2"));
+  await check(`(() => {const [first,second]=spaceFixture.calls.filter(c=>c.cmd==='create_session').map(c=>c.args.tied);
+    const group=JSON.parse(localStorage.getItem('happiest.spaces')).ties.find(t=>t.id===first.group);
+    return first.group===second.group && second.joinExisting && group?.members.length===3 && group.members.some(m=>m.role==='Paper CLI · Next 2');
+  })()`, 'repeated rotation appends one distinct member to the same Tied group');
   console.log('PASS: switch agent from a session menu, edit the handoff and retry without creating a duplicate.');
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?rotate&empty-credit'});
+  await wait(()=>read("document.querySelector('.space-quota-button[data-agent=codex] .quota-credit-bar i')?.style.height==='0%'"));
+  await click('.space-quota-button[data-agent=codex]');
+  await wait(()=>read("document.querySelector('.space-quota-popover:popover-open')?.textContent.includes('Used 10,000 / 10,000')"));
   // HAPPIEST_TEST_THEME=light and HAPPIEST_TEST_LANGUAGE=zh rerun the desktop checks in the other theme or language.
   const look=new URLSearchParams({theme:process.env.HAPPIEST_TEST_THEME||'dark',language:process.env.HAPPIEST_TEST_LANGUAGE||'en'});
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?'+look});
@@ -371,6 +397,17 @@ try {
   // Exercise the real trackpad entry point and its native phase messages at both bounds.
   await read("spaceFixture.emit('web-preview-docked',{url:'http://127.0.0.1:5173/',source:{machineId:'local',machineName:'This Mac'}})");
   await wait(()=>read("!!document.querySelector('.web-preview-docked:not([hidden])')"));
+  const preview = '.web-preview-docked:not([hidden])';
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='web_preview_history')"));
+  await check(`document.querySelector('${preview} [aria-label="Go back"]').disabled && document.querySelector('${preview} [aria-label="Go forward"]').disabled`, 'new preview has no history');
+  await read("spaceFixture.history={id:spaceFixture.calls.filter(c=>c.cmd==='web_preview_layout'&&c.args.bounds).at(-1).args.id,index:1}");
+  await wait(()=>read(`!!document.querySelector('${preview} [aria-label="Go back"]:enabled')`));
+  await click(preview+' [aria-label="Go back"]');
+  await wait(()=>read(`!!document.querySelector('${preview} [aria-label="Go forward"]:enabled') && spaceFixture.history.index===0`));
+  await click(preview+' [aria-label="Go forward"]');
+  await wait(()=>read(`!!document.querySelector('${preview} [aria-label="Go forward"]:disabled') && spaceFixture.history.index===1`));
+  await click(preview+' [aria-label="Open in Dia"]');
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='web_preview_action'&&c.args.action==='dia'&&c.args.id===spaceFixture.history.id)"));
   await read("spaceFixture.emit('web-preview-space-key',{chord:'Alt+Tab',repeat:false})");
   await wait(()=>read("document.querySelector('.space-switcher [data-preview=true]')?.textContent.trim()==='Paper'"));
   await check("!!document.querySelector('.web-preview-docked:not([hidden])')",'the current page remains visible while previewing the next space');

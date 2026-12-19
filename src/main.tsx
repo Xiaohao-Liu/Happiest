@@ -63,7 +63,7 @@ import { SessionTiedFields } from "./session-tied-fields";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
-import { createAgentSession, SessionRotation } from "./session-rotation";
+import { createAgentSession, SessionRotation, type SessionTie } from "./session-rotation";
 import { SessionAgentChoices } from "./session-agent-choices";
 import { VeryHappyProbe, useVeryHappy } from "./very-happy";
 import { PluginsSettings, TodosIsland } from "./todos";
@@ -1938,6 +1938,20 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     return () => { setSettingsTab(null); setRotation(session); };
   }
 
+  function registerTiedSession(anchor: WorkspaceSession, created: SessionRecord, tie: SessionTie, tags: string[]) {
+    const anchorKey = sessionKey(anchor), member = { key: sessionKey(created), role: tie.role };
+    updateSpaces(current => {
+      const destination = sessionSpace(current, anchorKey);
+      const groups = tie.joinExisting ? current.ties.map(group => group.id !== tie.group ? group : {
+        ...group, tags: mergeTiedTags(group.tags, tags), members: [...group.members, member],
+        routes: group.routes && tie.routeFrom ? [...group.routes, { from: anchorKey, to: member.key }] : group.routes,
+      }) : [...current.ties, { id: tie.group, pinned: pinKeys.has(anchorKey), tags: mergeTiedTags(tagsOf(anchor), tags),
+        members: [{ key: anchorKey, role: "" }, member] }];
+      return { ...current, ties: groups, assignments: placeSessions(current, tie.joinExisting ? [created] : [anchor, created], destination) };
+    });
+    lastSpaceSession.current.set(sessionSpace(sharedSpacesRef.current, anchorKey), member.key);
+  }
+
   function createSession(event: FormEvent) {
     event.preventDefault();
     const machine = sessionMachines.find((candidate) => endpointId(candidate) === sessionTarget);
@@ -1975,22 +1989,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       }
       const destination = anchor ? sessionSpace(sharedSpacesRef.current, sessionKey(anchor)) : spaces.active;
       flushSync(() => {
-        if (anchor && tied) {
-          const created = { ...session, machineId };
-          const member = { key: sessionKey(created), role: tied.role };
-          const group: TiedGroup = {
-            id: tied.group, pinned: pinKeys.has(sessionKey(anchor)),
-            tags: mergeTiedTags(tagsOf(anchor), tags),
-            members: [{ key: sessionKey(anchor), role: "" }, member],
-          };
-          updateSpaces((current) => ({
-            ...current, ties: joiningTie ? (current.ties ?? []).map((item) => item.id === joiningTie.id
-              ? { ...item, members: [...item.members, member], tags: mergeTiedTags(item.tags, tags) } : item)
-              : [...(current.ties ?? []), group],
-            assignments: placeSessions(current, joiningTie ? [created] : [anchor, created], destination),
-          }));
-          lastSpaceSession.current.set(destination, sessionKey(created));
-        } else assignSession({ ...session, machineId }, destination);
+        if (anchor && tied) registerTiedSession(anchor, { ...session, machineId }, tied, tags); else assignSession({ ...session, machineId }, destination);
       });
       addCreatedSession(machineId, session);
       setSessionForm(null);
@@ -4021,7 +4020,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                           <span className="tied-review-mark" role="img" aria-label={uiText("未读活动", "Unread activity")}
                                             title={uiText("未读活动", "Unread activity")}><ClipboardCheck aria-hidden="true" /></span>}
                                       </span>
-                                      {role && <span className="tied-member-role" title={role}>{role}</span>}
+                                      {role && role !== title && <span className="tied-member-role" title={role}>{role}</span>}
                                       {!block.tied && <span className="session-meta">
                                         {resumable && <span className="session-tag">{uiText("继续会话", "Resume")}</span>}
                                         <span className="machine-tag" title={machineTag}>{machineTagLabel}</span>
@@ -4141,7 +4140,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             <div className="workspace-heading">
               <div className="workspace-title-line">
                 <h2 title={currentSession ? titleOf(currentSession) : undefined}>{currentSession ? titleOf(currentSession) : temporary ? (temporaryShell?.agent ? uiText("匿名 ", "Anonymous ") + agentNames[temporaryShell.agent] : uiText("临时终端", "Temporary terminal")) : spaces.active === archiveSpace ? uiText("归档", "Archive") : uiText("终端", "Terminal")}</h2>
-                {terminalRole && <span className="tied-member-role" title={terminalRole}>{terminalRole}</span>}
+                {terminalRole && currentSession && terminalRole !== titleOf(currentSession) && <span className="tied-member-role" title={terminalRole}>{terminalRole}</span>}
               </div>
               {workspaceMachine && (
                 <div className="workspace-context" title={[workspaceMachine.host, currentSession?.cwd ?? temporaryShell?.cwd ?? (temporaryShell?.agent ? uiText("临时空目录 (/tmp)", "Isolated /tmp directory") : undefined)].filter(Boolean).join(" · ")}>
@@ -4539,10 +4538,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         </Dialog>
       )}
 
-      {rotation && <SessionRotation source={rotation} title={titleOf(rotation)} availability={listings[rotation.machineId]?.agents}
+      {rotation && <SessionRotation source={rotation} title={memberDisplayName(rotation)} group={tiedByKey.get(sessionKey(rotation))} availability={listings[rotation.machineId]?.agents}
         list={listMachineSessions} run={run} describe={describe} close={() => setRotation(undefined)}
-        register={target => flushSync(() => {
-          assignSession(target, sessionSpace(sharedSpacesRef.current, sessionKey(rotation)));
+        register={(target, tie) => flushSync(() => {
+          registerTiedSession(rotation, target, tie, []);
+          setDetails(current => ({ ...current, [sessionKey(target)]: { name: tie.role, tags: [] } }));
           addCreatedSession(target.machineId, target);
           setConnectedMachine(target.machine);
         })} open={target => openTerminal(target)} focus={typeInTerminal} attached={target => {

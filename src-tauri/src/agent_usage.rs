@@ -76,6 +76,8 @@ struct ClaudeUsage {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClaudeQuota {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credit_used_percent: Option<f64>,
     source: String,
     observed_at: u64,
     windows: Vec<QuotaWindow>,

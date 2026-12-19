@@ -24,7 +24,7 @@ type Usage = {
   };
   claude: {
     state: "available" | "noData"; inputTokens: number; outputTokens: number; cacheTokens: number; partial: boolean;
-    quota?: { source: "cli" | "cache"; observedAt: number; windows: QuotaWindow[] } | null;
+    quota?: { source: "cli" | "cache"; observedAt: number; windows: QuotaWindow[]; creditUsedPercent?: number } | null;
   };
   antigravity?: AntigravityUsage;
   antigravityInstalled: boolean;
@@ -121,12 +121,16 @@ function quotaWindowFor(entry: UsageEntry | undefined, agent: QuotaAgent, minute
   return activeWindow(entry?.antigravity?.windows, minutes);
 }
 
-export function fiveHourQuota(machineId: string, pairedMac: boolean, agent: QuotaAgent) {
-  return quotaWindowFor(cache.get(usageKey(machineId, pairedMac)), agent, 300);
-}
-
-export function fiveHourQuotaGroups(machineId: string, pairedMac: boolean) {
-  return antigravityGroupsFor(cache.get(usageKey(machineId, pairedMac))?.antigravity, 300);
+export function spaceQuota(machineId: string, pairedMac: boolean, agent: QuotaAgent) {
+  const entry = cache.get(usageKey(machineId, pairedMac));
+  const codex = agent === "codex" ? entry?.codex : undefined;
+  const limit = codex?.monthlyCreditLimit;
+  const credit = limit && limit.limit > 0 && Number.isFinite(limit.used) && limit.used >= 0 &&
+    (limit.resetsAt == null || limit.resetsAt * 1000 > Date.now()) ? limit : undefined;
+  const creditPercent = credit ? Math.min(100, 100 * credit.used / credit.limit)
+    : agent === "claude" ? entry?.claude?.creditUsedPercent : undefined;
+  return { creditPercent, fiveHour: quotaWindowFor(entry, agent, 300), weekly: quotaWindowFor(entry, agent, 10080), credit,
+    groups: agent === "antigravity" ? antigravityGroupsFor(entry?.antigravity, 300) : [] };
 }
 
 export async function refreshSpaceQuota(machineId: string, pairedMac: boolean, agents: QuotaAgent[], force: boolean, canQuery: () => boolean) {

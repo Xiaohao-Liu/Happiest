@@ -7,6 +7,8 @@ use tauri::{ipc::Channel, State};
 use tokio::sync::{oneshot, mpsc};
 use uuid::Uuid;
 
+pub(crate) mod forward;
+
 type Reply = Result<Value, String>;
 type Pending = HashMap<String, oneshot::Sender<Reply>>;
 static REQUESTS: LazyLock<Mutex<Pending>> = LazyLock::new(Default::default);
@@ -244,13 +246,6 @@ impl MachineRelay {
 }
 
 impl Daemon {
-    pub async fn preview(&self, host: &str, port: u16) -> Result<ServiceStream, SshError> {
-        let host = if host == "localhost" { "127.0.0.1" } else { host };
-        let address = host.parse::<std::net::IpAddr>().map_err(|_| "无效的预览地址")?;
-        if !address.is_loopback() || port == 0 { return Err("预览仅支持回环地址".into()); }
-        self.service(&format!("preview {address} {port}")).await
-    }
-
     pub async fn models(&self, socket: &str) -> Result<ServiceStream, SshError> {
         if !crate::ssh::agent_activity::is_codex_socket(socket) { return Err("无效的 Codex 连接".into()); }
         self.service(&format!("models {socket}")).await
@@ -261,11 +256,14 @@ impl Daemon {
         // Very Happy limits startupCommand to 2,000 characters.
         use std::io::Write;
         let mut compressed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        if args.starts_with("forward ") {
+            compressed.write_all(include_bytes!("vh-forward.py")).map_err(|e| e.to_string())?;
+        }
         compressed.write_all(include_bytes!("vh-service.py")).map_err(|e| e.to_string())?;
         let script = STANDARD.encode(compressed.finish().map_err(|e| e.to_string())?);
         let command = format!("exec python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode(\"{script}\")))' {args}");
         let mut stream = self.open_stream(Some(command), 180, 30, true).await?;
-        let service = if args == "files" { "文件服务" } else if args.starts_with("preview ") { "端口转发" } else { "模型服务" };
+        let service = if args == "files" { "文件服务" } else if args.starts_with("forward ") { "端口转发" } else { "模型服务" };
         let (local, pipe) = tokio::io::duplex(65536);
         let (started, handshake) = oneshot::channel();
         let (mut read, mut write) = tokio::io::split(pipe);
@@ -365,7 +363,7 @@ mod tests {
             b"prompt\r\nHAPPIEST-RE", b"ADY  \r\n\r\n\x1b]6121;180;30\x07\n",
             b"HAPPIEST-DATA:Y", b"WJj\r\nHAPPIEST-DATA:AP8=\nHAPPIEST-EOF\n",
         ]);
-        let mut stream = client.preview("127.0.0.1", 8000).await.unwrap();
+        let mut stream = client.service("files").await.unwrap();
         let mut bytes = Vec::new();
         stream.read_to_end(&mut bytes).await.unwrap();
         assert_eq!(bytes, b"abc\0\xff");
@@ -380,4 +378,4 @@ mod tests {
 }
 
 #[cfg(all(test, unix))]
-mod service_tests;
+pub(crate) mod service_tests;

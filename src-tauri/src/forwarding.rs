@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::{
     io::{self, AsyncWriteExt},
-    net::{TcpListener, TcpSocket},
+    net::{TcpListener, TcpSocket, TcpStream},
     task::{JoinHandle, JoinSet},
 };
 use uuid::Uuid;
@@ -42,7 +42,7 @@ pub struct Forward {
 }
 
 struct Tunnel {
-    machine: Arc<Mutex<Machine>>,
+    machine: Arc<Mutex<ForwardEndpoint>>,
     error: Arc<Mutex<Option<String>>>,
     task: JoinHandle<()>,
 }
@@ -104,7 +104,7 @@ impl TunnelState {
         if let Some(tunnel) = self.running.get(&config.id).filter(|t| !t.task.is_finished()) {
             // Re-authentication replaces the daemon IPC channel. Keep the
             // listener bound but use the current connection for new requests.
-            *tunnel.machine.lock().unwrap() = machine;
+            *tunnel.machine.lock().unwrap() = ForwardEndpoint::new(machine);
             *tunnel.error.lock().unwrap() = None;
             return Ok(self.describe(config));
         }
@@ -381,6 +381,38 @@ fn connection_error(error: SshError) -> String {
     }
 }
 
+#[derive(Clone)]
+struct ForwardEndpoint {
+    machine: Machine,
+    relay: Arc<crate::very_happy::forward::PortForward>,
+}
+
+impl ForwardEndpoint {
+    fn new(machine: Machine) -> Self {
+        Self { machine, relay: Default::default() }
+    }
+
+    async fn forward(&self, host: &str, port: u16, peer: std::net::SocketAddr, socket: Option<TcpStream>, status: &Mutex<Option<String>>) -> Result<(), SshError> {
+        self.machine.require_agent_machine()?;
+        if let Some(daemon) = self.machine.relay() {
+            let channel = self.relay.connect(daemon, host, port).await?;
+            *status.lock().unwrap() = None;
+            if let Some(mut socket) = socket {
+                let _ = channel.transfer(&mut socket).await;
+            }
+        } else {
+            let (_guard, mut channel) = self.machine.forward_channel(host, port, peer).await?;
+            *status.lock().unwrap() = None;
+            if let Some(mut socket) = socket {
+                let _ = io::copy_bidirectional(&mut socket, &mut channel).await;
+            } else {
+                let _ = channel.shutdown().await;
+            }
+        }
+        Ok(())
+    }
+}
+
 fn listen(
     config: &ForwardConfig,
     machine: Machine,
@@ -390,7 +422,7 @@ fn listen(
     let error = Arc::new(Mutex::new(None));
     let status = error.clone();
     let (remote_host, remote_port) = (config.remote_host.clone(), config.remote_port);
-    let current = Arc::new(Mutex::new(machine));
+    let current = Arc::new(Mutex::new(ForwardEndpoint::new(machine)));
     let machine = current.clone();
     let task = tokio::spawn(async move {
         let mut connections = JoinSet::new();
@@ -399,14 +431,8 @@ fn listen(
                 let (machine, status, remote_host) =
                     (machine.lock().unwrap().clone(), status.clone(), remote_host.clone());
                 connections.spawn(async move {
-                    match machine
-                        .preview_channel(&remote_host, remote_port, address)
-                        .await
-                    {
-                        Ok((_connection, mut channel)) => {
-                            let _ = channel.shutdown().await;
-                        }
-                        Err(error) => *status.lock().unwrap() = Some(connection_error(error)),
+                    if let Err(error) = machine.forward(&remote_host, remote_port, address, None, &status).await {
+                        *status.lock().unwrap() = Some(connection_error(error));
                     }
                 });
             }
@@ -415,7 +441,7 @@ fn listen(
             tokio::select! {
                 Some(_) = connections.join_next(), if !connections.is_empty() => {},
                 result = listener.accept(), if connections.len() < 32 => {
-                    let (mut stream, peer) = match result {
+                    let (stream, peer) = match result {
                         Ok(client) => client,
                         Err(error) => {
                             *status.lock().unwrap() = Some(format!("本机监听失败：{error}"));
@@ -424,13 +450,8 @@ fn listen(
                     };
                     let (machine, status, remote_host) = (machine.lock().unwrap().clone(), status.clone(), remote_host.clone());
                     connections.spawn(async move {
-                        if machine.is_group_member() { return; }
-                        match machine.preview_channel(&remote_host, remote_port, peer).await {
-                            Ok((_connection, mut channel)) => {
-                                *status.lock().unwrap() = None;
-                                let _ = io::copy_bidirectional(&mut stream, &mut channel).await;
-                            }
-                            Err(error) => *status.lock().unwrap() = Some(connection_error(error)),
+                        if let Err(error) = machine.forward(&remote_host, remote_port, peer, Some(stream), &status).await {
+                            *status.lock().unwrap() = Some(connection_error(error));
                         }
                     });
                 }
@@ -454,6 +475,94 @@ mod tests {
         net::TcpStream,
         time::timeout,
     };
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn very_happy_forward_recovers_after_refusal_and_relay_loss() {
+        use crate::very_happy::service_tests::{pipe_machine, TerminalCounts};
+        use std::sync::atomic::Ordering::SeqCst;
+        let counts = Arc::new(TerminalCounts::default());
+        let machine = pipe_machine(counts.clone());
+        let daemon = machine.relay().unwrap();
+        let pool = crate::very_happy::forward::PortForward::default();
+        let port = bind(0).unwrap().local_addr().unwrap().port();
+        for _ in 0..3 {
+            assert!(pool.connect(daemon, "localhost", port).await.is_err());
+        }
+        let _server = bind(port).unwrap();
+        let connected = pool.connect(daemon, "localhost", port).await.unwrap();
+        assert_eq!(counts.opens.load(SeqCst), 1);
+        // Kill only the child launched for this test to simulate losing the remote helper.
+        assert!(std::process::Command::new("kill").arg(counts.pid.load(SeqCst).to_string()).status().unwrap().success());
+        timeout(Duration::from_secs(3), async {
+            while counts.closes.load(SeqCst) == 0 { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        drop(connected);
+        for _ in 0..16 {
+            assert!(pool.connect(daemon, "localhost", port).await.is_err());
+        }
+        assert_eq!(counts.opens.load(SeqCst), 1);
+        tokio::time::sleep(Duration::from_millis(5100)).await;
+        let _next = pool.connect(daemon, "localhost", port).await.unwrap();
+        assert_eq!(counts.opens.load(SeqCst), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn very_happy_forward_shares_one_terminal_across_500_connections() {
+        use crate::very_happy::service_tests::{pipe_machine, TerminalCounts};
+        use std::sync::atomic::Ordering::SeqCst;
+        let counts = Arc::new(TerminalCounts::default());
+        let tunnels = Tunnels::default();
+        let directory = tempfile::tempdir().unwrap();
+        tunnels.load(directory.path().join("ports.json")).unwrap();
+        let server = bind(0).unwrap();
+        let port = server.local_addr().unwrap().port();
+        let forward = start(&tunnels, pipe_machine(counts.clone()), "vh:fixture".into(), port, 0, "localhost".into(), None).unwrap();
+        let address = (Ipv4Addr::LOCALHOST, forward.config.local_port);
+        let echo = tokio::spawn(async move {
+            let mut clients = JoinSet::new();
+            loop {
+                tokio::select! {
+                    result = server.accept() => {
+                        let (mut socket, _) = result.unwrap();
+                        clients.spawn(async move {
+                            // Keep reading until the request half-closes, then return the bytes.
+                            let mut bytes = Vec::new();
+                            socket.read_to_end(&mut bytes).await.unwrap();
+                            let _ = socket.write_all(&bytes).await;
+                        });
+                    }
+                    Some(result) = clients.join_next() => result.unwrap(),
+                }
+            }
+        });
+        timeout(Duration::from_secs(45), async {
+            let mut jobs = JoinSet::new();
+            for i in 0..500u32 {
+                jobs.spawn(async move {
+                    let mut client = TcpStream::connect(address).await.unwrap();
+                    let mut bytes = i.to_be_bytes().to_vec();
+                    if i % 100 == 0 { bytes.extend((0..524_288).map(|n| (n % 251) as u8)); }
+                    client.write_all(&bytes).await.unwrap();
+                    client.shutdown().await.unwrap();
+                    let mut reply = Vec::new();
+                    client.read_to_end(&mut reply).await.unwrap();
+                    assert_eq!(reply.len(), bytes.len());
+                    assert!(reply == bytes);
+                });
+                if jobs.len() >= 24 { jobs.join_next().await.unwrap().unwrap(); }
+            }
+            while let Some(job) = jobs.join_next().await { job.unwrap(); }
+            assert_eq!(counts.opens.load(SeqCst), 1);
+            let mut held = TcpStream::connect(address).await.unwrap();
+            tunnels.stop(forward.config.id).await.unwrap();
+            let _ = held.read_u8().await;
+            while counts.closes.load(SeqCst) == 0 { tokio::task::yield_now().await; }
+            assert!(TcpStream::connect(address).await.is_err());
+        }).await.unwrap();
+        echo.abort();
+    }
 
     #[tokio::test]
     async fn retains_saved_forward_on_bind_conflict_and_removes_it_explicitly() {
