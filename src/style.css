@@ -877,7 +877,12 @@ button.select-trigger:is(:hover, [aria-expanded=true]):not(:disabled) {
 .session-tag { padding: 1px 4px; flex: 0 1 auto; border-radius: 4px; color: var(--accent); background: var(--selected-bg); }
 .tag-overflow { color: var(--muted); flex: none; }
 button.session-more { width: 28px; min-height: 28px; }
+.rotation-source { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.rotation-source small { color: var(--muted); }
+.session-rotation textarea { font-weight: 400; line-height: 1.5; max-height: 36dvh; }
 .session-action-menu {
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   position: fixed;
   inset: auto;
   width: 172px;

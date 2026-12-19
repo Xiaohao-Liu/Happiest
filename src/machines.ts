@@ -11,6 +11,10 @@ export type Profile = Endpoint & { remembered: boolean; updatedAt?: number; sync
 export type TmuxInstall = { command: string | null };
 export type SessionListing = { sessions: Session[]; tmuxInstall: TmuxInstall | null; agents?: AgentAvailability; guardedTiedPaste?: boolean };
 
+export function sessionKey(session: { machineId: string; id: string }) {
+  return JSON.stringify([session.machineId, session.id]);
+}
+
 export function automaticTitle(session: Session) {
   const project = session.cwd.split("/").filter(Boolean).at(-1);
   return session.title || (project ? agentNames[session.agent] + " · " + project : agentNames[session.agent]);

@@ -181,6 +181,15 @@ if __name__ == "__main__":
     args = json.load(sys.stdin)
     if sys.argv[1] == "worker":
         summarize(args)
+    elif sys.argv[1] == "rotation":
+        helper = model(args["model"])
+        # Fit the original goal and the latest exchange in the guarded terminal draft.
+        history = helper.memory_history(args["id"], [], 8000)
+        if history and sum(len(helper.dump(turn)) for turn in history) > 2100:
+            history[0]["text"] = helper.compact(history[0]["text"], 350)
+            for turn in history[1:]:
+                turn["text"] = helper.compact(turn["text"], 780)
+        print(json.dumps(helper.sample(history, 2100), ensure_ascii=False))
     elif sys.argv[1] == "archive":
         print(json.dumps(archive(args)))
     elif sys.argv[1] == "summary":

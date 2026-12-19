@@ -23,6 +23,8 @@ class ArchivesTest(unittest.TestCase):
             home = Path(working)
             env = {**os.environ, "HOME": working, "TMUX_TMPDIR": working, "PATH": working + ":" + os.environ["PATH"]}
             env.pop("TMUX", None)
+            env["CODEX_HOME"] = str(home / ".codex")
+            env["CLAUDE_CONFIG_DIR"] = str(home / ".claude")
             fake = home / "claude"
             fake.write_text("#!/bin/sh\nprintf '%s\\n' '{\"summary\":\"Resume the fixture work.\"}'\n")
             fake.chmod(0o700)
@@ -57,6 +59,29 @@ class ArchivesTest(unittest.TestCase):
                 for member in (session, peer):
                     subprocess.run([*tmux, "new-session", "-d", "-s", member, "sleep 90"], env=env, check=True)
                 subprocess.run([*tmux, "set-option", "-t", session, "@happiest-agent-session-id", native], env=env, check=True)
+                history = home / ".claude/projects/test" / (native + ".jsonl")
+                history.parent.mkdir(parents=True)
+                history.write_text("\n".join(json.dumps(line) for line in [
+                    {"type": "user", "message": {"content": "Fix the layout"}},
+                    {"type": "user", "message": {"content": [{"type": "tool_result", "content": "hidden"}]}},
+                    {"type": "assistant", "message": {"content": [{"type": "text", "text": "Updated CSS"}]}},
+                ]))
+                self.assertEqual(call("rotation", {"model": MONITOR, "id": session}), [
+                    {"speaker": "user", "text": "Fix the layout"},
+                    {"speaker": "assistant", "text": "Updated CSS"},
+                ])
+                codex = str(uuid.uuid4())
+                subprocess.run([*tmux, "set-option", "-t", peer, "@happiest-agent-session-id", codex], env=env, check=True)
+                log = home / ".codex/sessions/2026/12/19" / ("rollout-" + codex + ".jsonl")
+                log.parent.mkdir(parents=True)
+                log.write_text("\n".join(json.dumps({"type": "response_item", "payload": {
+                    "type": "message", "role": role, "content": [{"type": "text", "text": text}]}})
+                    for role, text in [("user", "Goal " * 240), ("assistant", "Earlier " * 170),
+                                       ("user", "Next " * 240), ("assistant", "Last " * 240)]))
+                turns = call("rotation", {"model": MONITOR, "id": peer})
+                self.assertEqual([turn["text"].split()[0] for turn in turns], ["Goal", "Next", "Last"])
+                self.assertFalse((home / ".local/share/happiest/archives").exists())
+                self.assertTrue(manifest.is_file())
                 packet = {"job": job, "group": group, "worker": SOURCE, "model": MONITOR, "provider": "claude",
                           "members": [{"id": member, "title": member} for member in (session, peer)]}
                 incomplete = {**packet, "job": str(uuid.uuid4()), "members": packet["members"][:1]}

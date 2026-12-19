@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.152 — 2026-12-19
+
+- Choose Switch agent from an active session's menu to start another installed coding agent on the same machine, in the same directory and Space. Review the conversation excerpts, edit the handoff and press Enter in the new terminal to send it. The original session stays available. Retrying a failed paste reuses the new session.
+- The headless workspace suite verified switching from Codex to Claude Code with an edited draft, retry after failure and terminal focus. Isolated tmux tests covered conversation extraction from fixture histories and guarded paste. Frontend build, 40 JavaScript tests and 115 Rust library tests passed. No live model requests were sent.
+- Verified the ad-hoc signature of `dist-mobile/releases/0.2.152/Happiest.app` and archived it at `dist-mobile/releases/0.2.152/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because command-line tools are missing.
+
 ## 0.2.151 — 2026-12-18 (synced)
 
 - Sign in on the phone under Settings → Plugins → Very Happy to access the account's machines directly. The phone stores its own credentials and can restore the account while the paired Mac is offline.
