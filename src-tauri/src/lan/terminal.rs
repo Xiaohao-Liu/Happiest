@@ -326,6 +326,10 @@ pub async fn serve_files(
 pub async fn action(action: MacTerminalAction, removals: &crate::session_removal::Removals) -> protocol::Reply {
     let machine = crate::ssh::Machine::local();
     let result = match action {
+        MacTerminalAction::RotationContext { session_id } =>
+            Ok(machine.rotation_context(&session_id).await?),
+        MacTerminalAction::StageRotation { session_id, text } =>
+            serde_json::to_value(machine.stage_ready_tied(&session_id, &text).await?),
         MacTerminalAction::ArchiveWorkspace { operation, payload } =>
             Ok(machine.archive_workspace(&operation, payload).await?),
         MacTerminalAction::TiedExchange { group, operation, payload } =>

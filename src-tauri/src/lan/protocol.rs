@@ -241,6 +241,8 @@ pub enum MacFileAction {
     rename_all_fields = "camelCase"
 )]
 pub enum MacTerminalAction {
+    RotationContext { session_id: String },
+    StageRotation { session_id: String, text: String },
     ArchiveWorkspace { operation: String, payload: serde_json::Value },
     TiedExchange {
         group: String,

@@ -527,6 +527,15 @@ async fn git_tools(state: State<'_, AppState>, machine_id: String, operation: St
 }
 
 #[tauri::command]
+async fn rotation_context(
+    state: State<'_, AppState>,
+    machine_id: String,
+    session_id: String,
+) -> Result<serde_json::Value, SshError> {
+    state.machine(&machine_id)?.rotation_context(&session_id).await
+}
+
+#[tauri::command]
 async fn archive_workspace(state: State<'_, AppState>, machine_id: String, operation: String, payload: serde_json::Value) -> Result<serde_json::Value, SshError> {
     state.machine(&machine_id)?.archive_workspace(&operation, payload).await
 }
@@ -1386,6 +1395,7 @@ pub fn run() {
             create_session,
             tied_exchange,
             end_session,
+            rotation_context,
             archive_workspace,
             git_tools,
             machine_status,

@@ -104,6 +104,34 @@ try {
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='attach'&&c.args.machineId==='vh:remote')"));
   await check("spaceFixture.calls.filter(c=>c.cmd==='create_session').length===1 && spaceFixture.calls.some(c=>c.cmd==='create_session'&&c.args.machineId==='vh:remote'&&c.args.agent==='codex'&&!c.args.cwd)", 'Very Happy targets the remote Mac after retry, without inheriting the local path');
   console.log('PASS: Very Happy remote session creation and attachment after retry.');
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?rotate'});
+  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+  await space('Paper');
+  await click('.session-more');
+  await read("[...document.querySelectorAll('.session-action-menu:popover-open button')].find(e=>e.textContent==='Switch agent').click()");
+  await wait(()=>read("document.querySelector('.session-rotation textarea')?.value.includes('Updated CSS')"));
+  await check("spaceFixture.calls.some(c=>c.cmd==='rotation_context'&&c.args.sessionId===spaceFixture.ids[1]) && !document.querySelector('.session-rotation .agent-choices').textContent.includes('Codex')",'read only the chosen source and offer other agents');
+  await screenshot('session-rotation');
+  await read("document.querySelector('.session-rotation textarea').focus()");
+  await cdp('Input.insertText',{text:'Check spacing. '});
+  await click('.session-rotation .primary');
+  await wait(()=>read("document.querySelector('.session-rotation .form-error')?.textContent.includes('Fixture prompt unavailable')"));
+  await read("spaceFixture.readyToPaste=true");
+  await click('.session-rotation .primary');
+  await wait(()=>read("!!spaceFixture.staged && !document.querySelector('.session-rotation')"));
+  await check(`(() => {
+    const {calls,staged,ids,attachments}=spaceFixture;
+    const creates=calls.filter(c=>c.cmd==='create_session');
+    return creates.length===1 && creates[0].args.cwd==='/fixture' && creates[0].args.agent==='claude' &&
+      staged.machineId==='local' && staged.sessionId.startsWith('claude-') && staged.text.includes('Check spacing.') &&
+      staged.text.includes('Review the layout') && staged.text.includes('Updated CSS') &&
+      Object.values(attachments).some(a=>a.sessionId===staged.sessionId) &&
+      document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper' &&
+      document.querySelectorAll('.session-row[data-session-key]').length===2 &&
+      !calls.some(c=>['end_session','archive_workspace','terminal_write'].includes(c.cmd));
+  })()`, 'rotation retries the same draft in the original directory and Space while preserving the source');
+  await wait(()=>read("document.activeElement.matches('[data-retained-space=paper] .xterm textarea')"));
+  console.log('PASS: switch agent from a session menu, edit the handoff and retry without creating a duplicate.');
   // HAPPIEST_TEST_THEME=light and HAPPIEST_TEST_LANGUAGE=zh rerun the desktop checks in the other theme or language.
   const look=new URLSearchParams({theme:process.env.HAPPIEST_TEST_THEME||'dark',language:process.env.HAPPIEST_TEST_LANGUAGE||'en'});
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?'+look});

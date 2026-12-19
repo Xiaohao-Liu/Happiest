@@ -31,6 +31,18 @@ impl Machine {
             "summary" | "restore" => json!({"job": job, "group": group}),
             _ => return Err("无效的归档操作。".into()),
         };
+        self.run_session_worker(operation, payload).await
+    }
+
+    pub(crate) async fn rotation_context(&self, id: &str) -> Result<Value, SshError> {
+        self.require_agent_machine()?;
+        if !valid_session(id) {
+            return Err("无效的轮转会话。".into());
+        }
+        self.run_session_worker("rotation", json!({"id": id, "model": MONITOR})).await
+    }
+
+    async fn run_session_worker(&self, operation: &str, payload: Value) -> Result<Value, SshError> {
         let input = payload.to_string();
         let command = format!("exec python3 -c {} {operation}", shell_quote(WORKER));
         let limit = Duration::from_secs(24);
@@ -39,6 +51,6 @@ impl Machine {
         } else {
             Self::capture_on_with_input(&*self.execution().await?, command, limit, Some(input.as_bytes())).await?
         };
-        serde_json::from_str(&output).map_err(|_| "无法读取归档结果。".into())
+        serde_json::from_str(&output).map_err(|_| "无法读取会话结果。".into())
     }
 }
