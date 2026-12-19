@@ -512,8 +512,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         const items = cleanItems(message.items);
         if (!items.length || typeof message.target !== 'string' || !message.target) return { ok: false, error: 'Nothing to send.' };
         const page = { url: String(message.page?.url ?? tab.url).slice(0, 2000), title: String(message.page?.title ?? '').slice(0, 200) };
-        const answer = await designRequest({ op: 'send', batch: { target: message.target.slice(0, 300), page, items } }, 30_000);
-        if (answer.ok) await chrome.storage.local.remove(designKey(tab.id));
+        const answer = await designRequest({ op: 'send-confirmed', batch: { target: message.target.slice(0, 300), page, items } }, 115_000);
+        if (answer.error === 'Unknown design request.') return { ok: false, error: 'Reload the Happiest Dia extension to reconnect its updated host.' };
         return { ok: Boolean(answer.ok), error: answer.error };
       }
       default: return null;

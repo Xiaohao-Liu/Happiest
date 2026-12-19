@@ -1360,6 +1360,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             dia_browser::dia_design_take,
             #[cfg(target_os = "macos")]
+            dia_browser::dia_design_done,
+            #[cfg(target_os = "macos")]
             overleaf::overleaf_ui,
             #[cfg(target_os = "macos")]
             dia_browser::dia_browser_install,

@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 const SCRIPT: &str = include_str!("dia-browser.py");
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
 const HOST_NAME: &str = "dev.happiest.dia_browser";
 const EXTENSION_ID: &str = "caehegedeikdcljpfoolicpleeejbcnk";
 static INSTALLATION: Mutex<()> = Mutex::new(());
@@ -241,7 +241,7 @@ fn publish_design_targets(base: &Path, targets: &Value) -> Result<(), String> {
     write_private(&folder.join("targets.json"), &body, 0o600)
 }
 
-fn take_design_batches(base: &Path) -> Vec<Value> {
+fn take_design_batches(base: &Path, targets: &[String]) -> Vec<Value> {
     let outbox = base.join("design/outbox");
     let mut names: Vec<PathBuf> = fs::read_dir(&outbox).into_iter().flatten().flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
@@ -250,14 +250,25 @@ fn take_design_batches(base: &Path) -> Vec<Value> {
             && !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with('.')))
         .collect();
     names.sort();
-    names.truncate(8);
+
     let mut batches = Vec::new();
     for path in names {
         let readable = fs::metadata(&path).is_ok_and(|meta| meta.len() <= DESIGN_BATCH_LIMIT);
         let batch = if readable { fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) } else { None };
-        let _ = fs::remove_file(&path);
-        if let Some(batch) = batch.filter(|value| value["target"].is_string() && value["items"].is_array()) {
+        let Some(mut batch) = batch.filter(|value| value["target"].is_string() && value["items"].is_array()) else {
+            let _ = fs::remove_file(path);
+            continue;
+        };
+        if !targets.iter().any(|key| batch["target"].as_str() == Some(key.as_str())) {
+            continue;
+        }
+        // Only the window that successfully removes this file owns the delivery.
+        if fs::remove_file(&path).is_ok() {
+            if batch["confirm"] == true {
+                batch["receipt"] = json!(path.file_stem().and_then(|name| name.to_str()));
+            }
             batches.push(batch);
+            if batches.len() == 8 { break; }
         }
     }
     batches
@@ -269,13 +280,32 @@ pub async fn dia_design_publish(app: tauri::AppHandle, webview: tauri::Webview, 
         return Err("Invalid targets.".into());
     }
     // The web preview's design mode offers the same list, without going through Dia.
-    crate::web_preview_design::remember_targets(&app, webview.label(), &targets);
-    blocking(move || publish_design_targets(&paths()?.base, &targets)).await
+    let label = webview.label().to_owned();
+    if !crate::windows::is_workbench_window(&label) { return Err("Expected a workbench window.".into()); }
+    blocking(move || {
+        let _guard = INSTALLATION.lock().unwrap();
+        let all_targets = crate::web_preview_design::remember_targets(&app, &label, targets);
+        publish_design_targets(&paths()?.base, &all_targets)
+    }).await
 }
 
 #[tauri::command]
-pub async fn dia_design_take() -> Result<Vec<Value>, String> {
-    blocking(|| Ok(take_design_batches(&paths()?.base))).await
+pub async fn dia_design_take(targets: Vec<String>) -> Result<Vec<Value>, String> {
+    blocking(move || Ok(take_design_batches(&paths()?.base, &targets))).await
+}
+
+#[tauri::command]
+pub async fn dia_design_done(receipt: String, error: Option<String>) -> Result<(), String> {
+    let valid = receipt.split_once('-').is_some_and(|(time, nonce)| {
+        (1..=20).contains(&time.len()) && time.bytes().all(|b| b.is_ascii_digit())
+            && nonce.len() == 12 && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+    });
+    if !valid { return Err("Invalid delivery receipt.".into()); }
+    blocking(move || {
+        let path = paths()?.base.join("design/outbox").join(format!("{receipt}.receipt"));
+        let body = serde_json::to_vec(&json!({"ok": error.is_none(), "error": error})).map_err(|e| e.to_string())?;
+        write_private(&path, &body, 0o600)
+    }).await
 }
 
 #[tauri::command]
@@ -427,14 +457,16 @@ mod tests {
         publish_design_targets(&root, &json!([{"key": "k", "title": "t"}])).unwrap();
         let published: Value = serde_json::from_slice(&fs::read(root.join("design/targets.json")).unwrap()).unwrap();
         assert_eq!(published["targets"][0]["key"], "k");
-        fs::write(root.join("design/outbox/1-a.json"), br#"{"target":"k","items":[]}"#).unwrap();
+        fs::write(root.join("design/outbox/1-aabbccddeeff.json"), br#"{"target":"k","items":[],"confirm":true}"#).unwrap();
         fs::write(root.join("design/outbox/2-b.json"), b"not json").unwrap();
         fs::write(root.join("design/outbox/.3-c.json"), br#"{"target":"k","items":[]}"#).unwrap();
-        let batches = take_design_batches(&root);
+        assert!(take_design_batches(&root, &["other".into()]).is_empty());
+        let batches = take_design_batches(&root, &["k".into()]);
         assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0]["receipt"], "1-aabbccddeeff");
         assert!(!root.join("design/outbox/2-b.json").exists(), "unreadable batches are dropped");
         assert!(root.join("design/outbox/.3-c.json").exists(), "partial writes are left for the host");
-        assert!(take_design_batches(&root).is_empty());
+        assert!(take_design_batches(&root, &["k".into()]).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 }

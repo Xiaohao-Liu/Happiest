@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.155 — 2026-12-19
+
+- Dia Browser 1.3.2 waits for the selected CLI to accept the design draft before clearing the annotations. The connector returns the workbench error if staging fails. Each workbench collects requests for its available targets, and a batch can only be collected once. Reload Dia Browser in Dia's extensions page after updating Happiest.
+- The Dia mailbox tests, native messaging check, design capture and workspace flows in headless Chromium, and 44 JavaScript tests passed. Four unrelated Rust tests require a functioning local PTY and failed with openpty “Device not configured”. The four Dia Rust tests passed. Dia itself was unavailable for a live check.
+- Packaged and verified the ad-hoc signed Mac app at `dist-mobile/releases/0.2.155/Happiest.app` and `dist-mobile/releases/0.2.155/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because command-line tools are missing.
+
 ## 0.2.154 — 2026-12-19
 
 - Very Happy account RPCs honor the server's retry delay, space initial probes by 250 ms and share a cooldown within the client. Connected Very Happy machines refresh every 30 seconds. Rate limiting backs off for 60 seconds while retaining the last known connection state.

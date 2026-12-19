@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest import mock
 
@@ -53,6 +54,25 @@ class DesignMailboxTest(unittest.TestCase):
         self.assertEqual(files[0].stat().st_mode & 0o777, 0o600)
         stored = json.loads(files[0].read_text())
         self.assertEqual((stored["target"], len(stored["items"])), ("k", 20))
+
+    def test_confirmed_send_waits_for_the_terminal_result(self):
+        self.publish([{"key": "k", "title": "Session"}])
+        message = {"op": "send-confirmed", "batch": {"target": "k", "items": [{"note": "change"}]}}
+        for answer in [{"ok": True}, {"ok": False, "error": "CLI busy"}]:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(self.dia.confirmed_delivery, message, 3)
+                for _ in range(100):
+                    files = list(self.dia.DESIGN_OUTBOX.glob("[0-9]*.json"))
+                    if files:
+                        break
+                    time.sleep(.01)
+                self.assertTrue(json.loads(files[0].read_text())["confirm"])
+                self.assertFalse(pending.done())
+                files[0].unlink()
+                files[0].with_suffix(".receipt").write_text(json.dumps(answer))
+                self.assertEqual(pending.result(), answer)
+        self.assertFalse(self.dia.confirmed_delivery(message, timeout=0)["ok"])
+        self.assertEqual(list(self.dia.DESIGN_OUTBOX.iterdir()), [])
 
     def test_oversized_and_unknown_requests_are_refused(self):
         self.publish([{"key": "k", "title": "Session"}])

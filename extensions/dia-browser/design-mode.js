@@ -110,6 +110,7 @@
     sendButton.disabled = busy || pendingShots > 0 || !items.length || !chosen || items.some((item) => !item.note.trim());
   }
   function render() {
+    pickButton.disabled = note.disabled = $('.note-delete').disabled = $('.close').disabled = busy;
     pickButton.textContent = picking ? t('选择中', 'Picking') : t('选择元素', 'Pick element');
     pickButton.setAttribute('aria-pressed', String(picking));
     $('header strong').textContent = t('批注', 'Annotations') + (items.length ? ' ' + items.length : '');
@@ -367,6 +368,7 @@
   sendButton.addEventListener('click', async () => {
     if (busy || !items.length) return;
     busy = true;
+    picking = false;
     render();
     status.textContent = t('正在发送…', 'Sending…');
     try {
@@ -377,7 +379,7 @@
       selected = null;
       save();
       globalThis.happiestDesignPending = 0;
-      status.textContent = t('已交给 Happiest。要求会填入目标会话的终端，按回车后提交。', 'Sent to Happiest. It fills the request into the session terminal; press Enter there to submit.');
+      status.textContent = t('已填入目标会话，在终端按回车提交。', 'Notes filled into the target terminal. Press Enter there to submit.');
     } catch (error) {
       status.textContent = error.message || String(error);
     } finally {
@@ -395,6 +397,7 @@
   }
 
   function stop() {
+    if (busy) return;
     document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener('click', onClick, true);
     for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick']) document.removeEventListener(type, block, true);

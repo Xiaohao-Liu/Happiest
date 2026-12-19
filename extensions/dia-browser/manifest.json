@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Dia Browser for Happiest",
   "short_name": "Dia Browser",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Lets Happiest agents read pages and manage tabs in Dia, with your approval for each site. Design mode sends selected elements to a Happiest session.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlp6lOgps+PluPhrt60yKxkDoSuZBJZq7wZUDmHXBZ+hK3pxOsrpHAlmVKLT+TBdp1s8KdTWXj+ES0i7XcehQiwArzMfUtuI0ehjxg5ZdzSFj+8QXuQm7386Z/ew27m6LvBXAeD3B9vivY2cHf8YFP+Lqf6LsufQoijSYvVW+V/FSRT28ORYmoO57tbCO6a8JzGDwMY2dMB0weRpB3p0406p4nvjv5waiXeWcmdFQtFCEr1S7s0CV0+rBKFKJ3mhgqI6PyfxJWfh7OvkaeAsy6aGvL7rseXwsRJQgvoc0q351wV404YeD1ZD+qtR7LucypgFoehW62mIgmAQW/OqdrQIDAQAB",
   "minimum_chrome_version": "116",

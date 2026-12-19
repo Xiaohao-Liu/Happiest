@@ -112,6 +112,13 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       if (op === 'stage') { f.stagedContext=args.payload; return {folder:'/home/fixture/.local/share/happiest/reviews',files:Object.fromEntries(Object.keys(args.payload.files).map(name=>[name,'/home/fixture/.local/share/happiest/'+(args.payload.kind==='review'?'reviews/':'design/'+args.payload.id+'/')+name]))}; }
       throw 'Unsupported fixture git operation.';
     }
+    if (cmd === 'dia_design_take') {
+      if (!f.diaBatch || !args.targets.includes(f.diaBatch.target)) return [];
+      const batch = f.diaBatch;
+      delete f.diaBatch;
+      return [batch];
+    }
+    if (cmd === 'terminal_auto_tied' && f.testingDia) return !f.diaBusy;
     if (cmd === 'terminal_clipboard_write') { f.clipboard=args.text;return; }
     if (cmd === 'rotation_context') return [{speaker:'user', text:'Review the layout'}, {speaker:'assistant', text:'Updated CSS'}];
     if (cmd === 'terminal_auto_tied' && query.has('rotate')) {
