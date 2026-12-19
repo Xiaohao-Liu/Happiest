@@ -121,8 +121,8 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
   enabled: boolean; targets: DesignTarget[]; machineOf: (key: string) => string | undefined;
   stage: (key: string, text: string) => Promise<void>; report: (message: string) => void;
 }) {
-  const latest = useRef({ machineOf, stage, report });
-  latest.current = { machineOf, stage, report };
+  const latest = useRef({ machineOf, stage, report, targets });
+  latest.current = { machineOf, stage, report, targets };
   const listing = JSON.stringify(targets);
   useEffect(() => {
     if (!enabled) return;
@@ -138,16 +138,28 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
       if (busy) return;
       busy = true;
       try {
-        for (const raw of await invoke<unknown[]>("dia_design_take")) {
-          const batch = readDesignBatch(raw);
-          const machineId = batch && latest.current.machineOf(batch.target);
-          if (!batch || !machineId) continue;
+        const targets = latest.current.targets.map(target => target.key);
+        if (!targets.length) return;
+        const requests = await invoke<Array<{ receipt?: string }>>("dia_design_take", { targets });
+        for (const raw of requests) {
+          let error: string | undefined;
           try {
-            const delivery = await deliverDesign(batch, machineId, latest.current.stage);
-            if (delivery.fillError) throw new Error(delivery.fillError + " " + delivery.instruction);
-          } catch (error) {
-            latest.current.report(uiText("无法交付 Dia 设计要求：", "Could not deliver the Dia design request: ") + String(error));
+            const batch = readDesignBatch(raw);
+            const machineId = batch && latest.current.machineOf(batch.target);
+            if (!batch || !machineId) throw Error(uiText("目标会话已不可用。", "The target session is no longer available."));
+            const delivery = await deliverDesign(batch, machineId, async (key, text) => {
+              // Dia is the foreground app. Fill the selected tmux pane without waiting for a workbench repaint.
+              const [, sessionId] = JSON.parse(key);
+              const filled = await invoke<boolean>("terminal_auto_tied", { machineId, sessionId, text });
+              if (!filled) throw Error(uiText("请让目标 CLI 回到空输入框后重试。", "Return the target CLI to an empty prompt and retry."));
+            });
+            if (!delivery.filled) throw Error([delivery.fillError, delivery.instruction].filter(Boolean).join(" "));
+          } catch (reason) {
+            error = reason instanceof Error ? reason.message : String(reason);
+            latest.current.report(uiText("无法交付 Dia 设计要求：", "Could not deliver the Dia design request: ") + error);
           }
+          if (raw.receipt) await invoke("dia_design_done", { receipt: raw.receipt, error: error ?? null })
+            .catch(reason => latest.current.report(String(reason)));
         }
       } catch { /* The Dia connector is not installed. */ } finally { busy = false; }
     };

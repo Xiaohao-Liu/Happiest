@@ -186,6 +186,12 @@ try {
   await read(`spaceFixture.staged=null;spaceFixture.emit('web-preview-design',{request:'preview-copy',copyOnly:true,batch:{target:spaceFixture.keys[0],page:{url:'https://example.test/'},items:[{selector:'a',html:'<a></a>',styles:{},rect:{},note:'Copy without filling'}]}})`);
   await wait(()=>read("spaceFixture.calls.find(c=>c.cmd==='web_preview_design'&&c.args.request==='preview-copy')?.args.batch?.instruction?.includes('request.md')"));
   await check("spaceFixture.staged===null&&spaceFixture.stagedContext.files['request.md'].text.includes('Copy without filling')",'copy saves the request without touching the terminal');
+  await read(`spaceFixture.testingDia=true;window.diaBatch={receipt:'123-aabbccddeeff',target:spaceFixture.keys[1],page:{title:'Dia fixture'},items:[{selector:'h1',html:'<h1>Title</h1>',note:'Change the title'}]};spaceFixture.diaBatch=diaBatch`);
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='dia_design_done'&&c.args.receipt===diaBatch.receipt&&c.args.error===null)"));
+  await check("spaceFixture.calls.some(c=>c.cmd==='terminal_auto_tied'&&c.args.machineId==='local'&&c.args.sessionId===spaceFixture.ids[1]&&c.args.text.includes('request.md')) && document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Alpha'", 'Dia fills the selected CLI in another Space');
+  await read("spaceFixture.diaBusy=true;spaceFixture.diaBatch={...diaBatch,receipt:'124-aabbccddeeff'}");
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='dia_design_done'&&c.args.receipt==='124-aabbccddeeff'&&c.args.error?.includes('request.md'))"));
+  await read("spaceFixture.testingDia=false");
   // New session form: the worktree option appears for a git directory, with a name taken from the session name.
   await click('button[aria-label="New session"]');
   await wait(()=>read("!!document.querySelector('dialog[open]')"));

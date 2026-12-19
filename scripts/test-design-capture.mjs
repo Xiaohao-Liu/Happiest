@@ -104,7 +104,7 @@ try {
       { key: 'k3', title: 'Reviewer', detail: 'GPU box', space: 'Work', group: 'Paper', tie: 'Planner · Reviewer' },
       { key: 'k4', title: 'Docs', detail: 'Mac', space: 'Personal', group: '' }] };
     if (message.type === 'design-load') return { items: [] };
-    if (message.type === 'design-send') return { ok: true };
+    if (message.type === 'design-send') return { ok: sent.filter(m=>m.type==='design-send').length>1, error: 'CLI busy' };
     return null; } } }`);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
   await read(targetsScript);
@@ -159,6 +159,10 @@ try {
   await sleep(100);
   await clickShadow('.send');
   await sleep(200);
+  assert.equal(await read("globalThis.happiestDesignPending"), 2, 'delivery failure keeps the notes');
+  await clickShadow('.send');
+  await sleep(200);
+  assert.equal(await read("globalThis.happiestDesignPending"), 0, 'confirmed delivery clears the notes');
   const delivered = await read(`sent.filter((m) => m.type === 'design-send').at(-1)`);
   assert.equal(delivered.target, 'k3', 'searching by group and role picks the Tied reviewer');
   assert.equal(delivered.items.length, 2);

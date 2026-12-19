@@ -65,10 +65,16 @@ pub struct PreviewDesign {
     replies: Mutex<HashMap<String, DeliveryReply>>,
 }
 
-pub fn remember_targets(app: &AppHandle, workbench: &str, targets: &Value) {
-    if is_workbench_window(workbench) {
-        app.state::<PreviewDesign>().targets.lock().unwrap().insert(workbench.to_owned(), targets.clone());
-    }
+pub fn remember_targets(app: &AppHandle, workbench: &str, targets: Value) -> Value {
+    let state = app.state::<PreviewDesign>();
+    let mut windows = state.targets.lock().unwrap();
+    windows.insert(workbench.to_owned(), targets);
+    let mut seen = std::collections::HashSet::new();
+    let ordered = windows.get(workbench).into_iter()
+        .chain(windows.iter().filter(|(label, _)| label.as_str() != workbench).map(|(_, value)| value));
+    Value::Array(ordered.filter_map(Value::as_array).flatten()
+        .filter(|item| item["key"].as_str().is_some_and(|key| seen.insert(key)))
+        .cloned().collect())
 }
 
 pub fn forget_workbench(app: &AppHandle, label: &str) {

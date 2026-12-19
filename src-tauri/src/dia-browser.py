@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Happiest dia-browser version: 3
+# Happiest dia-browser version: 4
 """dia-browser: let local agents read pages and manage tabs in Dia through the Happiest extension.
 
 Dia starts this file as a native messaging host (its first argument is the extension origin).
@@ -109,6 +109,15 @@ def host():
             size = struct.unpack("@I", header)[0]
             message = json.loads(stdin.read(size))
             if isinstance(message, dict) and message.get("type") == "design":
+                if message.get("op") == "send-confirmed":
+                    def deliver(request):
+                        try:
+                            answer = confirmed_delivery(request)
+                        except OSError as error:
+                            answer = {"ok": False, "error": str(error)}
+                        send({**answer, "type": "design-reply", "ref": request.get("ref")})
+                    threading.Thread(target=deliver, args=(message,), daemon=True).start()
+                    continue
                 answer = design(message)
                 answer.update({"type": "design-reply", "ref": message.get("ref")})
                 send(answer)
@@ -158,7 +167,7 @@ def design(message):
     operation = message.get("op")
     if operation == "targets":
         return {"ok": True, "result": design_targets()}
-    if operation != "send":
+    if operation not in ("send", "send-confirmed"):
         return {"ok": False, "error": "Unknown design request."}
     batch = message.get("batch")
     if not isinstance(batch, dict) or not isinstance(batch.get("target"), str) or not isinstance(batch.get("items"), list):
@@ -166,7 +175,7 @@ def design(message):
     if batch["target"] not in {target["key"] for target in design_targets()}:
         return {"ok": False, "error": "That session is no longer open in Happiest."}
     data = json.dumps({"target": batch["target"], "page": batch.get("page") if isinstance(batch.get("page"), dict) else {},
-                       "items": batch["items"][:20], "at": int(time.time() * 1000)}, ensure_ascii=False).encode()
+                       "items": batch["items"][:20], "confirm": operation == "send-confirmed", "at": int(time.time() * 1000)}, ensure_ascii=False).encode()
     if len(data) > DESIGN_MAX_BATCH:
         return {"ok": False, "error": "The selection is too large. Send fewer elements at a time."}
     DESIGN_OUTBOX.mkdir(parents=True, exist_ok=True)
@@ -176,6 +185,28 @@ def design(message):
     os.chmod(temp, 0o600)
     os.replace(temp, DESIGN_OUTBOX / name)
     return {"ok": True, "result": {"queued": name}}
+
+
+def confirmed_delivery(message, timeout=100):
+    queued = design(message)
+    if not queued["ok"]:
+        return queued
+    path = DESIGN_OUTBOX / queued["result"]["queued"]
+    receipt = path.with_suffix(".receipt")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            answer = json.loads(receipt.read_text(encoding="utf8"))
+        except FileNotFoundError:
+            time.sleep(0.2)
+            continue
+        receipt.unlink()
+        return answer
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return {"ok": False, "error": "Delivery is unconfirmed. Check the target terminal before retrying."}
+    return {"ok": False, "error": "The target session did not collect the notes. Open its Happiest window and retry."}
 
 
 def reply(conn, answer):

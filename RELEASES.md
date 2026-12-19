@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.153 — 2026-12-19
+
+- Dia Browser 1.3.2 waits for the selected CLI to accept the design draft before clearing the annotations. The connector returns the workbench error if staging fails. Each workbench collects requests for its available targets, and a batch can only be collected once. Reload Dia Browser in Dia's extensions page after updating Happiest.
+- The Dia mailbox tests, native messaging check, design capture and workspace flows in headless Chromium, and 40 JavaScript tests passed. Four unrelated Rust tests require a functioning local PTY and failed with openpty “Device not configured”. The four Dia Rust tests passed. Dia itself was unavailable for a live check.
+- Packaged and verified the ad-hoc signed Mac app at `dist-mobile/releases/0.2.153/Happiest.app` and `dist-mobile/releases/0.2.153/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because command-line tools are missing.
+
 ## 0.2.152 — 2026-12-19
 
 - Choose Switch agent from an active session's menu to start another installed coding agent on the same machine, in the same directory and Space. Review the conversation excerpts, edit the handoff and press Enter in the new terminal to send it. The original session stays available. Retrying a failed paste reuses the new session.
