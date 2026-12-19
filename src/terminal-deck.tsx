@@ -14,6 +14,7 @@ import { readPreference, terminalThemes } from "./preferences";
 import { windowStorageKey } from "./multi-window";
 import { uiText } from "./ui-language";
 
+export type TerminalSurface = { xterm: Terminal; fit: FitAddon; serializer: SerializeAddon };
 export type Slot = 0 | 1;
 export const slots = [0, 1] as const;
 export type TerminalLink = "idle" | "opening" | "live" | "closed";
@@ -39,6 +40,7 @@ function createPane<S, M>(slot: Slot, homeSpace: string, address: number, change
   const pane = {
     slot, homeSpace, address, state, set,
     active: ref<{ id: string; sessionKey?: string; machine: M; readOnly: boolean; ready: boolean; painted: boolean; managed: boolean; sharedCols?: number } | null>(null),
+    swap: ref<((next?: TerminalSurface) => TerminalSurface) | null>(null),
     terminal: ref<Terminal | null>(null),
     area: ref<HTMLDivElement | null>(null),
     element: ref<HTMLDivElement | null>(null),
@@ -106,46 +108,78 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
   useLayoutEffect(() => {
     const element = pane.element.current;
     if (!element) return;
-    const xterm = new Terminal({
-      fontFamily: '"SF Mono", Menlo, "PingFang SC", "Hiragino Sans GB", "Noto Sans Mono CJK SC", "Apple Color Emoji", monospace',
-      fontSize: latest.current.fontSize, lineHeight: 1.12, minimumContrastRatio: 9,
-      cursorBlink: visible && getActivity() === "foreground", macOptionClickForcesSelection: true,
-      scrollback: 2000, theme: latest.current.theme || terminalThemes.dark,
-    });
-    const fit = new FitAddon();
-    const serializer = new SerializeAddon();
-    xterm.loadAddon(fit);
-    xterm.loadAddon(serializer);
-    xterm.open(element);
-    pane.terminal.current = xterm;
-    pane.fit.current = fit;
-    pane.serializer.current = serializer;
-    const unbindIme = latest.current.mac ? bindMacTerminalIme(xterm, element) : undefined;
-    const clipboard = bindOsc52(xterm, () => latest.current.clipboard());
-    const unbindBrowsing = bindTerminalBrowsing(xterm, element, () => pane.browsing.current, latest.current.mac, () => latest.current.type(pane));
-    if (element.parentElement) {
-      pane.gestures.current = bindTerminalGestures(xterm, element.parentElement, () => {
-        const current = pane.active.current;
-        return current ? { id: current.id, managed: current.ready && !current.readOnly && current.managed } : undefined;
-      }, (id, lines) => pane.active.current?.id === id
-        ? invoke("terminal_scroll_history", { attachmentId: id, lines }) : Promise.resolve(), () => latest.current.browse(pane));
+    function create(host: HTMLElement) {
+      const xterm = new Terminal({
+        fontFamily: '"SF Mono", Menlo, "PingFang SC", "Hiragino Sans GB", "Noto Sans Mono CJK SC", "Apple Color Emoji", monospace',
+        fontSize: latest.current.fontSize, lineHeight: 1.12, minimumContrastRatio: 9,
+        cursorBlink: visibility.current && getActivity() === "foreground", macOptionClickForcesSelection: true,
+        scrollback: 2000, theme: latest.current.theme || terminalThemes.dark,
+      });
+      const fit = new FitAddon();
+      const serializer = new SerializeAddon();
+      xterm.loadAddon(fit);
+      xterm.loadAddon(serializer);
+      xterm.open(host);
+      return { xterm, fit, serializer };
     }
-    const observer = new ResizeObserver(() => fitTerminalPane(pane));
-    observer.observe(element);
-    const activity = subscribeActivity(() => { xterm.options.cursorBlink = visibility.current && getActivity() === "foreground"; });
-    const size = xterm.onResize(({ cols, rows }) => {
-      if (pane.active.current?.ready) void invoke("terminal_resize", { attachmentId: pane.active.current.id, cols, rows }).catch(() => {});
-    });
-    const input = xterm.onData((data) => { if (visibility.current) latest.current.onData(data, pane); });
-    const bell = xterm.onBell(() => latest.current.bell(pane));
-    const links = bindTerminalLinks(xterm, (text) => latest.current.link(text, pane), latest.current.mac);
+
+    function mount(element: HTMLElement, surface: TerminalSurface) {
+      const { xterm, fit, serializer } = surface;
+      if (xterm.element && !element.contains(xterm.element)) {
+        element.appendChild(xterm.element);
+        if (xterm.options.fontSize !== latest.current.fontSize) xterm.options.fontSize = latest.current.fontSize;
+        xterm.options.cursorBlink = visibility.current && getActivity() === "foreground";
+      }
+      pane.terminal.current = xterm;
+      pane.fit.current = fit;
+      pane.serializer.current = serializer;
+      const unbindIme = latest.current.mac ? bindMacTerminalIme(xterm, element) : undefined;
+      const clipboard = bindOsc52(xterm, () => latest.current.clipboard());
+      const unbindBrowsing = bindTerminalBrowsing(xterm, element, () => pane.browsing.current, latest.current.mac, () => latest.current.type(pane));
+      if (element.parentElement) {
+        pane.gestures.current = bindTerminalGestures(xterm, element.parentElement, () => {
+          const current = pane.active.current;
+          return current ? { id: current.id, managed: current.ready && !current.readOnly && current.managed } : undefined;
+        }, (id, lines) => pane.active.current?.id === id
+          ? invoke("terminal_scroll_history", { attachmentId: id, lines }) : Promise.resolve(), () => latest.current.browse(pane));
+      }
+      const observer = new ResizeObserver(() => fitTerminalPane(pane));
+      observer.observe(element);
+      const activity = subscribeActivity(() => { xterm.options.cursorBlink = visibility.current && getActivity() === "foreground"; });
+      const size = xterm.onResize(({ cols, rows }) => {
+        if (pane.active.current?.ready) void invoke("terminal_resize", { attachmentId: pane.active.current.id, cols, rows }).catch(() => {});
+      });
+      const input = xterm.onData((data) => { if (visibility.current) latest.current.onData(data, pane); });
+      const bell = xterm.onBell(() => latest.current.bell(pane));
+      const links = bindTerminalLinks(xterm, (text) => latest.current.link(text, pane), latest.current.mac);
+      return () => {
+        observer.disconnect(); activity(); size.dispose(); input.dispose(); bell.dispose(); links.dispose();
+        clipboard.dispose(); unbindBrowsing(); unbindIme?.(); pane.gestures.current?.dispose();
+        pane.gestures.current = null;
+        xterm.options.cursorBlink = false;
+        xterm.element?.remove();
+      };
+    }
+
+    let current = create(element);
+    let unbind = mount(element, current);
+    pane.swap.current = (next) => {
+      const previous = current;
+      unbind();
+      current = next ?? create(element);
+      if (current.xterm.options.theme !== previous.xterm.options.theme)
+        current.xterm.options.theme = previous.xterm.options.theme;
+      unbind = mount(element, current);
+      return previous;
+    };
     return () => {
       latest.current.dispose?.(pane);
-      observer.disconnect(); activity(); size.dispose(); input.dispose(); bell.dispose(); links.dispose();
-      clipboard.dispose(); unbindBrowsing(); unbindIme?.(); pane.gestures.current?.dispose();
+      unbind();
+      pane.swap.current = null;
       pane.terminal.current = null;
-      pane.gestures.current = null;
-      xterm.dispose();
+      pane.fit.current = null;
+      pane.serializer.current = null;
+      current.xterm.dispose();
     };
   }, [pane]);
   useLayoutEffect(() => {

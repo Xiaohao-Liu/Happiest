@@ -6,16 +6,16 @@ if (query.has('vh') && query.get('vh') !== 'login') localStorage.setItem('happie
 if (layout) localStorage.setItem('happiest.mobileLayout', JSON.stringify(layout));
 localStorage.setItem('happiest.language', query.get('language') || 'en');
 localStorage.setItem('happiest.theme', JSON.stringify(query.get('theme') || 'dark'));
-const ids = [1, 2, 3].map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
+const ids = (query.has('warm') ? [1,2,3,4,5,6] : [1,2,3]).map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
 const keys = ids.map(id => JSON.stringify(['local', id]));
-const sessions = ids.map((id, i) => ({ id, title: ['Alpha CLI', 'Paper CLI', 'Gamma CLI'][i], agent: 'codex', cwd: '/fixture',
+const sessions = ids.map((id, i) => ({ id, title: query.has('warm') ? 'Session '+i : ['Alpha CLI', 'Paper CLI', 'Gamma CLI'][i], agent: 'codex', cwd: '/fixture',
   instruction: i === 2 ? 'Check the PDF toolbar and 中文回归' : undefined,
   agentSessionId: query.has('rotate') ? '20000000-0000-4000-8000-00000000000'+(i+1) : undefined,
   createdAt: 1, attached: false, exited: false, activity: 'idle', activitySource: 'cli' }));
 const spaces = ['default', 'paper', 'last'];
 localStorage.setItem('happiest.activeSpace', 'default');
 localStorage.setItem('happiest.spaces', JSON.stringify({ items: spaces.map((id, i) => ({id, name: ['Alpha', 'Paper', 'Gamma'][i]})),
-  active: 'default', updatedAt: 1, views: {}, ties: [], assignments: Object.fromEntries(keys.map((key, i) => [key, {space: spaces[i], session: {...sessions[i], machineId: 'local'}}])) }));
+  active: 'default', updatedAt: 1, views: {}, ties: [], assignments: Object.fromEntries(keys.map((key, i) => [key, {space: query.has('warm') ? 'default' : spaces[i], session: {...sessions[i], machineId: 'local'}}])) }));
 if (layout) {
   const saved = JSON.parse(localStorage.getItem('happiest.spaces'));
   saved.items.push({id: 'archive', name: 'Archive'});
@@ -154,6 +154,16 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'claim_session') { const owner = f.owners[args.sessionKey]; if (owner && !args.force) return owner; return f.owners[args.sessionKey] = {window: 'main', slot: args.slot}; }
     if (cmd === 'release_session') { const owner = f.owners[args.sessionKey]; if (owner?.window === 'main' && owner.slot === args.slot) delete f.owners[args.sessionKey]; return; }
     if (cmd === 'session_terminal_state') return {attached: false, windowCols: 90};
+    if (cmd === 'set_terminal_parked') {
+      const item = f.attachments[args.attachmentId];
+      if (!item || item.slot !== args.slot || item.sessionId !== args.sessionId || item.machineId !== args.machineId) return false;
+      item.parked = args.parked;
+      if (!args.parked && f.replay) {
+        f.data(args.attachmentId, f.replay);
+        delete f.replay;
+      }
+      return true;
+    }
     if (cmd === 'attach') { f.attachments[args.attachmentId] = args; setTimeout(() => f.data(args.attachmentId, 'Retained pane '+args.slot+'\r\n'), 10); return; }
     if (cmd === 'detach') { delete f.attachments[args.attachmentId]; return; }
     if (cmd === 'create_session') {

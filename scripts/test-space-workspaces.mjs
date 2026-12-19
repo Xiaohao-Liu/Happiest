@@ -68,6 +68,36 @@ try {
   await cdp('Runtime.enable');
   await cdp('Network.setUserAgentOverride',{platform:'MacIntel',userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?warm'});
+  await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length===6"));
+  const switchSession = async index => {
+    await read(`[...document.querySelectorAll('.session-row[data-session-key]')].find(row=>row.dataset.sessionKey===spaceFixture.keys[${index}]).click()`);
+    await wait(()=>read(`document.querySelector('.terminal-pane[data-link=live]') && document.querySelector('.workspace-title-line h2')?.textContent==='Session ${index}'`));
+  };
+  await switchSession(0);
+  await read("window.firstId=Object.keys(spaceFixture.attachments)[0];window.firstScreen=document.querySelector('.terminal-pane[data-link=live] .xterm');spaceFixture.data(firstId,'first-marker')");
+  await wait(()=>read("firstScreen.textContent.includes('first-marker')"));
+  for(const index of [1,0,1,0,1,0]) await switchSession(index);
+  const counts=await read("['session_terminal_state','attach','detach'].map(cmd=>spaceFixture.calls.filter(c=>c.cmd===cmd).length)");
+  console.log('Seven selections across two sessions (state checks, attaches, detaches)', counts);
+  if (counts.join(',')!=='2,2,0') throw Error('Expected both terminal connections to stay warm');
+  await check("firstScreen===document.querySelector('.terminal-pane[data-link=live] .xterm') && firstScreen.textContent.includes('first-marker')", 'reuse the terminal screen');
+  await switchSession(1);
+  await read("spaceFixture.data(firstId,'late-frame');spaceFixture.replay='early-replay'");
+  await check("!document.querySelector('.terminal-pane[data-link=live] .xterm').textContent.includes('late-frame')", "late bytes stay on their original terminal");
+  await switchSession(0);
+  await wait(()=>read("firstScreen.textContent.includes('late-frameearly-replay')"));
+  for (let i=0;i<60;i++) await switchSession(1-i%2);
+  await check("spaceFixture.calls.filter(c=>c.cmd==='attach').length===2 && Object.keys(spaceFixture.owners).length===1", "bounded connections and ownership after 60 more switches");
+  await read("firstScreen.querySelector('textarea').focus()");
+  await cdp('Input.insertText',{text:'warm-input'});
+  await wait(()=>read("spaceFixture.writes.at(-1)?.attachmentId===firstId && spaceFixture.writes.at(-1)?.data==='warm-input'"));
+  await check("spaceFixture.writes.filter(w=>w.data==='warm-input').length===1", "no duplicate input after repeated restores");
+  for(const index of [2,3,4,5]) await switchSession(index);
+  await wait(()=>read("Object.keys(spaceFixture.attachments).length===4 && !spaceFixture.attachments[firstId]"));
+  await read("const dead=Object.keys(spaceFixture.attachments).find(id=>spaceFixture.attachments[id].sessionId===spaceFixture.ids[4]);delete spaceFixture.attachments[dead]");
+  await switchSession(4);
+  await check("Object.values(spaceFixture.attachments).some(a=>a.sessionId===spaceFixture.ids[4]&&!a.parked)", "reconnect a lost background attachment");
   // Start from the plugin with no existing terminals and a failed first machine probe.
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?vh'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
