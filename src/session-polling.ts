@@ -5,9 +5,11 @@ import { isVeryHappyRateLimit } from "./very-happy-client";
 
 export const agentStatusRefreshInterval = 5_000;
 const maxRetryInterval = 60_000;
-export const veryHappyRefreshInterval = 30_000;
+const veryHappyRefreshInterval = 30_000;
 
-export type PollingMachine = { id: string; interval: number };
+export function shouldMarkMachineUnreachable(machineId: string, error: unknown) {
+  return !(machineId.startsWith("vh:") && isVeryHappyRateLimit(error));
+}
 
 type Handlers = {
   list: (machineId: string) => Promise<SessionListing>;
@@ -23,7 +25,8 @@ export function useSessionPolling(pollingMachines: string, latest: Handlers) {
   const handlers = useRef(latest);
   handlers.current = latest;
   useEffect(() => {
-    const machines = JSON.parse(pollingMachines) as PollingMachine[];
+    const ids = JSON.parse(pollingMachines) as string[];
+    const machines = ids.map(id => ({ id, interval: id.startsWith("vh:") ? veryHappyRefreshInterval : agentStatusRefreshInterval }));
     if (!machines.length) return;
     let cancelled = false;
     const pending = new Set<string>();
@@ -43,7 +46,7 @@ export function useSessionPolling(pollingMachines: string, latest: Handlers) {
         }).catch((error) => {
           const count = (failures.get(machineId) ?? 0) + 1;
           failures.set(machineId, count);
-          const limited = machineId.startsWith("vh:") && isVeryHappyRateLimit(error);
+          const limited = !shouldMarkMachineUnreachable(machineId, error);
           const delay = limited ? maxRetryInterval : Math.min(maxRetryInterval, interval * 2 ** (count - 1));
           retryAt.set(machineId, Date.now() + delay);
           if (stillCurrent() && !limited) handlers.current.onUnreachable(machineId);

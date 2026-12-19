@@ -2,7 +2,7 @@ import { uiText } from "./ui-language";
 import { SessionDirectoryCopy, SessionIdCopy } from "./session-id-copy";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 import type { Agent } from "./agents";
-import { Archive, ArrowRightLeft, Bell, BellOff, Ellipsis, Mail, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { Archive, ArrowRightLeft, Bell, BellOff, Ellipsis, Mail, Pencil, Repeat2, Pin, PinOff, Trash2 } from "lucide-react";
 import { useId, useRef, type MouseEvent } from "react";
 
 type Props = {
@@ -15,6 +15,7 @@ type Props = {
   disabled: boolean;
   onPin: () => void;
   onEdit: () => void;
+  onRotate?: () => void;
   onEnd: () => void;
   onArchive: () => void;
   onMove: () => void;
@@ -23,7 +24,7 @@ type Props = {
   muted?: boolean;
 };
 
-export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied, disabled, onPin, onEdit, onEnd, onArchive, onMove, onUnread, onMute, muted }: Props) {
+export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied, disabled, onPin, onEdit, onRotate, onEnd, onArchive, onMove, onUnread, onMute, muted }: Props) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
 
@@ -54,6 +55,7 @@ export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied
         <button type="button" onClick={() => choose(onEdit)} aria-label={uiText("编辑会话名称和标签 ", "Edit session name and tags ") + title}>
           <Pencil aria-hidden="true" />{uiText("编辑名称和标签", "Edit name and tags")}
         </button>
+        {onRotate && <button type="button" onClick={() => choose(onRotate)}><Repeat2 aria-hidden="true" />{uiText("轮转 Agent", "Switch agent")}</button>}
         <button type="button" onClick={() => choose(onMove)}><ArrowRightLeft aria-hidden="true" />{tied ? uiText("移动 Tied 组", "Move tied group") : uiText("移到空间", "Move to space")}</button>
         {cwd && <SessionDirectoryCopy key={cwd} cwd={cwd} />}
         <SessionIdCopy key={agentSessionId ?? "none"} id={agentSessionId} agent={agent} />

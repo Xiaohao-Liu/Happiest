@@ -32,9 +32,7 @@ test("Very Happy polling is slower and rate limiting preserves the last known co
   globalThis.document = { visibilityState: "visible" };
   globalThis.window = { addEventListener() {}, removeEventListener() {} };
   try {
-    useSessionPolling(JSON.stringify([
-      { id: "local", interval: 5_000 }, { id: "vh:remote", interval: 30_000 },
-    ]), {
+    useSessionPolling(JSON.stringify(["local", "vh:remote"]), {
       list: async id => {
         calls.push([id, now]);
         if (limited && id === "vh:remote") throw { message: "RPC rate limit reached" };

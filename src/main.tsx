@@ -63,6 +63,7 @@ import { SessionTiedFields } from "./session-tied-fields";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
+import { createAgentSession, SessionRotation } from "./session-rotation";
 import { SessionAgentChoices } from "./session-agent-choices";
 import { VeryHappyProbe, useVeryHappy } from "./very-happy";
 import { PluginsSettings, TodosIsland } from "./todos";
@@ -104,10 +105,9 @@ import { parseTags, readPreference, terminalThemes, type SessionDetails, type Th
 import { rememberOutput, remapSessionOutputs, type SessionOutput } from "./session-outputs";
 import {
   automaticTitle, emptyEndpoint, endpointId, endpointKey, hostId, machineAddress, machineName, profilesKey, readEndpoint, readLegacyPins, readProfiles,
-  type Endpoint, type MachineStoreSnapshot, type Profile, type Session, type SessionListing, type TmuxInstall,
+  sessionKey, type Endpoint, type MachineStoreSnapshot, type Profile, type Session, type SessionListing, type TmuxInstall,
 } from "./machines";
-import { agentStatusRefreshInterval, useSessionPolling, veryHappyRefreshInterval } from "./session-polling";
-import { isVeryHappyRateLimit } from "./very-happy-client";
+import { shouldMarkMachineUnreachable, useSessionPolling } from "./session-polling";
 import { useNearbyMacs } from "./nearby-macs";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
@@ -196,10 +196,6 @@ function readTerminalFont() {
     // Use the default when local storage is unavailable.
   }
   return defaultTerminalFont;
-}
-
-function sessionKey(session: Pick<WorkspaceSession, "machineId" | "id">) {
-  return JSON.stringify([session.machineId, session.id]);
 }
 
 function remapSessionKey(key: string, from: string, to: string) {
@@ -688,11 +684,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
   }, [spaces.assignments]);
 
-  const pollingMachines = JSON.stringify(profiles.filter((machine) =>
-    (machine.veryHappy || listings[endpointId(machine)]) &&
-    (!machine.syncMac || (syncPaired && syncConnection === "online")))
-    .map((machine) => ({ id: endpointId(machine), interval: machine.veryHappy ? veryHappyRefreshInterval : agentStatusRefreshInterval }))
-    .sort((a, b) => a.id.localeCompare(b.id)));
+  const pollingMachines = JSON.stringify(profiles.filter(machine => (machine.veryHappy || listings[endpointId(machine)]) &&
+    (!machine.syncMac || (syncPaired && syncConnection === "online"))).map(endpointId).sort());
   useLayoutEffect(() => {
     writePerWindowActiveSpace(spaces.active);
     sharedSync.current.writeLocal(spacesKey, serializeSharedSpaces(spaces));
@@ -1278,7 +1271,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           updateListing(id, listing);
           return listing;
         } catch (error) {
-          if (!machine.veryHappy || !isVeryHappyRateLimit(error)) markUnreachable(id);
+          if (shouldMarkMachineUnreachable(id, error)) markUnreachable(id);
           if (machine.veryHappy || machine.local || machine.syncMac) return;
         }
       } else if (autoConnect && await keychainCheck.current) {
@@ -1561,7 +1554,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       updateListing(machineId, listing);
       return listing;
     } catch (error) {
-      if (!machineId.startsWith("vh:") || !isVeryHappyRateLimit(error)) markUnreachable(machineId);
+      if (shouldMarkMachineUnreachable(machineId, error)) markUnreachable(machineId);
       throw error;
     }
   }
@@ -1932,6 +1925,19 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     await openTerminal(session, takeControl ? false : (moved ?? session.attached), !takeControl && moved === undefined, undefined, pane, forceClaim);
   }
 
+  function addCreatedSession(machineId: string, session: Session) {
+    setListings(previous => ({
+      ...previous,
+      [machineId]: { ...previous[machineId], tmuxInstall: null, sessions: [session, ...(previous[machineId]?.sessions ?? []).filter(item => item.id !== session.id)] },
+    }));
+  }
+
+  const [rotation, setRotation] = useState<WorkspaceSession>();
+  function rotateAction(session: WorkspaceSession) {
+    if (!session.cwd || session.needsConnection || session.exited) return;
+    return () => { setSettingsTab(null); setRotation(session); };
+  }
+
   function createSession(event: FormEvent) {
     event.preventDefault();
     const machine = sessionMachines.find((candidate) => endpointId(candidate) === sessionTarget);
@@ -1955,14 +1961,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       const cwd = prepared.cwd;
       const tied = anchor ? { group: joiningTie?.id ?? crypto.randomUUID(), peerId: anchor.id, role: newTieRole.trim(),
         joinExisting: Boolean(joiningTie), monitor: joiningTie ? undefined : newTieMonitor } : undefined;
-      const id = machine.syncMac
-        ? await macTerminal<string>(tied && (tied.joinExisting || tied.role) ? "createTied" : "create", { agent, cwd, tied })
-        : await invoke<string>("create_session", { machineId, agent, cwd, tied });
-      const directory = cwd.trim();
-      const createdSession = directory.startsWith("~")
-        ? (await listMachineSessions(machineId).catch(() => null))?.sessions.find((candidate) => candidate.id === id)
-        : undefined;
-      const session = createdSession ?? { id, title: null, createdAt: null, agent, cwd: directory, attached: false, exited: false };
+      const session = await createAgentSession(machine, agent, cwd, listMachineSessions, tied);
+      const { id } = session;
       rememberSessionGit(sessionKey({ machineId, id }), prepared.git);
       const tags = parseTags(newSessionTags);
       const name = takeNewSessionName();
@@ -1992,10 +1992,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           lastSpaceSession.current.set(destination, sessionKey(created));
         } else assignSession({ ...session, machineId }, destination);
       });
-      setListings((previous) => ({
-        ...previous,
-        [machineId]: { ...previous[machineId], tmuxInstall: null, sessions: [session, ...(previous[machineId]?.sessions ?? []).filter((item) => item.id !== id)] },
-      }));
+      addCreatedSession(machineId, session);
       setSessionForm(null);
       setConnectedMachine(machine);
       await openTerminal({ ...session, machine, machineId });
@@ -3853,7 +3850,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                               disabled: busy || (session.exited && !resumable),
                                               onSelect: () => void run(() => selectSession(session)),
                                               onPin: () => togglePin(session),
-                                              onEdit: () => editSession(session),
+                                              onEdit: () => editSession(session), onRotate: rotateAction(session),
                                               onMove: () => startMove(session),
                                               onEnd: () => confirmEndSession(session), onArchive: () => archiveSession(session),
                                             };
@@ -4036,7 +4033,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                     <SessionActions title={title} cwd={session.cwd} agent={session.agent} agentSessionId={session.agentSessionId} pinned={block.tied?.pinned ?? pinKeys.has(key)} tied={Boolean(block.tied)} disabled={busy} onPin={() => togglePin(session)}
                                       muted={agentCompletions.isMuted(key)} onMute={() => agentCompletions.toggleMute(key)} onUnread={() => agentCompletions.flag(key, "manual")}
                                       onEnd={() => confirmEndSession(session)} onArchive={() => archiveSession(session)} onMove={() => startMove(session)}
-                                      onEdit={() => editSession(session)} />
+                                      onEdit={() => editSession(session)} onRotate={rotateAction(session)} />
                                     {tied && tiedSessions[index] && <TiedMemberStrip board={board} session={tiedSessions[index]} monitor={monitorEnabled}
                                       now={tiedClock} hidden={!activeTie || folded} openMember={() => openBoardMember(tied, session.id)} />}
                                   </div>
@@ -4354,7 +4351,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                       <span title={[title, session.cwd].filter(Boolean).join(" · ")}><strong>{label}</strong><small>{scope} · {machineName(session.machine)}
                         {session.cwd && " · " + compactDirectory(session.cwd, 26)}</small></span>
                       <SessionActions title={title} cwd={session.cwd} agent={session.agent} agentSessionId={session.agentSessionId} pinned={pinKeys.has(key)} disabled={busy}
-                        onPin={() => togglePin(session)} onEdit={() => editSession(session)} onEnd={() => confirmEndSession(session)} onArchive={() => archiveSession(session)}
+                        onPin={() => togglePin(session)} onEdit={() => editSession(session)} onRotate={rotateAction(session)} onEnd={() => confirmEndSession(session)} onArchive={() => archiveSession(session)}
                         onMove={() => startMove(session)} />
                     </> };
                 })}
@@ -4542,6 +4539,16 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         </Dialog>
       )}
 
+      {rotation && <SessionRotation source={rotation} title={titleOf(rotation)} availability={listings[rotation.machineId]?.agents}
+        list={listMachineSessions} run={run} describe={describe} close={() => setRotation(undefined)}
+        register={target => flushSync(() => {
+          assignSession(target, sessionSpace(sharedSpacesRef.current, sessionKey(rotation)));
+          addCreatedSession(target.machineId, target);
+          setConnectedMachine(target.machine);
+        })} open={target => openTerminal(target)} focus={typeInTerminal} attached={target => {
+          const attachment = focusedPaneRef.current.active.current;
+          return !!attachment?.ready && !attachment.readOnly && attachment.sessionKey === sessionKey(target);
+        }} />}
       {editing && <SessionEditDialog name={draftName} setName={setDraftName} tags={draftTags} setTags={setDraftTags} placeholder={automaticTitle(editing)}
         tied={tiedByKey.has(sessionKey(editing))} save={saveSessionDetails} close={closeDialog} />}
 

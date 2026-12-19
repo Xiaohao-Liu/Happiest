@@ -113,6 +113,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       throw 'Unsupported fixture git operation.';
     }
     if (cmd === 'terminal_clipboard_write') { f.clipboard=args.text;return; }
+    if (cmd === 'rotation_context') return [{speaker:'user', text:'Review the layout'}, {speaker:'assistant', text:'Updated CSS'}];
+    if (cmd === 'terminal_auto_tied' && query.has('rotate')) {
+      if (!f.readyToPaste) throw 'Fixture prompt unavailable';
+      f.staged = args;
+      return true;
+    }
     if (cmd === 'terminal_stage_tied') { f.staged=args;return true; }
     if (cmd === 'lan_phone_call' && args.request.op === 'read_experiments') return {enabled:query.has('experiments'),records:fixtureExperiments};
     if (cmd === 'machine_store_load') return {profiles: query.has('tailscale') ? [savedTailscaleProfile] : [], pinnedHosts: []};
@@ -131,7 +137,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'attach') { f.attachments[args.attachmentId] = args; setTimeout(() => f.data(args.attachmentId, 'Retained pane '+args.slot+'\r\n'), 10); return; }
     if (cmd === 'detach') { delete f.attachments[args.attachmentId]; return; }
     if (cmd === 'create_session') {
-      const id = 'codex-10000000-0000-4000-8000-00000000000' + (sessions.length + 1);
+      const id = (args.agent === 'antigravity' ? 'agy' : args.agent) + '-10000000-0000-4000-8000-00000000000' + (sessions.length + 1);
       sessions.push({...sessions[0], id, agent: args.agent, cwd: args.cwd, title: null});
       return id;
     }
