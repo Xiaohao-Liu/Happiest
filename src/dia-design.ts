@@ -78,7 +78,7 @@ export function designPointer(path: string, count: number, source?: DesignSource
     `Apply the ${count} web design change request${count === 1 ? "" : "s"} in ${path} (from ${sourceName(source)}, with ${context}).`);
 }
 
-export type DesignDelivery = { instruction: string; filled: boolean; fillError?: string; omittedShots: number };
+export type DesignDelivery = { preparedId?: string; instruction: string; filled: boolean; fillError?: string; omittedShots: number };
 
 /** Leave room for request.md under the helper's 16 MiB decoded limit and for JSON in transit. */
 export function limitDesignScreenshots<T extends DesignItem>(items: T[]): T[] {
@@ -106,14 +106,23 @@ export async function deliverDesign(batch: DesignBatch, machineId: string, stage
   });
   const instruction = designPointer(written.files["request.md"], batch.items.length, batch.source, shots.some(Boolean));
   const delivery = { instruction, filled: false, omittedShots: batch.items.filter(({ shot }) => shot).length - shots.filter(Boolean).length };
+  return fillDesign(batch.target, delivery, stage);
+}
+
+async function fillDesign(target: string, delivery: DesignDelivery, stage?: (key: string, text: string) => Promise<void>) {
   if (!stage) return delivery;
   try {
-    await stage(batch.target, instruction);
+    await stage(target, delivery.instruction);
     return { ...delivery, filled: true };
   } catch (error) {
     return { ...delivery, fillError: error instanceof Error ? error.message : String(error) };
   }
 }
+
+type PreviewRequest = { batch: unknown; copyOnly?: boolean };
+type PreviewReply = DesignDelivery | { expired: true };
+// Docked previews share the workbench JS context. Only floating windows need the native event bridge.
+export let localPreviewDelivery: ((request: PreviewRequest) => Promise<PreviewReply>) | undefined;
 
 /** Publishes the open sessions for the design-mode target lists (Dia and the web preview) and delivers queued batches.
  * Batches from the web preview arrive as an event and are answered, so the preview can show whether delivery worked. Mac desktop only. */
@@ -168,14 +177,35 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
   }, [enabled]);
   useEffect(() => {
     if (!enabled) return;
-    const stop = listen<{ request: string; batch: unknown; copyOnly?: boolean }>("web-preview-design", ({ payload }) => {
-      const batch = readDesignBatch({ ...(payload.batch as object), source: "preview" });
-      const machineId = batch && latest.current.machineOf(batch.target);
-      const done = (error?: string, result?: DesignDelivery) => void invoke("web_preview_design", { id: "", action: "done", request: payload.request, error: error ?? null, batch: result ?? null }).catch(() => {});
-      if (!batch || !machineId) { done(uiText("目标会话已不可用。", "The target session is no longer available.")); return; }
-      deliverDesign(batch, machineId, payload.copyOnly ? undefined : latest.current.stage).then((result) => done(undefined, result), (error) => done(String(error)));
+    // Retain only short instructions issued by this workbench, never caller-supplied terminal text.
+    const saved = new Map<string, { machineId: string; target: string; delivery: DesignDelivery }>();
+    async function deliver({ batch: raw, copyOnly }: PreviewRequest): Promise<PreviewReply> {
+      const input = raw as { target?: string; preparedId?: string } | null;
+      const target = input?.target;
+      const machineId = typeof target === "string" && latest.current.machineOf(target);
+      if (!target || !machineId) throw uiText("目标会话已不可用。", "The target session is no longer available.");
+      if (input?.preparedId) {
+        const entry = saved.get(input.preparedId);
+        if (!entry || entry.target !== target || entry.machineId !== machineId) return { expired: true };
+        return fillDesign(target, entry.delivery, copyOnly ? undefined : latest.current.stage);
+      }
+      const batch = readDesignBatch({ ...input, source: "preview" });
+      if (!batch) throw uiText("批注无效。", "Invalid notes.");
+      const delivery = await deliverDesign(batch, machineId);
+      const preparedId = crypto.randomUUID();
+      saved.set(preparedId, { machineId, target, delivery: { ...delivery, preparedId } });
+      if (saved.size > 32) saved.delete(saved.keys().next().value!);
+      return fillDesign(target, { ...delivery, preparedId }, copyOnly ? undefined : latest.current.stage);
+    }
+    localPreviewDelivery = deliver;
+    const stop = listen<PreviewRequest & { request: string }>("web-preview-design", ({ payload }) => {
+      const done = (error?: string, result?: PreviewReply) => void invoke("web_preview_design", { id: "", action: "done", request: payload.request, error: error ?? null, batch: result ?? null }).catch(() => {});
+      deliver(payload).then((result) => done(undefined, result), (error) => done(String(error)));
     }, { target: getCurrentWebview().label });
     void stop.catch(() => {});
-    return () => { void stop.then((remove) => remove()).catch(() => {}); };
+    return () => {
+      if (localPreviewDelivery === deliver) localPreviewDelivery = undefined;
+      void stop.then((remove) => remove()).catch(() => {});
+    };
   }, [enabled]);
 }

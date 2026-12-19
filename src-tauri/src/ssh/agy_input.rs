@@ -55,12 +55,27 @@ impl Machine {
             Some(self.execution().await?)
         };
         let limit = Duration::from_secs(4);
-        let query = format!("{TMUX} display-message -p -t {target} '{PANE}' 2>/dev/null || :");
-        let metadata = match &ssh {
+        // Read pane metadata and its five-line composer in one remote invocation.
+        // The paste below still rechecks both after validating the captured input.
+        let query = format!(r#"
+            meta=$({TMUX} display-message -p -t {target} '{PANE}' 2>/dev/null) || exit 0
+            pane=${{meta%%|*}}
+            rest=${{meta#*|*|}}
+            row=${{rest%%|*}}
+            case "$row" in ''|*[!0-9]*) exit 0 ;; esac
+            [ "$row" -ge 2 ] && [ "$row" -le 65533 ] || exit 0
+            snapshot=$({TMUX} capture-pane -p -e -t "$pane" -S "$((row-2))" -E "$((row+2))" 2>/dev/null) || exit 0
+            printf '%s\n' "$meta"
+            printf '%s\n' "$snapshot" | cksum
+            printf '%s\n' "$snapshot"
+        "#);
+        let report = match &ssh {
             Some(handle) => Self::capture_on(handle, query, limit).await?,
             None => local::capture(query, limit).await?,
         };
-        let metadata = metadata.trim();
+        let Some((metadata, snapshot)) = report.split_once('\n') else {
+            return Ok(false);
+        };
         let fields: Vec<_> = metadata.split('|').collect();
         let [pane, "2", row, "0", "0", cursor, bracket, command, "0"] = fields.as_slice() else {
             return Ok(false);
@@ -93,11 +108,6 @@ impl Machine {
             row - 2,
             row + 2
         );
-        let query = format!("snapshot=$({screen} 2>/dev/null) || exit 0; printf '%s\\n' \"$snapshot\" | cksum; printf '%s\\n' \"$snapshot\"");
-        let snapshot = match &ssh {
-            Some(handle) => Self::capture_on(handle, query, limit).await?,
-            None => local::capture(query, limit).await?,
-        };
         let Some((fingerprint, body)) = snapshot.split_once('\n') else {
             return Ok(false);
         };

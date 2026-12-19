@@ -2,6 +2,14 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.160 — 2026-12-19
+
+- After a successful copy in preview design mode, keep the notes or clear just the copied items. Clipboard failures retain the notes and expose a selectable instruction.
+- Send reuses saved files for unchanged notes and the same target. Docked previews pass batches directly to the workbench. The tmux input check now reads pane metadata and the composer together, then verifies both again before pasting. The user still presses Enter to submit.
+- Edit a remote localhost link before forwarding, or edit an HTTP or HTTPS address in either preview toolbar. Enter opens the revised URL and Escape cancels.
+- Verified the headless preview and workbench flows, including clipboard failure, both copy choices, saved request reuse, mismatched targets and URL corrections. Passed 118 Rust library tests, an isolated tmux staging test, 44 JavaScript tests and 11 Git helper tests. Live Very Happy latency was not measured.
+- Verified the ad-hoc signed Mac app at `dist-mobile/releases/0.2.160/Happiest.app` and archive at `dist-mobile/releases/0.2.160/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because the command-line tools are missing.
+
 ## 0.2.159 — 2026-12-19
 
 - Each Mac window can keep up to three recently used writable tmux clients in addition to its existing Space panes. Returning to the same pane reuses the terminal and replays buffered bytes in order. After five minutes in the background or over 128 KiB of queued output, Happiest releases that client and leaves the tmux session running.

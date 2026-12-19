@@ -465,6 +465,11 @@ pub async fn web_preview_action(
             app.state::<Previews>().close(&label);
             view.map_or(Ok(()), |view| view.close().map_err(preview_error))
         }
+        "navigate" => {
+            let address = Url::parse(url.as_deref().unwrap_or_default()).map_err(|_| "网址无效。")?;
+            if !permitted(&app, &address) { return Err("请使用有效的 HTTP 或 HTTPS 网址。".into()); }
+            view.ok_or("网页尚未就绪。")?.navigate(address).map_err(preview_error)
+        }
         "refresh" => view.ok_or("网页尚未就绪。")?.reload().map_err(preview_error),
         "download" => {
             let address = current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?;
