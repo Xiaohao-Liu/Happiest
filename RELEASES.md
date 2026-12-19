@@ -2,6 +2,12 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.159 — 2026-12-19
+
+- Each Mac window can keep up to three recently used writable tmux clients in addition to its existing Space panes. Returning to the same pane reuses the terminal and replays buffered bytes in order. After five minutes in the background or over 128 KiB of queued output, Happiest releases that client and leaves the tmux session running.
+- In the headless workbench, seven selections across two sessions went from seven state checks, seven attaches and six detaches to two checks, two attaches and zero detaches. After 60 more switches only two clients had been opened and input was delivered once. An isolated local tmux test verified replay and client eviction during a 30,000-line burst. Live remote latency and long-term memory use were not measured.
+- Frontend build, 118 Rust library tests, 44 JavaScript tests, six multi-window sync suites and the headless workbench suite passed. Verified the ad-hoc signed app at `dist-mobile/releases/0.2.159/Happiest.app` and the archive at `dist-mobile/releases/0.2.159/Happiest-macOS.zip`. Android packaging stopped during SDK initialization because the command-line tools are missing.
+
 ## 0.2.158 — 2026-12-19
 
 - The Space credit bar shows the percentage remaining. A metered budget of 10,000 used out of 10,000 displays an empty bar, with used and total shown in the popover.

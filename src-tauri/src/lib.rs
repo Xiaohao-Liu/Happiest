@@ -209,6 +209,7 @@ fn machine_for(machines: &Mutex<HashMap<String, Machine>>, id: &str) -> Result<M
 }
 
 struct Attachment {
+    parked: bool,
     window: String,
     slot: u32,
     session_key: Option<String>,
@@ -233,7 +234,7 @@ fn insert_desktop_attachment(
     // Replace any previous attachment on the same (window, slot) AND enforce that at most
     // one desktop attachment exists for a given session_key across all windows.
     attachments.retain(|_, existing| {
-        !(existing.window == window && existing.slot == slot)
+        !(existing.window == window && existing.slot == slot && !existing.parked)
             && !(session_key.is_some() && existing.session_key == session_key)
     });
     attachments.insert(attachment_id, attachment);
@@ -246,6 +247,7 @@ struct TerminalSession {
 }
 
 enum TerminalCommand {
+    Park(bool),
     Input(Vec<u8>),
     StageTied(String, Option<(Machine, String)>, oneshot::Sender<Result<bool, SshError>>),
     Resize(u32, u32),
@@ -774,7 +776,7 @@ async fn apply_agent_setting(
         let active = state.terminal.lock().unwrap();
         let attachment = active
             .get(&attachment_id)
-            .filter(|attachment| !attachment.read_only)
+            .filter(|attachment| !attachment.parked && !attachment.read_only)
             .ok_or("当前终端无法输入。")?;
         let target = attachment
             .session
@@ -795,10 +797,22 @@ async fn session_terminal_state(
     machine_id: String,
     session_id: String,
 ) -> Result<Option<ssh::SessionTerminalState>, SshError> {
-    state
-        .machine(&machine_id)?
-        .session_terminal_state(&session_id)
-        .await
+    let machine = state.machine(&machine_id)?;
+    // A different window may have left a warm client behind. A cold open
+    // must not mistake our own retiring client for an external writer.
+    let key = format!("{machine_id}:{session_id}");
+    let retired = {
+        let mut active = state.terminal.lock().unwrap();
+        let before = active.len();
+        active.retain(|_, item| !item.parked || item.session_key.as_deref() != Some(&key));
+        active.len() != before
+    };
+    let latest = machine.session_terminal_state(&session_id).await?;
+    if retired && latest.as_ref().is_some_and(|session| session.attached) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        return machine.session_terminal_state(&session_id).await;
+    }
+    Ok(latest)
 }
 
 #[tauri::command]
@@ -884,6 +898,7 @@ async fn start_terminal(
             &mut attachments,
             attachment_id.clone(),
             Attachment {
+                parked: false,
                 window,
                 slot,
                 session_key,
@@ -910,12 +925,23 @@ async fn start_terminal(
 
     tauri::async_runtime::spawn(async move {
         let mut scrolls = tokio::task::JoinSet::new();
+        // Keep the parser in the webview frozen. Resume by replaying the exact
+        // byte stream in order, or reconnect if a complete replay is too big.
+        let mut backlog: Option<Vec<u8>> = None;
+        let expiry = tokio::time::sleep(Duration::ZERO);
+        tokio::pin!(expiry);
         loop {
             tokio::select! {
                 _ = &mut stopped => break,
+                _ = &mut expiry, if backlog.is_some() => break,
                 _ = scrolls.join_next(), if !scrolls.is_empty() => {},
                 message = terminal.receive() => match message {
                     Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                        if let Some(bytes) = &mut backlog {
+                            if bytes.len() + data.len() > 128 * 1024 { break; }
+                            bytes.extend_from_slice(&data);
+                            continue;
+                        }
                         let event = TerminalEvent::Data { data: STANDARD.encode(data) };
                         if events.send(event).is_err() {
                             break;
@@ -926,6 +952,17 @@ async fn start_terminal(
                 },
                 command = receiver.recv() => {
                     let result = match command {
+                        Some(TerminalCommand::Park(parked)) => {
+                            if parked {
+                                expiry.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(300));
+                                backlog = Some(Vec::new());
+                            } else if let Some(bytes) = backlog.take().filter(|data| !data.is_empty()) {
+                                if events.send(TerminalEvent::Data { data: STANDARD.encode(bytes) }).is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(())
+                        }
                         Some(TerminalCommand::Input(bytes)) => terminal.input(bytes).await,
                         Some(TerminalCommand::StageTied(text, target, reply)) => {
                             let result = if let Some((machine, session_id)) = target {
@@ -965,15 +1002,50 @@ async fn start_terminal(
         }
 
         scrolls.abort_all();
-        terminal.close().await;
         clear_attachment(&active, &attachment_id);
         let _ = events.send(TerminalEvent::Closed);
+        terminal.close().await;
     });
     Ok(())
 }
 
 fn clear_attachment(active: &Mutex<HashMap<String, Attachment>>, id: &str) {
     active.lock().unwrap().remove(id);
+}
+
+fn change_parking(
+    active: &mut HashMap<String, Attachment>,
+    window: &str,
+    slot: u32,
+    id: &str,
+    key: &str,
+    parked: bool,
+) -> bool {
+    if !parked && active.values().any(|item| item.window == window && item.slot == slot && !item.parked) {
+        return false;
+    }
+    let Some(item) = active.get_mut(id) else { return false };
+    if item.window != window || item.slot != slot || item.session_key.as_deref() != Some(key)
+        || item.read_only || item.parked == parked || item.sender.try_send(TerminalCommand::Park(parked)).is_err()
+    {
+        return false;
+    }
+    item.parked = parked;
+    true
+}
+
+#[tauri::command]
+fn set_terminal_parked(
+    webview: tauri::Webview,
+    state: State<'_, AppState>,
+    slot: u32,
+    attachment_id: String,
+    machine_id: String,
+    session_id: String,
+    parked: bool,
+) -> bool {
+    change_parking(&mut state.terminal.lock().unwrap(), webview.label(), slot,
+        &attachment_id, &format!("{machine_id}:{session_id}"), parked)
 }
 
 #[tauri::command]
@@ -986,7 +1058,7 @@ fn terminal_command(state: &AppState, id: &str, command: TerminalCommand) -> Res
     let active = state.terminal.lock().unwrap();
     let temporary = state.temporary_terminal.lock().unwrap();
     let terminal = active.get(id)
-        .filter(|attachment| !attachment.read_only || matches!(command, TerminalCommand::Resize(..)))
+        .filter(|attachment| !attachment.parked && (!attachment.read_only || matches!(command, TerminalCommand::Resize(..))))
         .or_else(|| temporary.get(id))
         .ok_or("当前终端无法输入。")?;
     terminal
@@ -1034,7 +1106,7 @@ async fn terminal_stage_tied(
     let (reply, result) = oneshot::channel();
     {
         let active = state.terminal.lock().unwrap();
-        let Some(attachment) = active.get(&attachment_id).filter(|item| item.window == webview.label() && !item.read_only
+        let Some(attachment) = active.get(&attachment_id).filter(|item| item.window == webview.label() && !item.parked && !item.read_only
             && item.session.as_ref().is_some_and(|session| session.id == session_id))
             else { return Ok(false); };
         let target = attachment.session.as_ref().and_then(|session| {
@@ -1058,7 +1130,7 @@ async fn terminal_scroll_history(
         let active = state.terminal.lock().unwrap();
         let attachment = active
             .get(&attachment_id)
-            .filter(|terminal| !terminal.read_only)
+            .filter(|terminal| !terminal.parked && !terminal.read_only)
             .ok_or("当前终端无法滚动会话历史。")?;
         let session = attachment.session.as_ref().ok_or("此终端没有会话历史。")?;
         attachment
@@ -1422,6 +1494,7 @@ pub fn run() {
             apply_agent_setting,
             session_terminal_state,
             attach,
+            set_terminal_parked,
             open_temporary_terminal,
             detach,
             terminal_input,
@@ -1512,12 +1585,88 @@ mod file_drop_tests {
 mod terminal_slot_tests {
     use super::*;
 
+    #[test]
+    fn parked_terminal_survives_slot_reuse_but_rejects_stale_input_and_takeover() {
+        let state = AppState::default();
+        let mut active = state.terminal.lock().unwrap();
+        let mut receivers = Vec::new();
+        for id in ["first", "second"] {
+            let (sender, receiver) = mpsc::channel(8);
+            receivers.push(receiver);
+            let (stop, _) = oneshot::channel();
+            insert_desktop_attachment(&mut active, id.into(), Attachment {
+                parked: false, window: "main".into(), slot: 1, session_key: Some(id.into()),
+                read_only: false, session: None, agent_machine: None, sender, _stop: stop,
+            }).unwrap();
+            if id == "first" { assert!(change_parking(&mut active, "main", 1, id, id, true)); }
+        }
+        assert_eq!(active.len(), 2);
+        assert!(!change_parking(&mut active, "main", 1, "first", "first", false));
+        drop(active);
+        assert!(terminal_command(&state, "first", TerminalCommand::Input(vec![1])).is_err());
+        let mut active = state.terminal.lock().unwrap();
+        active.remove("second");
+        assert!(!change_parking(&mut active, "other", 1, "first", "first", false));
+        assert!(!change_parking(&mut active, "main", 1, "first", "other", false));
+        assert!(change_parking(&mut active, "main", 1, "first", "first", false));
+        assert!(matches!(receivers[0].try_recv(), Ok(TerminalCommand::Park(true))));
+        assert!(matches!(receivers[0].try_recv(), Ok(TerminalCommand::Park(false))));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires tmux and an isolated TMUX_TMPDIR"]
+    async fn parked_tmux_replays_then_drops_a_flood_without_ending_the_session() {
+        use tokio::time::{sleep, timeout};
+        assert!(std::env::var_os("TMUX_TMPDIR").is_some());
+        let machine = Machine::local();
+        let id = format!("codex-{}", uuid::Uuid::new_v4());
+        let tmux = "tmux -u -L happiest-prototype -f /dev/null";
+        let script = r#"stty -echo; echo READY; read a; echo FIRST; sleep .05; echo SECOND; read b; yes 0123456789abcdef | head -n 30000; sleep 30"#;
+        machine.capture(format!("{tmux} new-session -d -s {id} '{script}'")).await.unwrap();
+        let active = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let events = Channel::new(move |body| {
+            let value = body.deserialize::<serde_json::Value>().unwrap();
+            let _ = tx.send(value["data"].as_str().map(|s| STANDARD.decode(s).unwrap()));
+            Ok(())
+        });
+        let key = format!("local:{id}");
+        start_terminal(active.clone(), "main".into(), "client".into(), 0, Some(key.clone()),
+            false, None, None, events, machine.attach(&id, 80, 24, false)).await.unwrap();
+        let park = |value| assert!(change_parking(&mut active.lock().unwrap(), "main", 0, "client", &key, value));
+        timeout(Duration::from_secs(5), async {
+            let mut screen = Vec::new();
+            while !String::from_utf8_lossy(&screen).contains("READY") {
+                screen.extend(rx.recv().await.unwrap().unwrap());
+            }
+        }).await.unwrap();
+        park(true);
+        sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+        machine.capture(format!("{tmux} send-keys -t '{id}:' Enter")).await.unwrap();
+        sleep(Duration::from_millis(300)).await;
+        assert!(rx.try_recv().is_err());
+        park(false);
+        let bytes = timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap().unwrap();
+        let replay = String::from_utf8_lossy(&bytes);
+        assert!(replay.find("FIRST").unwrap() < replay.find("SECOND").unwrap());
+        park(true);
+        sleep(Duration::from_millis(100)).await;
+        machine.capture(format!("{tmux} send-keys -t '{id}:' Enter")).await.unwrap();
+        assert!(timeout(Duration::from_secs(8), rx.recv()).await.unwrap().unwrap().is_none());
+        assert!(active.lock().unwrap().is_empty());
+        assert!(machine.session_terminal_state(&id).await.unwrap().is_some());
+        machine.capture(format!("{tmux} kill-session -t '={id}'")).await.unwrap();
+    }
+
     #[tokio::test]
     async fn retained_space_slot_reaches_open_without_evicting_visible_slot() {
         let active = Arc::new(Mutex::new(HashMap::new()));
         let (sender, _) = mpsc::channel(2);
         let (stop, _stopped) = oneshot::channel();
         active.lock().unwrap().insert("visible".into(), Attachment {
+            parked: false,
             window: "main".into(), slot: 0, session_key: Some("local:visible".into()), read_only: false,
             session: None, agent_machine: None, sender, _stop: stop,
         });
@@ -1542,6 +1691,7 @@ mod terminal_slot_tests {
             let (sender, receiver) = mpsc::channel(2);
             let (stop, _) = oneshot::channel();
             state.terminal.lock().unwrap().insert(id.into(), Attachment {
+                parked: false,
                 window: "main".into(), slot, session_key: None, read_only: false, session: None, agent_machine: None, sender, _stop: stop,
             });
             receivers.push(receiver);
@@ -1562,6 +1712,7 @@ mod terminal_slot_tests {
             let (sender, _rx) = mpsc::channel(2);
             let (stop, _stopped) = oneshot::channel();
             Attachment {
+                parked: false,
                 window: window.into(),
                 slot,
                 session_key: Some(session_key.into()),
