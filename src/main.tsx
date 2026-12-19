@@ -106,7 +106,8 @@ import {
   automaticTitle, emptyEndpoint, endpointId, endpointKey, hostId, machineAddress, machineName, profilesKey, readEndpoint, readLegacyPins, readProfiles,
   type Endpoint, type MachineStoreSnapshot, type Profile, type Session, type SessionListing, type TmuxInstall,
 } from "./machines";
-import { agentStatusRefreshInterval, useSessionPolling } from "./session-polling";
+import { agentStatusRefreshInterval, useSessionPolling, veryHappyRefreshInterval } from "./session-polling";
+import { isVeryHappyRateLimit } from "./very-happy-client";
 import { useNearbyMacs } from "./nearby-macs";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
@@ -687,8 +688,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
   }, [spaces.assignments]);
 
-  const pollingMachines = JSON.stringify(profiles.filter((machine) => listings[endpointId(machine)] &&
-    (!machine.syncMac || (syncPaired && syncConnection === "online"))).map(endpointId).sort());
+  const pollingMachines = JSON.stringify(profiles.filter((machine) =>
+    (machine.veryHappy || listings[endpointId(machine)]) &&
+    (!machine.syncMac || (syncPaired && syncConnection === "online")))
+    .map((machine) => ({ id: endpointId(machine), interval: machine.veryHappy ? veryHappyRefreshInterval : agentStatusRefreshInterval }))
+    .sort((a, b) => a.id.localeCompare(b.id)));
   useLayoutEffect(() => {
     writePerWindowActiveSpace(spaces.active);
     sharedSync.current.writeLocal(spacesKey, serializeSharedSpaces(spaces));
@@ -1273,8 +1277,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           const listing = await listMachineSessions(id);
           updateListing(id, listing);
           return listing;
-        } catch {
-          markUnreachable(id);
+        } catch (error) {
+          if (!machine.veryHappy || !isVeryHappyRateLimit(error)) markUnreachable(id);
           if (machine.veryHappy || machine.local || machine.syncMac) return;
         }
       } else if (autoConnect && await keychainCheck.current) {
@@ -1557,7 +1561,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       updateListing(machineId, listing);
       return listing;
     } catch (error) {
-      markUnreachable(machineId);
+      if (!machineId.startsWith("vh:") || !isVeryHappyRateLimit(error)) markUnreachable(machineId);
       throw error;
     }
   }

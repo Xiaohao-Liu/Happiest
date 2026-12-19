@@ -1,9 +1,13 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
 import { pollWhileVisible } from "./activity-state";
 import type { SessionListing } from "./machines";
+import { isVeryHappyRateLimit } from "./very-happy-client";
 
 export const agentStatusRefreshInterval = 5_000;
 const maxRetryInterval = 60_000;
+export const veryHappyRefreshInterval = 30_000;
+
+export type PollingMachine = { id: string; interval: number };
 
 type Handlers = {
   list: (machineId: string) => Promise<SessionListing>;
@@ -19,28 +23,30 @@ export function useSessionPolling(pollingMachines: string, latest: Handlers) {
   const handlers = useRef(latest);
   handlers.current = latest;
   useEffect(() => {
-    const machineIds = JSON.parse(pollingMachines) as string[];
-    if (!machineIds.length) return;
+    const machines = JSON.parse(pollingMachines) as PollingMachine[];
+    if (!machines.length) return;
     let cancelled = false;
     const pending = new Set<string>();
-    const retryAt = new Map<string, number>();
+    const retryAt = new Map(machines.map(({ id, interval }) => [id, Date.now() + interval]));
     const failures = new Map<string, number>();
     function pollSessions() {
       if (document.visibilityState !== "visible" || handlers.current.controlBusy.current) return;
       const revision = handlers.current.controlRevision.current;
       const stillCurrent = () => !cancelled && revision === handlers.current.controlRevision.current && !handlers.current.controlBusy.current;
-      for (const machineId of machineIds) {
+      for (const { id: machineId, interval } of machines) {
         if (pending.has(machineId) || (retryAt.get(machineId) ?? 0) > Date.now()) continue;
         pending.add(machineId);
         void handlers.current.list(machineId).then((listing) => {
-          retryAt.delete(machineId);
+          retryAt.set(machineId, Date.now() + interval);
           failures.delete(machineId);
           if (stillCurrent()) handlers.current.onListing(machineId, listing);
-        }).catch(() => {
+        }).catch((error) => {
           const count = (failures.get(machineId) ?? 0) + 1;
           failures.set(machineId, count);
-          retryAt.set(machineId, Date.now() + Math.min(maxRetryInterval, agentStatusRefreshInterval * 2 ** (count - 1)));
-          if (stillCurrent()) handlers.current.onUnreachable(machineId);
+          const limited = machineId.startsWith("vh:") && isVeryHappyRateLimit(error);
+          const delay = limited ? maxRetryInterval : Math.min(maxRetryInterval, interval * 2 ** (count - 1));
+          retryAt.set(machineId, Date.now() + delay);
+          if (stillCurrent() && !limited) handlers.current.onUnreachable(machineId);
         }).finally(() => pending.delete(machineId));
       }
     }
