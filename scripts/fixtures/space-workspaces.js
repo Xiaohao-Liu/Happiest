@@ -120,10 +120,17 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return [batch];
     }
     if (cmd === 'terminal_auto_tied' && f.testingDia) return !f.diaBusy;
+    if (cmd === 'web_preview_history') {
+      if (!f.history || f.history.id !== args.id) return [false,false];
+      if (args.direction === 'back') f.history.index = Math.max(0, f.history.index - 1);
+      if (args.direction === 'forward') f.history.index = Math.min(1, f.history.index + 1);
+      return [f.history.index === 1, f.history.index === 0];
+    }
     if (cmd === 'terminal_clipboard_write') { f.clipboard=args.text;return; }
     if (cmd === 'machine_agent_usage' && query.has('rotate')) return {
       codex:{state:'available',windows:[{minutes:300,usedPercent:25,resetsAt:null},{minutes:10080,usedPercent:60,resetsAt:null}],
-        credits:{hasCredits:true,unlimited:false,balance:'75'},monthlyCreditLimit:{used:25,limit:100,remainingPercent:75,resetsAt:null}},
+        credits:{hasCredits:!query.has('empty-credit'),unlimited:false,balance:query.has('empty-credit')?'0':'7500'},
+        monthlyCreditLimit:{used:query.has('empty-credit')?10000:2500,limit:10000,remainingPercent:query.has('empty-credit')?0:75,resetsAt:null}},
       claude:{state:'available',quota:{source:'cli',observedAt:1,windows:[{minutes:300,usedPercent:10,resetsAt:null},{minutes:10080,usedPercent:23,resetsAt:null}]}},
       antigravityInstalled:true};
     if (cmd === 'rotation_context') return [{speaker:'user', text:'Review the layout'}, {speaker:'assistant', text:'Updated CSS'}];

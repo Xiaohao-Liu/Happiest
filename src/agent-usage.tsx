@@ -126,7 +126,6 @@ export function spaceQuota(machineId: string, pairedMac: boolean, agent: QuotaAg
   const codex = agent === "codex" ? entry?.codex : undefined;
   const limit = codex?.monthlyCreditLimit;
   const credit = limit && limit.limit > 0 && Number.isFinite(limit.used) && limit.used >= 0 &&
-    codex?.credits?.hasCredits !== false && !codex?.credits?.unlimited &&
     (limit.resetsAt == null || limit.resetsAt * 1000 > Date.now()) ? limit : undefined;
   const creditPercent = credit ? Math.min(100, 100 * credit.used / credit.limit)
     : agent === "claude" ? entry?.claude?.creditUsedPercent : undefined;

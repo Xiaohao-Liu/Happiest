@@ -2004,11 +2004,12 @@ button.tied-graph-host > svg { width: 13px; height: 13px; flex: none; color: var
 }
 .web-preview-docked .web-preview { border: 1px solid var(--edge); border-radius: 12px; }
 .web-preview-controls {
-  display: flex; align-items: center; gap: 3px; flex: none;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px; flex: none;
   padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--edge);
 }
-.web-preview-address { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.web-preview-address { flex: 1; min-width: min(70px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .web-preview-controls button { flex: none; }
+.preview-open-dia { padding: 3px 6px; font-size: 11px; }
 .web-preview-controls button.icon-button[aria-pressed="true"] { background: var(--selected-bg); color: var(--accent); }
 .web-preview-surface { position: relative; flex: 1; min-height: 0; margin: 4px; }
 .web-preview-error { flex: none; padding: 5px 10px; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }

@@ -2,6 +2,13 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.158 — 2026-12-19
+
+- The Space credit bar shows the percentage remaining. A metered budget of 10,000 used out of 10,000 displays an empty bar, with used and total shown in the popover.
+- Docked and standalone web previews can navigate back and forward through their native WebKit history. On macOS 14 and later, web pages share a persistent Happiest preview profile for site sign-ins. Local HTML previews use ephemeral storage. Open in Dia sends the current HTTP or HTTPS URL to Dia for sites that need the existing Dia session.
+- The workbench regression suite verified partial and exhausted credit meters, history button state and routing the selected URL to Dia. An offscreen WKWebView test using a loopback site verified back, forward and sign-in persistence across views in a named store. No live Google account or Dia login was used.
+- Frontend build, 117 Rust library tests and 44 JavaScript tests passed. Verified the ad-hoc signed Mac app at `dist-mobile/releases/0.2.158/Happiest.app` and archived it at `dist-mobile/releases/0.2.158/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because command-line tools are missing.
+
 ## 0.2.157 — 2026-12-19
 
 - Agent rotation copies the source agent and native session ID. The draft points the next agent to the source history and supplies a read-only tmux command for the source pane. If the CLI has not reported a native ID, the source pane still identifies the running session.

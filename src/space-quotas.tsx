@@ -46,13 +46,13 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
   const lowest = minimum(lines.map(line => line.remaining));
   const week = minimum(lines.map(line => line.weekRemaining));
   const usage = lines.flatMap(({ creditPercent }) => creditPercent === undefined ? [] : [creditPercent]);
-  const used = usage.length ? Math.max(...usage) : undefined;
+  const creditRemaining = usage.length ? remaining(Math.max(...usage)) : undefined;
   const title = agentNames[agent] + " · " + uiText("额度", "Limits");
   const fiveLabel = uiText("5 小时", "5-hour"), weekLabel = uiText("周额度", "Weekly");
   const percent = (value?: number) => value === undefined ? uiText("暂无数据", "No data")
     : uiText(`剩余 ${format.format(value)}%`, `${format.format(value)}% remaining`);
   const hint = [fiveLabel + " · " + percent(lowest), weekLabel + " · " + percent(week),
-    used === undefined ? null : uiText(`Credit 已用 ${format.format(used)}%`, `Credits ${format.format(used)}% used`)].filter(Boolean).join(" / ");
+    creditRemaining === undefined ? null : "Credit · " + percent(creditRemaining)].filter(Boolean).join(" / ");
 
   return <>
     <button type="button" className="icon-button space-quota-button" data-agent={agent} popoverTarget={id} disabled={!enabled}
@@ -75,7 +75,7 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
           <span className="space-quota-number">{lowest === undefined ? "–" : Math.round(lowest)}</span>
         </span>
       </span>
-      {used !== undefined && <span className="quota-credit-bar" aria-hidden="true"><i style={{ height: used + "%" }} /></span>}
+      {creditRemaining !== undefined && <span className="quota-credit-bar" aria-hidden="true"><i style={{ height: creditRemaining + "%" }} /></span>}
     </button>
     <div id={id} ref={panel} popover="auto" className="space-quota-popover" aria-label={title} role="region">
       <header><strong>{title}</strong>{supported(agent) && <button type="button" className="icon-button"
@@ -89,8 +89,8 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
             <strong data-low={line.remaining < 20}>{fiveLabel} · {percent(line.remaining)}</strong>}</span>
           {line.weekly && <small className="space-quota-group"><span>{weekLabel} · {percent(line.weekRemaining)}</span>
             {line.weekly.resetsAt != null && <span>{uiText("重置", "Resets")} {date.format(line.weekly.resetsAt * 1000)}</span>}</small>}
-          {line.creditPercent !== undefined && <small className="space-quota-group">{uiText("月度 Credit 已用", "Monthly credits used")} · {format.format(line.creditPercent)}%
-            {line.credit && ` (${format.format(line.credit.used)} / ${format.format(line.credit.limit)})`}</small>}
+          {line.creditPercent !== undefined && <small className="space-quota-group">{"Credit · " + percent(remaining(line.creditPercent))}
+            {line.credit && ` (${uiText("已用", "Used")} ${format.format(line.credit.used)} / ${format.format(line.credit.limit)})`}</small>}
           {line.groups.length > 1 ? <>
             {!line.online && <small>{uiText("离线 · 上次读取", "Offline · Last reading")}</small>}
             {line.groups.map((group) => {
