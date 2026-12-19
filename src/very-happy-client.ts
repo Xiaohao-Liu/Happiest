@@ -9,6 +9,13 @@ export function encode(bytes: Uint8Array) {
   return btoa(text);
 }
 const decode = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+const rateLimitMessages = ["RPC rate limit reached", "RPC account rate limit reached"];
+const rpcSpacingMs = 250;
+
+export function isVeryHappyRateLimit(error: unknown) {
+  const message = error && typeof error === "object" && "message" in error ? String(error.message) : String(error);
+  return rateLimitMessages.some(value => message.includes(value));
+}
 async function hmac(key: Uint8Array, data: Uint8Array) {
   const material = await crypto.subtle.importKey("raw", key.slice(), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
   return new Uint8Array(await crypto.subtle.sign("HMAC", material, data.slice()));
@@ -83,10 +90,12 @@ export class VeryHappy {
   private socket: Socket;
   private streams = new Map<string, Stream>();
   private keys = new Map<string, Cipher>();
+  private nextRpcAt = 0;
+  private rateLimitUntil = 0;
   constructor(token: string, private output: (id: string, data?: string) => Promise<void>) {
     this.socket = io("https://veryhappy.dev", {
       path: "/v1/updates", forceNew: true, transports: ["websocket"], autoConnect: false,
-      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.153", appState: "active" },
+      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.2.155", appState: "active" },
     });
     this.socket.on("terminal-output", (frame: Frame) => this.frame(frame));
     this.socket.on("terminal-exit", ({ machineId, terminalId }) => {
@@ -180,12 +189,42 @@ export class VeryHappy {
     const key = this.keys.get(machine);
     if (!key || !this.socket.connected) throw Error("Very Happy disconnected");
     const params = await key.seal(payload);
-    if (!this.socket.connected) throw Error("Very Happy disconnected");
-    const reply = await this.socket.timeout(timeout).emitWithAck("rpc-call", { method: machine + ":" + method, params });
-    if (!reply.ok) throw Error(reply.error || "Very Happy RPC failed");
-    const result = await key.open(reply.result);
-    if (result?.type === "error") throw Error(result.errorMessage || "Very Happy RPC failed");
-    return result;
+    const deadline = Date.now() + timeout;
+    let attempts = 0;
+    for (;;) {
+      // Keep login probes for several machines from arriving in one burst.
+      const start = Math.max(Date.now(), this.nextRpcAt, this.rateLimitUntil);
+      if (start + 1000 >= deadline) {
+        if (this.rateLimitUntil > Date.now()) {
+          throw Error(`RPC rate limit reached. Retry in ${Math.ceil((this.rateLimitUntil - Date.now()) / 1000)} seconds.`);
+        }
+        throw Error("Very Happy RPC timed out");
+      }
+      this.nextRpcAt = start + rpcSpacingMs;
+      if (start > Date.now()) await new Promise(resolve => setTimeout(resolve, start - Date.now()));
+      if (!this.socket.connected) throw Error("Very Happy disconnected");
+      if (this.rateLimitUntil > Date.now()) continue;
+      const reply = await this.socket.timeout(deadline - Date.now()).emitWithAck("rpc-call", { method: machine + ":" + method, params });
+      if (!reply.ok) {
+        const limited = reply.code === "rpc_rate_limited" || reply.code === "rpc_account_rate_limited" ||
+          isVeryHappyRateLimit(reply.error);
+        if (limited) {
+          attempts++;
+          const serverDelay = Number(reply.retryAfterMs);
+          const delay = Number.isFinite(serverDelay) && serverDelay > 0
+            ? Math.min(600_000, Math.ceil(serverDelay * 1.2)) : Math.min(60_000, 2_000 * 2 ** (attempts - 1));
+          this.rateLimitUntil = Math.max(this.rateLimitUntil, Date.now() + delay);
+          if (attempts <= 2 && this.rateLimitUntil + 1000 < deadline) continue;
+          throw Error(`${reply.error || rateLimitMessages[0]}. Retry in ${Math.ceil(delay / 1000)} seconds.`);
+        }
+        throw Error(reply.error || "Very Happy RPC failed");
+      }
+      const result = await key.open(reply.result);
+      if (result?.type === "error") throw Error(result.errorMessage || result.reason || result.error || "Very Happy RPC failed");
+      // The daemon wraps thrown handler errors as an encrypted { error } object.
+      if (typeof result?.error === "string" && Object.keys(result).length === 1) throw Error(result.error);
+      return result;
+    }
   }
 
   private async bash(machine: string, command: string, timeout: number) {
@@ -241,7 +280,9 @@ export class VeryHappy {
         }
         const reply = await this.rpc(machine, "open-terminal", { terminalId, cols, rows,
           streamMode: "lines", startupCommand: stream.binary ? undefined : startupCommand, attachOnly: request.existing, attachTmux: request.attachTmux, encStream: true });
-        if (reply.terminalId !== terminalId || !reply.encStream || reply.mode !== "snapshot") throw Error("Incompatible Very Happy terminal");
+        if (reply.terminalId !== terminalId || !reply.encStream || reply.mode !== "snapshot") {
+          throw Error(`Very Happy terminal returned ${reply.mode || "an invalid response"}. Update the daemon and reconnect.`);
+        }
         const snapshot = await this.keys.get(machine)!.open(reply.data);
         if (this.streams.get(terminalId) !== stream) throw Error("Terminal closed");
         if (!stream.binary) await this.output(terminalId, snapshot);
