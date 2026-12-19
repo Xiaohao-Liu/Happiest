@@ -2,6 +2,13 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.2.154 — 2026-12-19
+
+- Very Happy account RPCs honor the server's retry delay, space initial probes by 250 ms and share a cooldown within the client. Connected Very Happy machines refresh every 30 seconds. Rate limiting backs off for 60 seconds while retaining the last known connection state.
+- Decrypted daemon errors such as `terminal-gone` now reach the user. Unexpected terminal protocol responses identify the returned mode and suggest updating the remote daemon.
+- The frontend and macOS debug app built. All 44 JavaScript tests and the headless workbench suite passed. The workbench rate-limit regression failed against 0.2.151 and passed with this change. The macOS app passed ad-hoc signature verification.
+- Artifacts at `dist-mobile/releases/0.2.154/Happiest.app` and `dist-mobile/releases/0.2.154/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because the local SDK has no command-line tools.
+
 ## 0.2.152 — 2026-12-19
 
 - Choose Switch agent from an active session's menu to start another installed coding agent on the same machine, in the same directory and Space. Review the conversation excerpts, edit the handoff and press Enter in the new terminal to send it. The original session stays available. Retrying a failed paste reuses the new session.

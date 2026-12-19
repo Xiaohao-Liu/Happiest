@@ -107,7 +107,7 @@ import {
   automaticTitle, emptyEndpoint, endpointId, endpointKey, hostId, machineAddress, machineName, profilesKey, readEndpoint, readLegacyPins, readProfiles,
   sessionKey, type Endpoint, type MachineStoreSnapshot, type Profile, type Session, type SessionListing, type TmuxInstall,
 } from "./machines";
-import { agentStatusRefreshInterval, useSessionPolling } from "./session-polling";
+import { shouldMarkMachineUnreachable, useSessionPolling } from "./session-polling";
 import { useNearbyMacs } from "./nearby-macs";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
@@ -684,7 +684,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
   }, [spaces.assignments]);
 
-  const pollingMachines = JSON.stringify(profiles.filter((machine) => listings[endpointId(machine)] &&
+  const pollingMachines = JSON.stringify(profiles.filter(machine => (machine.veryHappy || listings[endpointId(machine)]) &&
     (!machine.syncMac || (syncPaired && syncConnection === "online"))).map(endpointId).sort());
   useLayoutEffect(() => {
     writePerWindowActiveSpace(spaces.active);
@@ -1270,8 +1270,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           const listing = await listMachineSessions(id);
           updateListing(id, listing);
           return listing;
-        } catch {
-          markUnreachable(id);
+        } catch (error) {
+          if (shouldMarkMachineUnreachable(id, error)) markUnreachable(id);
           if (machine.veryHappy || machine.local || machine.syncMac) return;
         }
       } else if (autoConnect && await keychainCheck.current) {
@@ -1554,7 +1554,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       updateListing(machineId, listing);
       return listing;
     } catch (error) {
-      markUnreachable(machineId);
+      if (shouldMarkMachineUnreachable(machineId, error)) markUnreachable(machineId);
       throw error;
     }
   }

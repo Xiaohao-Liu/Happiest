@@ -84,6 +84,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         return forward;
       }
       if (cmd === 'list_sessions' && args.machineId === 'vh:remote') {
+        if (f.rateLimited) throw {message: 'RPC rate limit reached'};
         if (!f.daemonReady) throw {message: 'Fixture daemon unavailable'};
         return {sessions: [], agents: {codex: true, claude: false, antigravity: false}, tmuxInstall: null};
       }

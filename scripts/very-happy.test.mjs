@@ -11,7 +11,7 @@ const { outputFiles } = await build({
 });
 const bundled = { exports: {} };
 new Function("module", "exports", "require", outputFiles[0].text)(bundled, bundled.exports, createRequire(import.meta.url));
-const { machineCipher, VeryHappy } = bundled.exports;
+const { machineCipher, VeryHappy, isVeryHappyRateLimit } = bundled.exports;
 const master = randomBytes(32);
 const secret = master.toString("base64url");
 
@@ -54,6 +54,53 @@ test("existing terminals use attach-only, sequence early frames, and detach with
   await app.handle("remote", { op: "close", terminalId: "test" });
   assert.deepEqual(data.slice(0, 2), ["initial", "next"]);
   assert.deepEqual(calls, ["remote:open-terminal", "terminal-close"]);
+  app.dispose();
+});
+
+test("rate-limited RPC waits for the server interval and retries the same sealed call", async () => {
+  const key = await machineCipher(secret);
+  const app = new VeryHappy("fixture", async () => {});
+  app.keys.set("remote", key);
+  app.socket.connected = true;
+  const calls = [];
+  app.socket.emitWithAck = async (_, request) => {
+    calls.push(request);
+    return calls.length === 1
+      ? { ok: false, code: "rpc_rate_limited", error: "RPC rate limit reached", retryAfterMs: 10 }
+      : { ok: true, result: await key.seal({ terminals: [] }) };
+  };
+  assert.deepEqual(await app.rpc("remote", "list-terminals", {}, 2000), { terminals: [] });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], calls[1]);
+  app.socket.connected = false;
+  app.dispose();
+});
+
+test("account RPC limits stop further calls during the server cooldown", async () => {
+  const key = await machineCipher(secret);
+  const app = new VeryHappy("fixture", async () => {});
+  app.keys.set("remote", key);
+  app.socket.connected = true;
+  let calls = 0;
+  app.socket.emitWithAck = async () => {
+    calls++;
+    return { ok: false, code: "rpc_account_rate_limited", error: "RPC account rate limit reached", retryAfterMs: 60_000 };
+  };
+  await assert.rejects(app.rpc("remote", "bash", {}, 2000), isVeryHappyRateLimit);
+  await assert.rejects(app.rpc("remote", "bash", {}, 2000), isVeryHappyRateLimit);
+  assert.equal(calls, 1);
+  app.socket.connected = false;
+  app.dispose();
+});
+
+test("daemon errors reveal their reason before terminal compatibility checks", async () => {
+  const key = await machineCipher(secret);
+  const app = new VeryHappy("fixture", async () => {});
+  app.keys.set("remote", key);
+  app.socket.connected = true;
+  app.socket.emitWithAck = async () => ({ ok: true, result: await key.seal({ error: "terminal-gone" }) });
+  await assert.rejects(app.handle("remote", { op: "open", terminalId: "missing", existing: true }), /terminal-gone/);
+  app.socket.connected = false;
   app.dispose();
 });
 

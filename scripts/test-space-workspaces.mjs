@@ -104,6 +104,15 @@ try {
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='attach'&&c.args.machineId==='vh:remote')"));
   await check("spaceFixture.calls.filter(c=>c.cmd==='create_session').length===1 && spaceFixture.calls.some(c=>c.cmd==='create_session'&&c.args.machineId==='vh:remote'&&c.args.agent==='codex'&&!c.args.cwd)", 'Very Happy targets the remote Mac after retry, without inheriting the local path');
   console.log('PASS: Very Happy remote session creation and attachment after retry.');
+  await click('button[aria-label="Settings"]');
+  await clickDialogText('Machines');
+  await wait(()=>read("!![...document.querySelectorAll('.machine-settings .machine-item')].find(e=>e.textContent.includes('Remote Mac'))?.querySelector('[data-state=online]')"));
+  const beforeRateLimit = await read("spaceFixture.calls.filter(c=>c.cmd==='list_sessions'&&c.args.machineId==='vh:remote').length");
+  await read("spaceFixture.rateLimited=true;window.dispatchEvent(new Event('online'))");
+  await wait(()=>read(`spaceFixture.calls.filter(c=>c.cmd==='list_sessions'&&c.args.machineId==='vh:remote').length>${beforeRateLimit}`));
+  await check("!![...document.querySelectorAll('.machine-settings .machine-item')].find(e=>e.textContent.includes('Remote Mac'))?.querySelector('[data-state=online]')", 'rate limiting leaves the last known machine connection visible');
+  await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
+  await wait(()=>read("!document.querySelector('dialog[open]')"));
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?rotate'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
   await space('Paper');
