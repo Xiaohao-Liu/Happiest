@@ -347,7 +347,7 @@ pub struct Session {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTerminalState {
-    attached: bool,
+    pub(crate) attached: bool,
     window_cols: Option<u32>,
 }
 
