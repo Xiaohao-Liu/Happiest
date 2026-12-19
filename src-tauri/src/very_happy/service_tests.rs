@@ -4,6 +4,65 @@ use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::{Read, Write};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener, time::timeout};
 
+// Exercise the complete shipped helper even on a host with no PTYs left.
+// Each IPC open launches a separate process, exactly as a new daemon terminal would.
+#[derive(Default)]
+pub(crate) struct TerminalCounts {
+    pub opens: std::sync::atomic::AtomicUsize,
+    pub closes: std::sync::atomic::AtomicUsize,
+    pub pid: std::sync::atomic::AtomicU32,
+}
+
+pub(crate) fn pipe_machine(counts: Arc<TerminalCounts>) -> Machine {
+    use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::Ordering::SeqCst;
+    let children: Mutex<HashMap<String, Child>> = Mutex::default();
+    let channel = Channel::new(move |body| {
+        let tauri::ipc::InvokeResponseBody::Json(text) = body else { panic!("expected JSON") };
+        let event: Value = serde_json::from_str(&text).unwrap();
+        let payload = &event["payload"];
+        let id = payload["terminalId"].as_str().unwrap().to_owned();
+        let mut children = children.lock().unwrap();
+        match payload["op"].as_str().unwrap() {
+            "open" => {
+                let mut child = Command::new("sh").args(["-c", payload["command"].as_str().unwrap()])
+                    .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+                counts.opens.fetch_add(1, SeqCst);
+                counts.pid.store(child.id(), SeqCst);
+                let mut reader = child.stdout.take().unwrap();
+                let sender = STREAMS.lock().unwrap()[&id].clone();
+                children.insert(id.clone(), child);
+                std::thread::spawn(move || {
+                    let mut buf = [0; 4096];
+                    while let Ok(n) = reader.read(&mut buf) {
+                        if n == 0 || sender.blocking_send(buf[..n].to_vec()).is_err() { break; }
+                    }
+                    STREAMS.lock().unwrap().remove(&id);
+                });
+            }
+            "input" => {
+                if let Err(e) = children.get_mut(&id).unwrap().stdin.as_mut().unwrap()
+                    .write_all(&STANDARD.decode(payload["data"].as_str().unwrap()).unwrap()) {
+                    vh_reply(event["request"].as_str().unwrap().into(), Value::Null, Some(e.to_string()));
+                    return Ok(());
+                }
+            }
+            "close" => {
+                if let Some(mut child) = children.remove(&id) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    counts.closes.fetch_add(1, SeqCst);
+                }
+                return Ok(());
+            }
+            _ => panic!("unexpected operation"),
+        }
+        vh_reply(event["request"].as_str().unwrap().into(), Value::Null, None);
+        Ok(())
+    });
+    Machine::daemon(Arc::new(Daemon { id: "pipe-fixture".into(), channel }))
+}
+
 fn pty_daemon() -> Daemon {
     let process = Mutex::new(None);
     let channel = Channel::new(move |body| {
@@ -61,7 +120,10 @@ async fn forwarded_request_can_half_close_before_a_large_reply() {
         peer.write_all(&reply).await.unwrap();
     });
     timeout(Duration::from_secs(15), async {
-        let mut stream = pty_daemon().preview("127.0.0.1", port).await.unwrap();
+        let forward = forward::PortForward::default();
+        let channel = forward.connect(&pty_daemon(), "127.0.0.1", port).await.unwrap();
+        let (mut stream, mut peer) = tokio::io::duplex(65536);
+        let transfer = tokio::spawn(async move { channel.transfer(&mut peer).await.unwrap(); });
         stream.write_all(b"GET / HTTP/1.0\r\n\r\n").await.unwrap();
         stream.shutdown().await.unwrap();
         let mut body = Vec::new();
@@ -69,6 +131,7 @@ async fn forwarded_request_can_half_close_before_a_large_reply() {
         assert_eq!(body.len(), payload.len());
         assert_eq!(body, payload);
         server.await.unwrap();
+        transfer.await.unwrap();
     }).await.unwrap();
 }
 

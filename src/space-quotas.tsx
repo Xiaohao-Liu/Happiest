@@ -1,6 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { antigravityGroupLabel, fiveHourQuota, fiveHourQuotaGroups, quotaRefreshInterval, refreshSpaceQuota, type QuotaAgent } from "./agent-usage";
+import { antigravityGroupLabel, spaceQuota, quotaRefreshInterval, refreshSpaceQuota, type QuotaAgent } from "./agent-usage";
 import { agentNames, agents, type Agent } from "./agents";
 import { pollWhileVisible } from "./activity-state";
 import { AgentLogo } from "./agent-logo";
@@ -17,19 +17,17 @@ function remaining(used: number) {
   return Math.min(100, Math.max(0, 100 - used));
 }
 
-function QuotaRing({ value }: { value?: number }) {
-  return <svg viewBox="0 0 20 20" aria-hidden="true" data-low={value !== undefined && value < 20 || undefined}>
-    <g transform="rotate(-90 10 10)">
-      <circle className="quota-track" cx="10" cy="10" r="7" pathLength="100" strokeDasharray="78 100" />
-      <circle className="quota-track quota-reserve" cx="10" cy="10" r="7" pathLength="100" strokeDasharray="18 100" strokeDashoffset="-80" />
-      {value !== undefined && <>
-        {value > 20 && <circle className="quota-fill" cx="10" cy="10" r="7" pathLength="100"
-          strokeDasharray={`${(value - 20) * 0.975} 100`} />}
-        {value > 0 && <circle className="quota-fill quota-reserve" cx="10" cy="10" r="7" pathLength="100"
-          strokeDasharray={`${Math.min(20, value) * 0.9} 100`} strokeDashoffset="-80" />}
-      </>}
-    </g>
-  </svg>;
+function QuotaRing({ radius, value }: { radius: number; value?: number }) {
+  return <g transform="rotate(-90 12 12)" data-low={value !== undefined && value < 20 || undefined}>
+    <circle className="quota-track" cx="12" cy="12" r={radius} />
+    {value !== undefined && value > 0 && <circle className="quota-fill" cx="12" cy="12" r={radius}
+      pathLength="100" strokeDasharray={`${value} 100`} />}
+  </g>;
+}
+
+function minimum(values: (number | undefined)[]) {
+  const known = values.filter((value): value is number => value !== undefined);
+  return known.length ? Math.min(...known) : undefined;
 }
 
 function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
@@ -41,15 +39,20 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
   const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const lines = entries.map((entry) => {
-    const window = supported(agent) ? fiveHourQuota(entry.machineId, entry.pairedMac, agent) : undefined;
-    const groups = agent === "antigravity" ? fiveHourQuotaGroups(entry.machineId, entry.pairedMac) : [];
-    return { ...entry, window, groups, online: entry.online && navigator.onLine, remaining: window ? remaining(window.usedPercent) : undefined };
+    const { fiveHour, weekly, credit, creditPercent, groups } = spaceQuota(entry.machineId, entry.pairedMac, agent);
+    return { ...entry, window: fiveHour, weekly, credit, creditPercent, groups, online: entry.online && navigator.onLine,
+      remaining: fiveHour && remaining(fiveHour.usedPercent), weekRemaining: weekly && remaining(weekly.usedPercent) };
   });
-  const readings = lines.flatMap((line) => line.remaining === undefined ? [] : [line.remaining]);
-  const lowest = readings.length ? Math.min(...readings) : undefined;
-  const title = agentNames[agent] + " · " + uiText("5 小时额度", "5-hour limit");
-  const hint = lowest === undefined ? uiText("暂无数据", "No data")
-    : uiText(`剩余 ${format.format(lowest)}%`, `${format.format(lowest)}% remaining`);
+  const lowest = minimum(lines.map(line => line.remaining));
+  const week = minimum(lines.map(line => line.weekRemaining));
+  const usage = lines.flatMap(({ creditPercent }) => creditPercent === undefined ? [] : [creditPercent]);
+  const used = usage.length ? Math.max(...usage) : undefined;
+  const title = agentNames[agent] + " · " + uiText("额度", "Limits");
+  const fiveLabel = uiText("5 小时", "5-hour"), weekLabel = uiText("周额度", "Weekly");
+  const percent = (value?: number) => value === undefined ? uiText("暂无数据", "No data")
+    : uiText(`剩余 ${format.format(value)}%`, `${format.format(value)}% remaining`);
+  const hint = [fiveLabel + " · " + percent(lowest), weekLabel + " · " + percent(week),
+    used === undefined ? null : uiText(`Credit 已用 ${format.format(used)}%`, `Credits ${format.format(used)}% used`)].filter(Boolean).join(" / ");
 
   return <>
     <button type="button" className="icon-button space-quota-button" data-agent={agent} popoverTarget={id} disabled={!enabled}
@@ -62,11 +65,17 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
         popover.style.left = `${Math.max(8, Math.min(rect.left, viewportWidth - width - 8))}px`;
         popover.style.top = `${rect.bottom + 5}px`;
       }}>
-      <QuotaRing value={lowest} />
-      <span className="space-quota-center" aria-hidden="true">
-        <AgentLogo agent={agent} />
-        <span className="space-quota-number">{lowest === undefined ? "–" : Math.round(lowest)}</span>
+      <span className="space-quota-dial">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <QuotaRing radius={10.5} value={lowest} />
+          <QuotaRing radius={7.5} value={week} />
+        </svg>
+        <span className="space-quota-center" aria-hidden="true">
+          <AgentLogo agent={agent} />
+          <span className="space-quota-number">{lowest === undefined ? "–" : Math.round(lowest)}</span>
+        </span>
       </span>
+      {used !== undefined && <span className="quota-credit-bar" aria-hidden="true"><i style={{ height: used + "%" }} /></span>}
     </button>
     <div id={id} ref={panel} popover="auto" className="space-quota-popover" aria-label={title} role="region">
       <header><strong>{title}</strong>{supported(agent) && <button type="button" className="icon-button"
@@ -77,7 +86,11 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
       {!supported(agent) ? <p>{uiText("暂无可读取的五小时额度。", "No five-hour quota data is available.")}</p> : <ul>
         {lines.map((line) => <li key={line.machineId}>
           <span><strong>{line.name}</strong>{line.remaining !== undefined &&
-            <strong data-low={line.remaining < 20}>{uiText("剩余", "Remaining")} {format.format(line.remaining)}%</strong>}</span>
+            <strong data-low={line.remaining < 20}>{fiveLabel} · {percent(line.remaining)}</strong>}</span>
+          {line.weekly && <small className="space-quota-group"><span>{weekLabel} · {percent(line.weekRemaining)}</span>
+            {line.weekly.resetsAt != null && <span>{uiText("重置", "Resets")} {date.format(line.weekly.resetsAt * 1000)}</span>}</small>}
+          {line.creditPercent !== undefined && <small className="space-quota-group">{uiText("月度 Credit 已用", "Monthly credits used")} · {format.format(line.creditPercent)}%
+            {line.credit && ` (${format.format(line.credit.used)} / ${format.format(line.credit.limit)})`}</small>}
           {line.groups.length > 1 ? <>
             {!line.online && <small>{uiText("离线 · 上次读取", "Offline · Last reading")}</small>}
             {line.groups.map((group) => {
@@ -87,8 +100,8 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
                 {group.window.resetsAt != null && <span>{uiText("重置", "Resets")} {date.format(group.window.resetsAt * 1000)}</span>}
               </small>;
             })}
-          </> : <small>{!line.online ? (line.window ? uiText("离线 · 上次读取", "Offline · Last reading") : uiText("离线", "Offline"))
-            : line.window ? null : uiText("暂无额度数据", "Limit data unavailable")}
+          </> : <small>{!line.online ? (line.window || line.weekly || line.creditPercent !== undefined ? uiText("离线 · 上次读取", "Offline · Last reading") : uiText("离线", "Offline"))
+            : line.window || line.weekly || line.creditPercent !== undefined ? null : uiText("暂无额度数据", "Limit data unavailable")}
           {line.window?.resetsAt != null && ` ${uiText("重置", "Resets")} ${date.format(line.window.resetsAt * 1000)}`}</small>}
         </li>)}
       </ul>}

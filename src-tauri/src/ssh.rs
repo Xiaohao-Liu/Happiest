@@ -134,9 +134,6 @@ struct RemoteMachine {
     provisioning: Arc<tokio::sync::Mutex<()>>,
 }
 
-pub(crate) trait PreviewStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
-impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> PreviewStream for T {}
-
 enum Execution {
     Ssh(Arc<ConnectionHandle>),
     Daemon(Arc<crate::very_happy::Daemon>),
@@ -603,7 +600,7 @@ impl Machine {
         machine
     }
 
-    fn relay(&self) -> Option<&Arc<crate::very_happy::Daemon>> {
+    pub(crate) fn relay(&self) -> Option<&Arc<crate::very_happy::Daemon>> {
         self.0.as_ref()?.daemon.as_ref().map(|relay| &relay.daemon)
     }
 
@@ -653,16 +650,6 @@ impl Machine {
             return Err("组内机器仅支持临时终端和作为 Tied 远程主机。".into());
         }
         Ok(())
-    }
-
-    pub(crate) async fn preview_channel(
-        &self, host: &str, port: u16, peer: std::net::SocketAddr,
-    ) -> Result<(Option<Arc<ConnectionHandle>>, Box<dyn PreviewStream>), SshError> {
-        if let Some(client) = self.relay() {
-            return Ok((None, Box::new(client.preview(host, port).await?)));
-        }
-        let (handle, channel) = self.forward_channel(host, port, peer).await?;
-        Ok((Some(handle), Box::new(channel)))
     }
 
     pub(crate) async fn forward_channel(

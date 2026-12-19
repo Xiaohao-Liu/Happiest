@@ -389,10 +389,16 @@ button.running-session-row[aria-current="true"] { background: var(--selected-bg)
 .nav-heading:has(.space-quotas) { flex-wrap: wrap; }
 .space-heading:has(.space-quotas) { min-width: min(100%, 119px); }
 .space-quotas { display: flex; gap: 1px; flex: none; align-items: center; }
-.space-quotas .space-quota-button { position: relative; width: 22px; min-height: 25px; flex: none; }
+.space-quotas .space-quota-button { position: relative; width: auto; min-width: 26px; min-height: 26px; padding: 0; gap: 2px; flex: none; }
 .mobile-workbench .space-heading:has(.space-quotas) { min-width: min(100%, 147px); }
-.mobile-workbench .space-quota-button { width: 28px; min-height: 34px; }
-.space-quota-button svg { width: 21px; height: 21px; }
+.mobile-workbench .space-quota-button { min-width: 28px; min-height: 34px; }
+.space-quota-dial { position: relative; display: grid; place-items: center; width: 24px; height: 24px; }
+.space-quota-dial > svg { width: 24px; height: 24px; }
+.quota-credit-bar { display: flex; align-items: flex-end; width: 3px; height: 18px; border-radius: 2px; overflow: hidden; background: var(--edge-strong); }
+.quota-credit-bar i { width: 100%; background: var(--codex); }
+.space-quota-button[data-agent="claude"] .quota-credit-bar i { background: var(--claude); }
+.rotation-reference { display: flex; align-items: center; gap: 8px; }
+.rotation-reference code { flex: 1; overflow-wrap: anywhere; }
 .space-quota-center { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 .space-quota-center .agent-logo { width: 9px; height: 9px; }
 .space-quota-number { display: none; font-size: 8px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -400,11 +406,10 @@ button.running-session-row[aria-current="true"] { background: var(--selected-bg)
 .space-quota-button:is(:hover, :focus-visible) .space-quota-number { display: block; }
 .space-quota-button circle { fill: none; stroke-width: 1.8; }
 .space-quota-button .quota-track { stroke: var(--edge-strong); }
-.space-quota-button .quota-track.quota-reserve { opacity: .75; }
 .space-quota-button .quota-fill { stroke: var(--accent); }
 .space-quota-button[data-agent="claude"] .quota-fill { stroke: var(--claude); }
 .space-quota-button[data-agent="codex"] .quota-fill { stroke: var(--codex); }
-.space-quota-button svg[data-low] .quota-reserve { stroke: var(--session-unavailable); }
+.space-quota-button[data-agent] g[data-low] .quota-fill { stroke: var(--session-unavailable); }
 .space-quota-popover {
   position: fixed; inset: 0 auto auto 0; margin: 0;
   width: min(300px, calc(var(--layout-width) - 16px)); max-height: min(53dvh, 340px); overflow: auto;
