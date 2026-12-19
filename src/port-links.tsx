@@ -14,7 +14,7 @@ export function loopbackLink(text: string): LoopbackLink | undefined {
   let url: URL;
   try { url = new URL(text); }
   catch { return; }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return;
+  if (url.username || url.password || url.port === "0" || (url.protocol !== "http:" && url.protocol !== "https:")) return;
   const remoteHost = url.hostname.replace(/\.$/, "").replace(/^\[(.+)\]$/, "$1");
   if (remoteHost !== "localhost" && remoteHost !== "::1" && !remoteHost.startsWith("127.")) return;
   // URL's parser canonicalizes IPv4, but an ordinary domain can also begin with 127.
@@ -36,12 +36,15 @@ function matchingForward(list: Forward[], link: LoopbackLink) {
       : undefined);
 }
 
-export function PortLinkPrompt({ machineId, machineName, link, onBusy, close, onOpen, onOpened }: {
+export function PortLinkPrompt({ machineId, machineName, link: initial, onBusy, close, onOpen, onOpened }: {
   machineId: string; machineName: string; link: LoopbackLink; onBusy: (busy: boolean) => void; close: () => void;
   onOpen?: OpenWebLink;
-  onOpened?: () => void;
+  onOpened?: (url: string) => void;
 }) {
-  const [existing, setExisting] = useState<Forward>();
+  const [draft, setDraft] = useState(initial.url);
+  const link = loopbackLink(draft.trim());
+  const [forwards, setForwards] = useState<Forward[]>([]);
+  const existing = link && matchingForward(forwards, link);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -50,14 +53,14 @@ export function PortLinkPrompt({ machineId, machineName, link, onBusy, close, on
   useEffect(() => {
     let current = true;
     void invoke<Forward[]>("list_port_forwards", { machineId }).then((list) => {
-      if (current) setExisting(matchingForward(list, link));
+      if (current) setForwards(list);
     }).catch(() => {}).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [machineId, link]);
+  }, [machineId]);
 
   async function open(event: FormEvent) {
     event.preventDefault();
-    if (loading || working) return;
+    if (loading || working || !link) return;
     setWorking(true);
     onBusy(true);
     setError("");
@@ -69,13 +72,13 @@ export function PortLinkPrompt({ machineId, machineName, link, onBusy, close, on
         : await invoke<Forward>("start_port_forward", {
           machineId, remotePort: link.remotePort, remoteHost: link.remoteHost, localPort: 0, name: name.trim() || null,
         });
-      setExisting(forward);
+      setForwards(list => [forward, ...list.filter(item => item.id !== forward.id)]);
       const url = localUrl(link, forward.localPort);
       const submitter = (event.nativeEvent as SubmitEvent).submitter;
       if (onOpen) await onOpen(url, submitter instanceof HTMLButtonElement && submitter.value === "window" ? "window" : "preview",
-        { machineId, machineName, forward });
+        { machineId, machineName, forward, originalUrl: link.url, forwardedUrl: url });
       else await invoke("open_web_link", { url });
-      onOpened?.();
+      onOpened?.(link.url);
       close();
     } catch (error) {
       setError(typeof error === "string" ? error : error && typeof error === "object" && "message" in error
@@ -87,16 +90,19 @@ export function PortLinkPrompt({ machineId, machineName, link, onBusy, close, on
   }
 
   return <form onSubmit={(event) => void open(event)}>
-    <p className="form-hint">此地址指向 {machineName} 的本地服务。</p>
-    <code className="forward-link-address">{link.url}</code>
+    <label>{uiText(`${machineName} 上的地址`, `Address on ${machineName}`)}
+      <input className="forward-link-address" value={draft} disabled={working} spellCheck={false}
+        autoCapitalize="none" autoCorrect="off" aria-invalid={!link} onChange={event => { setDraft(event.target.value); setError(""); }} />
+    </label>
+    {!link && <p className="form-error" role="alert">{uiText("请输入有效的本地服务地址，例如 http://localhost:3000。", "Enter a local service URL such as http://localhost:3000.")}</p>}
     {existing
-      ? <p className="form-hint">将使用已有转发{existing.name ? "「" + existing.name + "」" : ""}（本机端口 {existing.localPort}）。</p>
+      ? <p className="form-hint">{uiText(`使用已有转发 ${existing.name ?? ""}（本机端口 ${existing.localPort}）。`, `Using existing forward ${existing.name ?? ""} on local port ${existing.localPort}.`)}</p>
       : !loading && <label>{uiText("转发名称（可选）", "Forward name (optional)")}<input maxLength={60} value={name} onChange={(event) => setName(event.target.value)} disabled={working} /></label>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <footer className="dialog-actions">
       <button type="button" onClick={close} disabled={working}>{uiText("取消", "Cancel")}</button>
-      {onOpen && <button type="submit" value="window" disabled={loading || working}>{uiText("独立窗口", "Separate window")}</button>}
-      <button className="primary" disabled={loading || working}><ArrowUpRight aria-hidden="true" />
+      {onOpen && <button type="submit" value="window" disabled={loading || working || !link}>{uiText("独立窗口", "Separate window")}</button>}
+      <button className="primary" disabled={loading || working || !link}><ArrowUpRight aria-hidden="true" />
         {loading ? uiText("正在检查转发", "Checking port forwards") : working ? uiText("正在打开", "Opening") : onOpen ? uiText("在右侧预览", "Preview on the right")
           : existing ? uiText("使用转发并打开", "Use forwarding and open") : uiText("绑定并打开", "Forward and open")}
       </button>

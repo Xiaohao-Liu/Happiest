@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "happiest"
-version = "0.2.159"
+version = "0.2.160"
 dependencies = [
  "base64 0.22.1",
  "block2",

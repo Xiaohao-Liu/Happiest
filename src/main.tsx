@@ -4360,8 +4360,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         <Dialog title={uiText("打开机器上的本地服务", "Open a localhost service on the machine")} busy={openingPortLink} close={() => setPortLink(null)}>
           <PortLinkPrompt machineId={endpointId(portLink.machine)} machineName={machineName(portLink.machine)} link={portLink.link}
             onBusy={setOpeningPortLink} close={() => setPortLink(null)} onOpen={nativeChrome ? (url, destination, source) =>
-              previews.open(url, destination, { ...source, session: portLink.session, originalUrl: portLink.link.url, forwardedUrl: url }) : undefined}
-            onOpened={() => { if (portLink.session) rememberOutput(portLink.session, { kind: "web", target: portLink.link.url }); }} />
+              previews.open(url, destination, { ...source, session: portLink.session }) : undefined}
+            onOpened={url => { if (portLink.session) rememberOutput(portLink.session, { kind: "web", target: url }); }} />
         </Dialog>
       )}
 
