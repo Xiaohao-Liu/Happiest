@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { currentWindowLabel } from "./multi-window";
 import { archiveSpace, type Space } from "./spaces";
 
@@ -55,14 +56,18 @@ export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPrevi
       frame = 0;
       const { active, keyboardPreview, preview, select } = latest.current;
       const target = commit && gesture?.origin === active && !keyboardPreview ? gesture.target : null;
+      gesture?.surface.style.removeProperty("--swipe-offset");
       gesture?.surface.removeAttribute("data-trackpad-gesture");
       gesture = undefined;
-      preview?.(null);
       previewed = null;
-      if (target) {
+      if (!target) { preview?.(null); return; }
+      // Native scroll events arrive outside React. Commit once on release so
+      // the next gesture sees the new pane even if other renders are queued.
+      flushSync(() => {
+        preview?.(null);
         latest.current.active = target;
         select(target);
-      }
+      });
     }
 
     function surfaceFor(element: Element) {
@@ -148,6 +153,8 @@ export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPrevi
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
+        const fraction = current.distance / distancePerSpace - current.steps;
+        current.surface.style.setProperty("--swipe-offset", Math.max(-5, Math.min(5, -fraction * 9)) + "px");
         if (current.target !== previewed) {
           previewed = current.target;
           latest.current.preview?.(current.target);

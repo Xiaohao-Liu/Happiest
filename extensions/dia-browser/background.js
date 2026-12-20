@@ -461,16 +461,20 @@ function base64(buffer) {
 }
 
 async function designShot(tab, rect, scale) {
+  const current = async () => (await chrome.tabs.query({ active: true, windowId: tab.windowId }))[0]?.id === tab.id;
+  if (!await current()) return null;
   const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+  if (!await current()) return null;
   const bitmap = await createImageBitmap(await (await fetch(image)).blob());
   const factor = Number(scale) > 0 && Number(scale) < 8 ? Number(scale) : 1;
   const sx = Math.max(0, Math.round(rect.x * factor)), sy = Math.max(0, Math.round(rect.y * factor));
   const sw = Math.min(bitmap.width - sx, Math.round((rect.width + Math.min(0, rect.x)) * factor));
   const sh = Math.min(bitmap.height - sy, Math.round((rect.height + Math.min(0, rect.y)) * factor));
-  if (sw < 2 || sh < 2) return null;
+  if (sw < 2 || sh < 2) { bitmap.close(); return null; }
   const shrink = Math.min(1, 1600 / Math.max(sw, sh));
   const canvas = new OffscreenCanvas(Math.max(1, Math.round(sw * shrink)), Math.max(1, Math.round(sh * shrink)));
   canvas.getContext('2d').drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
   const blob = await canvas.convertToBlob({ type: 'image/png' });
   return 'data:image/png;base64,' + base64(await blob.arrayBuffer());
 }
@@ -505,16 +509,28 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         return saved && samePage(saved.url, String(message.url ?? tab.url)) ? { items: saved.items } : { items: [] };
       }
       case 'design-targets': {
-        const answer = await designRequest({ op: 'targets' });
-        return { targets: answer.ok && Array.isArray(answer.result) ? answer.result : [] };
+        const url = new URL(tab.url);
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url.origin + url.pathname));
+        const page = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+        const answer = await designRequest({ op: 'targets', page });
+        return { source: answer.source, targets: answer.ok && Array.isArray(answer.result) ? answer.result : [] };
       }
+      case 'design-copy':
       case 'design-send': {
         const items = cleanItems(message.items);
-        if (!items.length || typeof message.target !== 'string' || !message.target) return { ok: false, error: 'Nothing to send.' };
+        let remaining = 18 * 1024 * 1024, omitted = 0;
+        items.forEach((item, index) => {
+          if (item.shot && item.shot.length > remaining) item.shot = null;
+          if (item.shot) remaining -= item.shot.length;
+          else if (message.items[index]?.shot) omitted++;
+        });
+        const preparedId = typeof message.preparedId === 'string' ? message.preparedId.slice(0, 64) : '';
+        if ((!items.length && !preparedId) || typeof message.target !== 'string' || !message.target) return { ok: false, error: 'Nothing to send.' };
         const page = { url: String(message.page?.url ?? tab.url).slice(0, 2000), title: String(message.page?.title ?? '').slice(0, 200) };
-        const answer = await designRequest({ op: 'send-confirmed', batch: { target: message.target.slice(0, 300), page, items } }, 115_000);
+        const answer = await designRequest({ op: message.type === 'design-copy' ? 'copy-confirmed' : 'send-confirmed', batch: { target: message.target.slice(0, 300), page, items, preparedId } }, 115_000);
         if (answer.error === 'Unknown design request.') return { ok: false, error: 'Reload the Happiest Dia extension to reconnect its updated host.' };
-        return { ok: Boolean(answer.ok), error: answer.error };
+        if (omitted && answer.result) answer.result.omittedShots = (answer.result.omittedShots || 0) + omitted;
+        return { ok: Boolean(answer.ok), error: answer.error, result: answer.result };
       }
       default: return null;
     }

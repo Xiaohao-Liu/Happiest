@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pruneBuildCache } from "./prune-build-cache.mjs";
@@ -17,6 +17,12 @@ const env = {
   CARGO_PROFILE_DEV_DEBUG: "0",
   CARGO_PROFILE_DEV_STRIP: "symbols",
 };
+if (process.platform === "darwin") {
+  const sdk = join(homedir(), "Library/Android/sdk");
+  if (existsSync(sdk)) env.ANDROID_HOME ??= env.ANDROID_SDK_ROOT ?? sdk;
+  const ndk = join(env.ANDROID_HOME ?? sdk, "ndk/27.2.12479018");
+  if (existsSync(ndk)) env.NDK_HOME ??= ndk;
+}
 const tauri = join(process.cwd(), "node_modules/.bin/tauri");
 function run(args) {
   const result = spawnSync(tauri, args, { env, stdio: "inherit" });
@@ -25,6 +31,14 @@ function run(args) {
 
 const android = "src-tauri/gen/android";
 if (!existsSync(join(android, "app/build.gradle.kts"))) run(["android", "init"]);
+// The CLI template can emit "node tauri" relative to src-tauri, where no such file exists.
+const task = join(android, "buildSrc/src/main/java/dev/happiest/prototype/kotlin/BuildTask.kt");
+if (existsSync(task)) {
+  const code = readFileSync(task, "utf8");
+  if (code.includes('"""node"""') && code.includes('listOf("tauri", "android"')) {
+    writeFileSync(task, code.replace('listOf("tauri", "android"', 'listOf("../node_modules/@tauri-apps/cli/tauri.js", "android"'));
+  }
+}
 const gradle = join(android, "app/build.gradle.kts");
 const manifest = join(android, "app/src/main/AndroidManifest.xml");
 const name = "happiestAppName";
@@ -33,6 +47,14 @@ const resources = join(android, "app/src/main/res");
 function prepareLauncherIcons() {
   const generated = mkdtempSync(join(tmpdir(), "happiest-icons-"));
   try {
+    // Rasterize the same agent symbols used by the Mac sidebar for Compose.
+    const images = join(resources, "drawable-nodpi");
+    mkdirSync(images, { recursive: true });
+    for (const agent of ["claude", "codex", "antigravity"]) {
+      const out = join(generated, agent);
+      run(["icon", "public/agents/" + agent + ".svg", "--output", out]);
+      copyFileSync(join(out, "64x64.png"), join(images, "agent_" + agent + ".png"));
+    }
     run(["icon", "src-tauri/icons/icon.png", "--output", generated]);
     for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
       const folder = "mipmap-" + density;
@@ -58,12 +80,33 @@ function prepareLauncherIcons() {
 
 prepareLauncherIcons();
 const java = join(android, "app/src/main/java/dev/happiest/prototype");
+for (const file of ["PhoneWorkbench.kt", "PhoneControls.kt"]) {
+  copyFileSync(join("src-tauri/android", file), join(java, file));
+}
 copyFileSync("src-tauri/android/PhoneUpdatePlugin.kt", join(java, "PhoneUpdatePlugin.kt"));
 copyFileSync("src-tauri/android/SshCredentialsPlugin.kt", join(java, "SshCredentialsPlugin.kt"));
 copyFileSync("src-tauri/android/BackNavigationPlugin.kt", join(java, "BackNavigationPlugin.kt"));
 copyFileSync("src-tauri/android/TerminalClipboardPlugin.kt", join(java, "TerminalClipboardPlugin.kt"));
 
 let settings = readFileSync(gradle, "utf8");
+// Tauri regenerates this project. Match its Kotlin version, including on clean builds.
+const rootGradle = join(android, "build.gradle.kts");
+const rootSettings = readFileSync(rootGradle, "utf8");
+const kotlin = rootSettings.match(/kotlin-gradle-plugin:([\d.]+)/)?.[1];
+if (!kotlin?.startsWith("2.")) throw new Error("Run tauri android init with a Kotlin 2 template");
+if (!rootSettings.includes("compose-compiler-gradle-plugin:")) {
+  writeFileSync(rootGradle, rootSettings.replace(/classpath\("org.jetbrains.kotlin:kotlin-gradle-plugin:.*?"\)/,
+    `$&\n        classpath("org.jetbrains.kotlin:compose-compiler-gradle-plugin:${kotlin}")`));
+}
+if (!settings.includes('id("org.jetbrains.kotlin.plugin.compose")')) {
+  settings = settings.replace('id("org.jetbrains.kotlin.android")', '$&\n    id("org.jetbrains.kotlin.plugin.compose")')
+    .replace("buildFeatures {", "$&\n        compose = true")
+    .replace("dependencies {", `$&
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.compose.foundation:foundation:1.8.3")
+    implementation("androidx.compose.material3:material3:1.3.2")
+    implementation("androidx.compose.material:material-icons-core:1.7.8")`);
+}
 // API 37 requires a separate runtime permission for private IPv4 connections.
 settings = settings.replace(/targetSdk = \d+/, "targetSdk = 36");
 settings = settings.replace(/^\s*jniLibs\.keepDebugSymbols\.add\([^\n]+\n/gm, "\n");

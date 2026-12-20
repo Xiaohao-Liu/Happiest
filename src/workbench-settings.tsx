@@ -2,7 +2,7 @@ import { uiText, type UiLanguage } from "./ui-language";
 import { ChoiceRow, SwitchRow } from "./setting-controls";
 import { agentNames, type Agent } from "./agents";
 import { SelectField } from "./select-field";
-import type { Theme } from "./preferences";
+import { DesktopChoices, type Appearance } from "./desktop";
 import { interfaceScaleOptions } from "./workbench-scale";
 
 export type WorkbenchDefaults = {
@@ -12,13 +12,14 @@ export type WorkbenchDefaults = {
   agentNotices: boolean;
   activityLayout: "expanded" | "collapsed";
   activityAnimation: boolean;
+  animatedClouds?: boolean;
   insertDroppedPaths?: boolean;
   allowTerminalClipboard?: boolean;
 };
 
-export function WorkbenchSettings({ theme, setTheme, font, setFont, minFont, maxFont, defaultFont, layout, setLayout,
+export function WorkbenchSettings({ appearance, theme, setTheme, font, setFont, minFont, maxFont, defaultFont, layout, setLayout,
   interfaceScale, setInterfaceScale, preferences, setPreferences, allowDockDetails, language, setLanguage }: {
-  theme: Theme; setTheme: (theme: Theme) => void;
+  appearance?: Appearance; theme: Appearance["theme"]; setTheme: (theme: Appearance["theme"]) => void;
   font: number; setFont: (font: number) => void; minFont: number; maxFont: number; defaultFont: number;
   layout?: "phone" | "hd"; setLayout: (layout: "phone" | "hd") => void;
   interfaceScale?: typeof interfaceScaleOptions[number]; setInterfaceScale: (scale: typeof interfaceScaleOptions[number]) => void;
@@ -29,7 +30,11 @@ export function WorkbenchSettings({ theme, setTheme, font, setFont, minFont, max
     <section aria-label={uiText("外观", "Appearance")}>
       <h3>{uiText("外观", "Appearance")}</h3>
       <ChoiceRow label={uiText("语言", "Language")} value={language} options={{ zh: "简体中文", en: "English" }} change={setLanguage} />
-      <ChoiceRow label={uiText("主题", "Theme")} value={theme} options={{ dark: uiText("暗黑", "Dark"), light: uiText("明亮", "Light") }} change={setTheme} />
+      <ChoiceRow label={uiText("主题", "Theme")} value={theme} options={{ system: uiText("跟随系统", "System"), dark: uiText("暗黑", "Dark"), light: uiText("明亮", "Light") }} change={setTheme} />
+      {appearance && <DesktopChoices model={appearance} />}
+      {appearance && <SwitchRow label={uiText("空白页动态云海", "Animate clouds on empty workspaces")}
+        checked={preferences.animatedClouds === true}
+        change={(animatedClouds) => setPreferences({ ...preferences, animatedClouds })} />}
       <div className="settings-row"><span>{uiText("终端字号", "Terminal font size")}</span>
         <SelectField label={uiText("终端字号", "Terminal font size")} value={font} onChange={(value) => setFont(Number(value))}
           options={Array.from({ length: maxFont - minFont + 1 }, (_, index) => {

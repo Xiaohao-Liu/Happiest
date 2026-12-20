@@ -1,5 +1,5 @@
 {
-  "mainLineLimit": 4653,
+  "mainLineLimit": 4603,
   "cssColors": {
     "src/style.css": {
       "#efedf6": 1,
@@ -100,8 +100,7 @@
       "#4fa3ad18": 1,
       "#9c88ea22": 1,
       "#68b8b31a": 1,
-      "#64a98a": 1,
-      "#000": 4
+      "#64a98a": 1
     }
   }
 }

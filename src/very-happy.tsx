@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
+import { terminalBytes } from "./terminal-bytes";
 import { FitAddon } from "@xterm/addon-fit";
 import { Cloud } from "lucide-react";
 import type { Profile, SessionListing } from "./machines";
@@ -65,7 +66,7 @@ async function account(action: "restore" | "login" | "logout" | "google", userna
       const terminal = previews.get(id);
       if (terminal) {
         if (data === undefined) terminal.writeln("\r\n[Disconnected]");
-        else terminal.write(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+        else terminal.write(terminalBytes(data));
       } else await invoke("vh_output", { id, data });
     });
     next = connection;

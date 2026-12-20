@@ -57,7 +57,7 @@ pub fn set_space_preview_keys(
     bindings: Vec<Binding>,
 ) -> Result<(), SshError> {
     if !is_workbench_window(webview.label())
-        || bindings.len() > 13
+        || bindings.len() > 16
         || bindings.iter().any(|b| {
             b.code > 127
                 || b.chord.len() > 64

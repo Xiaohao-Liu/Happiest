@@ -22,6 +22,10 @@ pub(crate) fn focused_workbench(app: &AppHandle) -> Option<WebviewWindow> {
         .or_else(|| app.state::<crate::windows::WindowManager>().focused_workbench(&app.webview_windows()))
 }
 
+pub(super) fn preview_source(app: &AppHandle, label: &str) -> Option<String> {
+    floating_preview(app, label)?.source?["session"].as_str().map(str::to_owned)
+}
+
 fn floating_preview(app: &AppHandle, label: &str) -> Option<PreviewWindow> {
     app.state::<PreviewWindows>().0.lock().unwrap().get(label).cloned()
 }
@@ -339,6 +343,7 @@ pub async fn open_web_preview_window(
     let previews = app.state::<PreviewWindows>();
     let entry = PreviewWindow { label: label.clone(), url: url.to_string(), source, minimized: false };
     let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
+        .disable_drag_drop_handler()
         .title("Happiest")
         .decorations(false)
         .visible(false)
@@ -455,7 +460,7 @@ pub async fn web_preview_history(
 
 #[tauri::command]
 pub async fn web_preview_action(
-    app: AppHandle, webview: Webview, id: String, action: String, url: Option<String>,
+    app: AppHandle, webview: Webview, id: String, action: String, url: Option<String>, source_session: Option<String>,
 ) -> Result<(), SshError> {
     let label = content_label(webview.label(), &id)?;
     let view = app.get_webview(&label);
@@ -482,6 +487,10 @@ pub async fn web_preview_action(
             let result = tokio::process::Command::new("/usr/bin/open").args(["-a", "Dia", address.as_str()])
                 .output().await.map_err(|e| e.to_string())?;
             if !result.status.success() { return Err("无法打开 Dia，请确认已安装 Dia 浏览器。".into()); }
+            if let Some(key) = source_session.or_else(|| preview_source(&app, webview.label())) {
+                let page = format!("{}{}", address.origin().ascii_serialization(), address.path());
+                let _ = crate::dia_browser::remember_page(&page, &key);
+            }
             Ok(())
         }
         "browser" => {

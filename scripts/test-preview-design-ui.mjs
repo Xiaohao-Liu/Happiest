@@ -36,7 +36,7 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
     const host = document.getElementById('root');
     const root = createRoot(host);
     window.mount = (key, standalone = false, width = 520, url = "http://localhost:5173/") => root.render(<aside className="detail-docked web-preview-docked" style={{ width, height: 760 }}>
-      <WebPreview url={url} storageKey={key} standalone={standalone} close={() => window.closeCount = (window.closeCount || 0) + 1} /></aside>);
+      <WebPreview source={standalone ? {machineId:"gpu",machineName:"GPU",session:"k-plan"} : undefined} url={url} storageKey={key} standalone={standalone} close={() => window.closeCount = (window.closeCount || 0) + 1} /></aside>);
     window.mountLink = () => root.render(<PortLinkPrompt machineId="remote" machineName="Fixture" link={loopbackLink("http://localhost:3000/mistake")}
       onBusy={()=>{}} close={()=>{}} onOpen={async (url, destination, source)=>{native.opened={url, destination, source}}} onOpened={url=>native.remembered=url}/>);
     window.unmount = () => root.render(null);
@@ -97,7 +97,7 @@ const fixture = `
         }
         if (args.action === 'note_state') return native.note;
         if (args.action.startsWith('note_')) {
-          native.emit('preview-note-change', { id:native.noteLayout.id, key:args.noteKey, action:args.action, note:args.noteText });
+          native.emit('preview-note-change', { id:native.noteLayout.id, key:args.noteKey, action:args.action, note:args.noteText, value:args.noteText });
           return null;
         }
         if (args.action === 'shot') {
@@ -143,12 +143,19 @@ try {
     await read('localStorage.clear()');
     if (language === 'en' && theme === 'dark') {
       const editAddress = async (value,key) => {
-        await read("document.querySelector('input.web-preview-address').focus()");
+        await click('.web-preview-url');
+        await wait("document.activeElement?.matches('input.web-preview-address')", 'explicit click edits URL');
         await cdp('Input.insertText',{text:value});
         await cdp('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:key==='Enter'?13:27});
       };
+      const gap = await read(`(()=>{const span=document.querySelector('span.web-preview-address').getBoundingClientRect();
+        const text=document.querySelector('.web-preview-url').getBoundingClientRect();
+        return {width:span.right-text.right,x:span.right-2,y:span.top+span.height/2};})()`);
+      assert.ok(gap.width>3,'the URL button hugs the displayed text');
+      for (const type of ['mousePressed','mouseReleased']) await cdp('Input.dispatchMouseEvent',{type,x:gap.x,y:gap.y,button:'left',clickCount:1});
+      assert.equal(await read("!!document.querySelector('input.web-preview-address')"),false,'address whitespace does not enter edit mode');
       await editAddress('https://example.test/typo','Escape');
-      assert.equal(await read("document.querySelector('input.web-preview-address').value"), 'http://localhost:5173/');
+      await wait("document.querySelector('.web-preview-url')?.textContent==='http://localhost:5173/'", 'Escape restores URL');
       await editAddress('https://example.test/fixed?q=1#part','Enter');
       await wait("native.calls.some(c=>c.cmd==='web_preview_action'&&c.args.action==='navigate'&&c.args.url==='https://example.test/fixed?q=1#part')", 'corrected preview URL');
       await read('native.holdRead = true');
@@ -162,6 +169,7 @@ try {
     }
     await click('.preview-design-toggle');
     await wait("native.picking", 'picking starts when design mode opens');
+    await read("document.querySelector('.preview-design-expand[aria-expanded=false]')?.click()");
     await read('native.holdShot = true; native.pick(picked[0])');
     await wait('!!native.releaseShot', 'first screenshot is pending');
     await wait("document.querySelector('.preview-annotation-pick').getAttribute('aria-pressed') === 'false'", 'picker stops while screenshot is pending');
@@ -214,6 +222,7 @@ try {
     await read('unmount()'); await sleep(50); await read("mount('tab-1')");
     await wait("!!document.querySelector('.preview-design-toggle[data-count=\"2\"]')", 'restored count badge');
     await click('.preview-design-toggle');
+    await read("document.querySelector('.preview-design-expand[aria-expanded=false]')?.click()");
     await wait(`document.querySelectorAll('.preview-design li button')[1]?.title === ${JSON.stringify(notes[1])}`, 'restored notes');
     await click('.design-target-button');
     await wait("document.activeElement?.matches('.design-target-search input')", 'search focused again');
@@ -224,6 +233,7 @@ try {
       await read('native.fillFailure = true');
       await click('.preview-design footer .primary');
       await wait("document.querySelector('.preview-design-status')?.textContent.includes('Notes saved')", 'fill failure keeps a saved request');
+      assert.ok(await read("document.querySelector('.preview-design-instruction').value.endsWith('request.md')"));
       assert.equal(await read("document.querySelectorAll('.preview-design li').length"), 2);
       await click('.preview-design-copy');
       await wait("native.clipboard?.endsWith('/saved/request.md')", 'copies the saved pointer');
@@ -270,14 +280,46 @@ try {
       await wait("!!document.querySelector('.preview-design-toggle:not(:disabled)')", 'standalone preview ready');
       await wait("document.querySelector('.web-preview-address').textContent === 'report.html' && !!document.querySelector('button[aria-label=\"Download file\"]')", 'standalone HTML keeps the shared toolbar');
       await click('.preview-design-toggle');
+      await read("document.querySelector('.preview-design-expand[aria-expanded=false]')?.click()");
       await wait("!!document.querySelector('.preview-design header button[aria-pressed=true]')", 'standalone picker active');
       await read('native.pick(picked[0])');
       await wait("native.markers?.length === 1", 'narrow preview has a pin');
-      await read("native.pin = native.markers[0].key");
-      await wait("!!document.querySelector('.preview-annotation-editor textarea')", 'note fits a narrow preview');
+      await wait("document.activeElement?.matches('.preview-annotation-editor textarea')", 'pick focuses the editor without clicking the pin');
+      await wait("document.querySelector('.design-target-button').textContent.includes('Planner')", 'source beats focused session');
+      await cdp('Input.insertText', {text:'Adjust padding'});
+      await cdp('Input.dispatchKeyEvent', { type:'keyDown', key:'Enter', code:'Enter', windowsVirtualKeyCode:13 });
+      await wait("!document.querySelector('.preview-annotation-editor textarea')", 'Enter saves the note');
+      await read(`(async () => {
+        const brief = document.querySelector('.preview-brief textarea');
+        brief.focus();
+        const data = new DataTransfer();
+        data.items.add(new File([await (await fetch(shot())).blob()], 'reference.png', {type:'image/png'}));
+        brief.dispatchEvent(new ClipboardEvent('paste',{bubbles:true, clipboardData:data}));
+      })()`);
+      await cdp('Input.insertText', {text:'Match the reference'});
+      await wait("!!document.querySelector('.preview-brief img')", 'pasted image thumbnail');
+      await click('.preview-design-copy');
+      await wait("native.saved.items.some(i=>i.tag==='@reference' && i.shot.startsWith('data:image/png'))", 'reference sent');
+      assert.deepEqual(await read("native.saved.items.map(i=>i.note)"), ['Match the reference','','Adjust padding']);
       assert.ok(await read("document.querySelector('.web-preview-surface').getBoundingClientRect().width > 150"));
       assert.ok(await read("document.querySelector('.preview-design footer .primary').getBoundingClientRect().right <= document.querySelector('.preview-design').getBoundingClientRect().right"));
       await shoot('preview-design-narrow');
+      await click('.preview-brief img');
+      await wait("!!document.querySelector('.design-check.images img')", 'reference zoom');
+      await click('.design-check.images button');
+      await click('.design-check input');
+      await click('.preview-design footer .primary');
+      await wait("native.sent.at(-1)?.items.length===3 && !!document.querySelector('.preview-design li')", 'retain notes after delivery');
+      await click('.design-check button');
+      await wait("document.querySelectorAll('.design-check.images img').length===2", 'compare original with refreshed capture');
+      assert.equal(await read("native.calls.filter(c=>c.args.action==='shot').at(-1).args.batch === native.markers[0].key"),true);
+      await click('.design-check.images button');
+      await read(`(async () => {
+        const data = new DataTransfer();
+        data.items.add(new File([await (await fetch(shot())).blob()], 'drop.png', {type:'image/png'}));
+        document.querySelector('.preview-brief').dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:data}));
+      })()`);
+      await wait("document.querySelectorAll('.preview-brief img').length===2", 'reference drop');
       await click('.preview-annotation-pick');
       await wait('native.picking', 'picker rearmed to test Escape');
       await read("native.stops = native.calls.filter(c => c.args.action === 'stop').length; document.querySelector('.preview-design-toggle').focus()");
@@ -302,6 +344,89 @@ try {
     }
     assert.deepEqual(errors, []);
     console.log(`preview design ${language}/${theme}: pick, notes, target search, close warning, restore and send ok`);
+  }
+  // Complete the everyday workflow without mounting the overview.
+  for (const [language, theme, width] of [['zh','light',520],['en','dark',320]]) {
+    await cdp('Page.navigate', { url: 'file://' + root + '/index.html?' + new URLSearchParams({ language, theme }) });
+    await wait("!!document.querySelector('.preview-design-toggle:not(:disabled)')", 'preview ready');
+    await read("unmount();localStorage.clear()");
+    await sleep(50);
+    await read(`mount('quick',true,${width})`);
+    await wait("!!document.querySelector('.preview-design-toggle:not(:disabled)')", 'standalone design mode ready');
+    await click('.preview-design-toggle');
+    await wait("native.picking && document.querySelector('.design-quick .design-target-button')?.textContent.includes('Planner')", 'source session on the floating toolbar');
+    const noOverview = "!document.querySelector('.preview-design') && !!document.querySelector('.preview-design-expand[aria-expanded=false]')";
+    assert.ok(await read(noOverview));
+    await sleep(100);
+    await shoot('quick-bar-'+theme);
+    await read('native.holdShot=true;native.pick(picked[0])');
+    await wait("!!native.releaseShot && document.activeElement?.matches('.preview-annotation-editor textarea')", 'quick editor autofocus');
+    assert.ok(await read("document.querySelector('.quick-send').disabled"));
+    const notes = language==='zh' ? ['按钮圆角改成 8 px', '标题和按钮左对齐'] : ['Use an 8 px radius','Left-align the heading'];
+    await cdp('Input.insertText', {text:notes[0]});
+    await wait('!native.note.controls.pending', 'note written');
+    assert.ok(await read("document.querySelector('.quick-send').disabled"),'pending screenshot blocks send');
+    await read('native.holdShot=false;native.releaseShot()');
+    await wait("!!document.querySelector('.quick-send:not(:disabled)')", 'quick send enabled after shot');
+    await click('.quick-pick');
+    await wait('native.picking', 'rearm from the note');
+    await read('native.pick(picked[1])');
+    await wait("native.note.number===2 && document.activeElement?.matches('.preview-annotation-editor textarea')", 'second quick note');
+    await cdp('Input.insertText', {text:notes[1]});
+    await wait("document.querySelector('.quick-send:not(:disabled)')?.textContent.includes('2')", 'both quick notes ready');
+    await sleep(100);
+    await shoot('quick-editor-'+theme);
+    await click('.design-quick .design-target-button');
+    await wait("document.activeElement?.matches('.design-quick .design-target-search input')", 'target search in the float');
+    await sleep(100);
+    assert.ok(await read("document.querySelector('.preview-float').scrollHeight <= native.noteLayout.noteBounds.height+1"), 'target list fits the native child');
+    await shoot('quick-target-'+theme);
+    await cdp('Input.insertText',{text:'reviewer'});
+    await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await wait("native.note.controls.target==='k-review'", 'changed quick target');
+    await click('.quick-copy');
+    await wait("native.clipboard?.includes('request.md') && !!document.querySelector('.quick-clear')", 'copied in place');
+    assert.deepEqual(await read("native.saved.items.map(i=>i.note)"),notes);
+    assert.equal(await read("native.saved.target"),'k-review');
+    assert.equal(await read('native.sent.length'),0);
+    await sleep(100);
+    await shoot('quick-copied-'+theme);
+    await click('.quick-choice button');
+    await wait("!document.querySelector('.quick-clear')",'keep copied notes');
+    await read("native.fillFailure=true;document.querySelector('.quick-send').click();document.querySelector('.quick-send').click()");
+    await wait("!!document.querySelector('.quick-manual')", 'paste failure exposes instruction in the float');
+    assert.equal(await read('native.sent.length'),1,'double click submits only once');
+    assert.ok(await read("native.note.controls.count===2 && document.querySelector('.quick-manual').value.endsWith('request.md')"));
+    await sleep(100);
+    await shoot('quick-retry-'+theme);
+    await read("native.fillFailure=false");
+    await click('.quick-retain');
+    await wait("native.note.controls.retain", 'keep for comparison');
+    await click('.quick-send');
+    await wait("native.sent.length===2 && !!document.querySelector('.quick-clear')",'confirmed retry');
+    assert.equal(await read("native.calls.filter(c=>c.args.action==='send').at(-1).args.batch.preparedId"),'fixture-id');
+    assert.ok(await read(noOverview));
+    assert.equal(await read("native.calls.some(c=>c.args.annotations && JSON.stringify(c.args.annotations).includes('Reviewer'))"),false);
+    await click('.quick-clear');
+    await wait("native.note.controls.count===0 && document.querySelector('.quick-send').disabled", 'clear sent notes');
+    await click('.quick-pick');
+    await wait('native.picking','pick again after sending');
+    await read('native.pick({...picked[0],id:8})');
+    await wait("document.activeElement?.matches('.preview-annotation-editor textarea')", 'empty note visible');
+    await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await wait("!!document.querySelector('.quick-missing')", 'shortcut for unfinished note');
+    await click('.quick-missing');
+    await wait("document.activeElement?.matches('.preview-annotation-editor textarea')", 'reopens the empty note');
+    await cdp('Input.insertText',{text:'Final spacing change'});
+    await wait("!document.querySelector('.quick-send').disabled", 'ready to send from the editor');
+    await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:4});
+    await wait("native.sent.length===3 && !!document.querySelector('.quick-clear')",'Command Enter fills the terminal and retains notes');
+    assert.equal(await read("native.sent[2].items[0].note"),'Final spacing change');
+    assert.ok(await read(noOverview));
+    await click('.quick-overview');
+    await wait("!!document.querySelector('.preview-design') && !document.querySelector('.design-quick')", 'overview opens explicitly');
+    assert.deepEqual(errors, []);
+    console.log('PASS: floating design actions, '+theme+', '+width+' px');
   }
   console.log('Screenshots: ' + artifacts);
 } finally {

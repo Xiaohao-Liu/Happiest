@@ -157,10 +157,12 @@ button.text-button:hover:not(:disabled) { background: transparent; text-decorati
   --sidebar-default: 252px;
   --sidebar-min: 148px;
   --terminal-min: 300px;
-  --inspector-min: 240px;
+  --split-width: calc(100% - var(--sidebar-width));
   --inspector-default: clamp(280px, 30vw, 352px);
   --sidebar-width: clamp(var(--sidebar-min), var(--sidebar-preferred, var(--sidebar-default)), min(430px, var(--layout-width) * .36, var(--layout-width) - var(--terminal-min)));
-  --inspector-width: clamp(var(--inspector-min), var(--inspector-preferred, var(--inspector-default)), min(var(--layout-width) * .5, var(--layout-width) - var(--sidebar-width) - var(--terminal-min)));
+  --inspector-target: var(--inspector-preferred, var(--inspector-default));
+  --inspector-width: clamp(var(--split-width) / 3, var(--inspector-target), var(--split-width) * 2 / 3);
+  --split-columns: var(--sidebar-width) minmax(0, 1fr) var(--inspector-width);
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(var(--terminal-min), 1fr);
   grid-template-rows: minmax(0, 1fr);
@@ -204,8 +206,6 @@ button.text-button:hover:not(:disabled) { background: transparent; text-decorati
   background: var(--sidebar);
   border-bottom: 1px solid var(--edge);
 }
-.native-chrome .brand { padding-left: 84px; }
-.native-chrome.is-fullscreen .brand { padding-left: 8px; }
 [data-tauri-drag-region] { user-select: none; }
 .brand h1 {
   font-size: 15px;
@@ -372,7 +372,6 @@ button.running-session-row[aria-current="true"] { background: var(--selected-bg)
   }
 }
 .session-section[data-trackpad-gesture] .space-item { transition: none; }
-.sidebar.is-rail .session-section[data-trackpad-gesture] .space-switcher { scroll-snap-type: none; }
 .nav-heading {
   display: flex;
   align-items: center;
@@ -1127,7 +1126,12 @@ button.session-more { width: 28px; min-height: 28px; }
 
 .dialog-header-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .detail-dialog .dialog-header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app.with-inspector { --sidebar-default: 232px; --sidebar-width: clamp(var(--sidebar-min), var(--sidebar-preferred, var(--sidebar-default)), min(430px, var(--layout-width) * .36, var(--layout-width) - var(--terminal-min) - var(--inspector-min))); grid-template-columns: var(--sidebar-width) minmax(var(--terminal-min), 1fr) var(--inspector-width); }
+.app.with-inspector {
+  --sidebar-default: 232px;
+  /* Keep the existing left sidebar limit independent of the divider position. */
+  --sidebar-width: clamp(var(--sidebar-min), var(--sidebar-preferred, var(--sidebar-default)), min(430px, var(--layout-width) * .36, var(--layout-width) - 540px));
+  grid-template-columns: var(--split-columns);
+}
 .detail-docked {
   position: static;
   grid-area: 1 / 3;
@@ -1352,7 +1356,7 @@ button.history-more { justify-self: center; }
   padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
 }
 .mobile-workbench.layout-hd { --sidebar-default: clamp(148px, 29vw, 252px); display: grid; grid-template-columns: var(--sidebar-width) minmax(var(--terminal-min), 1fr); }
-.mobile-workbench.layout-hd.with-inspector { --sidebar-default: clamp(148px, 26vw, 232px); grid-template-columns: var(--sidebar-width) minmax(var(--terminal-min), 1fr) var(--inspector-width); }
+.mobile-workbench.layout-hd.with-inspector { --sidebar-default: clamp(148px, 26vw, 232px); grid-template-columns: var(--split-columns); }
 /* Older edge-to-edge WebViews do not expose the Android status bar inset. */
 .android-client.layout-hd { --hd-top-inset: calc(max(24px, env(safe-area-inset-top)) / var(--interface-scale, 1)); }
 .android-client.layout-hd .brand {
@@ -1377,10 +1381,6 @@ button.history-more { justify-self: center; }
   .mobile-workbench .terminal-actions { gap: 1px; }
   .mobile-workbench .terminal-actions .icon-button { width: 30px; }
 }
-.native-chrome .brand { gap: 3px; padding-right: 4px; }
-.native-chrome .brand h1 { font-size: 14px; }
-.native-chrome .brand .brand-logo { width: 25px; }
-.native-chrome .brand button.icon-button { width: 24px; }
 @media (max-width: 520px) {
   .layout-hd .brand h1 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
@@ -1642,13 +1642,16 @@ dialog.detail-drawer,
 .android-file-pages:has(.file-preview) { padding-top: 4px; }
 .android-file-pages .preview-image { max-height: none; }
 @media (max-width: 720px) {
-  .native-chrome.with-inspector:has(> .detail-dialog.detail-docked) {
+  .native-chrome.with-inspector {
+    --sidebar-width: min(148px, 25vw);
     display: grid;
-    grid-template-columns: min(148px, 25vw) minmax(0, 1fr) min(var(--layout-width) * .5, var(--inspector-width));
+    grid-template-columns: var(--split-columns);
   }
-  .native-chrome.with-inspector:has(> .detail-dialog.detail-docked) > .sidebar { display: flex; height: 100%; }
-  .native-chrome.with-inspector:has(> .detail-dialog.detail-docked) > .workspace { display: flex; }
-  .native-chrome.with-inspector > .detail-dialog.detail-docked {
+  .native-chrome.with-inspector > .sidebar { display: flex; height: 100%; }
+  .native-chrome.with-inspector > .retained-space-view > .workspace { display: flex; }
+  .app.native-chrome.with-inspector .panel-resize-right { display: block; }
+  .app.native-chrome.with-inspector :is(.terminal-keys, button.back) { display: none; }
+  .native-chrome.with-inspector .detail-docked {
     position: static; inset: auto; width: auto; height: 100%; max-height: 100%;
     border: 0; border-left: 1px solid var(--edge); border-radius: 0; box-shadow: none;
   }
@@ -1995,9 +1998,6 @@ button.tied-graph-host > svg { width: 13px; height: 13px; flex: none; color: var
 }
 .web-preview-docked { overflow: hidden; padding: 6px; }
 .web-preview-docked[hidden] { display: none; }
-@media (max-width: 720px) {
-  .native-chrome > .web-preview-docked { width: 50vw; height: auto; }
-}
 .web-preview {
   display: flex; flex-direction: column; height: 100%; min-width: 0;
   background: var(--dialog); border-radius: 14px; overflow: hidden;
@@ -2008,6 +2008,11 @@ button.tied-graph-host > svg { width: 13px; height: 13px; flex: none; color: var
   padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--edge);
 }
 .web-preview-address { flex: 1; min-width: min(70px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.web-preview-controls .web-preview-url {
+  display: block; width: fit-content; max-width: calc(100% - 4px); min-height: 0; padding: 0; margin-inline-start: 4px;
+  border: 0; background: transparent; color: inherit; font: inherit; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; cursor: text;
+}
+.web-preview-controls .web-preview-url:hover { color: var(--fg); text-decoration: underline; }
 .web-preview-controls input.web-preview-address { width: 0; padding: 4px 6px; background: transparent; border: 1px solid transparent; border-radius: 5px; }
 .web-preview-controls input.web-preview-address:hover { background: var(--input); }
 .web-preview-controls input.web-preview-address:focus { background: var(--input); border-color: var(--selected-edge); color: var(--fg); font-size: 13px; }
@@ -2258,10 +2263,8 @@ button.tied-member-more { min-height: 17px; color: var(--muted); justify-content
   .app.sidebar-hidden > .sidebar { transition: transform 180ms ease, visibility 0s linear 180ms; }
   .app.sidebar-hidden > .sidebar[data-revealed] { transition-delay: 0s; }
 }
-.brand .rail-toggle { margin-left: auto; }
-.brand .rail-toggle + .settings-toggle { margin-left: 0; }
 .app.sidebar-rail {
-  --sidebar-width: 76px;
+  --sidebar-width: var(--rail-width, 76px);
 }
 .app.mobile-workbench.layout-hd.sidebar-rail {
   --sidebar-width: 80px;
@@ -2269,76 +2272,9 @@ button.tied-member-more { min-height: 17px; color: var(--muted); justify-content
 .app.mobile-workbench.layout-hd.with-inspector.sidebar-rail {
   --sidebar-width: 80px;
 }
-.sidebar.is-rail .brand {
-  justify-content: center;
-  padding-inline: 4px;
-}
-.native-chrome:not(.is-fullscreen) .sidebar.is-rail .brand {
-  padding-left: 0;
-  padding-right: 0;
-}
-.sidebar.is-rail .brand .rail-toggle {
-  margin-left: 0;
-  width: 34px;
-  min-height: 32px;
-}
-.mobile-workbench .sidebar.is-rail .brand .rail-toggle {
-  width: 44px;
-  min-height: 44px;
-}
-.rail-expand-row {
-  display: flex;
-  justify-content: center;
-  padding: 5px 6px 2px;
-  border-bottom: 1px solid var(--edge);
-}
-.rail-expand-row .rail-toggle {
-  width: 100%;
-  min-height: 28px;
-}
 .sidebar.is-rail .nav-section {
   padding: 6px 5px 4px;
   gap: 4px;
-}
-.sidebar.is-rail .space-switcher {
-  flex-wrap: nowrap;
-  justify-content: safe center;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x proximity;
-  gap: 2px;
-  padding: 1px 10px 2px;
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
-}
-
-.sidebar.is-rail .space-switcher:has([data-preview="true"]) { mask-image: none; }
-.sidebar.is-rail .space-switcher button.space-item {
-  scroll-snap-align: center;
-}
-.rail-space-bar {
-  display: flex;
-  justify-content: center;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--edge);
-}
-button.rail-space-name {
-  max-width: 100%;
-  min-height: 20px;
-  padding: 1px 4px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-button.rail-space-name:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--fg);
 }
 .rail-scroll {
   padding-right: 0;
@@ -2729,7 +2665,7 @@ button.rail-activity-pill svg {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
 }
-.rail-actions .icon-button {
+.rail-actions > .icon-button {
   width: 100%;
   min-height: 28px;
   padding: 0;
@@ -2737,7 +2673,7 @@ button.rail-activity-pill svg {
 .rail-actions > :last-child:nth-child(odd) {
   grid-column: 1 / -1;
 }
-.mobile-workbench .rail-actions .icon-button {
+.mobile-workbench .rail-actions > .icon-button {
   min-height: 36px;
 }
 .rail-hover-card {
@@ -2919,19 +2855,6 @@ button.rail-activity-pill svg {
 }
 .rail-card-hosts[data-issue] {
   color: var(--warning);
-}
-.rail-more-button[data-update="true"] {
-  position: relative;
-  color: var(--accent);
-}
-.rail-more-button[data-update="true"]::after {
-  content: "";
-  position: absolute;
-  inset: 5px 5px auto auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 .rail-activity-popover {
   position: fixed;

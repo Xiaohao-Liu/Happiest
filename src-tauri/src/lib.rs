@@ -30,6 +30,8 @@ mod skills;
 #[cfg(target_os = "macos")]
 mod trackpad;
 #[cfg(target_os = "macos")]
+mod mac_panels;
+#[cfg(target_os = "macos")]
 mod space_keys;
 #[cfg(target_os = "macos")]
 mod web_preview;
@@ -738,6 +740,34 @@ async fn upload_session_file(
 }
 
 #[tauri::command]
+async fn design_references(
+    webview: tauri::Webview,
+    state: State<'_, AppState>,
+    drop_id: String,
+) -> Result<Vec<String>, String> {
+    if !windows::is_workbench_window(webview.label()) { return Err("Invalid window".into()); }
+    let paths = state.file_drop.lock().unwrap().take(&drop_id, Instant::now()).ok_or("Invalid drop")?;
+    if paths.len() > 3 { return Err("Too many references".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        const LIMIT: u64 = 20 * 1024 * 1024;
+        paths.into_iter().map(|path| {
+            let metadata = path.symlink_metadata().map_err(|e| e.to_string())?;
+            if !metadata.is_file() || metadata.len() > LIMIT { return Err("Invalid file".into()); }
+            let mut bytes = Vec::new();
+            std::fs::File::open(path).map_err(|e| e.to_string())?.take(LIMIT + 1)
+                .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { "png" }
+                else if bytes.starts_with(b"\xff\xd8\xff") { "jpeg" }
+                else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") { "webp" }
+                else { return Err("Unsupported image".into()); };
+            if bytes.len() as u64 > LIMIT { return Err("Image too large".into()); }
+            Ok(format!("data:image/{mime};base64,{}", STANDARD.encode(bytes)))
+        }).collect::<Result<Vec<_>, String>>()
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn drop_session_files(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1382,6 +1412,8 @@ pub fn run() {
             lan::update_phone::lan_android_install,
             #[cfg(target_os = "android")]
             android_back::android_back,
+            #[cfg(target_os = "android")]
+            android_back::android_workbench,
             lan::lan_phone_status,
             lan::lan_phone_pair,
             lan::lan_phone_edit,
@@ -1452,6 +1484,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             web_preview_design::web_preview_design,
             #[cfg(target_os = "macos")]
+            mac_panels::mac_panel,
+            #[cfg(target_os = "macos")]
+            mac_panels::mac_sidebar_material,
+            #[cfg(target_os = "macos")]
+            mac_panels::mac_form,
+            #[cfg(target_os = "macos")]
             space_keys::set_space_preview_keys,
             #[cfg(target_os = "macos")]
             web_preview::open_web_preview_window,
@@ -1489,6 +1527,7 @@ pub fn run() {
             remote_file_change,
             add_session_file,
             upload_session_file,
+            design_references,
             drop_session_files,
             codex_session_models,
             apply_agent_setting,
@@ -1534,7 +1573,19 @@ pub fn run() {
                 dispatch(invoke)
             }
         })
-        .build(tauri::generate_context!())
+        .build({
+            let context = tauri::generate_context!();
+            #[cfg(target_os = "macos")]
+            let context = {
+                let mut context = context;
+                if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+                    let pos = windows::traffic_lights();
+                    main.traffic_light_position = Some(tauri::utils::config::LogicalPosition { x: pos.x, y: pos.y });
+                }
+                context
+            };
+            context
+        })
         .expect("Happiest failed to launch")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]

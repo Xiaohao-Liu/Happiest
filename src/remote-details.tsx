@@ -75,6 +75,7 @@ type DetailsProps = {
   onRemoveMachine?: () => void;
   readOnlyFiles?: boolean;
   linkedFile?: { path: string; request: number };
+  showFiles?: number;
   chooseFile?: number;
   onReferenceFile?: (path: string) => boolean;
   initialTab?: "files" | "forwarding";
@@ -566,12 +567,12 @@ function FilePreviewPanel({ entry, download, downloading, openExternal, openingE
             aria-keyshortcuts={shortcutAria(previewRefreshShortcut)}
             title={uiText("刷新预览", "Refresh preview") + (previewRefreshShortcut ? " · " + shortcutText(previewRefreshShortcut) : "")} disabled={fileFormat(entry.name).kind === "unsupported"}
             onClick={() => setRefresh((value) => value + 1)}><RefreshCw /></button>
-          {openExternal && <button type="button" disabled={openingExternal} onClick={openExternal}>
+          {openExternal && <button type="button" title={uiText("外部打开", "Open externally")} disabled={openingExternal} onClick={openExternal}>
             <ExternalLink aria-hidden="true" />{openingExternal ? uiText("正在打开", "Opening") : uiText("外部打开", "Open externally")}
           </button>}
           {onReference && <button type="button" className="icon-button" onClick={onReference}
             aria-label={uiText("添加到会话", "Add to session")} title={uiText("添加到会话", "Add to session")}><FilePlus /></button>}
-          {download && <button type="button" disabled={downloading} onClick={download}>
+          {download && <button type="button" title={uiText("下载", "Download")} disabled={downloading} onClick={download}>
             <Download aria-hidden="true" />{downloading ? uiText("下载中", "Downloading") : uiText("下载", "Download")}
           </button>}
           {!androidClient && onDismiss && <button type="button" className="icon-button" aria-label={uiText("关闭文件预览", "Close file preview")}
@@ -1017,7 +1018,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
   );
 }
 
-export default function RemoteDetails({ initialTab, machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, chooseFile, onReferenceFile, allowForwarding, onOpenHtml, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing, sessionTitles, onSelectSession, outputs }: DetailsProps) {
+export default function RemoteDetails({ initialTab, machineId, host, connected, session, onConnect, onConnectionOptions, onRenameMachine, onRemoveMachine, machineInfo, onInstallAgents, readOnlyFiles, linkedFile, showFiles, chooseFile, onReferenceFile, allowForwarding, onOpenHtml, onOpenWebLink, onForwardRenamed, sessionStats, pairedMac, browsing, sessionTitles, onSelectSession, outputs }: DetailsProps) {
   const macSessionId = pairedMac ? session?.id : undefined;
   const [outputPreview, setOutputPreview] = useState<SessionOutput | null>(null);
   const [tab, setTab] = useState<DetailsTab>(() => {
@@ -1033,6 +1034,7 @@ export default function RemoteDetails({ initialTab, machineId, host, connected, 
     linkRequest.current = request;
   }, [linkedFile?.request]);
   useLayoutEffect(() => { if (chooseFile !== undefined) setTab("files"); }, [chooseFile]);
+  useLayoutEffect(() => { if (showFiles !== undefined) setTab("files"); }, [showFiles]);
   const choosing = chooseFile !== undefined && tab === "files";
   useLayoutEffect(() => { if (browsing && !choosing) browsing.tab = tab; }, [browsing, tab, choosing]);
   const fileView = browsing && !choosing && tab === "files"

@@ -1,7 +1,7 @@
 import { sessionDragType } from "./terminal-deck";
 import { waitingIcon, waitingLabel, type WaitingReason } from "./agent-attention";
 import { isUnreadActivityNotice, type AgentNotice } from "./agent-completions";
-import { Archive, ArrowRightLeft, Bell, BellOff, Check, CheckCheck, Circle, CircleAlert, CircleStop, ClipboardCheck, Ellipsis, Ghost, LayoutGrid, Link2, LoaderCircle, Mail, PanelLeftOpen, Pencil, Pin, PinOff, RefreshCw, Repeat2, Server, Settings, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
+import { Archive, ArrowRightLeft, Bell, BellOff, Check, CheckCheck, Circle, CircleAlert, CircleStop, ClipboardCheck, Ghost, Link2, LoaderCircle, Mail, PanelLeftOpen, Pencil, Pin, PinOff, Repeat2, Server, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { AgentLogo } from "./agent-logo";
 import { agentNames, type Agent } from "./agents";
@@ -640,75 +640,6 @@ export function RailActivityPopover({
             );
           })}
         </ul>
-      </div>
-    </>
-  );
-}
-
-export function RailMoreMenu({
-  busy,
-  hasMachines,
-  hasTemporary,
-  hasUpdate,
-  onRefresh,
-  onFleet,
-  onTemporary,
-  onSettings,
-  onExpand,
-}: {
-  busy: boolean;
-  hasMachines: boolean;
-  hasTemporary: boolean;
-  hasUpdate: boolean;
-  onRefresh: () => void;
-  onFleet: () => void;
-  onTemporary: () => void;
-  onSettings: () => void;
-  onExpand: () => void;
-}) {
-  const id = useId();
-  const menu = useRef<HTMLDivElement>(null);
-
-  function place(event: MouseEvent<HTMLButtonElement>) {
-    const panel = menu.current;
-    if (!panel) return;
-    const anchor = layoutRect(event.currentTarget);
-    const scale = interfaceScale();
-    const count = panel.querySelectorAll("button").length;
-    const height = count * 34 + 12;
-    panel.style.left = Math.round(anchor.right + 8) + "px";
-    panel.style.top = Math.round(Math.max(8, Math.min(anchor.bottom - height, window.innerHeight / scale - height - 8))) + "px";
-  }
-
-  function choose(action: () => void) {
-    menu.current?.hidePopover();
-    action();
-  }
-
-  return (
-    <>
-      <button type="button" className="icon-button rail-more-button"
-        aria-label={hasUpdate ? uiText("更多操作，有可用更新", "More actions, update available") : uiText("更多操作", "More actions")}
-        title={uiText("更多操作", "More actions")}
-        data-update={hasUpdate || undefined}
-        popoverTarget={id}
-        onClick={place}><Ellipsis /></button>
-      <div id={id} ref={menu} popover="auto" className="session-action-menu rail-more-menu" role="group" aria-label={uiText("更多操作", "More actions")}>
-        <button type="button" disabled={busy} onClick={() => choose(onRefresh)}>
-          <RefreshCw aria-hidden="true" />{uiText("刷新会话", "Refresh sessions")}
-        </button>
-        <button type="button" disabled={busy || !hasMachines} onClick={() => choose(onFleet)}>
-          <LayoutGrid aria-hidden="true" />{uiText("机器概览", "Machine overview")}
-        </button>
-        <button type="button" disabled={busy || !hasTemporary} onClick={() => choose(onTemporary)}>
-          <TerminalIcon aria-hidden="true" />{uiText("临时终端", "Temporary terminal")}
-        </button>
-        <button type="button" onClick={() => choose(onSettings)}>
-          <Settings aria-hidden="true" />{hasUpdate ? uiText("设置（有更新）", "Settings (update)") : uiText("设置", "Settings")}
-        </button>
-        <button type="button" onClick={() => choose(onExpand)}>
-          <PanelLeftOpen aria-hidden="true" />{uiText("展开侧栏", "Expand sidebar")}
-        </button>
       </div>
     </>
   );

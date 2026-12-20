@@ -1,13 +1,26 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { antigravityGroupLabel, spaceQuota, quotaRefreshInterval, refreshSpaceQuota, type QuotaAgent } from "./agent-usage";
 import { agentNames, agents, type Agent } from "./agents";
-import { pollWhileVisible } from "./activity-state";
+import { getActivity, pollWhileVisible } from "./activity-state";
+import { machineName, type Profile } from "./machines";
 import { AgentLogo } from "./agent-logo";
 import { getUiLanguage, uiText } from "./ui-language";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 
-export type SpaceQuotaTarget = { machineId: string; name: string; pairedMac: boolean; online: boolean; agent: Agent };
+type SpaceQuotaTarget = { machineId: string; name: string; pairedMac: boolean; online: boolean; agent: Agent };
+
+export function spaceQuotaTargets(sessions: { machineId: string; machine: Profile; agent: Agent }[],
+  isOnline: (machineId: string, pairedMac: boolean) => boolean) {
+  const targets = new Map<string, SpaceQuotaTarget>();
+  for (const { machineId, machine, agent } of sessions) {
+    const key = JSON.stringify([machineId, agent]);
+    if (targets.has(key)) continue;
+    const pairedMac = Boolean(machine.syncMac);
+    targets.set(key, { machineId, name: machineName(machine), pairedMac, online: isOnline(machineId, pairedMac), agent });
+  }
+  return [...targets.values()];
+}
 
 function supported(agent: Agent): agent is QuotaAgent {
   return agent === "codex" || agent === "claude" || agent === "antigravity";
@@ -25,19 +38,85 @@ function QuotaRing({ radius, value }: { radius: number; value?: number }) {
   </g>;
 }
 
+function QuotaBar({ value }: { value?: number }) {
+  return <span className="quota-bar" data-unknown={value === undefined || undefined}>
+    <i style={{ width: (value ?? 0) + "%" }} />
+  </span>;
+}
+
 function minimum(values: (number | undefined)[]) {
   const known = values.filter((value): value is number => value !== undefined);
   return known.length ? Math.min(...known) : undefined;
 }
 
-function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
+function positionPanel(button: HTMLButtonElement, panel: HTMLDivElement) {
+  const rect = layoutRect(button);
+  const scale = interfaceScale();
+  const viewportWidth = window.innerWidth / scale;
+  const width = Math.min(300, viewportWidth - 16);
+  const height = window.innerHeight / scale;
+  const above = rect.top > height / 2;
+  panel.style.left = `${Math.max(8, Math.min(rect.left, viewportWidth - width - 8))}px`;
+  panel.style.top = above ? "auto" : `${rect.bottom + 5}px`;
+  panel.style.bottom = above ? `${height - rect.top + 5}px` : "auto";
+  panel.style.maxHeight = `min(53dvh, 340px, ${(above ? rect.top : height - rect.bottom) - 13}px)`;
+}
+
+// A click pins a hover preview. Touch and keyboard activation keep the native toggle.
+function useQuotaPanel(hover: boolean) {
+  const panel = useRef<HTMLDivElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const cancel = () => window.clearTimeout(timer.current);
+  const closePreview = () => {
+    cancel();
+    const popup = panel.current;
+    if (popup?.hasAttribute("data-preview") && popup.matches(":popover-open")) popup.hidePopover();
+  };
+  useEffect(() => {
+    if (!hover) return;
+    window.addEventListener("blur", closePreview);
+    return () => {
+      window.removeEventListener("blur", closePreview);
+      closePreview();
+    };
+  }, [hover]);
+  function enter(event: PointerEvent<HTMLButtonElement>) {
+    const button = event.currentTarget;
+    cancel();
+    if (!hover || event.pointerType !== "mouse" || button.disabled) return;
+    timer.current = window.setTimeout(() => {
+      const popup = panel.current;
+      if (!popup || button.disabled || !button.matches(":hover") || popup.matches(":popover-open") ||
+          document.querySelector("dialog:modal, :popover-open:not(.space-quota-popover[data-preview])")) return;
+      positionPanel(button, popup);
+      popup.dataset.preview = "";
+      popup.showPopover();
+    }, 140);
+  }
+  function leave() {
+    cancel();
+    if (panel.current?.hasAttribute("data-preview")) timer.current = window.setTimeout(closePreview, 180);
+  }
+  function click(event: MouseEvent<HTMLButtonElement>) {
+    cancel();
+    const popup = panel.current;
+    if (!popup) return;
+    if (popup.hasAttribute("data-preview") && popup.matches(":popover-open")) event.preventDefault();
+    delete popup.dataset.preview;
+    positionPanel(event.currentTarget, popup);
+  }
+  return { panel, enter, leave, click, cancel };
+}
+
+function QuotaButton({ agent, entries, enabled, compact, refreshing, refresh }: {
+  compact: boolean;
   agent: Agent; entries: SpaceQuotaTarget[]; enabled: boolean; refreshing: boolean; refresh: () => void;
 }) {
   const id = useId();
-  const panel = useRef<HTMLDivElement>(null);
+  const popup = useQuotaPanel(compact && enabled);
   const locale = getUiLanguage() === "en" ? "en" : "zh-CN";
-  const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const format = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale]);
+  const date = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
   const lines = entries.map((entry) => {
     const { fiveHour, weekly, credit, creditPercent, groups } = spaceQuota(entry.machineId, entry.pairedMac, agent);
     return { ...entry, window: fiveHour, weekly, credit, creditPercent, groups, online: entry.online && navigator.onLine,
@@ -56,28 +135,27 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
 
   return <>
     <button type="button" className="icon-button space-quota-button" data-agent={agent} popoverTarget={id} disabled={!enabled}
-      title={title + " · " + hint} aria-label={title + " · " + hint} onClick={(event) => {
-        const rect = layoutRect(event.currentTarget);
-        const viewportWidth = window.innerWidth / interfaceScale();
-        const width = Math.min(300, viewportWidth - 16);
-        const popover = panel.current;
-        if (!popover) return;
-        popover.style.left = `${Math.max(8, Math.min(rect.left, viewportWidth - width - 8))}px`;
-        popover.style.top = `${rect.bottom + 5}px`;
-      }}>
-      <span className="space-quota-dial">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <QuotaRing radius={10.5} value={lowest} />
-          <QuotaRing radius={7.5} value={week} />
-        </svg>
-        <span className="space-quota-center" aria-hidden="true">
-          <AgentLogo agent={agent} />
-          <span className="space-quota-number">{lowest === undefined ? "–" : Math.round(lowest)}</span>
+      title={compact ? undefined : title + " · " + hint} aria-label={title + " · " + hint}
+      onPointerEnter={popup.enter} onPointerLeave={popup.leave} onClick={popup.click}>
+      {compact ? <span className="quota-bars" aria-hidden="true">
+        <QuotaBar value={lowest} />
+        {week !== undefined && <QuotaBar value={week} />}
+      </span> : <>
+        <span className="space-quota-dial">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <QuotaRing radius={10.5} value={lowest} />
+            <QuotaRing radius={7.5} value={week} />
+          </svg>
+          <span className="space-quota-center" aria-hidden="true">
+            <AgentLogo agent={agent} />
+            <span className="space-quota-number">{lowest === undefined ? "–" : Math.round(lowest)}</span>
+          </span>
         </span>
-      </span>
-      {creditRemaining !== undefined && <span className="quota-credit-bar" aria-hidden="true"><i style={{ height: creditRemaining + "%" }} /></span>}
+        {creditRemaining !== undefined && <span className="quota-credit-bar" aria-hidden="true"><i style={{ height: creditRemaining + "%" }} /></span>}
+      </>}
     </button>
-    <div id={id} ref={panel} popover="auto" className="space-quota-popover" aria-label={title} role="region">
+    <div id={id} ref={popup.panel} popover="auto" className="space-quota-popover" aria-label={title} role="region"
+      onPointerEnter={popup.cancel} onPointerLeave={popup.leave}>
       <header><strong>{title}</strong>{supported(agent) && <button type="button" className="icon-button"
         disabled={refreshing || !enabled || !lines.some(({ online }) => online)}
         title={uiText("刷新额度", "Refresh limit")} aria-label={uiText("刷新额度", "Refresh limit")} onClick={refresh}>
@@ -109,15 +187,16 @@ function QuotaButton({ agent, entries, enabled, refreshing, refresh }: {
   </>;
 }
 
-export function SpaceQuotas({ targets, enabled }: { targets: SpaceQuotaTarget[]; enabled: boolean }) {
+export function SpaceQuotas({ targets, enabled, compact, onRead }: { onRead?: () => void; targets: SpaceQuotaTarget[]; enabled: boolean; compact: boolean }) {
   const signature = JSON.stringify(targets);
   const live = useRef({ targets, enabled });
   live.current = { targets, enabled };
-  const [, renderReadings] = useState(0);
+  const [reading, renderReadings] = useState(0);
+  useEffect(() => { if (reading) onRead?.(); }, [reading]);
   const [refreshing, setRefreshing] = useState<Agent>();
 
   function canQuery(target: SpaceQuotaTarget) {
-    return live.current.enabled && navigator.onLine && document.visibilityState === "visible" &&
+    return live.current.enabled && navigator.onLine && document.visibilityState === "visible" && (!compact || getActivity() === "foreground") &&
       live.current.targets.some((entry) => entry.online && entry.agent === target.agent &&
         entry.machineId === target.machineId && entry.pairedMac === target.pairedMac);
   }
@@ -146,28 +225,35 @@ export function SpaceQuotas({ targets, enabled }: { targets: SpaceQuotaTarget[];
     let disposed = false;
     let running = false;
     function update() {
-      if (disposed || running || document.hidden) return;
+      if (disposed || running || document.hidden || (compact && getActivity() !== "foreground")) return;
       running = true;
       renderReadings((value) => value + 1);
       void refresh(live.current.targets, false, () => !disposed).finally(() => {
         running = false;
       });
     }
-    const stop = pollWhileVisible(update, quotaRefreshInterval);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
+    // Schedule the five-minute period from the first read, after quick switches settle.
+    let stop: (() => void) | undefined;
+    function start() {
+      stop = pollWhileVisible(update, quotaRefreshInterval);
+      window.addEventListener("online", update);
+      window.addEventListener("offline", update);
+    }
+    const initial = compact ? window.setTimeout(start, 250) : undefined;
+    if (!compact) start();
     return () => {
       disposed = true;
-      stop();
+      window.clearTimeout(initial);
+      stop?.();
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);
     };
-  }, [signature, enabled]);
+  }, [signature, enabled, compact]);
 
   if (!targets.length) return null;
-  return <div className="space-quotas">{agents.map((agent) => {
+  return <div className="space-quotas" role="group" aria-label={uiText("空间额度", "Space limits")}>{agents.map((agent) => {
     const entries = targets.filter((target) => target.agent === agent);
-    return entries.length ? <QuotaButton key={agent} agent={agent} entries={entries} enabled={enabled}
+    return entries.length ? <QuotaButton key={agent} agent={agent} entries={entries} enabled={enabled} compact={compact}
       refreshing={refreshing === agent} refresh={() => {
         if (refreshing) return;
         setRefreshing(agent);

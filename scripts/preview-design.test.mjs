@@ -141,3 +141,13 @@ test("a local HTML design request preserves the original file path", () => {
   const read = design.readDesignBatch({ ...batch, source: "preview" });
   assert.match(design.designMarkdown(read, []), /\/tmp\/中文 #\.html/);
 });
+
+test("global requests, reference images and selected areas stay distinct in the agent file", () => {
+  const items = [capture.extra("@global", "Match the reference"), capture.extra("@reference", "", "data:image/png;base64,YQ=="),
+    { ...item("Reduce padding"), tag:"@region", selector:"@region(10,20,80,60)" }, item("Move button")];
+  const batch = design.readDesignBatch({target:"k", items});
+  const text = design.designMarkdown(batch, [null, "./reference-2.png", "./region-3.png", "./element-4.png"]);
+  assert.match(text, /全局要求[\s\S]*Match the reference[\s\S]*参考图[\s\S]*reference-2.png/);
+  assert.match(text, /框选区域 @region\(10,20,80,60\)[\s\S]*Reduce padding[\s\S]*region-3.png/);
+  assert.match(text, /## 2. Move button/);
+});

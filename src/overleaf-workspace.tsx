@@ -23,6 +23,7 @@ const pdfKey = windowStorageKey("happiest.overleaf.pdf");
 const editorKey = windowStorageKey("happiest.overleaf.editorPosition");
 type EditorPosition = Pick<TexDraft, "anchor" | "head" | "scroll">;
 type PaneSize = { editor: number; tree: number; pdf: number };
+const pdfShare = (percent: number) => Math.max(100 / 3, Math.min(200 / 3, percent));
 const autoKey = windowStorageKey("happiest.overleaf.auto");
 
 type LiveDocument = { version: string; text: string | null; writable: boolean; cursors: OverleafCursor[] };
@@ -46,7 +47,8 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
   const editorPositions = useRef(readPreference<Record<string, EditorPosition>>(editorKey, {}));
   const positionTimer = useRef<number | undefined>(undefined);
   const [initialSize] = useState(() => readPreference<PaneSize>(sizeKey, { editor: 42, tree: 25, pdf: 36 }));
-  const [size, setSize] = useSpaceState(workspace, initialSize, sizeKey + ".spaces");
+  const [savedSize, setSize] = useSpaceState(workspace, initialSize, sizeKey + ".spaces");
+  const size = { ...savedSize, pdf: pdfShare(savedSize.pdf) };
   const [autos, setAutos] = useState(() => readPreference<Record<string, boolean>>(autoKey, {}));
   const [, setRevision] = useState(0);
   const update = () => setRevision((value) => value + 1);
@@ -479,11 +481,11 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
     if (unseen) void openSuggestion(unseen);
   }, [key, session, waiting, selectedReview]);
   const dimensions = { "--overleaf-editor-size": size.editor + "%", "--overleaf-tree-size": size.tree + "%",
-    "--overleaf-pdf-size": size.pdf + "%" } as CSSProperties;
+    "--overleaf-pdf-size": size.pdf } as CSSProperties;
   return { project, key, workspace, session, draft, size, dimensions, writable: binding?.writable !== false, waiting, selectedReview, reviewError, auto,
     resize(axis: keyof PaneSize, value: number) {
       setSize((current) => {
-        const next = { ...current, [axis]: Math.round(Math.max(20, Math.min(axis === "editor" ? 65 : 52, value))) };
+        const next = { ...current, [axis]: axis === "pdf" ? pdfShare(value) : Math.round(Math.max(20, Math.min(axis === "editor" ? 65 : 52, value))) };
         localStorage.setItem(sizeKey, JSON.stringify(next));
         return next;
       });
@@ -557,6 +559,9 @@ export function OverleafDivider({ model, axis }: { model: Workspace; axis: keyof
     const reference = axis === "pdf" ? handle.closest(".app") : handle.parentElement;
     if (!reference) return;
     const size = reference.getBoundingClientRect();
+    const span = axis === "pdf" && !reference.classList.contains("sidebar-hidden")
+      ? size.right - handle.parentElement!.getBoundingClientRect().left
+      : horizontal ? size.height : size.width;
     const initial = horizontal ? event.clientY : event.clientX;
     const current = model.size[axis];
     drag.current?.abort();
@@ -572,7 +577,7 @@ export function OverleafDivider({ model, axis }: { model: Workspace; axis: keyof
     window.addEventListener("pointermove", (next) => {
       if (next.pointerId !== pointer) return;
       model.resize(axis, current + direction * 100 *
-        ((horizontal ? next.clientY : next.clientX) - initial) / (horizontal ? size.height : size.width));
+        ((horizontal ? next.clientY : next.clientX) - initial) / span);
     }, options);
     window.addEventListener("pointerup", end, options);
     window.addEventListener("pointercancel", end, options);
@@ -582,6 +587,7 @@ export function OverleafDivider({ model, axis }: { model: Workspace; axis: keyof
   return <div tabIndex={0} role="separator" aria-label={axis === "editor" ? t("调整编辑区高度", "Resize editor height")
     : axis === "tree" ? t("调整文件树宽度", "Resize file tree") : t("调整 PDF 宽度", "Resize PDF panel")}
     aria-orientation={horizontal ? "horizontal" : "vertical"} aria-valuenow={model.size[axis]}
+    aria-valuemin={axis === "pdf" ? 100 / 3 : 20} aria-valuemax={axis === "pdf" ? 200 / 3 : axis === "editor" ? 65 : 52}
     className={"overleaf-divider " + axis} onPointerDown={start} onKeyDown={(event) => {
       const delta = event.key === (horizontal ? "ArrowDown" : "ArrowRight") ? 1
         : event.key === (horizontal ? "ArrowUp" : "ArrowLeft") ? -1 : 0;

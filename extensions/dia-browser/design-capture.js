@@ -107,6 +107,10 @@
 
   function capture(element) {
     const rect = element.getBoundingClientRect();
+    if (typeof element.region === 'string' && !(element instanceof Element)) {
+      return { selector: element.region, tag: '@region', styles: {}, html: '', truncated: false,
+        rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } };
+    }
     const { html, truncated } = snippet(element);
     const parents = ancestors(element);
     return {
@@ -137,5 +141,121 @@
     return rect.left >= left && rect.top >= top && rect.right <= left + viewport.width && rect.bottom <= top + viewport.height;
   }
 
-  globalThis.happiestDesignCapture = { selector, snippet, styles, ancestors, capture, viewRect, fullyVisible, MAX_HTML };
+  // A region is anchored to document coordinates and can be restored after a reload.
+  function region(selector) {
+    const values = /^@region\((-?\d+),(-?\d+),(\d+),(\d+)\)$/.exec(selector);
+    if (!values) return null;
+    const [x, y, width, height] = values.slice(1).map(Number);
+    return { isConnected: true, region: selector,
+      getBoundingClientRect: () => new DOMRect(x - scrollX, y - scrollY, width, height),
+      scrollIntoView: () => scrollTo(x + (width - innerWidth) / 2, y + (height - innerHeight) / 2) };
+  }
+
+  function gestures(active, elementAt, highlight, pick) {
+    let origin, leaf, current, lastWheel = -Infinity;
+    const reset = () => { origin = leaf = current = null; lastWheel = -Infinity; };
+    const target = event => {
+      const hit = elementAt(event);
+      if (leaf !== hit) { leaf = current = hit; lastWheel = -Infinity; }
+      return current;
+    };
+    const wheel = event => {
+      if (!active() || !event.altKey || !event.deltaY || !target(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.timeStamp - lastWheel < 130) return;
+      lastWheel = event.timeStamp;
+      if (event.deltaY < 0) {
+        if (current.parentElement && current.parentElement !== document.documentElement) current = current.parentElement;
+      } else {
+        let child = leaf;
+        while (child && child.parentElement !== current) child = child.parentElement;
+        current = child || leaf;
+      }
+      highlight(current);
+    };
+    const box = event => {
+      const x = Math.max(0, Math.min(innerWidth, event.clientX)), y = Math.max(0, Math.min(innerHeight, event.clientY));
+      const rect = [Math.min(origin.x, x) + scrollX, Math.min(origin.y, y) + scrollY, Math.abs(x - origin.x), Math.abs(y - origin.y)];
+      return region('@region(' + rect.map(Math.round).join(',') + ')');
+    };
+    const down = event => {
+      if (!active() || !event.isTrusted || event.button !== 0 || !event.isPrimary || !target(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      origin = { x: event.clientX, y: event.clientY, pointer: event.pointerId, element: current };
+      try { leaf.setPointerCapture(event.pointerId); } catch {}
+    };
+    const move = event => {
+      if (!active()) return;
+      if (!origin) { highlight(target(event)); return; }
+      if (event.pointerId === origin.pointer) { event.stopImmediatePropagation(); highlight(box(event)); }
+    };
+    const up = event => {
+      if (!origin || !active() || !event.isTrusted || event.pointerId !== origin.pointer) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const area = box(event);
+      const rect = area.getBoundingClientRect();
+      const selected = rect.width >= 6 && rect.height >= 6 ? area : origin.element;
+      reset();
+      const tail = new AbortController();
+      const options = { capture: true, signal: tail.signal };
+      for (const type of ['mouseup', 'click']) window.addEventListener(type, release => {
+        if (!release.isTrusted || release.button !== 0 || (type === 'click' && !release.detail)) return;
+        release.preventDefault();
+        release.stopImmediatePropagation();
+        if (type === 'click') tail.abort();
+      }, options);
+      for (const type of ['pointerdown', 'blur']) window.addEventListener(type, () => tail.abort(), options);
+      pick(selected);
+    };
+    const handlers = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: reset, blur: reset, wheel };
+    return enabled => {
+      reset();
+      for (const [type, handler] of Object.entries(handlers))
+        window[enabled ? 'addEventListener' : 'removeEventListener'](type, handler, { capture: true, passive: false });
+    };
+  }
+
+  function draggable(tray, grip) {
+    let drag;
+    grip.style.cursor = 'grab';
+    grip.style.touchAction = 'none';
+    grip.onpointerdown = event => {
+      if (event.button !== 0) return;
+      const rect = tray.getBoundingClientRect();
+      drag = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      grip.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    };
+    grip.onpointermove = event => {
+      if (!drag) return;
+      Object.assign(tray.style, { translate: 'none', transform: 'none',
+        left: Math.max(0, Math.min(innerWidth - tray.offsetWidth, event.clientX - drag.x)) + 'px',
+        top: Math.max(0, Math.min(innerHeight - tray.offsetHeight, event.clientY - drag.y)) + 'px' });
+    };
+    grip.onlostpointercapture = () => { drag = null; };
+  }
+
+  async function reference(file) {
+    if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || file.size > 20 * 1024 * 1024) throw Error();
+    const image = await createImageBitmap(file);
+    try {
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 960 / Math.max(image.width, image.height));
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      const shot = canvas.toDataURL('image/png');
+      if (!shot.startsWith('data:image/png;base64,') || shot.length >= 4000000) throw Error();
+      return shot;
+    } finally { image.close(); }
+  }
+
+  function extra(tag, note, shot = null) {
+    return { tag, selector: tag, html: '', note, shot, styles: {}, rect: { x: 0, y: 0, width: 0, height: 0 } };
+  }
+
+  globalThis.happiestDesignCapture = { reference, extra, gestures, draggable, region, selector, snippet, styles, ancestors, capture, viewRect, fullyVisible, MAX_HTML };
 })();

@@ -4,7 +4,7 @@ use super::{
 use std::time::Duration;
 use uuid::Uuid;
 
-const PANE: &str = "#{pane_id}|#{cursor_x}|#{cursor_y}|#{pane_dead}|#{pane_in_mode}|#{cursor_flag}|#{bracket_paste_flag}|#{pane_current_command}|#{==:#{@happiest-agent-activity},waiting}";
+const PANE: &str = "#{pane_id}|#{cursor_x}|#{cursor_y}|#{pane_dead}|#{pane_in_mode}|#{cursor_flag}|#{bracket_paste_flag}|#{pane_current_command}|#{==:#{@happiest-agent-activity},waiting}|#{==:#{@happiest-agent-activity},running}";
 
 fn can_paste(flag: &str, text: &str) -> bool {
     // Older tmux versions return an empty value for this format. A printable
@@ -55,8 +55,9 @@ impl Machine {
             Some(self.execution().await?)
         };
         let limit = Duration::from_secs(4);
-        // Read pane metadata and its five-line composer in one remote invocation.
+        // Read pane metadata and its composer in one remote invocation.
         // The paste below still rechecks both after validating the captured input.
+        let radius = if agent == Agent::Antigravity { 2 } else { 1 };
         let query = format!(r#"
             meta=$({TMUX} display-message -p -t {target} '{PANE}' 2>/dev/null) || exit 0
             pane=${{meta%%|*}}
@@ -64,7 +65,7 @@ impl Machine {
             row=${{rest%%|*}}
             case "$row" in ''|*[!0-9]*) exit 0 ;; esac
             [ "$row" -ge 2 ] && [ "$row" -le 65533 ] || exit 0
-            snapshot=$({TMUX} capture-pane -p -e -t "$pane" -S "$((row-2))" -E "$((row+2))" 2>/dev/null) || exit 0
+            snapshot=$({TMUX} capture-pane -p -e -t "$pane" -S "$((row-{radius}))" -E "$((row+{radius}))" 2>/dev/null) || exit 0
             printf '%s\n' "$meta"
             printf '%s\n' "$snapshot" | cksum
             printf '%s\n' "$snapshot"
@@ -77,14 +78,21 @@ impl Machine {
             return Ok(false);
         };
         let fields: Vec<_> = metadata.split('|').collect();
-        let [pane, "2", row, "0", "0", cursor, bracket, command, "0"] = fields.as_slice() else {
+        let [pane, "2", row, "0", "0", cursor, bracket, command, "0", running] = fields.as_slice() else {
             return Ok(false);
         };
+        // Antigravity reports running even at rest. Its own footer distinguishes a busy pane.
+        if agent != Agent::Antigravity && *running != "0" {
+            return Ok(false);
+        }
         let known_command = match agent {
             Agent::Antigravity => *command == "agy",
-            Agent::Claude => matches!(*command, "claude" | "node"),
+            Agent::Claude => matches!(*command, "claude" | "node") || {
+                let parts: Vec<_> = command.split('.').collect();
+                parts.len() == 3 && parts.iter().all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            },
             // The Codex socket launcher remains the foreground shell on some hosts.
-            Agent::Codex => matches!(*command, "codex" | "node" | "sh"),
+            Agent::Codex => matches!(*command, "codex" | "node" | "sh" | "bash" | "zsh"),
         };
         if !known_command || !matches!(*cursor, "0" | "1")
             || (agent == Agent::Antigravity && *cursor != "1")
@@ -105,17 +113,16 @@ impl Machine {
         }
         let screen = format!(
             "{TMUX} capture-pane -p -e -t {pane} -S {} -E {}",
-            row - 2,
-            row + 2
+            row - radius,
+            row + radius
         );
         let Some((fingerprint, body)) = snapshot.split_once('\n') else {
             return Ok(false);
         };
-        // The five-row capture is centered on the cursor. Reuse the model
-        // settings check for the Codex placeholder and Claude input borders.
+        // Exclude changing status lines outside the input borders from the checksum.
         let ready = match agent {
             Agent::Antigravity => ready_composer(body),
-            _ => super::agent_settings::input_matches(body, 2, agent, ""),
+            _ => super::agent_settings::input_matches(body, 1, agent, ""),
         };
         if !ready {
             return Ok(false);
@@ -153,8 +160,12 @@ mod tests {
     #[test]
     fn codex_requires_the_empty_composer_even_when_bracketed_paste_is_on() {
         let ready = "\n\n\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\n\nfooter";
-        let accepts = |screen| super::super::agent_settings::input_matches(screen, 2, Agent::Codex, "");
+        let accepts = |screen: &str| super::super::agent_settings::input_matches(screen, 2, Agent::Codex, "");
+        assert!(accepts(&ready.replace("›", "\x1b[39m›")));
+        assert!(!accepts(&ready.replace("Ask", "Ask\x1b[0m")));
+        assert!(!accepts(&ready.replace("\x1b[2m", "\x1b[38;2;2;2;2m")));
         assert!(accepts(ready));
+        assert!(accepts(ready.trim_end_matches("\n\nfooter")));
         assert!(!accepts("\n\n› existing draft\n\nfooter"));
         assert!(!accepts("\n\n  2. Skip\n\n  enter continue · esc skip"));
     }

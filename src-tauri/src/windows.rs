@@ -464,6 +464,17 @@ pub fn handle_window_destroyed(app: &AppHandle, label: &str) -> usize {
     remaining
 }
 
+// Match the Space title's center line in desktop.css. Both types are 14 pt wide.
+// Tao/Wry size the title bar as button height + inset. AppKit's bottom
+// inset is 9 pt for Glass (height 14), 6 pt for classic (height 16).
+#[cfg(target_os = "macos")]
+pub fn traffic_lights() -> tauri::LogicalPosition<f64> {
+    const CENTER: f64 = 31.0;
+    let glass = cfg!(happiest_glass) && objc2::available!(macos = 26.0);
+    let y = if glass { CENTER + 2.0 } else { CENTER - 2.0 };
+    tauri::LogicalPosition::new(CENTER - 7.0, y)
+}
+
 #[cfg(target_os = "macos")]
 pub fn restore_saved_windows(app: &AppHandle) {
     let mgr = app.state::<WindowManager>();
@@ -514,8 +525,9 @@ pub fn restore_saved_windows(app: &AppHandle) {
         )
         .title("Happiest")
         .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .transparent(true)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(16.0, 19.0))
+        .traffic_light_position(traffic_lights())
         .inner_size(
             win.width.unwrap_or(1100) as f64,
             win.height.unwrap_or(720) as f64,
@@ -581,8 +593,9 @@ pub fn open_workbench_window(
     )
     .title("Happiest")
     .title_bar_style(tauri::TitleBarStyle::Overlay)
+    .transparent(true)
     .hidden_title(true)
-    .traffic_light_position(tauri::LogicalPosition::new(16.0, 19.0))
+    .traffic_light_position(traffic_lights())
     .inner_size(width, height);
     if let Some((x, y)) = pos {
         builder = builder.position(x, y);

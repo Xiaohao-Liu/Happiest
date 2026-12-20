@@ -5,10 +5,14 @@ import { uiText } from "./ui-language";
 
 /** Chooses the session a design request goes to. Opens inline (never over the native preview) and searches
  * by session, role, machine, space and group, listed in the sidebar's order. */
-export function DesignTargetPicker({ targets, value, onChange, disabled }: {
-  targets: DesignTarget[]; value: string; onChange: (key: string) => void; disabled?: boolean;
+export function DesignTargetPicker({ targets, value, onChange, onOpenChange, disabled }: {
+  targets: DesignTarget[]; value: string; onChange: (key: string) => void; onOpenChange?: (open: boolean) => void; disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setExpanded] = useState(false);
+  function setOpen(next: boolean) {
+    setExpanded(next);
+    onOpenChange?.(next);
+  }
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -42,6 +46,7 @@ export function DesignTargetPicker({ targets, value, onChange, disabled }: {
   let index = -1;
   return <div className="design-target-picker" data-open={open || undefined}>
     <button type="button" className="design-target-button" aria-expanded={open} aria-controls={open ? list : undefined} disabled={disabled}
+      title={selected ? [selected.title, label(selected)].filter(Boolean).join(" · ") : undefined}
       aria-label={uiText("目标会话", "Target session") + (selected ? ": " + selected.title : "")}
       onClick={() => { setOpen(!open); setActive(Math.max(0, flat.findIndex(({ key }) => key === value))); requestAnimationFrame(() => input.current?.focus()); }}>
       <span className="design-target-title">{selected?.title ?? uiText("选择会话", "Choose a session")}</span>

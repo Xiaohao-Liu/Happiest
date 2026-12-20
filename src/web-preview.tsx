@@ -180,6 +180,7 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
   const area = useRef<HTMLDivElement>(null);
   const relayout = useRef<() => void>(undefined);
   const [address, setAddress] = useState(url);
+  const [editAddress, setEditAddress] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
@@ -206,12 +207,13 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
   }, [ready, id]);
   const [pinned, setPinned] = useState(false);
   const [title, setTitle] = useState<string>();
-  const design = usePreviewDesign({ id, ready, address, title, storageKey: storageKey ?? getCurrentWebview().label,
+  const design = usePreviewDesign({ id, ready, address, title, sourceSession: source?.session, storageKey: storageKey ?? getCurrentWebview().label,
     surface: () => area.current, surfaceVisible: () => Boolean(area.current?.getClientRects().length) });
   const binding = usePreviewBinding();
   usePreviewRefreshShortcut(standalone);
   usePreviewEvents<[string, string]>("web-preview-page", ([source, current]) => {
     if (source !== id) return;
+    setEditAddress(null);
     setAddress(current);
     syncHistory.current?.();
     onNavigate?.(current);
@@ -254,6 +256,7 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
       lastLayout = layout;
       pending = invoke<void>("web_preview_layout", { id, url, bounds }).then(() => {
         if (!disposed && bounds) { setReady(true); setError(""); }
+        if (!disposed) design.surfaceLayout.current(!!bounds);
       }).catch((error) => {
         if (!disposed) setError(failure(error));
       }).finally(() => {
@@ -341,7 +344,7 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
       } else if (action === "window") {
         onPopOut?.(await openWebPreviewWindow(address, source, id));
       } else {
-        await invoke("web_preview_action", { id, action, url: address });
+        await invoke("web_preview_action", { id, action, url: address, sourceSession: action === "dia" ? source?.session : undefined });
         if (action === "browser") {
           if (standalone) await invoke("web_preview_action", { id, action: "close" });
           else close?.();
@@ -368,10 +371,12 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
       {tool(uiText("后退", "Go back"), "back", ArrowLeft)}
       {tool(uiText("前进", "Go forward"), "forward", ArrowRight)}
       {file ? <span className="web-preview-address" title={file}>{file.split("/").at(-1) ?? file}</span> :
-        <input className="web-preview-address" key={address} defaultValue={address} title={address}
+        editAddress !== address ? <span className="web-preview-address" data-tauri-drag-region={standalone ? "" : undefined}>
+          <button type="button" className="web-preview-url" title={address} onClick={() => setEditAddress(address)}>{address}</button>
+        </span> : <input autoFocus className="web-preview-address" key={address} defaultValue={address} title={address}
           aria-label={uiText("编辑网址，回车打开", "Edit URL and press Enter")} autoCapitalize="none" autoCorrect="off" spellCheck={false}
           onFocus={event => event.currentTarget.select()}
-          onBlur={event => { event.currentTarget.value = address; }}
+          onBlur={() => setEditAddress(null)}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing) return;
             const input = event.currentTarget;

@@ -436,8 +436,11 @@ export async function stageExperimentReport(find: () => { id: string; ready: boo
   const expires = performance.now() + 3500;
   while (!find()?.ready && performance.now() < expires) await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
   const attachment = find();
-  if (!attachment?.ready || attachment.readOnly || !await invoke<boolean>("terminal_stage_tied", { attachmentId: attachment.id, sessionId, text })) {
-    throw new Error(t("目标终端暂时无法接收任务。", "The target terminal cannot accept input right now."));
+  if (!attachment?.ready) throw new Error(t("目标终端尚未连接。", "The target terminal is not connected yet."));
+  if (attachment.readOnly) throw new Error(t("目标终端为只读。", "The target terminal is read-only."));
+  if (!await invoke<boolean>("terminal_stage_tied", { attachmentId: attachment.id, sessionId, text })) {
+    throw new Error(t("请退出历史滚动或确认菜单，保留好草稿，等 CLI 回到空输入框后重试。",
+      "Exit scrollback or confirmation menus, save any draft and retry at an empty CLI prompt."));
   }
   return attachment.id;
 }
