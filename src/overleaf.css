@@ -1,8 +1,7 @@
 /* Overleaf uses the workbench surfaces, separators and compact controls. */
 .app.with-overleaf { background: var(--canvas); }
 .app.with-inspector.with-overleaf {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr)
-    clamp(215px, var(--overleaf-pdf-size), max(215px, calc(100% - var(--sidebar-width) - 270px)));
+  --inspector-target: calc(var(--split-width) * var(--overleaf-pdf-size) / 100);
 }
 .overleaf-editor {
   display: grid;

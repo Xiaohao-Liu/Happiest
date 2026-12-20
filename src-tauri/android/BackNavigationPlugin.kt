@@ -12,6 +12,26 @@ import app.tauri.plugin.Plugin
 
 @TauriPlugin
 class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
+    private val phone = PhoneWorkbench(activity)
+
+    override fun load(webView: android.webkit.WebView) { phone.attach(webView) }
+    override fun onDestroy(activity: androidx.appcompat.app.AppCompatActivity) { phone.dispose() }
+
+    @Command
+    fun workbench(invoke: Invoke) {
+        val args = invoke.parseArgs(WorkbenchArgs::class.java)
+        val model = org.json.JSONObject(args.model)
+        activity.runOnUiThread {
+            try {
+                phone.update(model, args.events)
+                invoke.resolve(JSObject().apply { put("handled", true) })
+            } catch (e: Exception) {
+                phone.dispose()
+                invoke.reject("Cannot present the Android workbench", e)
+            }
+        }
+    }
+
     @Command
     fun hideKeyboard(invoke: Invoke) {
         activity.runOnUiThread {

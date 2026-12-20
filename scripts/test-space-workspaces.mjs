@@ -16,6 +16,10 @@ await cp('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', root+'/pdf.worker.m
 await build({bundle:true, stdin:{contents:`import './src/main';import{EditorView}from'@codemirror/view';import{openSearchPanel}from'@codemirror/search';import{undo,redo}from'@codemirror/commands';
   import{Terminal}from'@xterm/xterm';import{bindTerminalLinks}from'./src/terminal-links';
   import { VeryHappy } from './src/very-happy-client';
+  import { FitAddon } from '@xterm/addon-fit';
+  const propose = FitAddon.prototype.proposeDimensions;
+  window.fitChecks=0;
+  FitAddon.prototype.proposeDimensions=function(){window.fitChecks++;return propose.call(this)};
   import { localPreviewDelivery } from './src/dia-design';
   window.deliverDocked = payload => localPreviewDelivery(payload);
   if (new URLSearchParams(location.search).has('vh')) {
@@ -64,13 +68,321 @@ try {
   const read=async expression=>{const r=await cdp('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description);return r.result.value;};
   const check=async(expr,label)=>{if(!await read(expr))throw Error(label);};
   const click=async(selector)=>{await read(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length).click()`);await sleep(60);};
-  const space=async(name)=>{await read(`[...document.querySelectorAll('.space-switcher button')].find(e=>e.textContent.trim()===${JSON.stringify(name)}).click()`);await sleep(100);};
+  const settings=async()=>{await click('.toolbar-more');await click('.tools-panel .settings-toggle');};
+  const space=async(name)=>{
+    if(await read("!!document.querySelector('.space-picker')")) await click('.space-picker');
+    await read(`[...document.querySelectorAll('.space-switcher button')].find(e=>e.getClientRects().length&&e.textContent.trim()===${JSON.stringify(name)}).click()`);
+    await sleep(100);
+  };
   const open=async()=>{await click('.session-row[data-session-key]');await sleep(100);};
   const screenshot=async(name)=>{const r=await cdp('Page.captureScreenshot',{format:'png'});await writeFile(join(artifacts,name+'.png'),Buffer.from(r.data,'base64'));};
   await cdp('Runtime.enable');
   await cdp('Network.setUserAgentOverride',{platform:'MacIntel',userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
-  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?warm'});
+  const warmUrl = 'http://127.0.0.1:'+server.address().port+'/index.html?warm';
+  const materialWidth = "spaceFixture.calls.filter(c=>c.cmd==='mac_sidebar_material').at(-1)?.args.width";
+  await cdp('Page.navigate',{url:warmUrl+'&running'});
+  await wait(()=>read("document.querySelectorAll('.session-status.running').length===6"));
+  await wait(()=>read("getComputedStyle(document.querySelector('.space-dots [data-activity=running] i')).opacity==='1'"));
+  const stripLine = "getComputedStyle(document.querySelector('.space-strip'),'::after').content!=='none'";
+  await check(`(() => {
+    const dot=document.querySelector('.space-dots [data-activity=running] i');
+    const rows=document.querySelectorAll('.sidebar-scroll .session-item');
+    const pitch=rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().top;
+    return dot.offsetHeight>=7 && pitch<=43 &&
+      rows[0].querySelector('.session-meta').clientHeight>0 && !(${stripLine});
+  })()`, 'running Space stands out, compact rows retain metadata and the top edge starts clear');
+  await read("document.querySelector('.sidebar-scroll').style.maxHeight='150px';document.querySelector('.sidebar-scroll').scrollTop=18");
+  await wait(()=>read(stripLine));
+  await screenshot('sessions-scrolled');
+  await read("document.querySelector('.sidebar-scroll').scrollTop=0");
+  await wait(()=>read('!('+stripLine+')'));
+  await read("document.querySelector('.sidebar-scroll').style.removeProperty('max-height')");
+  await check("document.querySelector('.session-cloud-background') && !document.querySelector('.session-cloud-background canvas')", 'empty workspace defaults to a static background');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:680,height:900,deviceScaleFactor:1,mobile:false});
+  await wait(()=>read(materialWidth+"===0 && !document.documentElement.hasAttribute('data-vibrant')"));
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  await wait(()=>read(materialWidth+"===252 && document.documentElement.hasAttribute('data-vibrant')"));
+  await open();
+  await wait(()=>read("!!document.querySelector('.terminal-pane[data-link=live]')"));
+  await wait(()=>read(materialWidth+"===252 && document.documentElement.hasAttribute('data-vibrant')"));
+  await check(`document.querySelector('.sidebar').getAnimations({subtree:true}).every(a=>a.effect.getTiming().iterations!==Infinity)`,
+    'six running sessions do not keep the compositor drawing indefinitely');
+  await read("spaceFixture.emit('tauri://blur')");
+  await wait(()=>read(materialWidth+"===0 && !document.documentElement.hasAttribute('data-vibrant')"));
+  await read("spaceFixture.emit('tauri://focus')");
+  await wait(()=>read(materialWidth+"===252 && document.documentElement.hasAttribute('data-vibrant')"));
+  const materialCalls = "spaceFixture.calls.filter(c=>c.cmd==='mac_sidebar_material').length";
+  const beforeOutput = await read(materialCalls);
+  await read(`(() => {
+    const output = Object.values(spaceFixture.attachments)[0].events;
+    const saved = Uint8Array.fromBase64;
+    const send = bytes => output.onmessage({kind:'data',data:btoa(String.fromCharCode(...bytes))});
+    try {
+      send([27,91,51,49,109,0xe4,0xb8]);
+      Uint8Array.fromBase64 = undefined;
+      send([0xad,0xe6,0x96,0x87,27,91,48,109,33]);
+    } finally { Uint8Array.fromBase64 = saved; }
+  })()`);
+  await wait(()=>read("document.querySelector('.xterm-rows').textContent.includes('中文!')"));
+  await check(materialCalls+"==="+beforeOutput,
+    'terminal output does not resubmit native material bounds');
+  const press = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent',{
+      type,code:key,key,windowsVirtualKeyCode,text:type==='keyDown'&&key==='Enter'?'\r':undefined
+    });
+  };
+  const pointerClick = async selector => {
+    const point = await read(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased']) await cdp('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
+  };
+  await check(`(() => {
+    const rect = selector => document.querySelector(selector)?.getBoundingClientRect();
+    const strip = rect('.space-strip'), first = rect('.space-dots button'), meter = rect('.space-strip .space-quota-button');
+    return strip && first && meter && first.left < 22 && meter.right >= strip.right-16 && first.right < meter.left &&
+      Math.abs(first.top + first.height/2 - meter.top - meter.height/2) <= 1 && first.top >= rect('.space-picker').bottom &&
+      document.querySelectorAll('.space-quotas').length === 1 && !document.querySelector('.space-strip .agent-logo') &&
+      !document.querySelector('.tools-panel .space-quotas') && document.querySelectorAll('.space-dots button').length === 3;
+  })()`, 'one visible row below the title, dots on the left and logo-free limits on the right');
+  await pointerClick('.space-dots button:nth-child(2)');
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Paper' && !document.querySelector('.space-quotas')"));
+  await read("document.querySelector('.space-dots [aria-current=true]').focus()");
+  await press('ArrowLeft',37);
+  await check("document.activeElement.matches('.space-dots button:first-child') && document.querySelector('#sessions-title').textContent==='Paper'", 'arrow keys focus a dot without switching');
+  await press('Enter',13);
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Alpha' && !!document.querySelector('.space-quotas')"));
+  await pointerClick('.toolbar-more');
+  await wait(()=>read("!!document.querySelector('.tools-panel:popover-open')"));
+  await screenshot('toolbar-tools');
+  await pointerClick('.tools-panel .command-entry');
+  await wait(()=>read("!document.querySelector('.toolbar-panel:popover-open') && !!document.querySelector('.desktop-palette input')"));
+  await press('Escape',27);
+  await wait(()=>read("!document.querySelector('.desktop-palette') && !!document.querySelector('.space-strip .space-quotas')"));
+  await pointerClick('.space-picker');
+  await wait(()=>read("!!document.querySelector('.space-panel:popover-open')"));
+  await press('ArrowDown',40);
+  await check("document.activeElement.matches('.space-item[aria-current=true]')", 'Down moves into the space menu');
+  await press('Escape',27);
+  await check("!document.querySelector('.space-panel:popover-open') && document.activeElement.matches('.space-picker')", 'Escape restores focus to the title');
+  await press('ArrowDown',40);
+  await press('ArrowDown',40);
+  await press('Enter',13);
+  await wait(()=>read("!document.querySelector('.space-panel:popover-open') && document.querySelector('#sessions-title').textContent==='Paper'"));
+  await pointerClick('.space-picker');
+  await pointerClick('.space-item');
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Alpha' && !document.querySelector('.toolbar-panel:popover-open')"));
+  console.log('PASS: pointer and keyboard access to toolbar menus, nested commands and return focus.');
+  const installSpaceScroll = () => read(`window.spaceScroll = (stage, dx = 0, selector = '.session-section', dy = 0) => {
+    const bounds = document.querySelector(selector).getBoundingClientRect();
+    spaceFixture.emit('trackpad-space-scroll', {stage, dx, dy, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
+  };`);
+  await cdp('Page.navigate',{url:warmUrl+'&meters&many'});
+  await wait(()=>read("document.querySelectorAll('.space-dots button').length===16 && document.querySelectorAll('.space-quota-button').length===3"));
+  await installSpaceScroll();
+  const quotaCalls = "spaceFixture.calls.filter(c=>c.cmd==='machine_agent_usage' && c.args.quotaOnly)";
+  await pointerClick('.space-dots button:nth-child(2)');
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='Paper'"));
+  await read("spaceScroll('begin',-120)");
+  await wait(()=>read("document.querySelectorAll('.space-strip .space-quota-button:disabled').length===3"));
+  await sleep(280);
+  await check(quotaCalls+".length===0 && document.querySelector('.space-dots [data-selected]').title==='Alpha' && document.querySelector('.space-dots [aria-current=true]').title==='Paper'",
+    'a preview follows the swipe without starting quota reads or committing the Space');
+  await read("spaceScroll('end')");
+  await wait(()=>read("document.querySelectorAll('.space-strip .quota-bar:not([data-unknown])').length===6"));
+  await check(quotaCalls+".length===1 && "+quotaCalls+"[0].args.quotaAgents.length===3", 'one batched quota read for the selected Space');
+  const stripFits = `(() => {
+    const dots = document.querySelector('.space-dots').getBoundingClientRect();
+    const current = document.querySelector('.space-dots [data-selected]').getBoundingClientRect();
+    const meters = [...document.querySelectorAll('.space-strip .space-quota-button')];
+    const rects = meters.map(b=>b.getBoundingClientRect());
+    return dots.left <= current.left + 1 && dots.right >= current.right - 1 && dots.right <= rects[0].left &&
+      rects.at(-1).right <= document.querySelector('.sidebar').getBoundingClientRect().right &&
+      rects.every((r,i)=>r.width>=20 && r.top===rects[0].top && (!i || r.left>=rects[i-1].right)) &&
+      !document.querySelector('.space-strip .agent-logo') && meters.length===3 &&
+      new Set(meters.map(b=>getComputedStyle(b.querySelector('.quota-bar i')).backgroundColor)).size===3;
+  })()`;
+  await check(stripFits,'three distinct agent colors next to an overflowing row of Space dots');
+  await sleep(180);
+  const barLayout = `[...document.querySelectorAll('.space-strip .quota-bar')].map(e=>{
+    const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height,getComputedStyle(e).opacity]
+  })`;
+  const originalBars=await read(barLayout);
+  await check(`${barLayout}.length===6 && ${barLayout}.every(([, ,w,h,opacity])=>w<=18 && h>=2 && Number(opacity)>.5)
+    && !document.querySelector('.space-strip .space-quota-button svg')`, 'both short readings are visible at rest');
+  await screenshot('space-meters');
+  const dotSlots = "[...document.querySelectorAll('.space-dots button')].map(b=>[b.offsetLeft,b.offsetWidth]).join()";
+  const originalSlots = await read(dotSlots);
+  const listTop = await read("document.querySelector('.sidebar-scroll').offsetTop");
+  const quotaOpen = "document.querySelector('.space-quota-popover:popover-open')";
+  const moveTo = async selector => {
+    const point = await read(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  };
+  const meterSelector = '.space-quota-button[data-agent=codex]';
+  await moveTo(meterSelector);
+  await wait(()=>read(quotaOpen+"?.textContent.includes('Credit · 75% remaining')"));
+  if (JSON.stringify(await read(barLayout)) !== JSON.stringify(originalBars)) throw Error('Hover resized the quota bars');
+  await check(`document.querySelector('.sidebar-scroll').offsetTop===${listTop}`, 'hover opens details without moving sessions');
+  await screenshot('space-meters-hover');
+  await moveTo('.space-quota-popover:popover-open button');
+  await sleep(260);
+  await check("!!"+quotaOpen, 'the hover detail stays open while moving to Refresh');
+  await moveTo('.space-quota-button[data-agent=antigravity]');
+  await wait(()=>read(quotaOpen+"?.textContent.includes('47% remaining')"));
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:400});
+  await wait(()=>read("!"+quotaOpen));
+  await moveTo(meterSelector);
+  await wait(()=>read("!!"+quotaOpen));
+  await pointerClick(meterSelector);
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:400});
+  await sleep(260);
+  await check("!!"+quotaOpen, 'clicking a hovered meter keeps the details open');
+  await press('Escape',27);
+  await wait(()=>read("!"+quotaOpen));
+  await read(`document.querySelector('${meterSelector}').focus()`);
+  await press('Enter',13);
+  await wait(()=>read("!!"+quotaOpen));
+  await press('Escape',27);
+  await wait(()=>read("!"+quotaOpen));
+  await read("document.activeElement.blur()");
+  await check(quotaCalls+".length===1", 'hover and keyboard details reuse the existing readings');
+  const motion = "getComputedStyle(document.querySelector('.space-dots [data-selected] i')).transitionProperty";
+  await check(motion+".includes('clip-path')", 'selection animates within each button');
+  await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await check(`[...document.querySelectorAll('.space-dots i,.quota-bars,.quota-bar,.quota-bar i')].every(e=>getComputedStyle(e).transitionDuration==='0s')`, 'reduced motion disables all strip transitions');
+  await read("spaceScroll('begin',120)");
+  await wait(()=>read("document.querySelector('.space-dots [data-selected]')?.title==='Paper'"));
+  await check(dotSlots+"==="+JSON.stringify(originalSlots), 'preview never moves neighboring buttons');
+  await read("spaceScroll('cancel')");
+  await wait(()=>read("document.querySelector('.space-dots [data-selected]')?.title==='Alpha'"));
+  await cdp('Emulation.setEmulatedMedia',{features:[]});
+  await space('Space 16');
+  await check(`(() => {
+    const dots = document.querySelector('.space-dots'), last = dots.lastElementChild;
+    return dots.scrollLeft>0 && last.hasAttribute('data-selected') && !document.querySelector('.space-quotas') &&
+      last.getBoundingClientRect().right <= dots.getBoundingClientRect().right+1;
+  })()`, 'the end of the dots scrolls into view and an empty Space clears all meters');
+  await space('Alpha');
+  for(let i=0;i<9;i++){
+    await read("document.querySelector('.workspace .panel-resize-left').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))");
+    await sleep(35);
+    await check(stripFits,'all meters fit and at least one full dot remains clickable at resize step '+i);
+  }
+  await check("!!document.querySelector('.sidebar.is-rail') && "+quotaCalls+".length===1",'the narrow rail reuses cached limits');
+  await screenshot('space-meters-rail');
+  await check(`(() => {
+    const app = document.querySelector('.app');
+    app.classList.add('is-fullscreen');
+    const dots = document.querySelector('.space-dots').getBoundingClientRect();
+    const meters = document.querySelector('.space-quotas').getBoundingClientRect();
+    const right = document.querySelector('.sidebar').getBoundingClientRect().right;
+    app.classList.remove('is-fullscreen');
+    return dots.width >= 16 && dots.bottom <= meters.top && meters.right <= right;
+  })()`, 'the fullscreen rail gives both controls their own line');
+  await pointerClick('.space-strip [data-agent=antigravity]');
+  await wait(()=>read("document.querySelector('.space-quota-popover:popover-open')?.textContent.includes('47% remaining')"));
+  await screenshot('space-meters-detail');
+  console.log('PASS: direct Space navigation, overflow, foreground quota batching and compact rail.');
+  await cdp('Page.navigate',{url:warmUrl+'&theme=light&language=zh'});
+  await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length===6"));
+  await open();
+  await wait(()=>read("!!document.querySelector('.terminal-pane[data-link=live]')"));
+  await screenshot('light-workbench');
+  // The standard window buttons are rendered by AppKit at x=24..84 and centered at y=31.
+  const titleAligned = `(() => {
+    const rect = selector => document.querySelector('.brand ' + selector)?.getBoundingClientRect();
+    const toggle = rect('.rail-toggle'), title = rect('#sessions-title span');
+    return document.querySelectorAll('#sessions-title').length === 1 && toggle && title &&
+      Math.abs(toggle.left + toggle.width/2 - 108) <= 1 && title.left >= toggle.right && title.right <= rect('.toolbar-more').left &&
+      [toggle, title, rect('.toolbar-more'), rect('.toolbar-create')].every(r => Math.abs(r.top + r.height/2 - 31) <= 1);
+  })()`;
+  await check(titleAligned, 'Space title and sidebar toggle align with native window controls');
+  await check(`(() => {
+    const r = document.querySelector('.workspace .terminal-actions').getBoundingClientRect();
+    return Math.abs(r.top + r.height/2 - 31) <= 1;
+  })()`, 'the terminal toolbar shares the same center line');
+  await check(`(() => {
+    const app = document.querySelector('.app'), title = document.querySelector('#sessions-title span');
+    app.classList.add('is-fullscreen');
+    const expanded = document.querySelector('.brand .rail-toggle').getBoundingClientRect().left < 20;
+    app.classList.remove('is-fullscreen');
+    return expanded && title.textContent === 'Alpha';
+  })()`, 'fullscreen reclaims the window control inset');
+  await check("document.querySelector('.sidebar-toolbar').offsetHeight===62 && document.querySelector('.session-row').getBoundingClientRect().top<=94 && document.querySelector('.session-row').getBoundingClientRect().top>=document.querySelector('.space-strip').getBoundingClientRect().bottom", 'default desktop controls fit one title row and one compact status row');
+  await click('.space-picker');
+  await check("document.querySelectorAll('.space-panel:popover-open .space-item').length===3", 'the title opens the space list');
+  await screenshot('toolbar-spaces');
+  await click('.brand .space-settings-toggle');
+  await wait(()=>read("document.querySelector('.space-settings-form input')?.value==='Alpha'"));
+  await read(`document.querySelector('.space-settings-form input').select()`);
+  await cdp('Input.insertText', {text:'长标题示例 · A very long space name'});
+  await click('.space-settings-form .primary');
+  await wait(()=>read("document.querySelector('#sessions-title').textContent==='长标题示例 · A very long space name'"));
+  await screenshot('long-space-title');
+  for (const width of [148,174,200,220,231,232,240,250,251,252,286,320,385,430]) {
+    await read(`document.querySelector('.app').style.setProperty('--sidebar-preferred','${width}px')`);
+    await check(`(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const bar = rect('.sidebar-toolbar'), title = rect('.space-picker'), toggle = rect('.brand .rail-toggle');
+      const plus = rect('.toolbar-create'), more = rect('.toolbar-more'), search = rect('.sidebar-tools > .command-entry');
+      const twoRows = ${width} < 232;
+      return toggle.left > 84 && toggle.right <= title.left && title.right <= bar.right &&
+        Math.abs(title.top + title.height/2 - 31) <= 1 && more.right <= plus.left && plus.right <= bar.right &&
+        (twoRows ? bar.height<=98 && search.width>0 && search.top>=title.bottom && search.right<=more.left :
+          bar.height===62 && title.right <= (search.width ? search.left : more.left)) &&
+        Math.abs(plus.top + plus.height/2 - more.top - more.height/2) <= 1;
+    })()`, 'one or two rows with no overlapping buttons at sidebar width '+width);
+    if (width===232 || width===385) await screenshot('toolbar-'+width);
+  }
+  await read("document.querySelector('.app').style.removeProperty('--sidebar-preferred')");
+  for (let i=0;i<9;i++) {
+    await read("document.querySelector('.workspace .panel-resize-left').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))");
+    await sleep(32);
+    if (i===6) {
+      await check(`(() => {
+        const title = document.querySelector('#sessions-title span');
+        const r = title.getBoundingClientRect();
+        return r.width >= 28 && r.right <= document.querySelector('.sidebar').offsetWidth &&
+          title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis' &&
+          document.querySelector('.brand .rail-toggle').getBoundingClientRect().left > 84 && Math.abs(r.top + r.height/2 - 31) <= 1;
+      })()`, 'long space name truncates within a 148 pt sidebar');
+      await screenshot('narrow-space-title');
+    }
+  }
+  await wait(()=>read("!!document.querySelector('.sidebar.is-rail')"));
+  await wait(()=>read(materialWidth+"===108"));
+  await check("document.querySelector('.sidebar').offsetWidth===108 && document.querySelector('.brand .rail-toggle').getBoundingClientRect().top>=62 && document.querySelector('.space-picker').getBoundingClientRect().right<108", 'narrow sidebar reserves space for native window controls');
+  await check("document.querySelector('.workspace .panel-resize-left').getAttribute('aria-valuemin')==='108'", 'rail minimum matches the native inset');
+  await screenshot('native-rail');
+  await click('.space-picker');
+  await check("document.querySelector('.space-panel:popover-open .space-name').getBoundingClientRect().width>0", 'rail can switch spaces without expanding');
+  await screenshot('toolbar-rail-spaces');
+  await click('.space-picker');
+  await pointerClick('.rail-actions .toolbar-more');
+  await wait(()=>read("!!document.querySelector('.rail-actions .tools-panel:popover-open')"));
+  await check(`(() => {
+    const panel = document.querySelector('.rail-actions .tools-panel');
+    const box = panel.getBoundingClientRect();
+    return box.top >= 0 && box.bottom < document.querySelector('.rail-actions').getBoundingClientRect().top &&
+      panel.querySelector('.command-entry').getClientRects().length > 0;
+  })()`, 'rail opens the same searchable panel above the footer');
+  await screenshot('toolbar-rail-tools');
+  await pointerClick('.rail-actions .toolbar-more');
+  await pointerClick('.space-strip .space-quota-button');
+  await wait(()=>read("!!document.querySelector('.space-strip .space-quota-popover:popover-open')"));
+  await check("document.querySelector('.space-quota-popover:popover-open').getBoundingClientRect().bottom <= innerHeight", 'quota details fit inside the window in rail mode');
+  await screenshot('toolbar-rail-limits');
+  await press('Escape',27);
+  await click('.brand .rail-toggle');
+  await read("document.querySelector('.workspace .panel-resize-left').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))");
+  await wait(()=>read(titleAligned));
+  await settings();
+  await screenshot('light-settings');
+  await cdp('Page.navigate',{url:warmUrl});
+  await wait(()=>read("document.documentElement.dataset.theme==='dark'"));
   await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length===6"));
   const switchSession = async index => {
     await read(`[...document.querySelectorAll('.session-row[data-session-key]')].find(row=>row.dataset.sessionKey===spaceFixture.keys[${index}]).click()`);
@@ -79,6 +391,63 @@ try {
   await switchSession(0);
   await read("window.firstId=Object.keys(spaceFixture.attachments)[0];window.firstScreen=document.querySelector('.terminal-pane[data-link=live] .xterm');spaceFixture.data(firstId,'first-marker')");
   await wait(()=>read("firstScreen.textContent.includes('first-marker')"));
+  await check(`(() => {
+    const host=firstScreen.closest('.workspace'), style=getComputedStyle(host);
+    const r=host.getBoundingClientRect();
+    return parseFloat(style.borderRadius)>=8 && style.boxShadow!=='none' &&
+      r.top>0 && r.bottom<innerHeight && r.right<innerWidth && host.contains(document.querySelector('.terminal-header'));
+  })()`, 'terminal heading and contents share an inset rounded surface');
+  await screenshot('desktop-workbench');
+  const command = async (code, key, modifiers = 4) => {
+    for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent', {type,code,key,modifiers});
+    await sleep(90);
+  };
+  await command('KeyK', 'k');
+  await wait(()=>read("!!document.querySelector('.desktop-palette input')"));
+  await screenshot('command-palette');
+  await cdp('Input.insertText', {text:'Focus mode'});
+  await command('Enter','Enter',0);
+  await check("!!document.querySelector('.app.focus-mode') && document.querySelector('.sidebar').getClientRects().length===0", 'focus mode hides the sidebar');
+  await wait(()=>read(materialWidth+"===0"));
+  await check("firstScreen.getBoundingClientRect().top >= 44", 'focused terminal leaves room below the native controls');
+  await screenshot('desktop-focus');
+  await command('Escape','Escape',0);
+  await check("!document.querySelector('.app.focus-mode') && firstScreen.isConnected", 'exit focus without losing the terminal');
+  await wait(()=>read(materialWidth+"===252"));
+  for (const [label, width] of [['Solid', 0], ['Translucent', 252]]) {
+    await command('Comma',',');
+    await wait(()=>read("!!document.querySelector('.desktop-palette input')"));
+    await cdp('Input.insertText',{text:label});
+    await command('Enter','Enter',0);
+    await wait(()=>read(materialWidth+'==='+width+" && document.documentElement.hasAttribute('data-vibrant')==="+Boolean(width)));
+  }
+  await command('Comma',',');
+  await wait(()=>read("!!document.querySelector('.desktop-palette input')"));
+  await cdp('Input.insertText',{text:'Compact'});
+  await command('Enter','Enter',0);
+  await check("document.documentElement.dataset.density==='compact'", 'compact appearance applied');
+  await screenshot('desktop-compact');
+  await click('.workspace-heading[role=button]');
+  await wait(()=>read("document.querySelector('.desktop-palette')?.textContent.includes('Edit name and tags')"));
+  await command('Escape','Escape',0);
+  await check("!document.querySelector('.desktop-palette')",'dismiss action palette');
+  const editAlias = async result => {
+    await read('spaceFixture.formResult='+JSON.stringify(result));
+    await click('.workspace-heading[role=button]');
+    await click('.desktop-palette [role=option]:first-child');
+    await wait(()=>read("!document.querySelector('.desktop-palette')"));
+  };
+  await editAlias({cancelled:true});
+  await check("document.querySelector('.workspace-title-line h2').textContent==='Session 0' && !document.querySelector('dialog[open]')", 'cancel native edit leaves the title alone');
+  await editAlias({values:['新名称','UI，Review']});
+  await wait(()=>read("document.querySelector('.workspace-title-line h2').textContent==='新名称'"));
+  await editAlias(null);
+  await wait(()=>read("document.querySelector('dialog[open] input')?.value==='新名称'"));
+  await check("spaceFixture.calls.filter(c=>c.cmd==='mac_form').length===3 && spaceFixture.calls.filter(c=>c.cmd==='mac_form').at(-1).args.request.fields[1].value.includes('Review')", 'native edit round trips alias and tags once');
+  await screenshot('session-edit-fallback');
+  await click('dialog[open] .dialog-header-actions button');
+  await editAlias({values:['','']});
+  await wait(()=>read("document.querySelector('.workspace-title-line h2').textContent==='Session 0'"));
   for(const index of [1,0,1,0,1,0]) await switchSession(index);
   const counts=await read("['session_terminal_state','attach','detach'].map(cmd=>spaceFixture.calls.filter(c=>c.cmd===cmd).length)");
   console.log('Seven selections across two sessions (state checks, attaches, detaches)', counts);
@@ -100,11 +469,46 @@ try {
   await read("const dead=Object.keys(spaceFixture.attachments).find(id=>spaceFixture.attachments[id].sessionId===spaceFixture.ids[4]);delete spaceFixture.attachments[dead]");
   await switchSession(4);
   await check("Object.values(spaceFixture.attachments).some(a=>a.sessionId===spaceFixture.ids[4]&&!a.parked)", "reconnect a lost background attachment");
+  // A hidden xterm receives live output while its renderer is suspended. It must paint
+  // the new rows before the user releases, without exposing the destination or resizing it.
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?swipe'});
+  await wait(()=>read("location.search==='?swipe' && !!document.querySelector('.session-row[data-session-key]')"));
+  await read('spaceFixture.bindings={}');
+  await open(); await space('Paper'); await open(); await space('Alpha');
+  await wait(()=>read("Object.keys(spaceFixture.attachments).length===2"));
+  const swipes=await cdp('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
+    const frame=()=>new Promise(requestAnimationFrame);
+    const event=(stage,dx=0)=>{const rect=document.querySelector('.session-section').getBoundingClientRect();
+      spaceFixture.emit('trackpad-space-scroll',{stage,dx,dy:0,x:rect.left+5,y:rect.top+5});};
+    const count=()=>spaceFixture.calls.filter(c=>['terminal_resize','attach','detach'].includes(c.cmd)).length;
+    const before=count();
+    const fits=window.fitChecks;
+    let stale=0,delayed=0;
+    for(let i=0;i<12;i++){
+      const target=i%2?'default':'paper';
+      const surface=document.querySelector('[data-retained-space='+target+'] .terminal-pane[data-link=live] .xterm');
+      const id=Object.keys(spaceFixture.attachments).find(k=>spaceFixture.attachments[k].sessionId===spaceFixture.ids[1-i%2]);
+      const marker='fresh-output-'+i+'!';
+      spaceFixture.data(id,'line\\r\\n'.repeat(i<2?2200:80)+marker);
+      event('begin');event('move',i%2?-120:120);
+      for(let f=0;f<6;f++)await frame();
+      if(!surface.closest('[inert]') || (surface.getClientRects().length && getComputedStyle(surface).visibility!=='hidden')) throw Error('exposed preview terminal');
+      if(!surface.textContent.includes(marker)) stale++;
+      event('end');
+      if(surface.closest('[inert]')) delayed++;
+      for(let f=0;f<5;f++)await frame();
+      if(surface.closest('[inert]') || !surface.textContent.includes(marker)) throw Error('incorrect terminal after release');
+    }
+    return {stale,delayed,extraCalls:count()-before,fits:window.fitChecks-fits};
+  })()`});
+  if(swipes.exceptionDetails)throw Error(swipes.exceptionDetails.exception.description);
+  console.log('12 reversals with filled scrollback',swipes.result.value);
+  if(swipes.result.value.stale || swipes.result.value.delayed || swipes.result.value.extraCalls || swipes.result.value.fits>12)throw Error('Stale terminal at release or unexpected native calls');
   // Start from the plugin with no existing terminals and a failed first machine probe.
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?vh'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
   await open();
-  await click('button[aria-label="Settings"]');
+  await settings();
   const clickDialogText = async text => {
     const find = `[...document.querySelectorAll('dialog[open] button')].find(e=>!e.disabled && (e.getAttribute("aria-label") || e.textContent.trim()).startsWith(${JSON.stringify(text)}))`;
     await wait(()=>read('!!'+find));
@@ -124,7 +528,7 @@ try {
   console.log('PASS: remote files and port forwarding on a Very Happy machine without a ready Agent.');
   await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
   await wait(()=>read("!document.querySelector('dialog[open]')"));
-  await click('button[aria-label="Settings"]');
+  await settings();
   await clickDialogText('Plugins');
   await clickDialogText('Very Happy');
   await clickDialogText('Remote Mac');
@@ -136,7 +540,7 @@ try {
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='attach'&&c.args.machineId==='vh:remote')"));
   await check("spaceFixture.calls.filter(c=>c.cmd==='create_session').length===1 && spaceFixture.calls.some(c=>c.cmd==='create_session'&&c.args.machineId==='vh:remote'&&c.args.agent==='codex'&&!c.args.cwd)", 'Very Happy targets the remote Mac after retry, without inheriting the local path');
   console.log('PASS: Very Happy remote session creation and attachment after retry.');
-  await click('button[aria-label="Settings"]');
+  await settings();
   await clickDialogText('Machines');
   await wait(()=>read("!![...document.querySelectorAll('.machine-settings .machine-item')].find(e=>e.textContent.includes('Remote Mac'))?.querySelector('[data-state=online]')"));
   const beforeRateLimit = await read("spaceFixture.calls.filter(c=>c.cmd==='list_sessions'&&c.args.machineId==='vh:remote').length");
@@ -175,16 +579,17 @@ try {
       !calls.some(c=>['end_session','archive_workspace','terminal_write'].includes(c.cmd));
   })()`, 'rotation retries the same draft in the original directory and Space while preserving the source');
   await wait(()=>read("document.activeElement.matches('[data-retained-space=paper] .xterm textarea')"));
-  await wait(()=>read("document.querySelector('.space-quota-button[data-agent=codex] .quota-credit-bar i')?.style.height==='75%'"));
+  await wait(()=>read("!!document.querySelector('.toolbar-more')"));
+  await wait(()=>read("document.querySelector('.space-quota-button[data-agent=codex]')?.ariaLabel.includes('Credit · 75% remaining')"));
   await check(`(() => {
     const codex=document.querySelector('.space-quota-button[data-agent=codex]');
-    const fills=[...codex.querySelectorAll('.quota-fill')];
+    const bars=[...codex.querySelectorAll('.quota-bar i')];
     const claude=document.querySelector('.space-quota-button[data-agent=claude]');
-    return fills.length===2 && Number(fills[0].getAttribute('r'))>Number(fills[1].getAttribute('r')) &&
-      fills[0].getAttribute('stroke-dasharray')==='75 100' && fills[1].getAttribute('stroke-dasharray')==='40 100' &&
-      claude && !claude.querySelector('.quota-credit-bar');
-  })()`, 'Space shows remaining 5-hour and weekly quota and only a metered credit bar');
-  await screenshot('space-quota-rings');
+    return bars.length===2 && bars[0].style.width==='75%' && bars[1].style.width==='40%' &&
+      codex.ariaLabel.includes('Weekly · 40% remaining') && claude && !claude.ariaLabel.includes('Credit');
+  })()`, 'the two bars and accessible hint retain 5-hour, weekly and metered credit readings');
+  await check("document.querySelectorAll('.space-strip .space-quota-button').length>=2", 'the strip shows per-agent quotas');
+  await screenshot('space-quota-bars');
   await read("[...document.querySelectorAll('.session-item')].find(e=>e.querySelector('.session-row')?.dataset.sessionKey===spaceFixture.keys[1]).querySelector('.session-more').click()");
   await read("[...document.querySelectorAll('.session-action-menu:popover-open button')].find(e=>e.textContent==='Switch agent').click()");
   await wait(()=>read("document.querySelector('.session-rotation input')?.value==='Paper CLI · Next 2'"));
@@ -196,14 +601,15 @@ try {
   })()`, 'repeated rotation appends one distinct member to the same Tied group');
   console.log('PASS: switch agent from a session menu, edit the handoff and retry without creating a duplicate.');
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?rotate&empty-credit'});
-  await wait(()=>read("document.querySelector('.space-quota-button[data-agent=codex] .quota-credit-bar i')?.style.height==='0%'"));
+  await wait(()=>read("!!document.querySelector('.toolbar-more')"));
+  await wait(()=>read("document.querySelector('.space-quota-button[data-agent=codex]')?.ariaLabel.includes('Credit · 0% remaining')"));
   await click('.space-quota-button[data-agent=codex]');
   await wait(()=>read("document.querySelector('.space-quota-popover:popover-open')?.textContent.includes('Used 10,000 / 10,000')"));
   // HAPPIEST_TEST_THEME=light and HAPPIEST_TEST_LANGUAGE=zh rerun the desktop checks in the other theme or language.
   const look=new URLSearchParams({theme:process.env.HAPPIEST_TEST_THEME||'dark',language:process.env.HAPPIEST_TEST_LANGUAGE||'en'});
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?'+look});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
-  await click('.space-archive');
+  await click('.space-picker');await click('.space-archive');
   await check("document.querySelector('.archive-list').textContent.includes('No archived sessions')",'the Archive icon opens the empty view before the first archive');
   await space('Alpha');
   await open();await wait(()=>read('Object.keys(spaceFixture.attachments).length===1'));
@@ -211,11 +617,13 @@ try {
   const checkSidebarCollapse=async(label)=>{
     const width=await read("alphaDom.closest('.workspace').getBoundingClientRect().width");
     await click('button[aria-label="Hide sidebar"]');
+    await wait(()=>read(materialWidth+"===0"));
     await check(`document.querySelector('.app').classList.contains('sidebar-hidden')&&alphaDom.closest('.workspace').getBoundingClientRect().width>${width}&&alphaDom.querySelector('.xterm-screen').getBoundingClientRect().width>100`,label+': terminal expands into the freed column');
     await check("document.querySelector('[data-retained-space=default] .xterm')===alphaDom&&!!spaceFixture.attachments[alphaAttachment]",label+': terminal DOM and attachment are retained');
     const marker=label.startsWith('single')?'single pane resize output':'split pane resize output';
     await read(`spaceFixture.data(alphaAttachment,${JSON.stringify(marker+'\r\n')})`);
     await wait(()=>read(`alphaDom.querySelector('.xterm-rows')?.textContent.includes(${JSON.stringify(marker)})`));
+    await check("document.querySelector('.workspace .terminal-agent').getBoundingClientRect().left>=94", 'terminal logo clears native controls in hidden sidebar mode');
     await screenshot(label.startsWith('single')?'sidebar-collapsed':'sidebar-collapsed-with-details');
     await click('.sidebar-edge-trigger');await click('button[aria-label="Pin sidebar"]');
     await check("!document.querySelector('.app').classList.contains('sidebar-hidden')&&alphaDom.closest('.workspace').getBoundingClientRect().width>100",label+': pinned layout restores');
@@ -224,7 +632,51 @@ try {
   await click('button[aria-label="Two stacked sessions"]');
   await click('button[aria-label="Open current session details"]');
   await wait(()=>read("!!document.querySelector('[data-retained-space=default] .remote-details')"));
+  // Measure the actual grid tracks, including gutters, across pointer and window resizes.
+  const splitFits = fraction => `(()=>{
+    const app=document.querySelector('.app');
+    const [left,terminal,right]=getComputedStyle(app).gridTemplateColumns.split(' ').map(parseFloat);
+    const available=app.clientWidth-left;
+    const grip=app.querySelector('.retained-space-view:not([hidden]) .panel-resize-right');
+    return Math.abs(terminal+right-available)<1 && Math.abs(right-available*${fraction})<1 &&
+      (!grip || (Math.abs(+grip.ariaValueMin-available/3)<1 && Math.abs(+grip.ariaValueMax-available*2/3)<1 &&
+        Math.abs(+grip.ariaValueNow-right)<1));
+  })()`;
+  const splitAt = async (selector, end, fraction) => {
+    const point=await read(`(()=>{
+      const r=[...document.querySelectorAll('${selector}')].find(e=>e.getClientRects().length).getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...point,x:end,button:'left',buttons:1});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,x:end,button:'left',clickCount:1});
+    await wait(()=>read(splitFits(fraction)));
+  };
+  const rightKey = key => read(`alphaDom.closest('.workspace').querySelector('.panel-resize-right')
+    .dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',bubbles:true}))`);
+  await splitAt('.panel-resize-right',12,2/3);
+  await screenshot('right-two-thirds');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:680,height:900,deviceScaleFactor:1,mobile:false});
+  await wait(()=>read(splitFits(2/3)));
+  await screenshot('right-narrow');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:840,height:900,deviceScaleFactor:1,mobile:false});
+  await wait(()=>read(splitFits(2/3)));
+  await splitAt('.panel-resize-right',830,1/3);
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  await wait(()=>read(splitFits(1/3)));
+  await screenshot('right-one-third');
+  await rightKey('ArrowLeft');
+  await wait(()=>read("(()=>{const grip=alphaDom.closest('.workspace').querySelector('.panel-resize-right');return grip.ariaValueNow-grip.ariaValueMin===16})()"));
+  await rightKey('ArrowRight');
+  await wait(()=>read(splitFits(1/3)));
+  await rightKey('Home');
   await checkSidebarCollapse('split terminal with docked details');
+  await click('button[aria-label="Hide sidebar"]');
+  await wait(()=>read(materialWidth+"===0"));
+  await splitAt('.panel-resize-right',12,2/3);
+  await splitAt('.panel-resize-right',1260,1/3);
+  await rightKey('Home');
+  await click('.sidebar-edge-trigger');await click('button[aria-label="Pin sidebar"]');
   // Review AI changes: toolbar count, file list, a comment on one line, then send it to the session terminal.
   await wait(()=>read("!!document.querySelector('.review-toolbar-button')?.textContent.includes('+5')"));
   await click('.review-toolbar-button');
@@ -268,8 +720,18 @@ try {
   await read(`window.directStage=spaceFixture.stagedContext;
     deliverDocked({batch:{target:spaceFixture.keys[0],preparedId:directDelivery.preparedId}}).then(result=>{window.directDelivery=result})`);
   await wait(()=>read("directDelivery?.filled && directStage===spaceFixture.stagedContext && spaceFixture.staged.text===directDelivery.instruction"));
-  await read(`spaceFixture.testingDia=true;window.diaBatch={receipt:'123-aabbccddeeff',target:spaceFixture.keys[1],page:{title:'Dia fixture'},items:[{selector:'h1',html:'<h1>Title</h1>',note:'Change the title'}]};spaceFixture.diaBatch=diaBatch`);
+  await read(`spaceFixture.testingDia=true;window.diaBatch={receipt:'123-aabbccddeeff',target:spaceFixture.keys[1],page:{title:'Dia fixture'},items:[{selector:'h1',html:'<h1>Title</h1>',note:'Change the title'}]};
+    window.beforeDia=spaceFixture.calls.filter(c=>c.cmd==='terminal_auto_tied').length;
+    spaceFixture.diaBatch={...diaBatch,receipt:'122-aabbccddeeff',copyItems:diaBatch.items,items:[]};
+    spaceFixture.emit('dia-design-ready',null)`);
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='dia_design_done'&&c.args.receipt==='122-aabbccddeeff'&&c.args.result?.preparedId)"));
+  await check("spaceFixture.calls.filter(c=>c.cmd==='terminal_auto_tied').length===beforeDia",'Dia copy never writes to the CLI');
+  await read(`window.diaSaved=spaceFixture.calls.find(c=>c.cmd==='dia_design_done'&&c.args.receipt==='122-aabbccddeeff').args.result;
+    window.diaFiles=spaceFixture.stagedContext;
+    spaceFixture.diaBatch={...diaBatch,preparedId:diaSaved.preparedId,items:[]};
+    spaceFixture.emit('dia-design-ready',null)`);
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='dia_design_done'&&c.args.receipt===diaBatch.receipt&&c.args.error===null)"));
+  await check("spaceFixture.stagedContext===diaFiles && spaceFixture.calls.filter(c=>c.cmd==='terminal_auto_tied').at(-1).args.text===diaSaved.instruction",'Dia reuses saved files and the same instruction');
   await check("spaceFixture.calls.some(c=>c.cmd==='terminal_auto_tied'&&c.args.machineId==='local'&&c.args.sessionId===spaceFixture.ids[1]&&c.args.text.includes('request.md')) && document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Alpha'", 'Dia fills the selected CLI in another Space');
   await read("spaceFixture.diaBusy=true;spaceFixture.diaBatch={...diaBatch,receipt:'124-aabbccddeeff'}");
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='dia_design_done'&&c.args.receipt==='124-aabbccddeeff'&&c.args.error?.includes('request.md'))"));
@@ -294,12 +756,20 @@ try {
   await click('.remote-details .file-row[title="/fixture/sample.py"]');
   await wait(()=>read("!!document.querySelector('.preview-code .code-keyword')"));
   await check("document.querySelector('.preview-code .code-string').textContent==='\"hello\"' && document.querySelector('.preview-code').textContent.startsWith('# fixtures')",'file preview highlights Python without changing the source text');
+  await check(`(() => {
+    const panel = document.querySelector('.detail-docked[open]');
+    const name = panel.querySelector('.file-preview-name');
+    const tools = panel.querySelector('.file-preview-actions');
+    return name.clientWidth>40 && tools.getBoundingClientRect().right<=panel.getBoundingClientRect().right;
+  })()`, 'file name and controls fit the dock');
   await screenshot('code-file-preview');
   await click('button[aria-label="Close file preview"]');
   await read("window.alphaDetails=document.querySelector('[data-retained-space=default] .remote-details');const input=document.querySelector('[data-retained-space=default] input[aria-label=\"File or folder path\"]');input.focus();input.select()");
   await cdp('Input.insertText',{text:'/unsubmitted/path'});
   await space('Paper');await open();
   await wait(()=>read("!!document.querySelector('[data-retained-space=paper] .cm-editor')&&!!document.querySelector('[data-retained-space=paper] .overleaf-pdf canvas')"));
+  await splitAt('.overleaf-divider.pdf',12,2/3);
+  await splitAt('.overleaf-divider.pdf',1260,1/3);
   await click('[data-retained-space=paper] button[aria-label="Download PDF"]');
   await wait(()=>read("spaceFixture.pdfExport?.revision==='pdf-1'&&spaceFixture.pdfExport?.session===spaceFixture.ids[1]"));
   await check("document.querySelector('[data-retained-space=paper] .overleaf-pdf').textContent.includes('PDF saved')",'PDF export uses the displayed build revision and session');
@@ -372,10 +842,7 @@ try {
   await wait(()=>read('!spaceFixture.attachments[alphaAttachment]'));
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper'&&Object.keys(spaceFixture.attachments).length===2",'hidden takeover preserves other workspaces');
   // The native stream must commit a flick even when WebKit delivers the DOM wheel late.
-  await read(`window.spaceScroll = (stage, dx = 0, selector = '.session-section', dy = 0) => {
-    const bounds = document.querySelector(selector).getBoundingClientRect();
-    spaceFixture.emit('trackpad-space-scroll', {stage, dx, dy, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
-  };`);
+  await installSpaceScroll();
   await space('Alpha');
   // Cross a boundary on successive frames without releasing the trackpad.
   const crossing = await cdp('Runtime.evaluate', {awaitPromise:true, returnByValue:true, expression:`(async () => {
@@ -395,7 +862,7 @@ try {
       spaceScroll('move', delta);
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
-      const width = document.querySelector('.space-switcher [data-preview=true]')?.getBoundingClientRect().width;
+      const width = document.querySelector('.space-picker[data-preview=true]')?.getBoundingClientRect().width;
       const oldWidth = widths.get(name);
       if (!width || oldWidth && width !== oldWidth) throw Error('Unstable preview label width');
       widths.set(name, width);
@@ -445,6 +912,9 @@ try {
   await read("spaceFixture.emit('web-preview-docked',{url:'http://127.0.0.1:5173/',source:{machineId:'local',machineName:'This Mac'}})");
   await wait(()=>read("!!document.querySelector('.web-preview-docked:not([hidden])')"));
   const preview = '.web-preview-docked:not([hidden])';
+  await splitAt('.panel-resize-right',12,2/3);
+  await splitAt('.panel-resize-right',1260,1/3);
+  await rightKey('Home');
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='web_preview_history')"));
   await check(`document.querySelector('${preview} [aria-label="Go back"]').disabled && document.querySelector('${preview} [aria-label="Go forward"]').disabled`, 'new preview has no history');
   await read("spaceFixture.history={id:spaceFixture.calls.filter(c=>c.cmd==='web_preview_layout'&&c.args.bounds).at(-1).args.id,index:1}");
@@ -480,7 +950,7 @@ try {
   await scrollAt('.sidebar .session-section', 122, 3);
   await sleep(220);
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper'",'a real sidebar wheel event switches spaces without a native phase');
-  await scrollAt('.sidebar .space-heading', -122, 0);
+  await scrollAt('.sidebar .space-picker', -122, 0);
   await wait(()=>read("document.querySelector('.space-switcher [aria-current=true]')?.textContent.trim()==='Alpha'"));
   await read("spaceScroll('begin',0,'.sidebar .session-section')");
   await scrollAt('.sidebar .session-section', 122, 0);
@@ -492,14 +962,18 @@ try {
   await read("spaceScroll('begin');spaceScroll('end',-120)");
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Alpha'",'fresh native swipe bypasses the momentum tail');
 
-  const height=await read("document.querySelector('.space-switcher').getBoundingClientRect().height");
+  const height=await read("document.querySelector('.sidebar-toolbar').getBoundingClientRect().height");
   await read("spaceScroll('begin',-800,'.session-section');spaceScroll('end')");
   await sleep(200);
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Alpha'",'first boundary does not wrap');
   await read("spaceScroll('begin',120,'.session-section')");
   await sleep(60);
-  await check(`(()=>{const pill=document.querySelector('.space-switcher button[data-preview=true]');const label=pill?.querySelector('.space-name');const dot=pill?.querySelector('.space-dot');if(!label||!dot||label.textContent!=='Paper')return false;const a=pill.getBoundingClientRect(),b=label.getBoundingClientRect(),c=dot.getBoundingClientRect();return b.width>0&&b.left>c.right&&b.right<=a.right&&b.top>=a.top&&b.bottom<=a.bottom&&getComputedStyle(pill).backgroundColor!=='rgba(0, 0, 0, 0)';})()`,'trackpad preview places the dot and name inside one visible pill');
-  await check(`document.querySelector('.space-switcher').getBoundingClientRect().height===${height}`,'trackpad previews keep the strip height');
+  await check(`(()=>{const pill=document.querySelector('.space-picker[data-preview=true]');const label=pill?.querySelector('.space-name');const dot=pill?.querySelector('.space-dot');if(!label||!dot||label.textContent!=='Paper')return false;const a=pill.getBoundingClientRect(),b=label.getBoundingClientRect(),c=dot.getBoundingClientRect();return b.width>0&&b.left>c.right&&b.right<=a.right&&b.top>=a.top&&b.bottom<=a.bottom&&getComputedStyle(pill).backgroundColor!=='rgba(0, 0, 0, 0)';})()`,'trackpad preview places the dot and name inside one visible pill');
+  await check(`document.querySelector('.sidebar-toolbar').getBoundingClientRect().height===${height}`,'trackpad previews keep the strip height');
+  await check(`(() => {
+    const bar = document.querySelector('.web-preview-docked:not([hidden]) .web-preview-controls');
+    return bar.clientHeight<48 && bar.scrollWidth<=bar.clientWidth;
+  })()`, 'preview controls fit a single row at the default dock width');
   await screenshot('space-preview-pill');
   await read("spaceScroll('end')");await sleep(200);
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Paper'",'native end commits the preview');
@@ -526,7 +1000,7 @@ try {
   await click('.web-preview-docked:not([hidden]) button[aria-label="Refresh page"]');
   await wait(()=>read("spaceFixture.calls.some(({cmd,args})=>cmd==='web_preview_action'&&args.action==='refresh')"));
   await click('.web-preview-docked:not([hidden]) button[aria-label="Close web preview"]');
-  await click('button[aria-label="Settings"]');
+  await settings();
   await read("[...document.querySelectorAll('.settings-nav button')].find(e=>e.textContent.trim()==='Sessions').click()");
   await click('button[aria-label="删除空间 Paper"]');
   await click('.management-inline .danger-button');
@@ -553,7 +1027,7 @@ try {
   await read("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',code:'Tab',altKey:true,bubbles:true,cancelable:true}))");
   await check("document.querySelector('.space-switcher [data-preview=true]')?.textContent.trim()==='Alpha'",'keyboard preview wraps to the first Space and skips Archive');
   await read("document.body.dispatchEvent(new KeyboardEvent('keyup',{key:'Alt',code:'AltLeft',bubbles:true}))");
-  await click('.space-archive');
+  await click('.space-picker');await click('.space-archive');
   await check("document.querySelector('.space-archive').getAttribute('aria-current')==='page'&&!document.querySelector('.space-switcher [aria-current=true]')",'Archive icon indicates the current view');
   await check("!document.querySelector('.space-session-list').textContent.includes('This space has no sessions yet')",'archive space uses its own empty state');
   await click('.archive-entry');
@@ -567,7 +1041,7 @@ try {
   await check("!!document.querySelector('.archive-dashboard .archive-restore')",'trackpad preview retains Archive until release');
   await read("spaceScroll('end')");
   await wait(()=>read("document.querySelector('.space-switcher [aria-current=true]')?.textContent.trim()==='Gamma'"));
-  await click('.space-archive');
+  await click('.space-picker');await click('.space-archive');
   await click('.archive-restore .select-trigger');
   await read("[...document.querySelectorAll('.archive-restore [role=option]')].find(e=>e.textContent.trim()==='Gamma').click()");
   await click('.archive-restore button[type=submit]');
@@ -599,7 +1073,7 @@ try {
   await space('Alpha');
   await space('Gamma');
   await check("!!document.querySelector('.tied-folded-row[aria-current=true][aria-expanded=false]')",'the active Tied group stays folded after switching spaces');
-  await check("document.querySelector('.sidebar-scroll').scrollTop===14&&!!spaceFixture.attachments[gammaAttachment]",'the sidebar scroll and active terminal attachment are restored');
+  await check("document.querySelector('.sidebar-scroll[data-scrolled]')?.scrollTop===14&&!!spaceFixture.attachments[gammaAttachment]",'the sidebar scroll and active terminal attachment are restored');
   await read("document.querySelector('.sidebar-scroll').style.removeProperty('max-height')");
   await screenshot('tied-space-restored-folded');
   await space('Alpha');
@@ -610,7 +1084,7 @@ try {
   await searchKey('Enter');
   await wait(()=>read("!!document.querySelector('.tied-session-block[data-active-tie] .tied-group-meta[aria-expanded=true]')"));
   await space('Alpha');
-  await read("[...document.querySelectorAll('.space-switcher button')].find(e=>e.textContent.trim()==='Gamma').click()");
+  await space('Gamma');
   await wait(()=>read("!!document.querySelector('.tied-session-block[data-active-tie] .tied-group-meta[aria-expanded=true]')"));
   await check("document.querySelector('.space-session-list').getAnimations().length===0&&getComputedStyle(document.querySelector('.tied-member-strip-track')).transitionDuration==='0s'",'switching does not replay sidebar or Tied member animations');
   await read("spaceFixture.showSpawnRequest=true");
@@ -633,14 +1107,14 @@ try {
   await read("[...document.querySelectorAll('.session-action-menu:popover-open button')].find(e=>e.textContent.trim()==='Archive Tied group').click()");
   await click('dialog[open] button[type=submit]');
   await wait(()=>read("!document.querySelector('dialog[open]')"));
-  await click('.space-archive');await click('.archive-entry');
+  await click('.space-picker');await click('.space-archive');await click('.archive-entry');
   await wait(()=>read("document.querySelector('.archive-summary')?.textContent==='Tied archive summary'"));
   await check(`['paper-review','Review lead','Check the proof','Prepare the paper for review','Tied settings','Claude Haiku 5.5','review-host'].every(text=>document.querySelector('.archive-dashboard').textContent.includes(text))&&!document.querySelector('dialog[open]')`,'Tied archive displays retained tags, roles, duties and read-only settings');
   await screenshot('tied-archive-dashboard');
   await space('Alpha');
   await read("[...document.querySelectorAll('.session-row')].find(row=>row.dataset.sessionKey===spaceFixture.keys[0]).click()");
   await wait(()=>read("!!document.querySelector('[data-retained-space=default] .terminal-actions')"));
-  await click('.settings-toggle');
+  await settings();
   await read("[...document.querySelectorAll('dialog[open] .settings-nav button')].find(e=>e.textContent.trim()==='Plugins').click()");
   await read("[...document.querySelectorAll('dialog[open] .plugin-entry')].find(e=>e.textContent.includes('Experiments')).querySelector('button.compact').click()");
   await click('dialog[open] .dialog-header button[aria-label="Close"]');
@@ -703,7 +1177,7 @@ try {
   for(const language of ['en','zh']){
     await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?tailscale&language='+language});
     await wait(()=>read("!!document.querySelector('.settings-toggle')"));
-    await click('.settings-toggle');
+    await settings();
     const tr=(english,chinese)=>language==='en'?english:chinese;
     const button=async(label)=>{await read(`[...document.querySelectorAll('dialog[open] button')].find(e=>e.getClientRects().length&&(e.getAttribute('aria-label')===${JSON.stringify(label)}||e.textContent.trim()===${JSON.stringify(label)})).click()`);await sleep(60);};
     await button(tr('Machines','机器'));await button(tr('Add machine','新增机器'));await button(tr('Add from Tailscale','从 Tailscale 添加'));
@@ -730,6 +1204,34 @@ try {
     await check("!spaceFixture.calls.some(c=>c.cmd==='connect'&&c.args.username==='fixture'&&c.args.host==='compute.example.ts.net')",'the normal SSH host fingerprint gate remains in effect');
   }
   await cdp('Network.setUserAgentOverride',{platform:'Linux armv8l',userAgent:'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36'});
+  await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
+  await cdp('Page.navigate',{url:warmUrl+'&layout=phone&native&meters'});
+  await wait(()=>read("spaceFixture.phone?.mode==='home'"));
+  await wait(()=>read("spaceFixture.phone?.groups?.[0]?.rows.length===6 && !spaceFixture.phone.busy"));
+  await check("!JSON.stringify(spaceFixture.phone).includes('instruction') && spaceFixture.phone.limits.length===3", 'the native panel receives summaries without terminal content');
+  await read("spaceFixture.tap(spaceFixture.phone.groups[0].rows[0].select)");
+  await wait(()=>read("spaceFixture.phone.terminal?.keyboard!==undefined && !spaceFixture.phone.busy && !!document.documentElement.dataset.phoneTerminal"));
+  await read("window.oldKey=spaceFixture.phone;spaceFixture.tap(oldKey.terminal.keys[0].send)");
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='terminal_input' && c.args.data===String.fromCharCode(27))"));
+  await read("spaceFixture.tap(spaceFixture.phone.terminal.back)");
+  await wait(()=>read("spaceFixture.phone.mode==='home' && !spaceFixture.phone.busy"));
+  await read("spaceFixture.tap(oldKey.terminal.keys[0].send,oldKey.revision)");
+  await check("spaceFixture.calls.filter(c=>c.cmd==='terminal_input' && c.args.data===String.fromCharCode(27)).length===1", 'a stale native shortcut cannot type into another terminal');
+  await read("window.oldFrame=spaceFixture.phone;spaceFixture.tap(oldFrame.settings.zh)");
+  await wait(()=>read("spaceFixture.phone.language==='zh'"));
+  await read("spaceFixture.tap(oldFrame.spaces[1].select,oldFrame.revision)");
+  await sleep(100);
+  await check("spaceFixture.phone.space==='default'", 'an outdated native tap cannot switch a different session or Space');
+  await read("spaceFixture.tap(spaceFixture.phone.spaces[1].select)");
+  await wait(()=>read("spaceFixture.phone.name==='Paper'"));
+  await read("spaceFixture.tap(spaceFixture.phone.settings.plugins)");
+  await wait(()=>read("spaceFixture.phone.mode==='hidden' && !!document.querySelector('dialog[open]')"));
+  await click('dialog[open] .dialog-header-actions button:last-child');
+  await wait(()=>read("spaceFixture.phone.mode==='home' && !document.querySelector('dialog[open]')"));
+  await check("spaceFixture.calls.filter(c=>c.cmd==='android_workbench' && c.args.events).length===1", 'a single ordered Android event channel survives modal navigation');
+  await read("spaceFixture.tap(spaceFixture.phone.classic)");
+  await wait(()=>read("spaceFixture.phone.mode==='hidden' && !!document.querySelector('.space-session-list')"));
+  console.log('PASS: native phone actions, stale tap rejection, dialog handoff, language, Space and full workspace.');
   for(const layout of ['phone','hd']){
     await cdp('Emulation.setDeviceMetricsOverride',{width:layout==='phone'?400:1160,height:820,deviceScaleFactor:1,mobile:true});
     const fresh = layout === 'phone';

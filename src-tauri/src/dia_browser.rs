@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 const SCRIPT: &str = include_str!("dia-browser.py");
-const VERSION: u64 = 4;
+const VERSION: u64 = 7;
 const HOST_NAME: &str = "dev.happiest.dia_browser";
 const EXTENSION_ID: &str = "caehegedeikdcljpfoolicpleeejbcnk";
 static INSTALLATION: Mutex<()> = Mutex::new(());
@@ -229,6 +229,55 @@ pub fn upgrade() {
 // Design mode mailbox (see dia-browser.py): Happiest lists its sessions, the host queues batches for Happiest.
 const DESIGN_BATCH_LIMIT: u64 = 24 << 20;
 
+// One watcher for all workbenches. The existing take operation arbitrates
+// ownership and the periodic scan recovers missed filesystem notifications.
+static DESIGN_WATCH: Mutex<Option<notify::RecommendedWatcher>> = Mutex::new(None);
+
+fn watch_outbox(root: &Path, wake: impl Fn() + Send + 'static) -> notify::Result<notify::RecommendedWatcher> {
+    use notify::{RecursiveMode, Watcher};
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if event.is_ok_and(|event| !event.kind.is_access() && event.paths.iter().any(|path| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                !name.starts_with('.') && name.ends_with(".json")
+            })
+        })) {
+            wake();
+        }
+    })?;
+    watcher.watch(root, RecursiveMode::NonRecursive)?;
+    Ok(watcher)
+}
+
+fn start_design_watch(app: tauri::AppHandle, base: &Path) {
+    use tauri::{Emitter, EventTarget, Manager};
+    let mut watch = DESIGN_WATCH.lock().unwrap();
+    if watch.is_some() || !base.join("design").is_dir() { return; }
+    let outbox = base.join("design/outbox");
+    if fs::create_dir_all(&outbox).is_err() { return; }
+    *watch = watch_outbox(&outbox, move || {
+        for label in app.webview_windows().keys().filter(|label| crate::windows::is_workbench_window(label)) {
+            let _ = app.emit_to(EventTarget::webview(label), "dia-design-ready", ());
+        }
+    }).ok();
+}
+
+// Keep a short-lived handoff for pages opened through “Open in Dia”.
+// No raw URL, query or fragment is stored in the connector.
+pub(crate) fn remember_page(page: &str, key: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let _guard = INSTALLATION.lock().unwrap();
+    let folder = paths()?.base.join("design");
+    if !folder.is_dir() || key.len() > 300 { return Ok(()); }
+    let path = folder.join("sources.json");
+    let hash = format!("{:x}", Sha256::digest(page.as_bytes()));
+    let mut pages: Vec<Value> = fs::read(&path).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
+    pages.retain(|entry| entry["page"] != hash && entry["expires"].as_u64().unwrap_or_default() > now);
+    pages.insert(0, json!({"page":hash,"key":key,"expires":now + 1800}));
+    pages.truncate(32);
+    write_private(&path, &serde_json::to_vec(&pages).map_err(|e| e.to_string())?, 0o600)
+}
+
 fn publish_design_targets(base: &Path, targets: &Value) -> Result<(), String> {
     if !base.is_dir() {
         return Ok(());
@@ -285,7 +334,10 @@ pub async fn dia_design_publish(app: tauri::AppHandle, webview: tauri::Webview, 
     blocking(move || {
         let _guard = INSTALLATION.lock().unwrap();
         let all_targets = crate::web_preview_design::remember_targets(&app, &label, targets);
-        publish_design_targets(&paths()?.base, &all_targets)
+        let base = paths()?.base;
+        publish_design_targets(&base, &all_targets)?;
+        start_design_watch(app, &base);
+        Ok(())
     }).await
 }
 
@@ -295,7 +347,7 @@ pub async fn dia_design_take(targets: Vec<String>) -> Result<Vec<Value>, String>
 }
 
 #[tauri::command]
-pub async fn dia_design_done(receipt: String, error: Option<String>) -> Result<(), String> {
+pub async fn dia_design_done(receipt: String, error: Option<String>, result: Option<Value>) -> Result<(), String> {
     let valid = receipt.split_once('-').is_some_and(|(time, nonce)| {
         (1..=20).contains(&time.len()) && time.bytes().all(|b| b.is_ascii_digit())
             && nonce.len() == 12 && nonce.bytes().all(|b| b.is_ascii_hexdigit())
@@ -303,7 +355,7 @@ pub async fn dia_design_done(receipt: String, error: Option<String>) -> Result<(
     if !valid { return Err("Invalid delivery receipt.".into()); }
     blocking(move || {
         let path = paths()?.base.join("design/outbox").join(format!("{receipt}.receipt"));
-        let body = serde_json::to_vec(&json!({"ok": error.is_none(), "error": error})).map_err(|e| e.to_string())?;
+        let body = serde_json::to_vec(&json!({"ok": error.is_none(), "error": error, "result": result})).map_err(|e| e.to_string())?;
         write_private(&path, &body, 0o600)
     }).await
 }
@@ -331,6 +383,7 @@ pub async fn dia_browser_uninstall() -> Result<DiaBrowserStatus, String> {
         let paths = paths()?;
         {
             let _guard = INSTALLATION.lock().unwrap();
+            DESIGN_WATCH.lock().unwrap().take();
             uninstall_at(&paths)?;
         }
         Ok(status_at(&paths))
@@ -445,6 +498,18 @@ mod tests {
         let status = status_at(&paths);
         assert_eq!(status.installed_version, None);
         assert!(!status.connected);
+    }
+
+    #[test]
+    fn wakes_workbench_when_design_batch_is_published() {
+        let root = tempfile::tempdir().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _watch = watch_outbox(root.path(), move || { let _ = tx.send(()); }).unwrap();
+        fs::write(root.path().join(".1.json"), b"{}").unwrap();
+        fs::write(root.path().join("1.receipt"), b"{}").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(120)).is_err());
+        fs::rename(root.path().join(".1.json"), root.path().join("1.json")).unwrap();
+        rx.recv_timeout(Duration::from_secs(3)).unwrap();
     }
 
     #[test]

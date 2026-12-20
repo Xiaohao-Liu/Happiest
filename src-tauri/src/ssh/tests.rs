@@ -68,7 +68,7 @@ fn tied_paste_preserves_source_and_newlines_without_submitting() {
 
 #[tokio::test]
 #[ignore = "requires tmux, a C compiler and an isolated TMUX_TMPDIR"]
-async fn antigravity_stages_to_the_pane_without_a_terminal_client() {
+async fn agent_stages_to_the_pane_without_a_terminal_client() {
     assert!(std::env::var_os("TMUX_TMPDIR").is_some());
     let folder = tempfile::tempdir().unwrap();
     let log = folder.path().join("input");
@@ -82,14 +82,14 @@ async fn antigravity_stages_to_the_pane_without_a_terminal_client() {
 
 int main(int argc, char **argv) {
     struct termios terminal;
-    if (argc != 3 || tcgetattr(STDIN_FILENO, &terminal) != 0) return 1;
+    if (argc != 4 || tcgetattr(STDIN_FILENO, &terminal) != 0) return 1;
     cfmakeraw(&terminal);
     if (tcsetattr(STDIN_FILENO, TCSANOW, &terminal) != 0) return 1;
     int log = open(argv[1], O_WRONLY | O_CREAT, 0600);
     if (log < 0) return 1;
     const char *edge = "──────────────────────────────";
-    printf("\x1b[?2004h\x1b[?25h\x1b[10;1H%s\x1b[11;1H%s\x1b[12;1H> \x1b[13;1H%s\x1b[14;1H? for shortcuts\x1b[12;3H",
-           argv[2], edge, edge);
+    printf("\x1b[?2004h\x1b[?25h\x1b[10;1H%s\x1b[11;1H%s\x1b[12;1H%s\x1b[13;1H%s\x1b[14;1H? for shortcuts\x1b[12;3H",
+           argv[2], edge, argv[3], edge);
     fflush(stdout);
     char input[4096];
     ssize_t size;
@@ -103,24 +103,38 @@ int main(int argc, char **argv) {
     assert!(std::process::Command::new("cc").arg(&source).arg("-o").arg(&fixture).status().unwrap().success());
     let machine = Machine::local();
     let draft = "[Tied from Audit fixture]\n中文任务\nSecond line";
-    for (status, marker, ready) in [("Running command", "running", false), ("", "waiting", false),
-        ("", "running", true), ("", "unknown", true)] {
+    for (agent, name, status, marker, prompt, ready) in [
+        ("agy", "agy", "Running command", "running", "> ", false),
+        ("agy", "agy", "", "waiting", "> ", false),
+        ("agy", "agy", "", "running", "> ", true),
+        ("agy", "agy", "", "unknown", "> ", true),
+        ("codex", "bash", "", "idle", "\x1b[1m\x1b[39m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m", true),
+        ("codex", "bash", "", "idle", "› draft", false),
+        ("codex", "bash", "", "idle", "$ ", false),
+        ("claude", "2.1.352", "", "idle", "❯\u{a0}\x1b[2msuggested task\x1b[0m", true),
+        ("claude", "2.1.352", "", "idle", "❯\u{a0}draft", false),
+        ("claude", "2.1.352", "", "idle", "❯\u{a0}", true),
+        ("claude", "2.1.352", "", "running", "❯\u{a0}", false),
+        ("claude", "2.1.352", "", "waiting", "❯\u{a0}", false),
+    ] {
         std::fs::write(&log, []).unwrap();
-        let id = format!("agy-{}", Uuid::new_v4());
-        let command = format!("exec {} {} {}", shell_quote(fixture.to_str().unwrap()),
-            shell_quote(log.to_str().unwrap()), shell_quote(status));
+        let binary = folder.path().join(name);
+        if !binary.exists() { std::fs::copy(&fixture, &binary).unwrap(); }
+        let id = format!("{agent}-{}", Uuid::new_v4());
+        let command = format!("exec {} {} {} {}", shell_quote(binary.to_str().unwrap()),
+            shell_quote(log.to_str().unwrap()), shell_quote(status), shell_quote(prompt));
         machine.capture(format!("{TMUX} new-session -d -s {id} {} \\; set-option -t {id} @happiest-agent-activity {marker}", shell_quote(&command))).await.unwrap();
         for _ in 0..40 {
             let state = machine.capture(format!("{TMUX} display-message -p -t '{id}:' '#{{bracket_paste_flag}}'")).await.unwrap();
             if state.trim() == "1" { break; }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        assert_eq!(machine.stage_antigravity_tied(&id, draft).await.unwrap(), ready, "{status}:{marker}");
+        assert_eq!(machine.stage_ready_tied(&id, draft).await.unwrap(), ready, "{name}:{status}:{marker}");
         let expected = if ready { tied_paste(draft).unwrap() } else { Vec::new() };
         tokio::time::sleep(Duration::from_millis(70)).await;
         assert_eq!(std::fs::read(&log).unwrap(), expected);
         machine.end_session(&id).await.unwrap();
-        assert!(!machine.stage_antigravity_tied(&id, draft).await.unwrap());
+        assert!(!machine.stage_ready_tied(&id, draft).await.unwrap());
     }
 }
 

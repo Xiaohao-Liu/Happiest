@@ -33,6 +33,15 @@ class DesignMailboxTest(unittest.TestCase):
     def publish(self, targets, age=0):
         self.dia.DESIGN_TARGETS.write_text(json.dumps({"updatedAt": (time.time() - age) * 1000, "targets": targets}))
 
+    def test_only_a_fresh_matching_page_can_suggest_a_published_session(self):
+        self.publish([{"key": "k", "title": "Session"}])
+        request = {"op": "targets", "page": "a" * 64}
+        for page, key, lifetime, expected in [("a", "k", 60, "k"), ("b", "k", 60, None),
+                                               ("a", "other", 60, None), ("a", "k", -5, None)]:
+            (self.dia.DESIGN / "sources.json").write_text(json.dumps([
+                {"page": page * 64, "key": key, "expires": time.time() + lifetime}]))
+            self.assertEqual(self.dia.design(request).get("source"), expected)
+
     def test_targets_expire_when_happiest_stops_publishing(self):
         self.publish([{"key": "k", "title": "Session", "focused": True}])
         self.assertEqual(self.dia.design({"op": "targets"})["result"], [{"key": "k", "title": "Session", "detail": "", "space": "", "group": "", "tie": "", "focused": True}])
@@ -73,6 +82,18 @@ class DesignMailboxTest(unittest.TestCase):
                 self.assertEqual(pending.result(), answer)
         self.assertFalse(self.dia.confirmed_delivery(message, timeout=0)["ok"])
         self.assertEqual(list(self.dia.DESIGN_OUTBOX.iterdir()), [])
+
+    def test_copy_is_confirmed_without_queueing_a_paste_for_an_older_app(self):
+        self.publish([{"key": "k", "title": "Reviewer"}])
+        batch = {"target": "k", "items": [{"note": "change"}]}
+        answer = self.dia.design({"op": "copy-confirmed", "batch": batch})
+        stored = json.loads((self.dia.DESIGN_OUTBOX / answer["result"]["queued"]).read_text())
+        self.assertTrue(stored["confirm"])
+        self.assertEqual(stored["items"], [])
+        self.assertEqual(stored["copyItems"], batch["items"])
+        answer = self.dia.design({"op": "send-confirmed", "batch": {"target": "k", "items": [], "preparedId": "saved"}})
+        stored = json.loads((self.dia.DESIGN_OUTBOX / answer["result"]["queued"]).read_text())
+        self.assertEqual(stored["preparedId"], "saved")
 
     def test_oversized_and_unknown_requests_are_refused(self):
         self.publish([{"key": "k", "title": "Session"}])

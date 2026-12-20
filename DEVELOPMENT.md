@@ -1,6 +1,67 @@
 # Happiest 软件开发文档
 
+## 0.3.10 Android 原生工作台
+
+2026-12-20 在 macOS 27.0.1 arm64 上使用 Tauri CLI 2.12.6、JDK 17、Android SDK 36 / 37.0、NDK 27.2.12479018 和 Rust Android 工具链。配置 `JAVA_HOME`、`ANDROID_HOME`、`NDK_HOME` 后运行 `node scripts/android-build.mjs`。脚本从生成项目读取 Kotlin 版本，加入同版本的 Compose 编译插件，并复制 `src-tauri/android` 的源码和由桌面 SVG 生成的图标。不要直接维护生成目录。覆盖安装需要沿用同一签名密钥。
+
+主 WebView 通过 `android_workbench` 向 Activity 发送显示状态，按钮只传动作编号。同一页面复用一个有序 Channel，旧版本的操作直接丢弃。键盘和工具栏的位置用实际布局像素回传，前端按设备像素比换算。运行 `node scripts/test-space-workspaces.mjs` 覆盖点击、旧事件、弹窗移交与完整工作台回退。
+
+同日在隔离 PTY 执行 `tauri android build --debug --apk --target aarch64 --config <测试配置.json>`，以临时 frontendDist 和空 beforeBuildCommand 生成了独立测试包。Android API 35 ARM64 无窗口模拟器使用真实 Compose、Tauri 通道和 WebView，机器、会话、额度和终端输出使用固定数据。验证了搜索、滑动、菜单、深浅主题、中英文和系统返回。输入法展开、输入和收起后检查末行。测试配置仅用于模拟器，分发包重新用标准脚本生成。
+
+## 0.3.5 macOS 渲染回归
+
+运行 `node scripts/test-space-workspaces.mjs` 检查侧栏材质请求、运行中的会话、跨包中文和 ANSI 序列、切换与分屏。前端使用固定会话和模拟的 Tauri 命令。另用下列命令在离屏 AppKit 窗口检查实际材质的尺寸、复用、层级和移除行为。
+
+```sh
+xcrun swiftc src-tauri/src/mac_panels.swift scripts/test-sidebar-material.swift -o /tmp/happiest-material-test
+/tmp/happiest-material-test
+```
+
+2026-12-20 在 macOS 27.0.1 的离屏 WKWebView 模拟前台状态。六个会话运行时，侧栏无限循环动画从 9 个降至 0 个。向真实终端事件入口连续传入 256 个 4096 字节的数据块，两轮解码并提交给 xterm 写入队列分别从 13 和 9 毫秒降至 1 和 1 毫秒。两轮均看到末尾标记。计时排除异步解析、绘制和网络传输。
+
+同一组会话在 1280 × 900 无头 Chromium 中用 DevTools Tracing 记录 DrawFrame 事件。打开终端等待 5.3 秒后开始采样。
+
+| 场景 | 采样时间 | 0.3.4 | 0.3.5 |
+| --- | ---: | ---: | ---: |
+| 前台静置，光标未聚焦 | 3.2 秒 | 385 | 0 |
+| 光标聚焦并闪烁 | 3.2 秒 | 384 | 7 |
+| 每 16 毫秒输出一行，共 120 行 | 2.3 秒 | 276 | 127 |
+| 失焦并等待过渡结束 | 1.8 秒 | 0 | 0 |
+
+连续输出时的主线程耗时在多轮测试中有波动。绘帧次数反映合成工作量，无法直接换算成 Mac 的 CPU 或 GPU 使用率。对比真实桌面时应保持显示刷新率、缩放、窗口尺寸、会话输出和背景内容一致，并计入 WebKit 与 WindowServer 的开销。
+
+## 0.3.2 macOS Liquid Glass
+
+编译 Mac 包时选用 macOS 26 或更高版本的 SDK。标准窗口按钮的外观由 AppKit 根据最终程序链接的 SDK 和运行系统决定。仅更新系统或单独更新 Swift 编译步骤无法保证三色按钮使用新版外观。使用 `xcrun --show-sdk-version` 检查当前 SDK，用 `otool -l src-tauri/target/debug/bundle/macos/Happiest.app/Contents/MacOS/happiest | grep -A6 LC_BUILD_VERSION` 检查产物。
+
+2026-12-20 在 macOS 27.0.1 使用 Apple 已签名的 Command Line Tools 27.3 在临时目录构建。为构建进程设置 DEVELOPER_DIR、SDKROOT 和 PATH 指向同一套工具，系统默认的 15.5 SDK 保持原样。使用旧版工具重新构建时会退回经典样式。build.rs 按 SDK 主版本启用 Swift 和 Rust 的玻璃分支，运行时再检查系统版本。
+
+当前 Tao / Wry 的纵向偏移以按钮高度为基准。离屏标准窗口实测旧版按钮外框 14 × 16 pt，间距 20 pt，新版 14 × 14 pt，间距 23 pt。切换 SDK 或窗口库后复核按钮垂直中心和窄栏宽度。前端测试只检查预留空间，无法绘制 AppKit 的窗口按钮。
+
+## 0.3.0 macOS 工作台与终端原型
+
+2026-12-20，Apple M4 Pro、macOS 27.0.1、Swift 6.1.2、Node 24.21.0。Mac 构建通过 xcrun swiftc 链接原生面板。命令栏和快捷外观面板使用 SwiftUI，右键菜单使用 AppKit。macOS 12 以下或原生调用失败时回退到工作台控件。完整设置和终端仍在 WebView 中。系统材质依赖 Tauri 的 macOS 私有 API，分发前需核对目标渠道要求。
+
+独立离屏实验从 [Ghostty VT tip](https://github.com/ghostty-org/ghostty/releases/download/tip/ghostty-vt.xcframework.zip) 取 XCFramework，本次压缩包 SHA-256 为 `bbb441127521ef592a0b28591111b6c56a07e056c0af947cd2cd5d10a79a31c5`。tip 会变化。解压后运行
+
+```sh
+GHOSTTY_VT_MACOS=/path/to/ghostty-vt.xcframework/macos-arm64_x86_64 node scripts/terminal-prototype/compare.mjs
+```
+
+120 × 40，输入一万行含 ANSI 和中文的文本，共 638890 字节。三次独立测量如下。
+
+| 路径 | 第一轮 | 第二轮 | 第三轮 |
+| --- | ---: | ---: | ---: |
+| Node xterm.js write 到异步回调，毫秒 | 13.72 | 10.60 | 8.68 |
+| Ghostty VT 同步写入，毫秒 | 0.98 | 0.91 | 0.84 |
+| CoreText 纯文本绘制，毫秒/帧 | 3.40 | 3.11 | 3.03 |
+| Core Image 到 Metal，毫秒/帧 | 1.54 | 1.14 | 1.11 |
+
+两种写入计时的调度开销不同。实验未覆盖 DOM、窗口合成、输入法、选区、tmux 网络和整帧呈现，不能据此推算用户看到的切换加速比。原型不随应用打包。真实桌面仍使用 xterm.js。
+
 ## 工程检查与 CLI 实测
+
+2026-12-20 在 macOS 的隔离 tmux 3.8a PTY 启动 codex-cli 0.179.0 和 Claude Code 2.1.353。二者均停在目录信任界面，未确认或提交。只读观察已有空闲输入框，Codex 的前台进程可能显示 bash，提示符带额外颜色重置，Claude Code 可能显示版本号，提示符后带不换行空格和暗色建议。用独立 TMUX_TMPDIR、原始模式 PTY 和模拟这些输入框的进程测试 stage_ready_tied，逐字节核对中文多行内容和括号粘贴边界，确认没有回车。测试也覆盖已有草稿、普通 shell、运行中及等待确认的拒绝路径。
 
 2026-12-16 的 Mac 空间切换回归在无头工作台模拟原生抬手先于 WebKit 的合并滚动事件到达，复现旧版遗漏短促横滑。新版将位移和阶段放在同一原生事件流中，测试覆盖最后一段位移随抬手提交、连续反向横滑、多空间横滑、垂直滚动、取消和空间边界。Rust 测试验证抬手后的惯性事件不会进入空间切换流程。位移沿用 WebKit 的滚动方向约定。 [WebKit 滚动事件实现](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/WheelEvent.cpp)
 

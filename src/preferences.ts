@@ -13,7 +13,7 @@ export function readPreference<T>(key: string, fallback: T): T {
 
 export const terminalThemes = {
   dark: {
-    background: "#17171d", foreground: "#efedf6", cursor: "#d7c6ff",
+    background: "#19191b", foreground: "#efedf6", cursor: "#d7c6ff",
     selectionBackground: "#51466a",
     black: "#827e93", red: "#ed919c", green: "#8cd4ab", yellow: "#e5c07e",
     blue: "#89aee8", magenta: "#ce9de7", cyan: "#80cfd7", white: "#d8d6e6",
@@ -21,7 +21,7 @@ export const terminalThemes = {
     brightBlue: "#a9c9fc", brightMagenta: "#ebbbfa", brightCyan: "#aae8ef", brightWhite: "#faf8ff",
   },
   light: {
-    background: "#fbfbfd", foreground: "#272735", cursor: "#5941aa", cursorAccent: "#ffffff",
+    background: "#fafaf9", foreground: "#272735", cursor: "#5941aa", cursorAccent: "#ffffff",
     selectionBackground: "#ddd2f6",
     black: "#202b37", red: "#9d2f35", green: "#23634b", yellow: "#755112",
     blue: "#25568e", magenta: "#793b7c", cyan: "#1f5e6a", white: "#455464",

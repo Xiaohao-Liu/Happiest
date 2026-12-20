@@ -2,6 +2,120 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.3.12 — 2026-12-20
+
+- Made running Space and session indicators brighter on desktop. Shortened the quota bars and kept available weekly readings visible. Hover opens cached agent details without shifting the bars. Click to pin, then press Escape to dismiss.
+- Reduced ordinary two-line session spacing from about 54 to 41 pt, retaining machine names and tags. A thin divider appears below the toolbar only while the list is scrolled.
+- Checked desktop interactions in headless Chromium and reviewed offscreen light, dark, narrow and scrolled AppKit/WebKit screenshots with simulated sessions and quotas. Verified the local preview, keyboard shortcuts, workspace flows, TypeScript, rules, 45 Node tests and 120 Rust tests (28 ignored).
+- Verified the ad-hoc macOS debug app built with SDK 27.3, ZIP integrity and extracted app. No personal signing identity was configured. Verified Android ARM64 debug APK integrity, package `dev.happiest.prototype`, version code 3012 and the same v2 signer as 0.3.11.
+- Files are `dist-mobile/releases/0.3.12/Happiest.app`, `dist-mobile/releases/0.3.12/Happiest-macOS.zip`, `dist-mobile/releases/0.3.12/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
+## 0.3.11 — 2026-12-20
+
+- Limited the right dock to one third through two thirds of the combined terminal and dock width. The left session list stays outside this calculation. The bounds apply to details, files, review, web previews and Overleaf PDF. Existing PDF percentages now refer to the split area. Very narrow desktop terminals put actions below the title.
+- Verified both drag limits with real pointer input in headless Chromium using simulated sessions. Checked 680, 840 and 1280 px windows, hidden navigation, 120% zoom, keyboard steps, reset, PDF and switching from details to web preview. Passed workspace and shortcut flows, rules, TypeScript, 45 Node tests and 120 Rust tests (28 ignored).
+- Built the debug apps. Verified Android ARM64 package `dev.happiest.prototype` (3011), APK integrity and the same v2 signer as 0.3.10. Verified the macOS SDK 27.3 app, ad-hoc signature, ZIP integrity and extracted app. No personal signing identity was configured.
+- Files are `dist-mobile/releases/0.3.11/Happiest.app`, `dist-mobile/releases/0.3.11/Happiest-macOS.zip`, `dist-mobile/releases/0.3.11/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
+## 0.3.10 — 2026-12-20
+
+- Added a Jetpack Compose workbench for Android phones with Space gestures, quota bars, grouped sessions, search, menus, machines, preferences and terminal controls. Reused the Mac agent icons and selection animation. Very Happy opens directly from the empty state.
+- Kept xterm, account and connection forms, detailed editors and HD in the WebView. The main window sends display data to Compose and rejects stale actions. The terminal adapts to measured toolbar and keyboard positions.
+- Passed TypeScript, rules, 45 Node tests, 120 Rust tests (28 ignored), shortcuts and workspace flows. On an Android 15 ARM64 emulator, exercised the native interface with simulated sessions and checked the final APK's cold start, Very Happy form, Back and add-machine flow. No physical phone, live credentials or remote machines were used.
+- Verified the Android ARM64 debug APK, package `dev.happiest.prototype`, version code 3010, target SDK 36 and v2 signature. This Mac generated a new debug key. In-place upgrades require the same signer. Verified the macOS SDK 27.3 debug app, ad-hoc signature, ZIP and extracted app. No personal signing identity was configured.
+- Files are `dist-mobile/Happiest-Android-arm64.apk`, `dist-mobile/releases/0.3.10/Happiest.app`, `dist-mobile/releases/0.3.10/Happiest-macOS.zip` and `dist-mobile/releases/0.3.10/preview.html`.
+
+## 0.3.9 — 2026-12-20
+
+- Simplified the desktop Space strip. Neutral dots extend into a short selection mark inside fixed targets. The selected Space follows swipe previews. App inactivity and reduced motion disable transitions.
+- Replaced desktop rings with one five-hour bar per agent. Hover or focus reveals weekly limits across agents. Credit stays in the tooltip and details. The 76 pt fullscreen rail stacks the controls. Mobile quota controls are unchanged.
+- Passed rules, TypeScript, 45 Node tests, 120 Rust tests (28 ignored), Space shortcuts and workspace flows. Checked hover, focus, reduced motion, 16 Spaces, three agents, rail widths and 12 rapid reversals in headless Chromium. Reviewed light and dark offscreen AppKit/WebKit snapshots with simulated readings. Verified the interactive preview.
+- Built the macOS debug app with SDK 27.3. Verified the ad-hoc signature, ZIP integrity and extracted app. No personal signing identity was configured. Android initialization failed because the SDK command line tools were missing. No APK was generated.
+- Files are `dist-mobile/releases/0.3.9/Happiest.app`, `dist-mobile/releases/0.3.9/Happiest-macOS.zip` and `dist-mobile/releases/0.3.9/preview.html`.
+
+## 0.3.8 — 2026-12-20
+
+- Added target search, copy, retain and Send all to floating design controls in Mac previews and Dia Browser 1.7.0. Return collapses the note. Command-Return sends the page batch and leaves terminal submission to the user. The overview stays closed until requested.
+- The Mac toolbar shares the trusted local editor WebView. Webpage scripts never receive delivery actions, session names or notes. Added an unfinished note shortcut, duplicate submission protection and inline feedback with retry or manual copy.
+- Verified the toolbar and note editor at 320 and 520 px, blank notes, pending screenshots, double click, clipboard fallback, retry, retention and clearing. Used headless Chromium with a simulated extension runtime and offscreen WebKit with simulated delivery. Live Dia and terminal delivery were not exercised.
+- Passed rules, TypeScript, 45 Node tests, 120 Rust tests (28 ignored), six Python mailbox tests and the design UI and capture suites. Verified the macOS debug app built with SDK 27.3, its ad-hoc signature, ZIP integrity and extracted executable. No personal signing identity was configured. Android initialization stopped because Android SDK command line tools were missing. No APK was generated.
+- Files are `dist-mobile/releases/0.3.8/Happiest.app`, `dist-mobile/releases/0.3.8/Happiest-macOS.zip` and `dist-mobile/releases/0.3.8/preview.html`. The Mac application bundles Dia Browser 1.7.0.
+
+## 0.3.7 — 2026-12-20
+
+- Added clickable Space dots and color-coded quota rings below the desktop title. The rings use orange for Claude, blue for Codex and green for Antigravity. A click opens the usage breakdown. Narrow sidebars scroll just the dots. At 232 pt the title and controls still share a single row.
+- Swipe previews use cached readings. After a 250 ms pause the visible foreground sidebar batches requests by machine and reuses the five-minute cache. Removed the duplicate limits entry from the actions menu.
+- Checked light and dark UI in offscreen AppKit and WebKit with simulated usage. In headless Chromium, checked 14 expanded widths and the 108 pt rail, 16 Spaces, three Agents, direct selection, keyboard navigation, preview sizing, quota requests and retained terminals. Passed rules, TypeScript, 45 Node tests, 119 Rust tests (28 ignored), Space shortcuts and workbench regressions.
+- Built the macOS debug bundle with SDK 27.3. Verified ad-hoc signing, ZIP integrity and the extracted executable. No personal signing identity was available. Android initialization failed because the Android SDK command line tools were missing. No APK was generated.
+- Files are `dist-mobile/releases/0.3.7/Happiest.app`, `dist-mobile/releases/0.3.7/Happiest-macOS.zip` and `dist-mobile/releases/0.3.7/preview.html`.
+
+## 0.3.6 — 2026-12-20
+
+- Consolidated the desktop sidebar into one row at the default width. Smaller sidebars use two rows. The Space name opens a list with status, archive and settings. Right-click the title to edit directly. The action menu includes search, limits, terminal, fleet, refresh and settings. The 108 pt rail shares these actions. Quota polling stops when the menu closes.
+- Verified both themes in offscreen AppKit and WebKit. Checked 11 expanded widths plus the rail, pointer and keyboard selection, quota details, warm terminal switching and swipe previews in headless Chromium. The native controls were measured in an inactive window. Live fullscreen and foreground interaction were not exercised.
+- Passed project rules, TypeScript, 45 Node tests, 119 Rust tests (28 ignored), Space shortcuts and workbench regressions. Verified macOS SDK 27.3, ad-hoc signing, ZIP integrity and the unpacked executable. No personal signing identity was configured. Android initialization stopped because SDK command line tools were missing. No APK was generated.
+- Files are `dist-mobile/releases/0.3.6/Happiest.app`, `dist-mobile/releases/0.3.6/Happiest-macOS.zip` and `dist-mobile/releases/0.3.6/preview.html`.
+
+## 0.3.5 — 2026-12-20
+
+- Restricted the Mac background blur to the visible foreground sidebar. Removed it for solid, hidden, focus, single-column and reduced-transparency layouts. Kept native controls, Space previews and warm terminal connections.
+- Replaced continuous Mac session animations with short cues. Empty workspaces default to a gradient with an optional cloud animation in General. Terminal streams use the system Base64 decoder when available.
+- With six running sessions, headless Chromium recorded 385 versus 0 idle frames and 384 versus 7 frames with cursor blink in separate 3.2-second traces. Offscreen WebKit confirmed nine fewer infinite animations. These tests do not measure live Mac GPU utilization.
+- Passed project rules, TypeScript, 45 Node tests, 119 Rust tests (28 ignored), workbench regressions and offscreen AppKit material checks with both SDKs. Verified SDK 27.3, ad-hoc signing, ZIP integrity and the unpacked executable. No personal signing identity was configured. Android initialization stopped because SDK command line tools were missing. No APK was generated.
+- Files are `dist-mobile/releases/0.3.5/Happiest.app` and `dist-mobile/releases/0.3.5/Happiest-macOS.zip`.
+
+## 0.3.4 — 2026-12-20
+
+- Moved the native Mac buttons 6 pt right and 5 pt down. The first circle now has 24 pt of clearance on both sides of the corner. Aligned the Space title, sidebar toggle and terminal toolbar to the 31 pt center line. Reserved 108 pt for the non-fullscreen rail and adjusted the terminal clearance in hidden and focus modes.
+- Measured both Glass and classic button frames in offscreen AppKit windows. Verified WebKit title alignment in both themes, the minimum sidebar width and the hidden layout. The active-window appearance and live fullscreen transition were not exercised.
+- Project rules, TypeScript, 45 Node tests, 119 Rust tests (28 ignored) and headless workbench tests passed. Verified macOS SDK 27.3, ad-hoc signature, ZIP integrity and the unpacked app. No personal signing identity was configured. Android setup stopped because the SDK command line tools were missing. No APK was generated.
+- Files are `dist-mobile/releases/0.3.4/Happiest.app`, `dist-mobile/releases/0.3.4/Happiest-macOS.zip` and `dist-mobile/releases/0.3.4/preview.html`.
+
+## 0.3.3 — 2026-12-20
+
+- Moved the desktop Space title beside the sidebar toggle. Clicking the title opens Space settings. The app settings button now sits beside search. Swipe previews update the title while preserving the live terminal until release.
+- Moved AppKit's window controls 4 pt to the right and aligned the normal terminal toolbar with the 26 pt center line. The macOS rail reserves 96 pt outside fullscreen.
+- Verified light, dark and narrow layouts using offscreen AppKit buttons and WebKit snapshots. Headless tests covered renaming, truncation, rail resizing, the fullscreen layout class, terminal switching, swipes, phone and tablet. Live fullscreen transitions and active-window hover were not exercised. Project rules, TypeScript, 45 Node tests and 119 Rust tests passed with 28 Rust tests ignored.
+- Built with macOS SDK 27.3. Verified ad-hoc signing, ZIP integrity and the unpacked executable. No personal signing identity. Files are `dist-mobile/releases/0.3.3/Happiest.app`, `dist-mobile/releases/0.3.3/Happiest-macOS.zip` and `dist-mobile/releases/0.3.3/preview.html`. Android setup stopped due to missing SDK command line tools. No APK was generated.
+
+## 0.3.2 — 2026-12-20
+
+- Built the Apple Silicon Mac app with Apple Command Line Tools 27.3. AppKit now draws the Liquid Glass traffic lights on macOS 26 and later. Centered the group in the 52 pt header across main, restored and newly opened workbenches. The narrow sidebar reserves 88 pt.
+- Added system glass to the command bar, appearance panel and sheet buttons. Older SDKs and older systems retain the classic controls.
+- Checked the new and classic Swift build paths, 119 Rust tests (28 ignored), project rules, TypeScript and headless workbench regression including normal, narrow and hidden sidebars. Compared inactive standard buttons in offscreen AppKit windows. Active-window hover, fullscreen transitions and live compositing remain untested.
+- Verified SDK 27.3 and weak framework references in the executable, ad-hoc signature, ZIP integrity and unpacked executable. No personal signing identity. Files are `dist-mobile/releases/0.3.2/Happiest.app`, `dist-mobile/releases/0.3.2/Happiest-macOS.zip` and `dist-mobile/releases/0.3.2/preview.html`. Android initialization stopped because SDK command line tools were missing. No APK was generated.
+
+## 0.3.1 — 2026-12-20
+
+- Framed the desktop terminal header, split panes and input together with a 12 px radius, a fine edge and a light shadow. Docked views use the same spacing. Moved the connection indicator to the agent icon and toned down sidebar selections, toolbars and split highlights.
+- Reviewed desktop screenshots and fixed narrow file and web controls, clipped space names with multiple quotas, duplicate Files labels, the experiment search layout and focus indicators.
+- Added macOS sheets for editing session names and tags, renaming machines and opening URLs. The appearance panel uses segmented controls. Existing workbench forms remain available when native panels are unavailable.
+- Passed project rules, TypeScript and Mac packaging, 45 Node tests, 6 Python tests and 119 Rust tests with 28 ignored. Headless tests covered sheet replies and fallback, retained terminals, Space gestures, dock widths, the preview, Dia, Very Happy and phone/tablet layouts. Rendered SwiftUI views offscreen. Interactive native focus and system material were not tested.
+- Verified ad-hoc signature, ZIP integrity and the unpacked app. Outputs are `dist-mobile/releases/0.3.1/Happiest.app`, `dist-mobile/releases/0.3.1/Happiest-macOS.zip` and `dist-mobile/releases/0.3.1/preview.html`. No personal signing identity. Android initialization stopped because the SDK command line tools are missing. No APK was produced.
+
+## 0.3.0 — 2026-12-20
+
+- Redesigned the desktop sidebar, session header and inspectors. Added compact and comfortable layouts, translucent and solid sidebars, system appearance, independent terminal colors, focus mode and the command bar. macOS uses SwiftUI panels and AppKit menus with workbench fallbacks.
+- Space gestures preview intermediate sidebars and commit the terminal on release. Twelve reversals with filled scrollback produced zero stale or delayed frames in the headless fixture and no extra attachment calls or fits.
+- Built-in preview and Dia Browser 1.6.0 support dropped references, image zoom and optional retention for before/after checks. Update the Dia connector, reload the extension and refresh open pages. The offscreen Ghostty VT experiment remains separate from the shipped xterm.js renderer.
+- Verified the rules, TypeScript, production assets, Mac debug bundle, ad-hoc signature and ZIP. Passed 45 Node tests, 6 Python tests and 119 Rust tests with 28 ignored. Headless workbench, mobile layouts, Very Happy, design capture and preview UI passed. Native panel focus and materials still need an interactive Mac check.
+- Mac artifacts are `dist-mobile/releases/0.3.0/Happiest.app` and `dist-mobile/releases/0.3.0/Happiest-macOS.zip`. No personal signing identity was available. Android initialization stopped because the SDK command line tools were missing. No APK was produced.
+
+## 0.2.162 — 2026-12-20
+
+- Recognize Codex shell wrappers, Claude Code version labels, color resets and dim suggestions when checking for an empty CLI prompt. Recheck the pane and composer immediately before pasting, exclude status updates outside the borders and keep submission manual. Failed design sends retain notes and expose a saved instruction for copying.
+- Both preview and Dia Browser 1.5.0 support draggable compact controls, immediate note editing, Enter to save, Option-scroll for parent or child, region capture, global requests and up to three pasted references. The preview uses the originating session when available. Open in Dia remembers the most recent source per origin and path for 30 minutes. Reload the extension and refresh existing tabs after updating.
+- Passed build rules, TypeScript, 119 Rust tests, an additional isolated tmux PTY staging test, 45 JavaScript tests, six Dia mailbox tests, isolated native messaging and headless capture, preview and Space workflows. No test input was sent to existing sessions. Live Dia, native WKWebView focus and actual remote CLI delivery remain unverified.
+- Verified the ad-hoc signed macOS app at `dist-mobile/releases/0.2.162/Happiest.app` and archive at `dist-mobile/releases/0.2.162/Happiest-macOS.zip`. Android SDK initialization failed because command-line tools are missing. No APK was produced.
+
+## 0.2.161 — 2026-12-20
+
+- Dia Browser 1.4.0 can copy a design instruction without filling the terminal. Keep or clear the copied notes after a successful copy. Unchanged notes sent to the same target reuse the saved files. The Mac workbench watches the Dia outbox for new requests and retains polling as a fallback. Reload the extension and refresh existing tabs after updating.
+- In docked and standalone web previews, click the displayed URL to edit it. Clicking the surrounding toolbar space leaves it unchanged.
+- Trackpad releases now commit the sidebar and destination together. Reusing a pane skips redundant measurements when its size, scale and font size are unchanged. Switching only the active Space skips serializing shared workspace data.
+- Headless testing with filled scrollback and 12 direction reversals reduced terminal size calculations from 48 to zero. Each release showed its target in the DOM before the handler returned, with no reattachments or resize calls. Passed 119 Rust tests, 44 JS tests, six multi-window suites, five Dia mailbox tests, isolated native messaging and headless Dia, preview and workbench tests. Live Dia and long-running Mac frame timing were not tested.
+- Verified the ad-hoc signed Mac app at `dist-mobile/releases/0.2.161/Happiest.app` and archive at `dist-mobile/releases/0.2.161/Happiest-macOS.zip`. Android packaging stopped at SDK initialization because command-line tools are missing.
+
 ## 0.2.160 — 2026-12-19
 
 - After a successful copy in preview design mode, keep the notes or clear just the copied items. Clipboard failures retain the notes and expose a selectable instruction.

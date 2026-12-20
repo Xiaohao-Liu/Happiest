@@ -86,8 +86,8 @@ export function fitTerminalPane<S, M>(pane: TerminalPane<S, M>) {
   const size = fit.proposeDimensions();
   if (!size) return;
   const cols = Math.max(size.cols, pane.active.current?.sharedCols ?? 0);
-  if (cols === size.cols) fit.fit();
-  else if (xterm.cols !== cols || xterm.rows !== size.rows) xterm.resize(cols, size.rows);
+  if (Number.isFinite(cols) && Number.isFinite(size.rows) && (xterm.cols !== cols || xterm.rows !== size.rows))
+    xterm.resize(cols, size.rows);
 }
 
 export type SurfaceOptions<S, M> = {
@@ -143,7 +143,19 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
         }, (id, lines) => pane.active.current?.id === id
           ? invoke("terminal_scroll_history", { attachmentId: id, lines }) : Promise.resolve(), () => latest.current.browse(pane));
       }
-      const observer = new ResizeObserver(() => fitTerminalPane(pane));
+      // A retained pane reports zero size while hidden. Preserve its last useful
+      // bounds so revealing an unchanged terminal needs no second layout pass.
+      let width = 0, height = 0, scale = 0, fontSize = 0;
+      const observer = new ResizeObserver(([entry]) => {
+        if (!visibility.current || !entry || pane.terminal.current !== xterm) return;
+        const rect = entry.contentRect;
+        if (!rect.width || !rect.height || (width === rect.width && height === rect.height && scale === devicePixelRatio && fontSize === latest.current.fontSize)) return;
+        width = rect.width;
+        height = rect.height;
+        scale = devicePixelRatio;
+        fontSize = latest.current.fontSize;
+        fitTerminalPane(pane);
+      });
       observer.observe(element);
       const activity = subscribeActivity(() => { xterm.options.cursorBlink = visibility.current && getActivity() === "foreground"; });
       const size = xterm.onResize(({ cols, rows }) => {
@@ -186,7 +198,8 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
     const terminal = pane.terminal.current;
     if (!terminal) return;
     terminal.options.cursorBlink = visible && getActivity() === "foreground";
-    if (visible) fitTerminalPane(pane); else terminal.blur();
+    if (!visible) terminal.blur();
+    else if (!latest.current.mac) fitTerminalPane(pane);
   }, [visible, pane]);
   useEffect(() => {
     const xterm = pane.terminal.current;

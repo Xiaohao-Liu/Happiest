@@ -250,6 +250,7 @@ pub async fn web_preview_design(
             }
             Ok(Value::Null)
         }
+        "source" => Ok(crate::web_preview::preview_source(&app, webview.label()).map(Value::String).unwrap_or_default()),
         "targets" => {
             let owner = owner_workbench(&app, &webview).ok();
             let targets = state.targets.lock().unwrap();
@@ -317,7 +318,12 @@ pub async fn web_preview_design(
                 // null when the page navigated and the script is gone.
                 "read" => evaluate(&view, "globalThis.happiestPreviewDesign?.read() ?? 'null'".into(), 400_000).await,
                 "shot" => {
-                    let item = item.ok_or("没有选中的网页元素。")?;
+                    let item = match item {
+                        Some(id) => id.to_string(),
+                        None => serde_json::to_string(batch.as_ref().and_then(Value::as_str)
+                            .filter(|key| key.len() <= 80).ok_or("没有选中的网页元素。")?)
+                            .map_err(|_| native_error())?,
+                    };
                     let measured = evaluate(&view, format!("globalThis.happiestPreviewDesign?.measure({item}) ?? 'null'"), 512).await?;
                     let shot = match serde_json::from_value::<ViewRect>(measured) {
                         Ok(rect) => snapshot(&view, rect).await,

@@ -18,6 +18,7 @@
   }
   outlineStyle(outline);
   root.append(annotations, outline);
+  // Delivery and target selection live in the trusted local overlay.
   let markers = [];
   let frame = 0;
   let clicked = null;
@@ -58,6 +59,7 @@
     place(outline, element.getBoundingClientRect());
   }
   function locate(selector) {
+    if (selector.startsWith("@region(")) return capture.region(selector);
     try {
       const matches = document.querySelectorAll(selector);
       return matches.length === 1 && !host.contains(matches[0]) ? matches[0] : null;
@@ -97,7 +99,7 @@
   }
   state.anchors = () => {
     if (!host.isConnected) return "null";
-    const result = JSON.stringify({ anchors: drawMarkers(), clicked });
+    const result = JSON.stringify({ anchors: drawMarkers(), hovered: markers.find(m => m.pin.matches(':hover'))?.key, clicked });
     clicked = null;
     return result;
   };
@@ -140,14 +142,8 @@
     return state.annotations({ marks: [] });
   };
   const isPicking = () => state.picking && host.isConnected;
-  const onMove = (event) => { if (isPicking()) highlight(elementAt(event)); };
   const onLeave = (event) => { if (!event.relatedTarget) highlight(null); };
-  const pick = (event) => {
-    if (!isPicking() || !event.isTrusted || !event.isPrimary || event.button !== 0) return;
-    const element = elementAt(event);
-    if (!element) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
+  const gestures = capture.gestures(isPicking, elementAt, highlight, (element) => {
     if (state.queue.length >= 20) return;
     const id = state.next++;
     const item = capture.capture(element);
@@ -155,21 +151,7 @@
     if (state.elements.size > 60) state.elements.delete(state.elements.keys().next().value);
     state.queue.push({ id, ...item });
     state.stop();
-    // Selection happens on press. Consume the rest of that press without blocking the next click.
-    const tail = new AbortController();
-    const options = { capture: true, signal: tail.signal };
-    for (const type of ["pointerup", "mouseup", "click"]) {
-      window.addEventListener(type, (release) => {
-        if (!release.isTrusted || release.button !== 0 || (type === "click" && !release.detail)) return;
-        release.preventDefault();
-        release.stopImmediatePropagation();
-        if (type === "click") tail.abort();
-      }, options);
-    }
-    for (const type of ["pointerdown", "pointercancel", "blur"]) {
-      window.addEventListener(type, () => tail.abort(), options);
-    }
-  };
+  });
   const block = (event) => { if (isPicking() && elementAt(event)) { event.preventDefault(); event.stopImmediatePropagation(); } };
   const onKey = (event) => {
     if (event.key !== "Escape" || !isPicking()) return;
@@ -182,9 +164,8 @@
   state.stop = () => {
     state.picking = false;
     highlight(null);
-    window.removeEventListener("pointermove", onMove, true);
+    gestures(false);
     window.removeEventListener("pointerout", onLeave, true);
-    window.removeEventListener("pointerdown", pick, true);
     window.removeEventListener("blur", onBlur);
     for (const type of types) window.removeEventListener(type, block, true);
     window.removeEventListener("keydown", onKey, true);
@@ -196,9 +177,8 @@
     state.queue.length = 0;
     state.picking = true;
     mount();
-    window.addEventListener("pointermove", onMove, true);
+    gestures(true);
     window.addEventListener("pointerout", onLeave, true);
-    window.addEventListener("pointerdown", pick, true);
     window.addEventListener("blur", onBlur);
     for (const type of types) window.addEventListener(type, block, true);
     window.addEventListener("keydown", onKey, true);
@@ -207,7 +187,7 @@
   state.read = () => JSON.stringify({ items: state.queue.splice(0), picking: isPicking() });
   // Brings one picked element on screen, hides the outline and returns its rect in view points for the snapshot.
   state.measure = (id) => {
-    const element = state.elements.get(id);
+    const element = typeof id === "string" ? markers.find(m => m.key === id)?.element : state.elements.get(id);
     if (!element?.isConnected) return "null";
     highlight(null);
     let rect = capture.viewRect(element.getBoundingClientRect(), viewport());

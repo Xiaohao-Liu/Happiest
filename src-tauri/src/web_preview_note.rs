@@ -24,6 +24,8 @@ pub struct Input {
     pub note: String,
     pub dark: bool,
     pub language: String,
+    // Only the owning app WebView supplies this model. It is never sent to the webpage.
+    pub controls: Option<serde_json::Value>,
 }
 
 struct Note {
@@ -85,13 +87,15 @@ pub fn layout(
     let mut input = input;
     let (position, size) = bounds.logical()?;
     let state = app.state::<PreviewNotes>();
-    let changed = {
+    let (changed, focus) = {
         let mut notes = state.0.lock().unwrap();
+        let focus = input.number > 0 && notes.get(&label).is_none_or(|old| old.input.key != input.key);
         let changed = notes.get(&label).is_none_or(|old| {
             old.input.key != input.key
                 || old.input.dark != input.dark
                 || old.input.number != input.number
                 || old.input.language != input.language
+                || old.input.controls != input.controls
         });
         if let Some(old) = notes.get(&label).filter(|old| old.input.key == input.key) {
             input.note.clone_from(&old.input.note);
@@ -104,7 +108,7 @@ pub fn layout(
                 input: input.clone(),
             },
         );
-        changed
+        (changed, focus)
     };
     if let Some(view) = app.get_webview(&label) {
         view.set_bounds(Rect {
@@ -113,8 +117,10 @@ pub fn layout(
         })
         .map_err(preview_error)?;
         view.show().map_err(preview_error)?;
-        if changed {
+        if focus {
             view.set_focus().map_err(preview_error)?;
+        }
+        if changed {
             let _ = view.emit_to(EventTarget::webview(&label), "preview-note-state", input);
         }
         return Ok(());
@@ -137,7 +143,9 @@ pub fn layout(
         .add_child(builder, position, size)
         .map_err(preview_error)?;
     round_preview_note(&view)?;
-    view.set_focus().map_err(preview_error)?;
+    if focus {
+        view.set_focus().map_err(preview_error)?;
+    }
     Ok(())
 }
 
@@ -156,17 +164,56 @@ pub fn editor_action(
     if action == "note_state" {
         return serde_json::to_value(&note.input).map_err(|_| "无法读取批注。".into());
     }
-    if key != Some(&note.input.key) || !matches!(action, "note_edit" | "note_close" | "note_delete")
-    {
+    if key != Some(&note.input.key) || !accepts_action(&note.input, action) {
         return Err("批注操作无效。".into());
     }
     if action == "note_edit" {
         note.input.note = text.unwrap_or_default().chars().take(600).collect();
     }
     let owner = note.owner.clone();
-    let payload = serde_json::json!({ "id": note.preview, "key": note.input.key, "action": action, "note": note.input.note });
+    let payload = serde_json::json!({
+        "id": note.preview, "key": note.input.key, "action": action,
+        "note": note.input.note, "value": text,
+    });
     drop(notes);
     app.emit_to(EventTarget::webview(&owner), "preview-note-change", payload)
         .map_err(preview_error)?;
     Ok(serde_json::Value::Null)
+}
+
+fn accepts_action(input: &Input, action: &str) -> bool {
+    match action {
+        "note_close" | "note_delete" | "note_edit" => input.number > 0,
+        "note_size" | "note_move" => true,
+        "note_pick" | "note_missing" | "note_overview" | "note_target" | "note_retain" | "note_keep"
+        | "note_clear" | "note_send" | "note_copy" | "note_reload" => input.controls.is_some(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toolbar_only_forwards_known_intents_to_its_owner() {
+        let mut input = Input {
+            key: "toolbar".into(),
+            number: 0,
+            selector: String::new(),
+            note: String::new(),
+            dark: false,
+            language: "en".into(),
+            controls: Some(serde_json::json!({})),
+        };
+        assert!(accepts_action(&input, "note_send"));
+        assert!(accepts_action(&input, "note_copy"));
+        for action in ["send", "copy", "targets", "done", "note_edit", "note_delete"] {
+            assert!(!accepts_action(&input, action));
+        }
+        input.number = 1;
+        input.controls = None;
+        assert!(accepts_action(&input, "note_edit"));
+        assert!(!accepts_action(&input, "note_send"));
+    }
 }

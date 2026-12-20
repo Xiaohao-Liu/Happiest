@@ -210,7 +210,7 @@ fn composer_matches(screen: &str, agent: Agent, expected: &str, command_len: usi
     let [x, y, width, "0", "0", activity] = metadata.as_slice() else {
         return false;
     };
-    if *activity == "running" || width.parse::<usize>().unwrap_or(0) <= command_len + 2 {
+    if matches!(*activity, "running" | "waiting") || width.parse::<usize>().unwrap_or(0) <= command_len + 2 {
         return false;
     }
     let Ok(x) = x.parse::<usize>() else {
@@ -225,39 +225,70 @@ fn composer_matches(screen: &str, agent: Agent, expected: &str, command_len: usi
     input_matches(screen, y, agent, expected)
 }
 
+// Accept color resets around the prompt, but require every visible suggestion
+// character to be dim. A cursor moved to the start of a draft is not empty.
+fn empty_prompt(row: &str, agent: Agent) -> bool {
+    let mut rest = row;
+    let (mut bold, mut dim, mut column, mut suggestion) = (false, false, 0, false);
+    while !rest.is_empty() {
+        if let Some(sgr) = rest.strip_prefix("\x1b[") {
+            let Some((params, tail)) = sgr.split_once('m') else { return false };
+            rest = tail;
+            let mut codes = params.split(';');
+            while let Some(code) = codes.next() {
+                match code {
+                    "" | "0" | "22" => { bold = false; dim = false; }
+                    "1" => bold = true,
+                    "2" => dim = true,
+                    "38" | "48" => {
+                        let count = match codes.next() { Some("5") => 1, Some("2") => 3, _ => return false };
+                        for _ in 0..count {
+                            if codes.next().and_then(|n| n.parse::<u8>().ok()).is_none() { return false; }
+                        }
+                    }
+                    _ if code.parse::<u8>().is_ok() => {}
+                    _ => return false,
+                }
+            }
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        rest = &rest[ch.len_utf8()..];
+        match column {
+            0 if agent == Agent::Codex && bold && ch == '›' => {}
+            0 if agent == Agent::Claude && ch == '❯' => {}
+            1 if matches!(ch, ' ' | '\u{a0}') => {}
+            2.. if dim => suggestion |= !ch.is_whitespace(),
+            _ => return false,
+        }
+        column += 1;
+    }
+    column >= 2 && (suggestion || (column == 2 && agent == Agent::Claude))
+}
+
 pub(super) fn input_matches(screen: &str, y: usize, agent: Agent, expected: &str) -> bool {
     let rows: Vec<_> = screen.lines().collect();
     let Some(row) = rows.get(y) else { return false };
-    let input = plain(row);
-    match agent {
-        Agent::Claude => {
-            let border = |row: Option<&&str>| {
-                row.is_some_and(|row| {
-                    let text = plain(row);
-                    text.len() > 12 && text.trim().chars().all(|ch| ch == '─')
-                })
-            };
-            border(y.checked_sub(1).and_then(|index| rows.get(index)))
-                && border(rows.get(y + 1))
-                && input.strip_prefix('❯').is_some_and(|content| {
-                    content
-                        .strip_prefix([' ', '\u{a0}'])
-                        .is_some_and(|content| content.trim_end() == expected)
-                })
+    if agent == Agent::Claude {
+        let border = |row: &&str| {
+            let text = plain(row);
+            text.trim().chars().count() >= 5 && text.trim().chars().all(|ch| ch == '─')
+        };
+        if !y.checked_sub(1).and_then(|i| rows.get(i)).is_some_and(border)
+            || !rows.get(y + 1).is_some_and(border) {
+            return false;
         }
-        Agent::Codex => {
-            let Some(content) = input.strip_prefix("› ") else {
-                return false;
-            };
-            if expected.is_empty() {
-                // The real placeholder is dim; a draft beginning at column 2 remains normal text.
-                row.starts_with("\x1b[1m›\x1b[0m \x1b[2m") && !content.trim().is_empty()
-            } else {
-                content.trim_end() == expected
-            }
-        }
-        Agent::Antigravity => false,
     }
+    if expected.is_empty() {
+        return empty_prompt(row, agent);
+    }
+    let input = plain(row);
+    let content = match agent {
+        Agent::Claude => input.strip_prefix('❯').and_then(|rest| rest.strip_prefix([' ', '\u{a0}'])),
+        Agent::Codex => input.strip_prefix("› "),
+        Agent::Antigravity => None,
+    };
+    content.is_some_and(|value| value.trim_end() == expected)
 }
 
 #[cfg(test)]

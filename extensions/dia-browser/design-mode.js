@@ -25,7 +25,7 @@
       border: 1px solid light-dark(#e1dee9, #36344a); border-radius: 9px; background: light-dark(#fff, #22212c);
       color: light-dark(#1d1b26, #ece9f6); box-shadow: 0 8px 24px #0003; }
     .tray { top: 12px; left: 50%; translate: -50% 0; width: min(450px, calc(100vw - 24px)); max-height: min(48vh, 320px); overflow: auto; }
-    .editor { width: min(220px, calc(100vw - 12px)); height: 113px; padding: 6px; gap: 5px; z-index: 3; }
+    .editor { padding: 6px; gap: 5px; z-index: 3; }
     .editor[hidden] { display: none; }
     .editor header { padding: 0; border: 0; gap: 5px; }
     .editor code { flex: 1; min-width: 0; }
@@ -62,20 +62,60 @@
     .option[data-active] { background: light-dark(#f0eff6, #2d2b3a); }
     .option[aria-selected=true] { color: light-dark(#5b3fc4, #c4b2ff); font-weight: 650; }
     .empty, .status { margin: 0; padding: 8px 10px; color: light-dark(#5d5970, #a9a4bd); font-size: 12px; }
-    .status:empty { display: none; }
+    .choice { display: flex; gap: 6px; padding: 0 10px 8px; }
+    .manual { margin: 0 10px 8px; padding: 4px; min-width: 0; }
+    .comparison[hidden], .compare[hidden], .choice[hidden], .status:empty { display: none; }
+    .tray.folded { flex-flow:row wrap; align-items:center; width:min(450px, calc(100vw - 16px)); gap:4px; padding:6px; }
+    .tray.folded > :is(.brief,ol,.empty,.checks,.comparison) { display:none; }
+    .tray.folded header, .tray.folded footer, .tray.folded .targets { display:contents; }
+    .tray.folded header strong { flex:none; font-size:0; padding:3px 1px; }
+    .tray.folded header strong::after { content:"⠿"; font-size:16px; }
+    .tray.folded button, .editor .quick button { padding:4px 7px; min-height:28px; white-space:nowrap; font-size:12px; }
+    .tray.folded button:hover:not(:disabled), .editor button:hover:not(:disabled) { border-color:currentColor; }
+    .tray.folded .target { min-width:0; flex:1 1 76px; align-items:center; }
+    .tray.folded .target .context { display:none; }
+    .tray.folded .target::after { content:"⌄"; margin-left:auto; }
+    .tray.folded .menu, .tray.folded .status, .tray.folded .manual, .tray.folded .choice { order:3; flex:1 0 100%; min-width:0; margin:0; padding:4px; }
+    .tray.folded .close { order:2; }
+    .tray.folded .missing { order:3; flex:1 0 100%; border:0; text-align:left; background:transparent; }
+    .tray:not(.folded) .missing { display:none; }
+    .tray:not(.folded) .quick-retain { display:none; }
+    .editor { height:146px; width:min(302px, calc(100vw - 12px)); }
+    .quick { display:flex; gap:4px; align-items:center; }
+    .quick .note-target { min-width:0; flex:1; text-overflow:ellipsis; overflow:hidden; text-align:left; }
+    .quick .note-send, .tray.folded .send { background:light-dark(#5941aa,#c7b6ff); color:light-dark(#fff,#20173a); }
+    @media (max-width:410px) { .tray.folded .target { order:-1; flex-basis:100%; } .tray.folded .send { margin-left:auto; } }
+    @media (max-width:250px) { .editor .quick { flex-wrap:wrap; } .quick .note-target { flex-basis:100%; } .editor { height:178px; } }
+    .tray header { cursor:default }
+    .brief { display:flex; padding:4px 8px; gap:4px; align-items:center }
+    .brief textarea { min-height:36px; font-size:12px }
+    .comparison, .checks { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:4px 8px; }
+    .comparison span { flex:1; min-width:0; text-align:center; }
+    .comparison img { display:block; width:100%; height:auto; max-height:24vh; }
+    .checks input { width:auto; vertical-align:middle; }
+    .brief button { padding:2px }
+    .status { overflow-wrap:anywhere }
   </style>
   <div class="outline"></div><div class="marks"></div>
   <section class="editor" hidden><header><span class="number"></span><code></code>
     <button type="button" class="note-delete">×</button><button type="button" class="note-close">−</button></header>
     <textarea maxlength="600"></textarea>
+    <div class="quick"><button class="note-target"></button><button class="note-copy"></button><button class="primary note-send"></button></div>
   </section>
-  <section class="tray" role="dialog">
-    <header><strong></strong><button type="button" class="pick" aria-pressed="true"></button><button type="button" class="close"></button></header>
+  <section class="tray folded" role="dialog">
+    <header><strong></strong><button class="fold" type="button">⌄</button><button type="button" class="pick" aria-pressed="true"></button><button type="button" class="close"></button></header>
+    <div class="brief"><textarea maxlength="600"></textarea></div>
     <ol></ol><p class="empty"></p>
+    <div class="checks"><label><input class="retain" type="checkbox"></label><button class="compare"></button></div>
+    <div class="comparison" hidden></div>
     <footer><div class="targets"><button type="button" class="target" aria-expanded="false"></button>
       <div class="menu" hidden><input class="search" role="combobox" aria-expanded="true" aria-autocomplete="list"><div class="options" role="listbox"></div></div></div>
+      <button type="button" class="quick-retain"></button><button type="button" class="copy"></button>
       <button type="button" class="primary send"></button></footer>
+    <button type="button" class="missing" hidden></button>
     <p class="status" role="status" aria-live="polite"></p>
+    <div class="choice" hidden><button type="button" class="keep"></button><button type="button" class="clear-copied"></button></div>
+    <input class="manual" readonly hidden>
   </section>`;
   const $ = (selector) => root.querySelector(selector);
   const outline = $('.outline'), editor = $('.editor'), note = $('.editor textarea'), marks = $('.marks'), list = $('ol'), empty = $('.empty'), status = $('.status');
@@ -83,7 +123,15 @@
   $('header strong').textContent = t('设计模式', 'Design mode');
   $('.tray').setAttribute('aria-label', t('设计模式', 'Design mode'));
   $('.close').textContent = t('关闭', 'Close');
-  sendButton.textContent = t('发送批注', 'Send notes');
+  $('.copy').title = $('.note-copy').title = t('复制指令', 'Copy instruction');
+  $('.note-copy').textContent = t('复制', 'Copy');
+  $('.quick-retain').textContent = t('保留', 'Keep');
+  $('.quick-retain').title = t('发送后保留以对比', 'Keep after sending');
+  $('.quick-retain').onclick = () => { $('.retain').click(); };
+  $('.retain').onchange = () => $('.quick-retain').setAttribute('aria-pressed', String($('.retain').checked));
+  $('.keep').textContent = t('保留批注', 'Keep notes');
+  $('.clear-copied').textContent = t('清空已复制的批注', 'Clear copied notes');
+  $('.manual').setAttribute('aria-label', t('批注指令', 'Annotation instruction'));
   note.placeholder = t('这里要怎么改？', 'What should change here?');
   note.setAttribute('aria-label', t('批注', 'Annotation'));
   $('.note-delete').setAttribute('aria-label', t('删除批注', 'Delete annotation'));
@@ -92,6 +140,104 @@
   search.setAttribute('aria-label', t('搜索目标会话', 'Search target sessions'));
   options.setAttribute('aria-label', t('会话', 'Sessions'));
 
+  let prepared = null;
+  function invalidate() {
+    prepared = null;
+    $('.choice').hidden = $('.manual').hidden = true;
+    status.textContent = '';
+  }
+  const tray = $('.tray'), brief = $('.brief textarea');
+  capture.draggable(tray, $('.tray strong'));
+  const hint = t('点击或拖框，⌥ 滚轮切换层级', 'Click or drag a region · ⌥ scroll for parent/child');
+  pickButton.title = hint;
+  brief.placeholder = t('全局要求 · 拖入或 ⌘V 粘贴参考图', 'Global request · Drop or ⌘V');
+  brief.setAttribute('aria-label', brief.placeholder);
+  $('.fold').title = t('批注总览', 'Annotation overview');
+  $('.fold').setAttribute('aria-label', $('.fold').title);
+  $('.fold').setAttribute('aria-expanded', 'false');
+  $('.fold').onclick = () => {
+    const folded = tray.classList.toggle('folded');
+    $('.fold').setAttribute('aria-expanded', String(!folded));
+    render();
+    if (folded) openMenu(false);
+    else void loadTargets();
+  };
+  let references = [];
+  const batch = () => [...(brief.value.trim() ? [capture.extra('@global', brief.value)] : []), ...references, ...items];
+  brief.oninput = () => {
+    globalThis.happiestDesignPending = batch().length;
+    invalidate();
+    updateSend();
+    clearTimeout(render.pending);
+    render.pending = setTimeout(() => { render.pending = 0; save(); }, 250);
+  };
+  $('.checks label').append(t('发送后保留以对比', 'Keep after sending'));
+  $('.compare').textContent = t('对比当前效果', 'Compare now');
+  function viewImage(item, after) {
+    const box = $('.comparison');
+    box.hidden = false;
+    box.replaceChildren();
+    function add(src, title) {
+      const span = element('span', '', title);
+      span.prepend(Object.assign(document.createElement('img'), { src, alt: title }));
+      box.append(span);
+    }
+    add(item.shot, after ? t('修改前', 'Before') : t('参考图', 'Reference'));
+    if (after) add(after, t('当前', 'Now'));
+    const close = element('button', '', '×');
+    close.onclick = () => box.hidden = true;
+    box.append(close);
+  }
+  $('.compare').onclick = async () => {
+    const item = selected ?? items[0];
+    const target = item && locate(item);
+    if (!item?.shot || !target || busy || pendingShots) {
+      status.textContent = t('请重新选择原元素。', 'Pick the original element again.');
+      return;
+    }
+    pendingShots++;
+    updateSend();
+    host.style.opacity = '0';
+    try {
+      target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const after = await send({ type: 'design-shot', rect: target.getBoundingClientRect().toJSON(), scale: devicePixelRatio });
+      if (typeof after !== 'string' || !after.startsWith('data:image/')) throw Error();
+      if (items.includes(item)) viewImage(item, after);
+    } catch { status.textContent = t('无法获取当前效果。', 'Could not capture this element.'); }
+    finally { pendingShots--; host.style.opacity = ''; render(); }
+  };
+  $('.brief').ondragover = event => event.preventDefault();
+  $('.brief').ondrop = brief.onpaste = async event => {
+    const images = Array.from((event.clipboardData ?? event.dataTransfer).files).filter(file => file.type.startsWith('image/'));
+    if (!images.length || busy) return;
+    event.preventDefault();
+    invalidate();
+    pendingShots++;
+    updateSend();
+    try {
+      for (const file of images) {
+        if (references.length >= 3 || batch().length >= 20) throw Error();
+        references.push(capture.extra('@reference', '', await capture.reference(file)));
+      }
+    } catch { status.textContent = t('请使用较小的图片，最多 3 张，总计最多 20 项。', 'Use smaller images, up to 3 references and 20 items total.'); }
+    finally { pendingShots--; render(); save(); }
+  };
+  function renderReferences() {
+    $('.brief').querySelectorAll('button').forEach(button => button.remove());
+    references.forEach(ref => {
+      const remove = document.createElement('button');
+      remove.disabled = busy;
+      remove.title = t('移除参考图', 'Remove reference');
+      const view = element('button', '', '');
+      view.append(Object.assign(document.createElement('img'), { src: ref.shot, alt: t('查看参考图', 'View reference') }));
+      view.onclick = () => viewImage(ref);
+      $('.brief').append(view);
+      remove.textContent = '×';
+      remove.onclick = () => { $('.comparison').hidden = true; references = references.filter(r => r !== ref); invalidate(); save(); render(); };
+      $('.brief').append(remove);
+    });
+  }
   let items = [];
   let picking = true;
   let editing = null;
@@ -105,16 +251,36 @@
   let chosen = '';
   let active = 0;
 
-  const save = () => { globalThis.happiestDesignPending = items.length; return send({ type: 'design-save', url: location.href, items }).catch(() => {}); };
+  const save = () => { const all = batch(); globalThis.happiestDesignPending = all.length; return send({ type: 'design-save', url: location.href, items: all }).catch(() => {}); };
   function updateSend() {
-    sendButton.disabled = busy || pendingShots > 0 || !items.length || !chosen || items.some((item) => !item.note.trim());
+    const count = batch().length;
+    const missing = items.findIndex(item => !item.note.trim());
+    const pending = missing !== -1;
+    $('.missing').hidden = !pending || items[missing] === editing;
+    $('.missing').textContent = t('补写批注', 'Finish note') + ' #' + (missing + 1) + ' →';
+    $('.note-copy').disabled = $('.note-send').disabled = $('.copy').disabled = sendButton.disabled =
+      busy || !menu.hidden || pendingShots > 0 || !count || count > 20 || !chosen || pending;
+    const label = t('发送全部', 'Send all') + (count ? ' · ' + count : '');
+    sendButton.textContent = $('.note-send').textContent = label;
+    sendButton.title = $('.note-send').title = pending ? t('请先填写所有批注', 'Finish all notes first')
+      : pendingShots ? t('正在截图…', 'Capturing…') : !chosen ? t('请选择目标会话', 'Choose a target session') : label;
   }
   function render() {
+    const folded = tray.classList.contains('folded');
+    $('.quick-retain').setAttribute('aria-pressed', String($('.retain').checked));
+    $('.quick-retain').disabled = $('.retain').disabled = busy;
+    $('.copy').textContent = folded ? t('复制', 'Copy') : $('.copy').title;
+    $('.fold').textContent = folded ? t('总览', 'Notes') : '⌃';
+    $('.close').textContent = folded ? '×' : t('关闭', 'Close');
+    $('.close').setAttribute('aria-label', t('关闭设计模式', 'Close design mode'));
+    $('.compare').hidden = !(selected ?? items[0])?.shot;
+    brief.disabled = busy || (!brief.value && items.length + references.length >= 20);
+    renderReferences();
     pickButton.disabled = note.disabled = $('.note-delete').disabled = $('.close').disabled = busy;
-    pickButton.textContent = picking ? t('选择中', 'Picking') : t('选择元素', 'Pick element');
+    pickButton.textContent = picking ? t('选择中', 'Picking') : folded ? t('选择', 'Pick') : t('选择元素', 'Pick element');
     pickButton.setAttribute('aria-pressed', String(picking));
     $('header strong').textContent = t('批注', 'Annotations') + (items.length ? ' ' + items.length : '');
-    empty.textContent = items.length ? '' : t('点击网页元素添加批注。', 'Click an element to add a note.');
+    empty.textContent = items.length ? '' : hint;
     empty.hidden = items.length > 0;
     updateSend();
     renderTarget();
@@ -140,6 +306,7 @@
   }
 
   function locate(item) {
+    if (item.tag === '@region') return capture.region(item.selector);
     const original = elements.get(item);
     if (original?.isConnected) return original;
     try {
@@ -175,6 +342,7 @@
         markerViews.set(item, { box, pin });
       }
       const { box, pin } = markerViews.get(item);
+      pin.title = item.note || item.selector;
       box.toggleAttribute('data-active', item === selected);
       pin.textContent = String(index + 1);
       pin.setAttribute('aria-label', t('打开批注 ', 'Open annotation ') + (index + 1));
@@ -189,13 +357,19 @@
     });
     editor.hidden = !editing || (foundEditorTarget && !editingRect);
     if (editor.hidden) return;
-    const noteWidth = Math.min(width - 12, 220);
+    const noteWidth = Math.min(width - 12, 302);
     const x = editingRect?.left ?? left;
     const right = editingRect?.right ?? left;
     const noteLeft = left + width - right >= noteWidth + 8 ? right + 8 : x - left >= noteWidth + 8 ? x - noteWidth - 8 : left + width - noteWidth - 6;
     editor.style.width = noteWidth + 'px';
     editor.style.left = Math.max(left + 4, noteLeft) + 'px';
-    editor.style.top = Math.max(top + 4, Math.min(editingRect?.top ?? $('.tray').getBoundingClientRect().bottom + 8, top + height - 117)) + 'px';
+    const bar = tray.getBoundingClientRect();
+    let y = Math.max(top + 4, Math.min(editingRect?.top ?? bar.bottom + 8, top + height - editor.offsetHeight - 4));
+    if (noteLeft < bar.right && noteLeft + noteWidth > bar.left && y < bar.bottom && y + editor.offsetHeight > bar.top) {
+      if (bar.bottom + editor.offsetHeight + 12 < height + top) y = bar.bottom + 8;
+      else if (bar.top - editor.offsetHeight > top + 12) y = bar.top - editor.offsetHeight - 8;
+    }
+    editor.style.top = y + 'px';
   }
 
   function scheduleAnnotations() {
@@ -214,17 +388,30 @@
     render();
     note.focus({ preventScroll: true });
   }
-  function closeNote() { editing = null; positionAnnotations(); }
+  function closeNote() { editing = null; updateSend(); positionAnnotations(); }
+  $('.missing').onclick = () => {
+    const item = items.find(item => !item.note.trim());
+    if (!item) return;
+    picking = false;
+    highlight(null);
+    openNote(item, true);
+  };
   note.addEventListener('input', () => {
     if (!editing) return;
+    invalidate();
     editing.note = note.value;
     updateSend();
     renderOverview();
     render.pending ||= setTimeout(() => { render.pending = 0; save(); }, 250);
   });
-  note.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !event.isComposing) closeNote(); });
+  note.addEventListener('keydown', (event) => { if (!event.isComposing && event.keyCode !== 229 && (event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey))) {
+      event.preventDefault(); event.stopPropagation();
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void deliver(false);
+      else { closeNote(); save(); }
+    } });
   $('.note-close').addEventListener('click', closeNote);
   $('.note-delete').addEventListener('click', () => {
+    invalidate();
     items = items.filter((item) => item !== editing);
     selected = editing = null;
     save();
@@ -237,7 +424,9 @@
     const selected = targets.find((item) => item.key === chosen);
     targetButton.replaceChildren(element('span', '', selected ? selected.title : t('选择会话', 'Choose a session')), ...(selected ? [element('span', 'context', context(selected))] : []));
     targetButton.setAttribute('aria-label', t('目标会话', 'Target session') + (selected ? ': ' + selected.title : ''));
-    targetButton.disabled = busy;
+    targetButton.disabled = $('.note-target').disabled = busy;
+    $('.note-target').textContent = selected?.title || t('选择会话', 'Choose session');
+    targetButton.title = $('.note-target').title = selected ? [selected.title, context(selected)].filter(Boolean).join(' · ') : t('选择会话', 'Choose session');
   }
   function visibleTargets() { return targetSections(targets, search.value).flatMap((space) => space.groups.flatMap((group) => group.items)); }
   function renderOptions() {
@@ -272,14 +461,16 @@
   function openMenu(open) {
     menu.hidden = !open;
     targetButton.setAttribute('aria-expanded', String(open));
+    updateSend();
     if (!open) return;
     search.value = '';
     active = Math.max(0, visibleTargets().findIndex((item) => item.key === chosen));
     renderOptions();
     search.focus();
   }
-  function choose(key) { chosen = key; openMenu(false); render(); }
-  targetButton.addEventListener('click', () => openMenu(menu.hidden));
+  function choose(key) { if (key !== chosen) invalidate(); chosen = key; openMenu(false); render(); }
+  targetButton.addEventListener('click', () => { if (!targets.length) void loadTargets(); openMenu(menu.hidden); });
+  $('.note-target').onclick = () => { closeNote(); targetButton.click(); };
   search.addEventListener('input', () => { active = 0; renderOptions(); });
   search.addEventListener('keydown', (event) => {
     event.stopPropagation();
@@ -313,23 +504,23 @@
     const captured = capture.capture(target);
     const existing = items.find((item) => item.selector === captured.selector);
     if (existing) { openNote(existing); return; }
-    if (items.length >= 20) return;
+    if (batch().length >= 20) { status.textContent = t('最多 20 项。', 'Up to 20 items.'); return; }
     const item = { ...captured, shot: null, note: '' };
     elements.set(item, target);
+    invalidate();
     items.push(item);
-    selected = item;
-    editing = null;
+    openNote(item);
     pendingShots++;
     save();
     shots = shots.then(async () => {
-      host.style.visibility = 'hidden';
+      host.style.opacity = '0';
       try {
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const shot = await send({ type: 'design-shot', rect: target.getBoundingClientRect().toJSON(), scale: devicePixelRatio });
         item.shot = typeof shot === 'string' ? shot : null;
       } catch { /* A text note can still be sent on its own. */ }
       finally {
-        host.style.visibility = '';
+        host.style.opacity = '';
         pendingShots--;
         save();
         if (host.isConnected) render();
@@ -337,24 +528,18 @@
     });
   }
 
-  const onMove = (event) => { if (picking) highlight(elementAt(event)); };
-  const onClick = (event) => {
-    if (!picking || !event.isTrusted || event.button !== 0) return;
-    const element = elementAt(event);
-    if (!element) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
+  const gestures = capture.gestures(() => picking && host.isConnected, elementAt, highlight, element => {
     picking = false;
     highlight(null);
     pick(element);
     render();
-  };
+  });
   const block = (event) => { if (picking && elementAt(event)) { event.preventDefault(); event.stopImmediatePropagation(); } };
   const onKey = (event) => { if (event.key === 'Escape' && picking && !inside(event.target)) { event.preventDefault(); picking = false; highlight(null); render(); } };
   // One listener per page, shared by later injections: it warns while unsent requests exist.
   const onUnload = (event) => { if (globalThis.happiestDesignPending > 0) { event.preventDefault(); event.returnValue = ''; } };
-  document.addEventListener('mousemove', onMove, true);
-  document.addEventListener('click', onClick, true);
+  gestures(true);
+
   for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick']) document.addEventListener(type, block, true);
   document.addEventListener('keydown', onKey, true);
   window.addEventListener('scroll', scheduleAnnotations, true);
@@ -363,43 +548,100 @@
   visualViewport?.addEventListener('scroll', scheduleAnnotations);
   if (!globalThis.happiestDesignUnload) { globalThis.happiestDesignUnload = true; window.addEventListener('beforeunload', onUnload); }
 
-  pickButton.addEventListener('click', () => { picking = !picking; highlight(null); render(); });
+  pickButton.addEventListener('click', () => { picking = !picking; gestures(true); closeNote(); highlight(null); render(); });
   $('.close').addEventListener('click', () => stop());
-  sendButton.addEventListener('click', async () => {
-    if (busy || !items.length) return;
+  function clearNotes() {
+    $('.comparison').hidden = true;
+    items = []; references = []; brief.value = '';
+    selected = editing = null;
+    invalidate();
+    save();
+    render();
+  }
+  $('.keep').addEventListener('click', () => { $('.choice').hidden = true; });
+  $('.clear-copied').addEventListener('click', () => {
+    if (busy || $('.choice').hidden) return;
+    clearNotes();
+    status.textContent = t('已清空批注。', 'Notes cleared.');
+  });
+  $('.manual').addEventListener('focus', event => event.target.select());
+
+  async function deliver(copy) {
+    if (busy || sendButton.disabled) return;
     busy = true;
     picking = false;
+    editing = null;
+    openMenu(false);
+    $('.choice').hidden = $('.manual').hidden = true;
     render();
-    status.textContent = t('正在发送…', 'Sending…');
+    status.textContent = copy ? t('正在复制…', 'Copying…') : t('正在发送…', 'Sending…');
     try {
       const page = { url: location.href, title: document.title.slice(0, 200) };
-      const reply = await send({ type: 'design-send', target: chosen, page, items });
-      if (!reply?.ok) throw new Error(reply?.error || t('发送失败。', 'Could not send.'));
-      items = [];
-      selected = null;
-      save();
-      globalThis.happiestDesignPending = 0;
-      status.textContent = t('已填入目标会话，在终端按回车提交。', 'Notes filled into the target terminal. Press Enter there to submit.');
+      const target = chosen;
+      const saved = prepared?.target === target && prepared.url === page.url ? prepared.result : null;
+      const request = preparedId => send({ type: copy ? 'design-copy' : 'design-send', target, page,
+        ...(preparedId ? { preparedId } : { items: batch() }) });
+      let reply = copy && saved ? { ok: true, result: saved } : await request(saved?.preparedId);
+      // Only retry an explicit cache miss, never an uncertain paste.
+      if (reply?.result?.expired && saved) reply = await request();
+      const result = reply?.result;
+      if (result?.instruction && result.preparedId) prepared = { target, url: page.url, result };
+      if (!reply?.ok && result?.instruction) {
+        $('.manual').value = result.instruction;
+        $('.manual').hidden = false;
+      }
+      if (!reply?.ok || result?.expired) throw new Error(reply?.error || t('交付失败，请重试。', 'Delivery failed. Please retry.'));
+      const warning = result?.omittedShots ? t(' 部分截图过大，仅保留了文字。', ' Oversized screenshots were omitted.') : '';
+      if (copy) {
+        if (!result?.instruction) throw new Error(t('请更新 Happiest。', 'Update Happiest to copy instructions.'));
+        try {
+          await navigator.clipboard.writeText(result.instruction);
+          $('.clear-copied').textContent = t('清空已复制的批注', 'Clear copied notes');
+          $('.choice').hidden = false;
+          status.textContent = t('已复制指令。', 'Instruction copied.') + warning;
+        } catch {
+          $('.manual').value = result.instruction;
+          $('.manual').hidden = false;
+          $('.manual').focus();
+          status.textContent = t('请手动复制下方指令。', 'Copy the instruction below manually.') + warning;
+        }
+      } else {
+        if (!$('.retain').checked) clearNotes();
+        else {
+          $('.clear-copied').textContent = t('清空已发送的批注', 'Clear sent notes');
+          $('.choice').hidden = false;
+        }
+        status.textContent = t('已填入目标会话，在终端按回车提交。', 'Notes filled into the target terminal. Press Enter there to submit.') + warning;
+      }
     } catch (error) {
       status.textContent = error.message || String(error);
     } finally {
       busy = false;
       render();
     }
-  });
+  }
+  $('.note-send').onclick = () => void deliver(false);
+  $('.note-copy').onclick = () => void deliver(true);
+  sendButton.addEventListener('click', () => void deliver(false));
+  $('.copy').addEventListener('click', () => void deliver(true));
 
   async function loadTargets() {
     const reply = await send({ type: 'design-targets' }).catch(() => null);
     targets = Array.isArray(reply?.targets) ? reply.targets.filter((item) => typeof item?.key === 'string' && typeof item.title === 'string') : [];
-    if (!targets.some((item) => item.key === chosen)) chosen = (targets.find((item) => item.focused) ?? targets[0])?.key ?? '';
+    if (!targets.some((item) => item.key === chosen)) {
+      if (chosen) invalidate();
+      chosen = (targets.find((item) => item.key === reply?.source) ?? targets.find((item) => item.focused) ?? targets[0])?.key ?? '';
+    }
     if (!targets.length) status.textContent = t('Happiest 尚未提供会话列表。请打开 Happiest 并连接插件。', 'Happiest has not shared its sessions yet. Open Happiest with the plugin connected.');
     render();
   }
 
   function stop() {
     if (busy) return;
-    document.removeEventListener('mousemove', onMove, true);
-    document.removeEventListener('click', onClick, true);
+    clearTimeout(render.pending);
+    void save();
+    gestures(false);
+
     for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick']) document.removeEventListener(type, block, true);
     document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('scroll', scheduleAnnotations, true);
@@ -407,6 +649,7 @@
     visualViewport?.removeEventListener('resize', scheduleAnnotations);
     visualViewport?.removeEventListener('scroll', scheduleAnnotations);
     cancelAnimationFrame(frame);
+    fitTray.disconnect();
     // Unsent requests stay saved for this tab, and the unload warning stays while any exist.
     host.remove();
     globalThis.happiestDesignMode = null;
@@ -416,9 +659,22 @@
     globalThis.happiestDesignMode = { toggle: stop };
   }
 
+  const fitTray = new ResizeObserver(() => {
+    const rect = tray.getBoundingClientRect();
+    if (rect.right > innerWidth || rect.bottom > innerHeight || rect.left < 0 || rect.top < 0)
+      Object.assign(tray.style, { translate:'none', left: Math.max(0, Math.min(rect.left, innerWidth-rect.width))+'px', top: Math.max(0, Math.min(rect.top, innerHeight-rect.height))+'px' });
+    scheduleAnnotations();
+  });
+  fitTray.observe(tray);
   start();
   void send({ type: 'design-load', url: location.href }).then((saved) => {
-    if (Array.isArray(saved?.items) && saved.items.length) { items = saved.items; picking = false; globalThis.happiestDesignPending = items.length; }
+    if (Array.isArray(saved?.items) && saved.items.length && !batch().length) {
+      brief.value = saved.items.find(item => item.tag === '@global')?.note || '';
+      references = saved.items.filter(item => item.tag === '@reference' && item.shot);
+      items = saved.items.filter(item => !['@global','@reference'].includes(item.tag));
+      picking = false;
+      globalThis.happiestDesignPending = batch().length;
+    }
     render();
   }).catch(render);
   void loadTargets();

@@ -1,0 +1,17 @@
+/* The Compose header and key row surround the live terminal. Keep the WebView's
+   xterm viewport mounted so switching controls never detaches a tmux client. */
+:root[data-phone-terminal] .android-client.layout-phone.show-terminal .workspace {
+  padding-top: var(--phone-top, calc(56px + max(24px, env(safe-area-inset-top))));
+  height: min(100%, var(--phone-bottom, calc(100% - 52px - env(safe-area-inset-bottom))));
+}
+:root[data-phone-terminal] .android-client.layout-phone :is(.terminal-header, .terminal-keys) { display: none; }
+
+/* Keep legacy navigation out of view while a form owns the screen. */
+:root[data-phone-shell] .android-client.layout-phone .dialog::backdrop { background: var(--sidebar); }
+:root[data-phone-shell] .android-client.layout-phone .plugin-card form > label.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 0;
+  border-top: 0;
+}
+:root[data-phone-shell] .android-client.layout-phone .plugin-card form > button { min-height: 42px; }

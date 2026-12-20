@@ -1,4 +1,5 @@
 import { invoke } from "./native";
+import { terminalBytes } from "./terminal-bytes";
 import { sessionKey, type Profile, type Session } from "./machines";
 import { fitTerminalPane, type TerminalPane, type TerminalSurface } from "./terminal-deck";
 
@@ -122,7 +123,7 @@ export function terminalStream(pool: TerminalPool, pane: Pane, id: string, sessi
       xterm.write(resetSnapshot);
       resetSnapshot = "";
     }
-    xterm.write(Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0)), () => {
+    xterm.write(terminalBytes(event.data), () => {
       if (pane.active.current?.id === id) pane.active.current.painted = true;
     });
   };

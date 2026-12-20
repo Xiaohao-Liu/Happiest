@@ -79,6 +79,24 @@ try {
   assert.equal(await read("JSON.parse(happiestPreviewDesign.read()).items.length"), 1, 'rearming allows one further selection');
 
 
+  for (const deltas of [[-100], [-100, 100]]) {
+    await read('happiestPreviewDesign.resume()');
+    for (const deltaY of deltas) {
+      await cdp('Input.dispatchMouseEvent', { type:'mouseWheel', ...point, modifiers: 1, deltaX:0, deltaY });
+      await sleep(165);
+    }
+    for (const type of ['mousePressed','mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, ...point, button:'left', clickCount:1 });
+    assert.equal(await read("JSON.parse(happiestPreviewDesign.read()).items[0].tag"), deltas.length === 1 ? 'form' : 'input');
+  }
+  await read('happiestPreviewDesign.resume()');
+  await cdp('Input.dispatchMouseEvent', { type:'mousePressed', ...point, button:'left', clickCount:1 });
+  for (const type of ['mouseMoved','mouseReleased'])
+    await cdp('Input.dispatchMouseEvent', { type, x:point.x+80, y:point.y+60, button:'left', clickCount:1 });
+  const area = await read("JSON.parse(happiestPreviewDesign.read()).items[0]");
+  assert.equal(area.tag, '@region');
+  const measured = JSON.parse(await read('happiestPreviewDesign.measure(' + area.id + ')'));
+  assert.deepEqual([measured.width, measured.height], [80,60]);
+  await read("happiestPreviewDesign.finishShot()");
   await read("happiestPreviewDesign.annotations({ marks:[{key:'first',selector:'#u',number:1}],selected:'first',dark:true })");
   await cdp('DOM.enable');
   const annotationTree = (await cdp('DOM.getDocument', { depth: -1, pierce: true })).root;
@@ -98,12 +116,15 @@ try {
   await read("window.removeEventListener('click', blockClick, true)");
   console.log('web preview picker: trusted pointer selection and Escape cleanup ok');
   // Design mode tray with a stubbed extension runtime: pick two elements, write a request, check what is sent.
-  await read(`window.sent = []; window.chrome = { runtime: { sendMessage: async (message) => { sent.push(message);
+  await read(`Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{if(window.deny)throw Error();window.copied=text;}}});
+    window.sent = []; window.chrome = { runtime: { sendMessage: async (message) => { sent.push(message);
     if (message.type === 'design-targets') return { targets: [{ key: 'k1', title: 'Frontend', detail: 'Mac', focused: true, space: 'Work', group: 'Pinned' },
       { key: 'k2', title: 'Planner', detail: 'GPU box', space: 'Work', group: 'Paper', tie: 'Planner · Reviewer' },
       { key: 'k3', title: 'Reviewer', detail: 'GPU box', space: 'Work', group: 'Paper', tie: 'Planner · Reviewer' },
       { key: 'k4', title: 'Docs', detail: 'Mac', space: 'Personal', group: '' }] };
+    if (message.type === 'design-shot') return document.createElement('canvas').toDataURL();
     if (message.type === 'design-load') return { items: [] };
+    if (message.type === 'design-copy') return {ok:true,result:{instruction:'Read saved/request.md',preparedId:'saved'}};
     if (message.type === 'design-send') return { ok: sent.filter(m=>m.type==='design-send').length>1, error: 'CLI busy' };
     return null; } } }`);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -120,9 +141,9 @@ try {
   await clickAt('button[type=submit]');
   await clickAt('label');
   assert.equal(await read(`sent.filter((m) => m.type === 'design-save').at(-1)?.items.length`), 1, 'Dia ignores other elements as annotations until rearmed');
-  assert.equal(await read(`sent.filter((m) => m.type === 'design-save').at(-1)?.items.every((item) => !item.note)`), true, 'picking adds empty notes without opening the editor');
+  assert.equal(await read(`sent.filter((m) => m.type === 'design-save').at(-1)?.items.every((item) => !item.note)`), true, 'picking adds an empty note');
   assert.equal(await read(`document.querySelector('#u').value`), 'typed-secret', 'clicks in design mode do not reach the page');
-  // The editing card appears only when its pin or overview item is opened.
+  // Focus follows the pick without a second click.
   const shadowBox = async (selector) => {
     const { root: tree } = await cdp('DOM.getDocument', { depth: -1, pierce: true });
     const find = (node) => node.nodeName === 'HAPPIEST-DESIGN' ? node : (node.children ?? []).map(find).find(Boolean);
@@ -137,19 +158,22 @@ try {
   };
   await clickShadow('.pick');
   await clickAt('label');
-  await clickShadow('.pin[aria-label$="2"]');
   await cdp('Input.insertText', { text: 'Make the label bold' });
   await sleep(400);
   const saved = await read(`sent.filter((message) => message.type === 'design-save').at(-1)`);
   assert.equal(saved.items[1].note, 'Make the label bold');
   if (artifacts) await writeFile(join(artifacts, 'dia-floating-note.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 
-  await clickShadow('.note-close');
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await clickShadow('.fold');
   await clickShadow('li:first-child button');
   await cdp('Input.insertText', { text: 'Add more contrast' });
   await sleep(400);
   assert.equal(await read(`sent.filter((message) => message.type === 'design-save').at(-1).items[0].note`), 'Add more contrast');
   await clickShadow('.note-close');
+  await clickShadow('.compare');
+  await shadowBox('.comparison span:nth-child(2) img');
+  await clickShadow('.comparison button');
   await clickShadow('.target');
   await cdp('Input.insertText', { text: 'paper review' });
   await sleep(100);
@@ -157,6 +181,10 @@ try {
   await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await sleep(100);
+  await clickShadow('.copy');
+  assert.equal(await read('window.copied'),'Read saved/request.md');
+  assert.equal(await read('globalThis.happiestDesignPending'),2);
+  await clickShadow('.keep');
   await clickShadow('.send');
   await sleep(200);
   assert.equal(await read("globalThis.happiestDesignPending"), 2, 'delivery failure keeps the notes');
@@ -165,7 +193,53 @@ try {
   assert.equal(await read("globalThis.happiestDesignPending"), 0, 'confirmed delivery clears the notes');
   const delivered = await read(`sent.filter((m) => m.type === 'design-send').at(-1)`);
   assert.equal(delivered.target, 'k3', 'searching by group and role picks the Tied reviewer');
-  assert.equal(delivered.items.length, 2);
+  assert.equal(delivered.preparedId, 'saved');
+  assert.equal(delivered.items, undefined, 'no screenshot reupload');
+  assert.equal(await read("sent.find(m=>m.type==='design-copy').items.length"), 2);
+  await clickShadow('.fold');
+  await clickShadow('.pick');
+  await clickAt('label');
+  await cdp('Input.insertText',{text:'Fresh note'});
+  await clickShadow('.note-close');
+  await clickShadow('.fold');
+  await clickShadow('.brief textarea');
+  await cdp('Input.insertText',{text:'Use consistent spacing'});
+  await read('window.deny=true');
+  await clickShadow('.copy');
+  assert.equal(await read('globalThis.happiestDesignPending'),2);
+  assert.equal(await read("sent.filter(m=>m.type==='design-copy').at(-1).items[0].note"),'Use consistent spacing');
+  await clickShadow('.retain');
+  await clickShadow('.send');
+  assert.equal(await read('globalThis.happiestDesignPending'),2, 'optional retention after success');
+  await read('window.deny=false');
+  await clickShadow('.copy');
+  await clickShadow('.clear-copied');
+  assert.equal(await read('globalThis.happiestDesignPending'),0);
+  assert.equal(await read("sent.filter(m=>m.type==='design-send').length"),3);
+  // The floating tray and the note editor can deliver without opening the overview.
+  await clickShadow('.fold');
+  await clickShadow('.pick');
+  await clickAt('label');
+  await cdp('Input.insertText',{text:'First quick edit'});
+  await clickShadow('.pick');
+  await clickAt('button[type=submit]');
+  await cdp('Input.insertText',{text:'Second quick edit'});
+  await sleep(150);
+  await shadowBox('.tray.folded .target');
+  if (artifacts) await writeFile(join(artifacts,'dia-quick.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await clickShadow('.note-copy');
+  assert.deepEqual(await read("sent.filter(m=>m.type==='design-copy').at(-1).items.map(i=>i.note)"),['First quick edit','Second quick edit']);
+  await clickShadow('.tray.folded .keep');
+  await clickShadow('.tray.folded .quick-retain');
+  await clickShadow('.tray.folded .send');
+  assert.equal(await read("sent.filter(m=>m.type==='design-send').length"),4);
+  assert.equal(await read("globalThis.happiestDesignPending"),0);
+  await clickShadow('.pick');
+  await clickAt('label');
+  await cdp('Input.insertText',{text:'Quick note send'});
+  await clickShadow('.note-send');
+  assert.equal(await read("sent.filter(m=>m.type==='design-send').at(-1).items[0].note"),'Quick note send');
+  assert.equal(await read("globalThis.happiestDesignPending"),0);
   console.log('design mode: target search by space, group and role ok');
   if (artifacts) {
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 60, y: 30 });

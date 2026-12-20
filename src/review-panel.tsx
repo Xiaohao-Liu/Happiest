@@ -90,6 +90,18 @@ export function ReviewButton({ machineId, sessionKey, cwd, onOpen }: { machineId
 }
 
 /** Renders the panel in the session details area while it is open for this session. */
+export function InspectorTabs({ owner, web, files, browse, git }: {
+  owner: string; web: boolean; files: () => void; browse?: () => void; git: () => void;
+}) {
+  useReviewVersion();
+  const review = !web && openPanels.has(owner);
+  return <nav className="inspector-tabs" aria-label={uiText("会话工具", "Session tools")}>
+    <button aria-pressed={!web && !review} onClick={() => { closeReview(owner); files(); }}>{uiText("详情", "Details")}</button>
+    {browse && <button aria-pressed={web} onClick={browse}>{uiText("网页", "Web")}</button>}
+    <button aria-pressed={review} onClick={() => { openReview(owner); git(); }}>Git</button>
+  </nav>;
+}
+
 export function ReviewHost(props: ReviewPanelProps) {
   useReviewVersion();
   return openPanels.has(props.sessionKey) ? <ReviewPanel {...props} /> : null;
@@ -229,7 +241,7 @@ function ReviewPanel({ machineId, sessionKey, cwd, targets, stage }: ReviewPanel
         onChange={(value) => { if (value) bases.set(sessionKey, String(value)); else bases.delete(sessionKey); notify(); }}
         options={[{ value: "", label: baseLabel, description: (git?.worktree?.startCommit ?? git?.startHead ?? "HEAD").slice(0, 12) }, ...branchOptions,
           ...(explicit && !branchOptions.some((option) => option.value === explicit) ? [{ value: explicit, label: explicit, description: "commit" }] : [])]} />
-      <input className="review-commit" value={commit} spellCheck={false} autoCapitalize="none" placeholder={uiText("commit，回车应用", "Commit, press Enter")}
+      <input className="review-commit" value={commit} spellCheck={false} autoCapitalize="none" placeholder={uiText("提交号 ↵", "Commit ↵")} title={uiText("输入提交号，回车应用", "Enter a commit and press Return")}
         aria-label={uiText("按 commit 比较", "Compare with a commit")} maxLength={80}
         onChange={(event) => setCommit(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && commit.trim()) { event.preventDefault(); bases.set(sessionKey, commit.trim()); setCommit(""); notify(); } }} />

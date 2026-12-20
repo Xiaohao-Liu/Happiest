@@ -12,6 +12,9 @@ const keyName = "happiest.workbenchShortcuts";
 type Entry = { id: string; zh: string; en: string; default: string; group: "general" | "spaces" | "sessions" | "terminal"; macOnly?: boolean; desktopOnly?: boolean; splitOnly?: boolean };
 
 export const shortcutEntries: Entry[] = [
+  { id: "commands", zh: "命令栏", en: "Command bar", default: primary + "+KeyK", group: "general", desktopOnly: true },
+  { id: "focusMode", zh: "专注模式", en: "Focus mode", default: primary + "+Shift+KeyF", group: "general", desktopOnly: true },
+  { id: "appearance", zh: "外观设置", en: "Appearance", default: primary + "+Comma", group: "general", desktopOnly: true },
   { id: "new", zh: "新建会话", en: "New session", default: primary + "+KeyN", group: "general" },
   { id: "newWindow", zh: "新建窗口", en: "New window", default: "Meta+Shift+KeyN", group: "general", macOnly: true },
   { id: "sidebar", zh: "收起或展开侧栏", en: "Toggle sidebar", default: primary + "+Backslash", group: "general", desktopOnly: true },
@@ -47,7 +50,7 @@ function pressed(event: KeyboardEvent | React.KeyboardEvent, mod: Modifier) {
   return event[mod === "Control" ? "ctrlKey" : mod === "Meta" ? "metaKey" : mod === "Alt" ? "altKey" : "shiftKey"];
 }
 function validCode(code: string) {
-  return /^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Tab|Space|Backslash|Bracket(Left|Right)|Equal|Minus|F[1-9]|F1[0-2])$/.test(code);
+  return /^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Tab|Space|Comma|Backslash|Bracket(Left|Right)|Equal|Minus|F[1-9]|F1[0-2])$/.test(code);
 }
 
 export function eventShortcut(event: KeyboardEvent | React.KeyboardEvent) {
@@ -69,7 +72,7 @@ export function shortcutBinding(settings: ShortcutMap, id: string) {
   return settings[id] === undefined ? shortcutEntries.find((entry) => entry.id === id)?.default : settings[id];
 }
 
-const labels: Record<string, string> = { ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Tab: "Tab",
+const labels: Record<string, string> = { Comma: ",", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Tab: "Tab",
   Space: "Space", Backslash: "\\", BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-" };
 export function shortcutText(binding?: string | null) {
   if (!binding) return "—";
@@ -111,7 +114,7 @@ export function useShortcuts(actions: Partial<Record<string, () => boolean | voi
       if (!chord) return;
       const entry = shortcutEntries.find((entry) => availableOnDevice(entry) &&
         latest.current[entry.id] && shortcutBinding(settings, entry.id) === chord);
-      if (!entry || !shortcutAllowed(event, entry.group === "spaces", entry.id === "sessionSearch" && event.metaKey) || latest.current[entry.id]?.() === false) return;
+      if (!entry || !shortcutAllowed(event, entry.group === "spaces", ["sessionSearch","commands","appearance"].includes(entry.id) && event.metaKey) || latest.current[entry.id]?.() === false) return;
       event.preventDefault();
       event.stopPropagation();
     }

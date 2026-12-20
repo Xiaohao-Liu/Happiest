@@ -5,8 +5,8 @@ import { getUiLanguage, setUiLanguage, uiText, type UiLanguage } from "./ui-lang
 import { Channel, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, Bell, BellOff, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Folder, Ghost, Info,
-  Keyboard, Link2, LayoutGrid, LoaderCircle, LogOut, PanelsTopLeft, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pin, Plus, QrCode, RefreshCw, Server,
+  ArrowLeft, ArrowRight, Bell, BellOff, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Folder, Ghost, Info,
+  Keyboard, Link2, LayoutGrid, LoaderCircle, LogOut, PanelsTopLeft, PanelRightClose, PanelRightOpen, Pin, Plus, QrCode, RefreshCw, Server,
   Settings, Tag, Terminal as TerminalIcon, X,
 } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
@@ -28,6 +28,7 @@ import { RetainedSpaceViews, useRetainedSpaceFocus, useRetainedSpaceScroll, useS
 import { useRestoreSpaceTerminals } from "./space-terminal-restore";
 import { runWorkspaceOperation } from "./workspace-operation";
 import { TerminalPool, terminalStream, type TerminalEvent } from "./terminal-pool";
+import { terminalBytes } from "./terminal-bytes";
 import { fitTerminalPane, sessionDragType, slots, TerminalDeck, TerminalPaneView, useTerminalLayout, useTerminalPanes, type Slot, type TerminalPane } from "./terminal-deck";
 import { broadcastSharedSync, currentWindowLabel, openNewWorkbenchWindow, PaneTakenOverlay, useMultiWindowBridge, windowStorageKey } from "./multi-window";
 import { createSharedSyncGuard, serializeSharedSpaces, stripActiveSpace, writePerWindowActiveSpace } from "./shared-sync";
@@ -46,7 +47,7 @@ import { SessionManagement } from "./session-management";
 import { SessionSearch } from "./session-search";
 import { EphemeralSessionHint, MachineRenameDialog, SessionEditDialog, SessionExitDialog } from "./session-dialogs";
 import { removeWorktree, useWorktreeDraft, WorktreeStatus, WorktreeTag, type WorktreeRemovalChoice } from "./worktree-ui";
-import { forgetReviews, ReviewButton, ReviewHost } from "./review-panel";
+import { forgetReviews, InspectorTabs, ReviewButton, ReviewHost } from "./review-panel";
 import { autoCandidates, useTiedAuto } from "./tied-auto";
 import { otherTiedQueues, tiedApprovalQueue } from "./tied-queue";
 import { useTiedMemberRequests } from "./tied-spawn";
@@ -54,7 +55,8 @@ import { useDiaDesign } from "./dia-design";
 import { sidebarDesignTargets } from "./design-targets";
 import { jumpPlaces, SessionNameField, setNewSessionName, takeNewSessionName, type SettingsPage } from "./jump-places";
 import { forgetSessionGit, groupingDirectory, rememberSessionGit, sessionGit } from "./worktrees";
-import { SpaceSwitcher, useSpaceSwipe } from "./space-switcher";
+import { SidebarToolbar, SidebarTools } from "./sidebar-toolbar";
+import { SpaceDots, SpaceSwitcher, useSpaceSwipe } from "./space-switcher";
 import { interfaceScaleOptions } from "./workbench-scale";
 import { archiveSpace, defaultSpace, defaultSpaceView, mergeWorkspaceTies, pruneRemovedSessions, noteTieEdits, readSpaces, sessionSpace, spacesKey, type Spaces } from "./spaces";
 import { mergeTiedTags, readTiedGroups, type TiedGroup } from "./tied-sessions";
@@ -74,13 +76,14 @@ import { OverleafDivider, OverleafEditor, OverleafPdf, useOverleafWorkspace } fr
 import { useTodos } from "./todos-controller";
 import { tiedExchange, tiedSettingsExchange, type HostOperation, type MemoryOperation, type TiedHost, type TiedHostCandidate, type TiedInbox, type TiedMessage, type TiedBridgeOperation } from "./tied-exchange";
 import { SpaceSettings } from "./space-settings";
-import { SpaceQuotas, type SpaceQuotaTarget } from "./space-quotas";
+import { SpaceQuotas, spaceQuotaTargets } from "./space-quotas";
 import { useSpaceActivity } from "./space-activity";
 import { SidebarActivity } from "./sidebar-activity";
 import { ExperimentBoard, ExperimentToolbar, experimentStagedMessage } from "./experiments";
 import { stageExperimentReport, useExperiments } from "./experiments-controller";
 import { useSidebarReveal } from "./sidebar-reveal";
-import { RailActivityPopover, RailHoverCard, RailMoreMenu, RailSessionTile, RailStatusIcon, type RailCardData, type RailCardState, type RailStatus, type RailTiedInfo } from "./sidebar-rail";
+import { useSidebarMaterial } from "./sidebar-material";
+import { RailActivityPopover, RailHoverCard, RailSessionTile, RailStatusIcon, type RailCardData, type RailCardState, type RailStatus, type RailTiedInfo } from "./sidebar-rail";
 import { AgentLogo } from "./agent-logo";
 import { agentAvailable, agentNames, agents, type Agent, type AgentAvailability } from "./agents";
 import { compactDirectory } from "./directory-label";
@@ -100,6 +103,8 @@ import { sessionIsLive, useViewedSession, waitingIcon, waitingLabel } from "./ag
 import { isUnreadActivityNotice, useAgentCompletions, type AgentNotice } from "./agent-completions";
 import { WorkbenchSettings, type WorkbenchDefaults } from "./workbench-settings";
 import { androidClient, invoke, macTerminal, mobileClient } from "./native";
+import { MobileKeys, MobileNavigation, phoneKeys, phoneMeters, usePhoneWorkbench } from "./phone-workbench";
+import { terminalFontKey, defaultTerminalFont, minTerminalFont, maxTerminalFont, readTerminalFont } from "./terminal-font";
 import { useAndroidBackNavigation } from "./back-navigation";
 import { MacSync, PhoneSync, syncUnavailable, useAndroidUpdate, type SyncConnection } from "./lan-sync";
 import { parseTags, readPreference, terminalThemes, type SessionDetails, type Theme } from "./preferences";
@@ -112,6 +117,9 @@ import { shouldMarkMachineUnreachable, useSessionPolling } from "./session-polli
 import { useNearbyMacs } from "./nearby-macs";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
+import "./desktop.css";
+import { remapSessionKey, remapSharedSpaceMachine, sharedSpacesEqual } from "./space-mapping";
+import { nativeContext, useDesktop, useAppearance } from "./desktop";
 
 const RemoteDetails = lazy(() => import("./remote-details"));
 const nativeChrome = !mobileClient && isTauri() && navigator.platform.startsWith("Mac");
@@ -164,7 +172,6 @@ const webPreviewsKey = windowStorageKey("happiest.webPreviews");
 const sidebarWidthsKey = windowStorageKey("happiest.sidebarWidths");
 const sidebarCollapsedKey = windowStorageKey("happiest.sidebarCollapsed");
 const sidebarNarrowKey = windowStorageKey("happiest.sidebarNarrow");
-const terminalFontKey = mobileClient ? "happiest.mobileTerminalFontSize" : "happiest.terminalFontSize";
 const themeKey = "happiest.theme";
 const defaultsKey = "happiest.workbenchDefaults";
 const sessionDetailsKey = "happiest.sessionDetails";
@@ -174,37 +181,11 @@ const sessionRefreshInterval = 8_000;
 const knownSessionActivity = new Set(["idle", "running", "background", "waiting", "unknown"]);
 const collapsedGroupsKey = "happiest.collapsedGroups";
 const pinnedGroupsKey = "happiest.pinnedGroups";
-const defaultTerminalFont = 12;
 const syncAddressKey = "happiest.syncMacAddress";
 const syncMacProfileKey = "happiest.syncMacProfile";
 const sharedMacSessionsKey = "happiest.syncMacSessions";
 const syncedSessionDataKey = "happiest.syncedSessionData";
-const minTerminalFont = 11;
-const maxTerminalFont = 26;
 const emptyContextFiles: ContextFiles = { paths: [], uploading: false, error: "" };
-const keys = [
-  ["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"],
-  ["←", "\x1b[D"], ["→", "\x1b[C"], ["Ctrl+C", "\x03"], ["Ctrl+D", "\x04"],
-];
-
-function readTerminalFont() {
-  try {
-    const size = Number(localStorage.getItem(terminalFontKey));
-    const oldDefault = mobileClient ? 13 : 15;
-    if (Number.isInteger(size) && size >= minTerminalFont && size <= maxTerminalFont &&
-      (size !== oldDefault || localStorage.getItem(terminalFontKey + ".migrated"))) return size;
-  } catch {
-    // Use the default when local storage is unavailable.
-  }
-  return defaultTerminalFont;
-}
-
-function remapSessionKey(key: string, from: string, to: string) {
-  if (!from || from === to) return key;
-  const [machineId, id] = JSON.parse(key) as [string, string];
-  return machineId === from ? sessionKey({ machineId: to, id }) : key;
-}
-
 const tiedCollapseKey = (id: string) => "tied:" + id;
 
 function withoutRemovedKeys<T>(values: Record<string, T>, removed: ReadonlySet<string>) {
@@ -223,60 +204,6 @@ function cleanSyncedSessions(data: SyncedSessionData, removed: ReadonlySet<strin
     details: data.details && withoutRemovedKeys(data.details, removed),
     sessionCatalog: data.sessionCatalog && Object.fromEntries(Object.entries(data.sessionCatalog)
       .map(([machine, sessions]) => [machine, withoutRemovedSessions(sessions, removed)])),
-  };
-}
-
-function sharedSpacesEqual(a: SharedSpaces, b: SharedSpaces) {
-  const sortedEntries = <T,>(value: Record<string, T>) => Object.entries(value).sort(([left], [right]) => left.localeCompare(right));
-  return a.updatedAt === b.updatedAt &&
-    JSON.stringify(a.sessionRemovals ?? []) === JSON.stringify(b.sessionRemovals ?? []) &&
-    JSON.stringify(a.items) === JSON.stringify(b.items) &&
-    JSON.stringify(sortedEntries(a.assignments)) === JSON.stringify(sortedEntries(b.assignments)) &&
-    JSON.stringify(readTiedGroups(a.ties).sort((left, right) => left.id.localeCompare(right.id))) ===
-      JSON.stringify(readTiedGroups(b.ties).sort((left, right) => left.id.localeCompare(right.id))) &&
-    JSON.stringify(sortedEntries(a.tieEdits ?? {})) === JSON.stringify(sortedEntries(b.tieEdits ?? {})) &&
-    JSON.stringify(sortedEntries(a.tieRemovals ?? {})) === JSON.stringify(sortedEntries(b.tieRemovals ?? {})) &&
-    JSON.stringify(sortedEntries(a.views)) === JSON.stringify(sortedEntries(b.views)) &&
-    JSON.stringify(a.collapsedGroups) === JSON.stringify(b.collapsedGroups) &&
-    JSON.stringify(a.pinnedGroups) === JSON.stringify(b.pinnedGroups);
-}
-
-function remapSharedSpaceMachine(spaces: SharedSpaces, from: string, to: string): SharedSpaces {
-  if (!from || from === to) return spaces;
-  const assignments: SharedSpaces["assignments"] = {};
-  const remappedKeys = new Map<string, string>();
-  for (const [key, assignment] of Object.entries(spaces.assignments)) {
-    const session = assignment.session.machineId === from
-      ? { ...assignment.session, machineId: to }
-      : assignment.session;
-    const remapped = sessionKey(session);
-    remappedKeys.set(key, remapped);
-    assignments[remapped] = { ...assignment, session };
-  }
-  const remapGroup = (key: string) => {
-    const separator = key.indexOf(":");
-    const offset = key.startsWith("folder:") ? 0 : separator + 1;
-    if (offset && !spaces.items.some(({ id }) => id === key.slice(0, separator))) return key;
-    if (!key.startsWith("folder:", offset)) return key;
-    try {
-      const [machine, path] = JSON.parse(key.slice(offset + "folder:".length));
-      if (machine === from && typeof path === "string") {
-        return key.slice(0, offset) + "folder:" + JSON.stringify([to, path]);
-      }
-    } catch { /* Leave legacy group keys intact. */ }
-    return key;
-  };
-  return {
-    ...spaces, assignments,
-    sessionRemovals: [...new Set((spaces.sessionRemovals ?? []).map((key) => remapSessionKey(key, from, to)))].sort(),
-    ties: readTiedGroups(readTiedGroups(spaces.ties).map((group) => ({ ...group,
-      members: group.members.map((member) => ({ ...member, key: remappedKeys.get(member.key) ?? member.key })),
-      external: group.external && { ...group.external, liaison: remappedKeys.get(group.external.liaison) ?? group.external.liaison },
-      routes: group.routes?.map((route) => ({ ...route, from: remappedKeys.get(route.from) ?? route.from,
-        to: remappedKeys.get(route.to) ?? route.to })),
-    }))),
-    collapsedGroups: [...new Set(spaces.collapsedGroups.map(remapGroup))],
-    pinnedGroups: [...new Set(spaces.pinnedGroups.map(remapGroup))],
   };
 }
 
@@ -338,6 +265,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
     return () => { root.style.removeProperty("--interface-scale"); };
   }, [hdAndroid, hdInterfaceScale]);
+  const [phoneAccount, setPhoneAccount] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"general" | "sessions" | "machines" | "sync" | "plugins" | "skills" | "shortcuts" | "about" | null>(null);
   const [spaces, setSpaces] = useState(() => readSpaces<SessionRecord>());
   const spaceIds = spaces.items.map(({ id }) => id), navigableSpaces = spaces.items.filter(({ id }) => id !== archiveSpace);
@@ -504,7 +432,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const spacesRef = useRef(spaces); spacesRef.current = spaces;
   const sharedSync = useRef(createSharedSyncGuard(localStorage, (key) => { if (nativeChrome) broadcastSharedSync(key); }));
   const [editing, setEditing] = useState<WorkspaceSession | null>(null);
-  const [inspector, setInspector, spaceInspectors] = useSpaceState<{ machine: Profile; session?: WorkspaceSession; initialTab?: "files" | "forwarding"; file?: { path: string; request: number }; chooseFile?: number } | null>(spaces.active, null);
+  const [inspector, setInspector, spaceInspectors] = useSpaceState<{ machine: Profile; session?: WorkspaceSession; initialTab?: "files" | "forwarding"; file?: { path: string; request: number }; chooseFile?: number; showFiles?: number } | null>(spaces.active, null);
   const sessionBrowsing = useRef(new Map<string, SessionFileBrowsing>());
   const sessionInspectors = useRef(new Map<string, {
     open: boolean; docked: boolean; width?: number; session: WorkspaceSession; file?: { path: string; request: number };
@@ -536,8 +464,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const [spaceSettingsId, setSpaceSettingsId] = useState<string>();
   const spaceBeingEdited = spaces.items.find((space) => space.id !== archiveSpace && space.id === spaceSettingsId);
   const committedSpace = spaces.items.find((space) => space.id === spaces.active);
-  const [theme, setTheme] = useState<Theme>(() => readPreference<Theme>(themeKey, "dark") === "light" ? "light" : "dark");
-  const effectiveTheme = committedSpace?.appearance ?? theme;
+  const appearance = useAppearance(committedSpace?.appearance);
+  const { theme, setTheme, effective: effectiveTheme, terminal: terminalMode } = appearance;
   const spaceColor = committedSpace?.color ?? "default";
   const previewSpaceColor = spaces.items.find((space) => space.id === sidebarSpaceId)?.color ?? "default";
   const [agent, setAgent] = useState<Agent>(defaults.defaultAgent);
@@ -689,9 +617,14 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
   const pollingMachines = JSON.stringify(profiles.filter(machine => (machine.veryHappy || listings[endpointId(machine)]) &&
     (!machine.syncMac || (syncPaired && syncConnection === "online"))).map(endpointId).sort());
+  const lastShared = useRef<ReturnType<typeof stripActiveSpace<typeof spaces>> | null>(null);
   useLayoutEffect(() => {
     writePerWindowActiveSpace(spaces.active);
-    sharedSync.current.writeLocal(spacesKey, serializeSharedSpaces(spaces));
+    const next = stripActiveSpace(spaces), previous = lastShared.current;
+    if (previous && Object.keys(next).length === Object.keys(previous).length &&
+      (Object.keys(next) as (keyof typeof next)[]).every(key => next[key] === previous[key])) return;
+    lastShared.current = next;
+    sharedSync.current.writeLocal(spacesKey, JSON.stringify(next));
   }, [spaces]);
 
   useEffect(() => {
@@ -1191,7 +1124,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
   const surfaceOptions = {
-    mac: nativeChrome, fontSize, theme: terminalThemes[effectiveTheme],
+    mac: nativeChrome, fontSize, theme: terminalThemes[terminalMode],
     clipboard: () => clipboardEnabled.current, webgl: androidClient && isTauri() && anyTerminal && showTerminal,
     dispose: (pane: WorkspacePane) => { terminals.prune((_, owner) => owner === pane); cacheTerminal(pane); saveTemporaryScreen(pane); const attachment = pane.active.current; pane.active.current = null; if (attachment && attachment.id !== liveTemporary.current?.id) void invoke("detach", { attachmentId: attachment.id }).catch(() => {}); const key = attachment?.sessionKey ?? (pane.state.current.selected ? sessionKey(pane.state.current.selected) : undefined); if (key) ownership.release(pane.address, key); },
     onData: sendKey, browse: browseTerminal, type: typeInTerminal, link: terminalLink,
@@ -1207,10 +1140,12 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     root.dataset.spaceColor = spaceColor;
     const palette = getComputedStyle(root);
     for (const { terminal } of panes) if (terminal.current) {
-      terminal.current.options.theme = { ...terminalThemes[effectiveTheme],
-        cursor: palette.getPropertyValue(effectiveTheme === "light" ? "--space-light" : "--space-swatch").trim() || terminalThemes[effectiveTheme].cursor };
+      const theme = terminalThemes[terminalMode];
+      const cursor = palette.getPropertyValue(terminalMode === "light" ? "--space-light" : "--space-swatch").trim() || theme.cursor;
+      const current = terminal.current.options.theme;
+      if (current?.cursor !== cursor || current?.background !== theme.background) terminal.current.options.theme = { ...theme, cursor };
     }
-  }, [effectiveTheme, spaceColor, fontSize]);
+  }, [effectiveTheme, terminalMode, spaceColor, fontSize]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const resize = () => document.documentElement.style.setProperty("--window-height", `${viewport?.height ?? window.innerHeight}px`);
@@ -1219,7 +1154,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     window.addEventListener("resize", resize);
     return () => { viewport?.removeEventListener("resize", resize); window.removeEventListener("resize", resize); };
   }, []);
-  useEffect(() => { localStorage.setItem(themeKey, JSON.stringify(theme)); }, [theme]);
   useEffect(() => {
     try {
       localStorage.setItem(terminalFontKey, String(fontSize));
@@ -1838,7 +1772,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     setShowTerminal(true, pane.homeSpace);
     pane.set("link", "live");
     xterm.write("\x1b[?1049l\x1bc" + shell.screen);
-    for (const data of shell.pending) xterm.write(Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0)));
+    for (const data of shell.pending) xterm.write(terminalBytes(data));
     shell.pending = [];
     shell.pendingSize = 0;
     requestAnimationFrame(() => {
@@ -2261,15 +2195,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     sessionsBySpace.set(id, entries);
   }
   const activeSessions = sessionsBySpace.get(spaces.active) ?? [];
-  const quotaTargets = new Map<string, SpaceQuotaTarget>();
-  for (const session of sessionsBySpace.get(sidebarSpaceId) ?? []) {
-    const { machineId, machine, agent } = session;
-    const pairedMac = Boolean(machine.syncMac);
-    const online = pairedMac
-      ? syncPaired && syncConnection === "online" && macTerminalAccess === true
-      : Boolean(listings[machineId]) && !unreachable.has(machineId);
-    quotaTargets.set(JSON.stringify([machineId, agent]), { machineId, name: machineName(machine), pairedMac, online, agent });
-  }
+  const quotaTargets = spaceQuotaTargets(sessionsBySpace.get(sidebarSpaceId) ?? [], (id, pairedMac) => pairedMac
+    ? syncPaired && syncConnection === "online" && macTerminalAccess === true
+    : Boolean(listings[id]) && !unreachable.has(id));
   const tagsOf = (session: WorkspaceSession) => tiedByKey.get(sessionKey(session))?.tags ?? displayDetails[sessionKey(session)]?.tags ?? [];
   const spaceSettingsTags = spaceSettingsId
     ? [...new Set((sessionsBySpace.get(spaceSettingsId) ?? []).flatMap(tagsOf))].sort((a, b) => a.localeCompare(b))
@@ -2331,6 +2259,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const displaySpaces = spaces.items.map((space) => space.id === archiveSpace ? { ...space, name: uiText("归档", "Archive") } : space.id === defaultSpace && space.name === "默认空间"
     ? { ...space, name: uiText("默认空间", "Default space") } : space);
   const activeSpaceName = displaySpaces.find((space) => space.id === activeSpace.id)?.name ?? activeSpace.name;
+  const spaceSettingsDisabled = Boolean(spacePreview) || spaces.active === archiveSpace;
   const archives = useSessionArchives({ spaces, profiles, details: displayDetails, showBoard: () => setShowTerminal(true), update: updateSpaces, activate: focusSpace, detach: async (keys) => {
     await Promise.all(keys.map(key => terminals.discard(key)));
     for (const pane of allPanes) if (pane.state.current.selected && keys.includes(sessionKey(pane.state.current.selected))) await detachTerminal(false, false, pane).catch(() => {});
@@ -2551,21 +2480,36 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     setRenamingMachine(machine);
   }
 
-  function saveMachineName(event: FormEvent) {
-    event.preventDefault();
+  function saveMachineName(value: string) {
     if (!renamingMachine) return;
     const id = endpointId(renamingMachine);
-    const name = machineDraft.trim() || undefined;
+    const name = value.trim() || undefined;
     const next = profiles.map((machine) => endpointId(machine) === id ? { ...machine, name, updatedAt: Date.now() } : machine);
     localStorage.setItem(profilesKey, JSON.stringify(next.filter(p => !p.veryHappy)));
     setProfiles(next);
     setRenamingMachine(null);
   }
 
+  function inspectorTabs(session: WorkspaceSession, web = false) {
+    if (mobileClient || session.machine.syncMac || overleafMode) return null;
+    const owner = sessionKey(session);
+    const page = spaceWebPreviews.find(p => !p.dormant && p.source.session === owner);
+    return <InspectorTabs owner={owner} web={web}
+      browse={page ? () => previews.setActiveKey(page.key) : nativeChrome && session === currentSession ? desktop.address : undefined}
+      git={() => { if (web) openSessionInspector(session); }}
+      files={() => {
+        fileBrowsing(owner).tab = "files";
+        if (web) openSessionInspector(session);
+        const request = ++fileLinkRequest.current;
+        setInspector(prev => prev ? { ...prev, showFiles: request } : prev);
+      }} />;
+  }
+
   function detailsContent(machine: Profile, close: () => void, target?: NonNullable<typeof inspector>, session?: WorkspaceSession) {
     const id = endpointId(machine);
     const source = { machineId: id, machineName: machineName(machine), session: session && sessionKey(session) };
     return <Suspense fallback={<p className="detail-empty">{uiText("正在打开详情…", "Opening details…")}</p>}>
+      {session && target && !target.chooseFile && inspectorTabs(session)}
       {session && !machine.syncMac && <WorktreeStatus machineId={id} sessionKey={sessionKey(session)} />}
       {session && !machine.syncMac && <ReviewHost machineId={id} sessionKey={sessionKey(session)} cwd={session.cwd} stage={stageIntoSession}
         targets={(tiedByKey.get(sessionKey(session))?.members ?? []).flatMap((member) => { const peer = sessions.find((item) => sessionKey(item) === member.key);
@@ -2587,7 +2531,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         onForwardRenamed={nativeChrome ? (forward) => previews.setDocked((current) => current.map((preview) =>
           preview.source.machineId === id && preview.source.forward?.id === forward.id
             ? { ...preview, source: { ...preview.source, forward } } : preview)) : undefined}
-        initialTab={target?.initialTab}
+        showFiles={target?.showFiles} initialTab={target?.initialTab}
         allowForwarding={(!session || !!machine.veryHappy) && !machine.local && !machine.syncMac}
         onRenameMachine={() => startMachineRename(machine)}
         onRemoveMachine={machine.veryHappy || machine.local || machine.syncMac ? undefined : () => { setError(""); setMachineRemoval(machine); }}
@@ -3194,13 +3138,12 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     setInspectorDocked(false);
   }
 
-  function saveSessionDetails(event: FormEvent) {
-    event.preventDefault();
+  function saveSessionDetails(alias: string, labels: string) {
     if (!editing) return;
     const key = sessionKey(editing);
     const next = { ...details };
-    const name = draftName.trim();
-    const tags = parseTags(draftTags);
+    const name = alias.trim();
+    const tags = parseTags(labels);
     const group = tiedByKey.get(key);
     if (group) updateTie(group.id, (current) => ({ ...current, tags }));
     if (name || tags.length) next[key] = { name, tags };
@@ -3332,7 +3275,26 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     if (session && !controlBusy.current) void run(() => selectSession(session, undefined, slot, true));
   }
   const [searchingSessions, setSearchingSessions] = useState(false);
+  const commandMachine = currentSession?.machine ?? profiles.find(p => workspaceMachine && endpointId(p) === endpointId(workspaceMachine));
+  const desktop = useDesktop<WorkspaceSession>({
+    native: nativeChrome, appearance, current: currentSession, sessions, machines: profiles, busy,
+    spaces: displaySpaces, space: focusSpace, machine: showMachineDetails, title: titleOf,
+    select: open => openSidebarActivity(sessionKey(open)), jump: () => setSearchingSessions(true),
+    create: readyMachines.length && spaces.active !== archiveSpace ? () => openSessionForm() : undefined,
+    rotate: currentSession ? rotateAction(currentSession) : undefined, edit: editSession, files: inspectSession, end: confirmEndSession,
+    canFocus: !mobileClient && hasTerminal && !overleafMode, split: layoutSupported && !overleafMode ? toggleTerminalLayout : undefined,
+    settings: () => setSettingsTab("general"),
+    forward: commandMachine && !commandMachine.local && !commandMachine.syncMac ? () => showMachineDetails(commandMachine, "forwarding") : undefined,
+    web: nativeChrome && commandMachine ? url => openSessionWeb(url, commandMachine, highlightedKey) : undefined,
+    output: (owner, output) => void run(async () => {
+      await selectSession(owner);
+      if (output.kind === "web") openSessionWeb(output.target, owner.machine, output.session);
+      else openSessionInspector(owner, { path: output.target, request: ++fileLinkRequest.current });
+    }),
+  });
+  useSidebarMaterial(sidebarPanel, nativeChrome, appearance.look.glass && wideLayout && !sidebarHidden && !desktop.focused);
   const [shortcuts, setShortcuts] = useShortcuts({ ...navigationShortcuts,
+    commands: desktop.commands, focusMode: desktop.toggleFocus, appearance: desktop.preferences,
     sessionSearch: () => { if (controlBusy.current) return false; setSearchingSessions(true); },
     layout: toggleTerminalLayout, pane: () => { if (!splitTerminals || controlBusy.current) return false; focusTerminalPane(focusedSlot === 0 ? 1 : 0, true); },
     new: () => { if (controlBusy.current || !readyMachines.length) return false; openSessionForm(); },
@@ -3461,8 +3423,72 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         </section>
         </div>
   );
+  const visibleSpaces = displaySpaces.filter(({ id }) => id !== archiveSpace);
+  const navigation = <SpaceSwitcher menu={!mobileClient} spaces={visibleSpaces} active={spaces.active} preview={keyboardSpacePreview} activity={spaceActivity}
+    trackpadPreview={trackpadSpacePreview} onTrackpadPreview={nativeChrome ? setTrackpadSpacePreview : undefined}
+    archiveActive={spaces.active === archiveSpace} openArchive={() => {
+      if (mobileClient) setShowTerminal(false, archiveSpace);
+      if (spaceIds.includes(archiveSpace)) focusSpace(archiveSpace);
+      else updateSpaces((current) => ({ ...current, active: archiveSpace, items: [...current.items, { id: archiveSpace, name: "Archive" }] }));
+    }}
+    onPreview={setSpacePreview} select={focusSpace}
+    forwardKey={shortcutBinding(shortcuts, "spacePreview")} reverseKey={shortcutBinding(shortcuts, "spacePreviewPrevious")} />;
+  const sidebarVisible = !desktop.focused && (!sidebarHidden || sidebarReveal.open) && (wideLayout || !showTerminal);
+  const canCreate = !busy && readyMachines.length > 0 && spaces.active !== archiveSpace;
+  const canOpenShell = !busy && temporaryMachines.length > 0 && spaces.active !== archiveSpace;
+  const canType = link === "live" && !readOnly;
+  const scrollBottom = () => void touchControls.current?.bottom()?.catch(() => {});
+  const shortcutKey = (value: string) => { if (!browsingTerminal.current || typeInTerminal()) sendKey(value); };
+  const phone = usePhoneWorkbench(mobileLayout === "phone" && spaces.active !== archiveSpace && !overleafMode &&
+    !tmuxInstall && (!showTerminal || hasTerminal), classic => ({
+    mode: showTerminal ? "terminal" : "home", classic, dark: effectiveTheme === "dark", language, busy, error,
+    space: spaces.active, name: activeSpaceName, editSpace: () => setSpaceSettingsId(spaces.active),
+    spaces: visibleSpaces.map(({id, name}) => ({id, name, select: () => focusSpace(id), waiting: spaceActivity.waiting.has(id)})),
+    limits: phoneMeters(quotaTargets), refresh: () => void run(refresh), search: () => setSearchingSessions(true),
+    create: canCreate ? () => openSessionForm() : undefined, shell: canOpenShell ? () => openSessionForm("temporary") : undefined,
+    add: () => openMachineForm("add"), update: !!androidUpdate.update, clearError: () => setError(""),
+    machines: topLevelMachines.map(machine => ({name: machineName(machine), state: machineStates.get(endpointId(machine)),
+      select: () => selectMachine(machine), details: () => showMachineDetails(machine)})),
+    settings: {theme, fontSize, decrease: fontSize > minTerminalFont ? () => setFontSize(fontSize - 1) : undefined,
+      increase: fontSize < maxTerminalFont ? () => setFontSize(fontSize + 1) : undefined, hd: () => changeMobileLayout("hd"),
+      zh: () => changeLanguage("zh"), en: () => changeLanguage("en"), system: () => setTheme("system"),
+      dark: () => setTheme("dark"), light: () => setTheme("light"), notices: defaults.agentNotices,
+      toggleNotices: () => setDefaults({...defaults, agentNotices: !defaults.agentNotices}),
+      account: () => { setPhoneAccount(true); setSettingsTab("plugins"); },
+      general: () => setSettingsTab("general"), machines: () => setSettingsTab("machines"), plugins: () => setSettingsTab("plugins"),
+      sync: () => setSettingsTab("sync"), sessions: () => setSettingsTab("sessions"), about: () => setSettingsTab("about")},
+    groups: showTerminal ? [] : activeGroups.map(group => ({name: group.title, key: group.key, toggle: () => toggleGroup(group.key),
+      collapsed: !!group.title && collapsedGroups.includes(groupPreference(group.key)), rows: group.blocks.flatMap(block => block.sessions.map(item => {
+        const key = sessionKey(item);
+        return {key, title: memberDisplayName(item), machine: machineName(item.machine), agent: item.agent, current: key === highlightedKey,
+          status: item.needsConnection || unreachable.has(item.machineId) ? "offline" : spaceSessionState(item),
+          unread: agentCompletions.needsReview(key), pinned: pinKeys.has(key), details: () => inspectSession(item),
+          select: item.exited && !canResumeSession(item) ? undefined : () => void run(() => selectSession(item)),
+          pin: block.tied ? undefined : () => togglePin(item), edit: () => editSession(item), rotate: rotateAction(item),
+          move: () => startMove(item), archive: () => archiveSession(item), end: () => confirmEndSession(item)};
+      }))})),
+    temp: temporaryShell?.space === sidebarSpaceId ? () => void run(() => resumeTemporary(temporaryShell)) : undefined,
+    terminal: showTerminal ? {title: currentSession ? titleOf(currentSession) : uiText("临时终端", "Temporary terminal"),
+      attachment: active.current?.id, status: terminalStatus, machine: workspaceMachine && machineName(workspaceMachine),
+      back: backToSessions, bottom: scrollBottom, keyboard: canType ? () => typeInTerminal() : undefined,
+      keys: phoneKeys.map(([name, value]) => ({name, send: canType ? () => shortcutKey(value) : undefined})),
+      details: selected ? () => inspectSession(currentSession ?? selected) : undefined,
+      files: selected && !selected.machine.syncMac && canCompose && contextKey ? () => setFilePickerKey(contextKey) : undefined,
+      browse: () => terminalBrowsing ? (canType ? typeInTerminal() : stopBrowsing()) : browseTerminal(), browsing: terminalBrowsing,
+      reconnect: currentSession && canResumeSession(currentSession) ? () => void run(() => selectSession(currentSession))
+        : selected && !currentSession?.exited && (readOnly || link === "closed") ? () => void run(() => link === "closed" ? selectSession(currentSession ?? selected) : openTerminal(selected)) : undefined,
+      readOnly, end: selected ? () => confirmEndSession(currentSession ?? selected) : closeTerminal} : undefined,
+  }));
+  const quotas = <SpaceQuotas compact={!mobileClient} targets={quotaTargets} enabled={!spacePreview && (mobileClient || sidebarVisible)} onRead={phone.readings} />;
+  const sidebarTools = !mobileClient && <SidebarTools expand={railMode ? () => setSidebarNarrow(false) : undefined}
+    search={desktop.search(shortcutText(shortcutBinding(shortcuts, "commands")))}
+    newSession={canCreate ? () => openSessionForm() : undefined}
+    temporary={canOpenShell ? () => openSessionForm("temporary") : undefined}
+    fleet={profiles.length && !busy ? openFleet : undefined}
+    refresh={busy ? undefined : () => void run(refresh)} settings={() => setSettingsTab("general")} />;
   return (
-    <main ref={spaceSwipePanel} style={{ ...dimensions, ...overleafWorkspace.dimensions }} data-space-color={previewSpaceColor} className={"app" + (railMode ? " sidebar-rail" : sidebarHidden ? " sidebar-hidden" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (overleafMode ? " with-overleaf" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
+    <main ref={spaceSwipePanel} style={{ ...dimensions, ...overleafWorkspace.dimensions }} data-space-color={previewSpaceColor} className={"app" + (desktop.focused ? " focus-mode" : "") + (railMode ? " sidebar-rail" : sidebarHidden ? " sidebar-hidden" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (overleafMode ? " with-overleaf" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
+      {desktop.overlay}
       <TodosIsland todo={todos} alignRight={hdAndroid && landscapeAndroid} leftRegion={withRightPanel ? workspacePanel : undefined} />
       {searchingSessions && <SessionSearch sessions={sessions} keyOf={sessionKey} titleOf={titleOf} contextOf={activityContext}
         summaryOf={(session) => [session.instruction, tiedInboxes[tiedByKey.get(sessionKey(session))?.id ?? ""]?.board?.members.find(({ id }) => id === session.id)?.doing]}
@@ -3486,6 +3512,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         onPointerEnter={sidebarReveal.approach} onPointerLeave={sidebarReveal.leave}
         onClick={() => { sidebarReveal.show(); requestAnimationFrame(() => sidebarPanel.current?.focus()); }} />}
       <aside ref={sidebarPanel} className={"sidebar" + (railMode ? " is-rail" : "")} data-revealed={sidebarReveal.open || undefined}
+        data-static-status={!defaults.activityAnimation || undefined}
         tabIndex={sidebarHidden ? -1 : undefined} inert={sidebarHidden && !sidebarReveal.open}
         onPointerEnter={sidebarReveal.show} onPointerLeave={(event) => {
           if (!event.currentTarget.querySelector(":focus-visible")) sidebarReveal.leave();
@@ -3493,39 +3520,28 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         onBlur={(event) => { if (sidebarHidden && !event.currentTarget.contains(event.relatedTarget)) sidebarReveal.leave(); }}
         onKeyDown={(event) => { if (sidebarHidden && event.key === "Escape" && !event.defaultPrevented) sidebarReveal.dismiss(); }}
         aria-label={railMode ? uiText("会话窄栏", "Session rail") : uiText("会话侧栏", "Session sidebar")}>
-        <header className="brand" data-tauri-drag-region={windowDrag}>
-          {railMode ? (
-            (!nativeChrome || fullscreen) && (
-              <button type="button" className="icon-button rail-toggle"
-                aria-label={uiText("展开侧栏", "Expand sidebar")}
-                title={uiText("展开侧栏", "Expand sidebar") + ` (${railShortcut})`}
-                onClick={() => setSidebarNarrow(false)}><PanelLeftOpen /></button>
-            )
-          ) : <>
-            <img className="brand-logo" src="/happiest.svg" alt="" />
-            <h1>Happiest</h1>
-            {railAllowed && <button type="button" className="icon-button rail-toggle"
-              aria-label={sidebarHidden ? uiText("固定侧栏", "Pin sidebar") : uiText("收起侧栏", "Hide sidebar")}
-              title={(sidebarHidden ? uiText("固定侧栏", "Pin sidebar") : uiText("收起侧栏", "Hide sidebar")) + ` (${railShortcut})`}
-              onClick={() => { if (sidebarHidden) setSidebarNarrow(false); setSidebarCollapsed(!sidebarHidden); }}>
-              {sidebarHidden ? <PanelLeftOpen /> : <PanelLeftClose />}</button>}
-            <button type="button" className="icon-button settings-toggle"
-              aria-label={androidUpdate.update ? uiText("设置，有可用更新", "Settings, update available") : uiText("设置", "Settings")} title={uiText("设置", "Settings")}
-              data-update={Boolean(androidUpdate.update)}
-              onClick={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}><Settings /></button>
-            {mobileClient && <ExperimentToolbar controller={experiments} />}
-          </>}
-        </header>
+        {mobileClient ? <header className="brand">
+          {phone.classic && <button className="compact" onClick={phone.restore}>{uiText("原生", "Native")}</button>}
+          <img className="brand-logo" src="/happiest.svg" alt="" /><h1>Happiest</h1>
+          <button type="button" className="icon-button settings-toggle"
+            aria-label={androidUpdate.update ? uiText("设置，有可用更新", "Settings, update available") : uiText("设置", "Settings")} title={uiText("设置", "Settings")}
+            data-update={Boolean(androidUpdate.update)}
+            onClick={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}><Settings /></button>
+          <ExperimentToolbar controller={experiments} />
+        </header> : <SidebarToolbar native={nativeChrome} rail={railMode} hidden={sidebarHidden} toggleKey={railShortcut}
+          toggle={!railAllowed ? undefined : () => {
+            if (railMode || sidebarHidden) setSidebarNarrow(false);
+            if (!railMode) setSidebarCollapsed(!sidebarHidden);
+          }}
+          name={activeSpaceName} navigation={navigation} previewing={Boolean(spacePreview)}
+          editSpace={spaceSettingsDisabled ? undefined : () => setSpaceSettingsId(spaces.active)}
+          tools={sidebarTools} />}
+        {!mobileClient && <div className="space-strip">
+          <SpaceDots spaces={visibleSpaces} active={spaces.active} preview={spacePreview} activity={spaceActivity} select={focusSpace} />
+          {quotas}
+        </div>}
 
         <div className="sidebar-body">
-        {railMode && nativeChrome && !fullscreen && (
-          <div className="rail-expand-row">
-            <button type="button" className="icon-button rail-toggle"
-              aria-label={uiText("展开侧栏", "Expand sidebar")}
-              title={uiText("展开侧栏", "Expand sidebar") + ` (${railShortcut})`}
-              onClick={() => setSidebarNarrow(false)}><PanelLeftOpen /></button>
-          </div>
-        )}
         {!railMode && mobileClient && (!profiles.length || (syncPaired || syncAddress) && syncConnection !== "online") && (
           <section className="mobile-sync-entry" aria-label={uiText("同步状态", "Sync status")}>
             <p>{(syncPaired || syncAddress) && syncConnection === "offline"
@@ -3538,43 +3554,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         )}
 
           <section className="nav-section session-section" aria-labelledby="sessions-title">
-            <SpaceSwitcher spaces={displaySpaces.filter(({ id }) => id !== archiveSpace)} active={spaces.active} preview={keyboardSpacePreview} activity={spaceActivity}
-              trackpadPreview={trackpadSpacePreview} onTrackpadPreview={nativeChrome ? setTrackpadSpacePreview : undefined}
-              archiveActive={spaces.active === archiveSpace} openArchive={() => {
-                if (mobileClient) setShowTerminal(false, archiveSpace);
-                if (spaceIds.includes(archiveSpace)) focusSpace(archiveSpace);
-                else updateSpaces((current) => ({ ...current, active: archiveSpace, items: [...current.items, { id: archiveSpace, name: "Archive" }] }));
-              }}
-              onPreview={setSpacePreview} select={focusSpace}
-              forwardKey={shortcutBinding(shortcuts, "spacePreview")} reverseKey={shortcutBinding(shortcuts, "spacePreviewPrevious")} />
-            {railMode ? (
-              <div className="rail-space-bar">
-                <button type="button" id="sessions-title" className="rail-space-name"
-                  disabled={Boolean(spacePreview) || spaces.active === archiveSpace} title={activeSpaceName + " · " + uiText("空间设置", "Space settings")}
-                  aria-label={activeSpaceName + " · " + uiText("空间设置", "Space settings")}
-                  onClick={() => setSpaceSettingsId(spaces.active)}>{activeSpaceName}</button>
-              </div>
-            ) : (
-            <div className="nav-heading">
-              <div className="space-heading">
-                <h2 id="sessions-title" title={activeSpaceName}>{activeSpaceName}</h2>
-                <button type="button" className="icon-button space-settings-toggle"
-                  aria-label={uiText("空间设置", "Space settings")} title={uiText("空间设置", "Space settings")}
-                  disabled={Boolean(spacePreview) || spaces.active === archiveSpace} onClick={() => setSpaceSettingsId(spaces.active)}><Settings /></button>
-                <SpaceQuotas targets={[...quotaTargets.values()]} enabled={!spacePreview} />
-              </div>
-              <div className="nav-actions">
-                <button type="button" className="icon-button" aria-label={uiText("机器概览", "Machine overview")} title={uiText("机器概览", "Machine overview")}
-                  disabled={profiles.length === 0 || busy} onClick={openFleet}><LayoutGrid /></button>
-                <button type="button" className="icon-button" aria-label={uiText("打开临时终端", "Open temporary terminal")} title={uiText("打开临时终端", "Open temporary terminal")}
-                  disabled={temporaryMachines.length === 0 || busy || spaces.active === archiveSpace} onClick={() => openSessionForm("temporary")}><TerminalIcon /></button>
-                <button className="icon-button" aria-label={uiText("刷新会话", "Refresh sessions")} title={uiText("刷新所有机器的会话", "Refresh sessions on all machines")}
-                  disabled={busy} onClick={() => void run(refresh)}><RefreshCw /></button>
-                <button className="icon-button" aria-label={uiText("新建会话", "New session")} title={uiText("新建会话", "New session")}
-                  disabled={busy || readyMachines.length === 0 || spaces.active === archiveSpace} onClick={() => openSessionForm()}><Plus /></button>
-              </div>
-            </div>
-            )}
+            {mobileClient && <MobileNavigation navigation={navigation} name={activeSpaceName} quotas={quotas}
+              edit={spaceSettingsDisabled ? undefined : () => setSpaceSettingsId(spaces.active)}
+              fleet={profiles.length && !busy ? openFleet : undefined} shell={canOpenShell ? () => openSessionForm("temporary") : undefined}
+              refresh={busy ? undefined : () => void run(refresh)} create={canCreate ? () => openSessionForm() : undefined} />}
             {!railMode && tmuxInstall && (
               <button className="nav-row setup-row" onClick={() => void run(async () => {
                 if (hasTerminal) await detachTerminal();
@@ -3583,7 +3566,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 <CircleAlert aria-hidden="true" /><span>{uiText("安装 tmux", "Install tmux")}</span><ChevronRight className="row-arrow" aria-hidden="true" />
               </button>
             )}
-            <div ref={sidebarScroll} className={"space-carousel sidebar-scroll" + (railMode ? " rail-scroll" : "")} aria-label={uiText("空间会话列表", "Sessions in this space")} onScroll={railMode ? () => { if (railCard && !railCard.pinned) closeRailCard(); } : undefined}>
+            {!phone.home && <div ref={sidebarScroll} className={"space-carousel sidebar-scroll" + (railMode ? " rail-scroll" : "")} aria-label={uiText("空间会话列表", "Sessions in this space")} onScroll={railMode ? () => { if (railCard && !railCard.pinned) closeRailCard(); } : undefined}>
               <div className={"space-session-list" + (railMode ? " rail-session-list" : "")}>
                     {sidebarSpaceId === archiveSpace && archives.list}
                     {temporaryShell?.space === sidebarSpaceId && (railMode ? (
@@ -3993,8 +3976,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                 const tooltip = roleLabel ? [roleLabel, description].join("\n") : description;
                                 return (
                                   <div className="machine-item session-item" key={key} title={roleLabel ? tooltip : undefined}>
-                                    <button className="nav-row session-row" data-session-key={key} data-pane-open={otherPaneKey === key || undefined}
-                                      onContextMenu={(event) => { const actions = event.currentTarget.parentElement?.querySelector(".session-more"); if (actions instanceof HTMLElement && !busy) { event.preventDefault(); actions.click(); } }} aria-current={highlightedKey === key} draggable={splitTerminals}
+                                    <button className="nav-row session-row" data-unread={agentCompletions.needsReview(key) || undefined} data-session-key={key} data-pane-open={otherPaneKey === key || undefined}
+                                      onContextMenu={(event) => { const actions = event.currentTarget.parentElement?.querySelector(".session-more"); if (actions instanceof HTMLElement && !busy) { event.preventDefault(); if (nativeChrome) nativeContext(actions); else actions.click(); } }} aria-current={highlightedKey === key} draggable={splitTerminals}
                                       onDragStart={(event) => { event.dataTransfer.setData(sessionDragType, key); event.dataTransfer.effectAllowed = "move"; }}
                                       disabled={busy || (session.exited && !resumable)} onClick={() => void run(() => selectSession(session))} title={tooltip}>
                                       {status === "waiting" ? <WaitGlyph className="session-wait-glyph" role="img" aria-label={statusLabel}><title>{statusLabel}</title></WaitGlyph>
@@ -4034,7 +4017,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                         );
                       })}
               </div>
-            </div>
+            </div>}
           </section>
         {!machineForm && !sessionForm && !exitForm && error && <p className="mobile nav-alert" role="alert">{error}</p>}
         </div>
@@ -4055,21 +4038,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               onSelect={openSidebarActivity}
               markRead={agentCompletions.acknowledgeAll}
             />
-            <div className="rail-actions" role="toolbar" aria-label={uiText("快捷操作", "Quick actions")}>
-              <button type="button" className="icon-button" aria-label={uiText("新建会话", "New session")} title={uiText("新建会话", "New session")}
-                disabled={busy || readyMachines.length === 0 || spaces.active === archiveSpace} onClick={() => openSessionForm()}><Plus /></button>
-              <RailMoreMenu
-                busy={busy}
-                hasMachines={profiles.length > 0}
-                hasTemporary={temporaryMachines.length > 0}
-                hasUpdate={Boolean(androidUpdate.update)}
-                onRefresh={() => void run(refresh)}
-                onFleet={openFleet}
-                onTemporary={() => openSessionForm("temporary")}
-                onSettings={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}
-                onExpand={() => setSidebarNarrow(false)}
-              />
-            </div>
+            {sidebarTools}
           </div>
         ) : <>
           {nativeChrome && <WebPreviewShelf items={listedWebPreviews}
@@ -4121,13 +4090,13 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               <RailActivityPopover active={sidebarActivity} finished={noticeItems} viewedKey={viewedKey}
                 busy={busy} animate={railAnimate} onSelect={openSidebarActivity} markRead={agentCompletions.acknowledgeAll} placement="below" />
             </div>}
-            {hasTerminal && <span className={"nav-icon terminal-agent " + (currentSession?.agent ?? temporaryShell?.agent ?? "")}>
+            {hasTerminal && <span data-live={link === "live" && !readOnly && !terminalBrowsing && !currentSession?.exited} title={terminalStatus} className={"nav-icon terminal-agent " + (currentSession?.agent ?? temporaryShell?.agent ?? "")}>
               {currentSession ? <AgentLogo agent={currentSession.agent} /> : temporaryShell?.agent ? <AgentLogo agent={temporaryShell.agent} /> : <TerminalIcon aria-hidden="true" />}
             </span>}
-            <div className="workspace-heading">
+            <div className="workspace-heading" {...desktop.title}>
               <div className="workspace-title-line">
                 <h2 title={currentSession ? titleOf(currentSession) : undefined}>{currentSession ? titleOf(currentSession) : temporary ? (temporaryShell?.agent ? uiText("匿名 ", "Anonymous ") + agentNames[temporaryShell.agent] : uiText("临时终端", "Temporary terminal")) : spaces.active === archiveSpace ? uiText("归档", "Archive") : uiText("终端", "Terminal")}</h2>
-                {terminalRole && currentSession && terminalRole !== titleOf(currentSession) && <span className="tied-member-role" title={terminalRole}>{terminalRole}</span>}
+                {desktop.caret}{terminalRole && currentSession && terminalRole !== titleOf(currentSession) && <span className="tied-member-role" title={terminalRole}>{terminalRole}</span>}
               </div>
               {workspaceMachine && (
                 <div className="workspace-context" title={[workspaceMachine.host, currentSession?.cwd ?? temporaryShell?.cwd ?? (temporaryShell?.agent ? uiText("临时空目录 (/tmp)", "Isolated /tmp directory") : undefined)].filter(Boolean).join(" · ")}>
@@ -4153,7 +4122,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               <button type="button" className="icon-button" aria-label={uiText("设置", "Settings")} title={uiText("设置", "Settings")} onClick={() => setSettingsTab("general")}><Settings /></button>
             )}
             {hasTerminal && <>
-              <span className="terminal-status" data-link={link === "live" && readOnly ? "read-only" : link}>
+              <span className="terminal-status" title={terminalStatus} data-browsing={terminalBrowsing || currentSession?.exited || false} data-link={link === "live" && readOnly ? "read-only" : link}>
                 {terminalBrowsing ? uiText("浏览中", "Browsing") : currentSession?.exited ? uiText("已退出", "Exited") : terminalStatus}
               </span>
               <button type="button" className="icon-button terminal-browse-button" aria-pressed={terminalBrowsing}
@@ -4186,7 +4155,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                   }} />}
                 {!overleafMode && <button className="icon-button" aria-label={uiText("打开当前会话详情", "Open current session details")} title={uiText("当前会话详情", "Current session details")}
                   disabled={busy} onClick={() => inspectSession(currentSession ?? selected)}><Info /></button>}
-                <button className="session-exit compact" aria-label={uiText("结束并移除会话", "End and remove session")}
+                {desktop.more}<button className="session-exit compact" aria-label={uiText("结束并移除会话", "End and remove session")}
                   title={uiText("结束并移除会话", "End and remove session")} disabled={busy}
                   onClick={() => confirmEndSession(currentSession ?? selected)}>
                   <LogOut /><span>{uiText("结束", "End")}</span></button>
@@ -4234,7 +4203,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           </div>}
           {!panes[0].state.current.selected && !panes[0].state.current.temporary && (
             <div className="workspace-empty">
-              {nativeChrome && !(tmuxInstall && connectedMachine) && (sessions.length > 0 || readyMachines.length > 0) && <SessionCloudBackground />}
+              {nativeChrome && !(tmuxInstall && connectedMachine) && (sessions.length > 0 || readyMachines.length > 0) &&
+                <SessionCloudBackground animated={defaults.animatedClouds === true} />}
               {tmuxInstall && connectedMachine ? (
                 <TmuxInstallPanel machineName={machineName(workspaceMachine ?? connectedMachine)} command={tmuxInstall.command} busy={busy}
                   onRefresh={() => void run(() => refreshMachine(endpointId(connectedMachine)))} />
@@ -4277,20 +4247,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           enabled={Boolean(pane.state.current.selected || pane.state.current.temporary)}
           session={pane.state.current.selected ? titleOf(pane.state.current.selected) : uiText("临时终端", "Temporary terminal")}
           machine={pane.active.current?.machine ? machineName(pane.active.current.machine) : ""} />)}
-        {hasTerminal && (
-          <div className="mobile terminal-keys" aria-label={uiText("终端快捷键", "Terminal shortcuts")}>
-            <div className="terminal-key-list">
-              <button type="button" aria-label={uiText("打开软键盘", "Open on-screen keyboard")} disabled={link !== "live" || readOnly}
-                onClick={() => typeInTerminal()}><Keyboard /></button>
-              {mobileClient && <button type="button" aria-label={uiText("返回终端底部", "Scroll to terminal bottom")} title={uiText("返回终端底部", "Scroll to terminal bottom")}
-                onClick={() => void touchControls.current?.bottom()?.catch(() => {})}><ArrowDownToLine aria-hidden="true" /></button>}
-              {keys.map(([label, value]) => <button key={label} disabled={link !== "live" || readOnly}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => {
-                  if (!browsingTerminal.current || typeInTerminal()) sendKey(value);
-                }}>{label}</button>)}
-            </div>
-          </div>
-        )}
+        {hasTerminal && <MobileKeys writable={canType} type={() => typeInTerminal()} bottom={scrollBottom} send={shortcutKey} />}
       </section>
       </RetainedSpaceViews>
 
@@ -4305,7 +4262,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
 
       {settingsTab && (
-        <Dialog title={uiText("设置", "Settings")} busy={false} close={() => { setSettingsTab(null); setSyncCandidate(""); setError(""); }}>
+        <Dialog title={uiText("设置", "Settings")} busy={false} close={() => { setPhoneAccount(false); setSettingsTab(null); setSyncCandidate(""); setError(""); }}>
           <nav className="settings-nav" aria-label={uiText("设置分类", "Settings categories")}>
             <button type="button" aria-pressed={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{uiText("通用", "General")}</button>
             <button type="button" aria-pressed={settingsTab === "sessions"} onClick={() => { setError(""); setSettingsTab("sessions"); }}>{uiText("会话", "Sessions")}</button>
@@ -4319,7 +4276,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             <button type="button" aria-pressed={settingsTab === "about"} onClick={() => setSettingsTab("about")}>{uiText("关于", "About")}</button>
           </nav>
           {settingsTab === "general"
-            ? <WorkbenchSettings theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
+            ? <WorkbenchSettings appearance={mobileClient ? undefined : appearance} theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
                 minFont={minTerminalFont} maxFont={maxTerminalFont} defaultFont={defaultTerminalFont}
                 layout={mobileClient ? mobileLayout : undefined} setLayout={changeMobileLayout}
                 interfaceScale={hdAndroid ? hdInterfaceScale : undefined} setInterfaceScale={setHdInterfaceScale}
@@ -4343,7 +4300,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 })}
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
             : settingsTab === "machines" ? machineManagement
-            : settingsTab === "plugins" ? <PluginsSettings veryHappy={supportsVeryHappy} inspect={(id, tab) => {
+            : settingsTab === "plugins" ? <PluginsSettings startWithAccount={phoneAccount} veryHappy={supportsVeryHappy} inspect={(id, tab) => {
                 const machine = profiles.find(item => item.veryHappy === id);
                 if (machine) { setSettingsTab(null); showMachineDetails(machine, tab); }
               }} newAgent={spaces.active === archiveSpace || busy ? undefined : id => openSessionForm("agent", id)} todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />
@@ -4536,7 +4493,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           const attachment = focusedPaneRef.current.active.current;
           return !!attachment?.ready && !attachment.readOnly && attachment.sessionKey === sessionKey(target);
         }} />}
-      {editing && <SessionEditDialog name={draftName} setName={setDraftName} tags={draftTags} setTags={setDraftTags} placeholder={automaticTitle(editing)}
+      {editing && <SessionEditDialog key={sessionKey(editing)} name={draftName} setName={setDraftName} tags={draftTags} setTags={setDraftTags} placeholder={automaticTitle(editing)}
         tied={tiedByKey.has(sessionKey(editing))} save={saveSessionDetails} close={closeDialog} />}
 
       {fleetOpen && <MachineOverviewDialog machines={fleet} close={() => setFleetOpen(false)}
@@ -4557,6 +4514,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         const { url, key, source } = preview;
         const active = !overleafMode && preview.space === spaces.active && key === previews.activeKey;
         return <aside key={key} ref={active ? previewPanel : undefined} hidden={!active} className="detail-docked web-preview-docked">
+          {currentSession && source.session === sessionKey(currentSession) && inspectorTabs(currentSession, true)}
           <WebPreview url={url} source={source} storageKey={key} activation={active ? previews.activation : undefined} close={() => previews.close(key)}
             onPopOut={(window) => previews.popOut(key, window)}
             minimize={() => previews.setActiveKey((current) => current === key ? null : current)}
@@ -4587,7 +4545,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
       </RetainedSpaceViews>
 
-      {renamingMachine && <MachineRenameDialog host={renamingMachine.host} draft={machineDraft} setDraft={setMachineDraft}
+      {renamingMachine && <MachineRenameDialog key={endpointId(renamingMachine)} host={renamingMachine.host} draft={machineDraft} setDraft={setMachineDraft}
         save={saveMachineName} close={() => setRenamingMachine(null)} />}
 
       {machineRemoval && (

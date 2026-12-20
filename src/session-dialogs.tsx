@@ -1,4 +1,5 @@
 import type { FormEvent } from "react";
+import { NativeForm } from "./native-form";
 import type { Agent } from "./agents";
 import { Dialog } from "./dialog";
 import { uiText } from "./ui-language";
@@ -57,38 +58,52 @@ export function EphemeralSessionHint({ agent }: { agent: Agent }) {
 }
 
 export function MachineRenameDialog({ host, draft, setDraft, save, close }: {
-  host: string; draft: string; setDraft: (value: string) => void; save: (event: FormEvent) => void; close: () => void;
+  host: string; draft: string; setDraft: (value: string) => void; save: (value: string) => void; close: () => void;
 }) {
-  return <Dialog title={uiText("修改机器名称", "Edit machine name")} busy={false} close={close}>
-    <form onSubmit={save}>
-      <label>{uiText("机器名称", "Machine name")}
-        <input autoFocus maxLength={64} value={draft} placeholder={host} onChange={(event) => setDraft(event.target.value)} />
-      </label>
-      <p className="form-hint">{uiText("留空时显示机器地址。SSH 地址和凭据保持不变。", "Leave blank to display the host address.")}</p>
-      <footer className="dialog-actions">
-        <button type="button" onClick={close}>{uiText("取消", "Cancel")}</button>
-        <button className="primary">{uiText("保存", "Save")}</button>
-      </footer>
-    </form>
-  </Dialog>;
+  const title = uiText("修改机器名称", "Edit machine name");
+  const hint = uiText("留空时显示机器地址。SSH 地址和凭据保持不变。", "Leave blank to display the host address.");
+  return <NativeForm title={title} hint={hint} cancel={close} save={([value]) => save(value)}
+    fields={[{ label: uiText("机器名称", "Machine name"), value: draft, placeholder: host, limit: 64 }]}>
+    <Dialog title={title} busy={false} close={close}>
+      <form onSubmit={e => { e.preventDefault(); save(draft); }}>
+        <label>{uiText("机器名称", "Machine name")}
+          <input autoFocus maxLength={64} value={draft} placeholder={host} onChange={(event) => setDraft(event.target.value)} />
+        </label>
+        <p className="form-hint">{hint}</p>
+        <footer className="dialog-actions">
+          <button type="button" onClick={close}>{uiText("取消", "Cancel")}</button>
+          <button className="primary">{uiText("保存", "Save")}</button>
+        </footer>
+      </form>
+    </Dialog>
+  </NativeForm>;
 }
 
 export function SessionEditDialog({ name, setName, tags, setTags, placeholder, tied, save, close }: {
   name: string; setName: (value: string) => void; tags: string; setTags: (value: string) => void; placeholder: string; tied: boolean;
-  save: (event: FormEvent) => void; close: () => void;
+  save: (name: string, tags: string) => void; close: () => void;
 }) {
-  return <Dialog title={uiText("编辑会话", "Edit session")} busy={false} close={close}>
-    <form onSubmit={save}>
-      <label>{uiText("会话名称", "Session alias")}<input autoFocus maxLength={100} value={name}
-        placeholder={placeholder} onChange={(event) => setName(event.target.value)} /></label>
-      <p className="form-hint">{uiText("名称只用于 Happiest 显示，清空后恢复原名。", "The alias is displayed in Happiest. Clear it to show the original name.")}</p>
-      <label>{uiText("标签", "Tags")}<input maxLength={500} placeholder={uiText("例如：开发，排查问题", "For example: development, debugging")}
-        value={tags} onChange={(event) => setTags(event.target.value)} /></label>
-      <p className="form-hint">{tied ? uiText("编辑后将更新整组的共享标签。", "Changes apply to the entire tied group.") : uiText("用逗号分隔多个标签。", "Separate tags with commas.")}</p>
-      <footer className="dialog-actions">
-        <button type="button" onClick={close}>{uiText("取消", "Cancel")}</button>
-        <button className="primary">{uiText("保存", "Save")}</button>
-      </footer>
-    </form>
-  </Dialog>;
+  const title = uiText("编辑会话", "Edit session");
+  const aliasHint = uiText("名称只用于 Happiest 显示，清空后恢复原名。", "The alias is displayed in Happiest. Clear it to show the original name.");
+  const tagHint = tied ? uiText("编辑后将更新整组的共享标签。", "Changes apply to the entire tied group.") : uiText("用逗号分隔多个标签。", "Separate tags with commas.");
+  return <NativeForm title={title} hint={aliasHint + " " + tagHint} cancel={close} save={([alias, labels]) => save(alias, labels)}
+    fields={[
+      { label: uiText("会话名称", "Session alias"), value: name, placeholder, limit: 100 },
+      { label: uiText("标签", "Tags"), value: tags, placeholder: uiText("开发，排查问题", "development, debugging"), limit: 500 },
+    ]}>
+    <Dialog title={title} busy={false} close={close}>
+      <form onSubmit={e => { e.preventDefault(); save(name, tags); }}>
+        <label>{uiText("会话名称", "Session alias")}<input autoFocus maxLength={100} value={name}
+          placeholder={placeholder} onChange={(event) => setName(event.target.value)} /></label>
+        <p className="form-hint">{aliasHint}</p>
+        <label>{uiText("标签", "Tags")}<input maxLength={500} placeholder={uiText("例如：开发，排查问题", "For example: development, debugging")}
+          value={tags} onChange={(event) => setTags(event.target.value)} /></label>
+        <p className="form-hint">{tagHint}</p>
+        <footer className="dialog-actions">
+          <button type="button" onClick={close}>{uiText("取消", "Cancel")}</button>
+          <button className="primary">{uiText("保存", "Save")}</button>
+        </footer>
+      </form>
+    </Dialog>
+  </NativeForm>;
 }

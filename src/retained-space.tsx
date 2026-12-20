@@ -44,7 +44,12 @@ export function useRetainedSpaceScroll(space: string, spaces: readonly string[])
     const scroller = element.current;
     if (!scroller) return;
     scroller.scrollTop = positions.current.get(space) ?? 0;
-    const remember = () => { positions.current.set(space, scroller.scrollTop); };
+    const remember = () => {
+      const top = Math.max(0, scroller.scrollTop);
+      positions.current.set(space, top);
+      scroller.toggleAttribute("data-scrolled", top > 0);
+    };
+    remember();
     scroller.addEventListener("scroll", remember, { passive: true });
     return () => scroller.removeEventListener("scroll", remember);
   }, [space]);

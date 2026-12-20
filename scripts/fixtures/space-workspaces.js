@@ -11,10 +11,16 @@ const keys = ids.map(id => JSON.stringify(['local', id]));
 const sessions = ids.map((id, i) => ({ id, title: query.has('warm') ? 'Session '+i : ['Alpha CLI', 'Paper CLI', 'Gamma CLI'][i], agent: 'codex', cwd: '/fixture',
   instruction: i === 2 ? 'Check the PDF toolbar and 中文回归' : undefined,
   agentSessionId: query.has('rotate') ? '20000000-0000-4000-8000-00000000000'+(i+1) : undefined,
-  createdAt: 1, attached: false, exited: false, activity: 'idle', activitySource: 'cli' }));
+  createdAt: 1, attached: false, exited: false, activity: query.has('running') ? 'running' : 'idle', activitySource: 'cli' }));
+if (query.has('meters')) {
+  sessions[1].agent = 'claude';
+  sessions[2].agent = 'antigravity';
+}
 const spaces = ['default', 'paper', 'last'];
+if (query.has('many')) spaces.push(...Array.from({length: 13}, (_, i) => 'extra-' + i));
 localStorage.setItem('happiest.activeSpace', 'default');
-localStorage.setItem('happiest.spaces', JSON.stringify({ items: spaces.map((id, i) => ({id, name: ['Alpha', 'Paper', 'Gamma'][i]})),
+localStorage.setItem('happiest.spaces', JSON.stringify({ items: spaces.map((id, i) => ({id, name: ['Alpha', 'Paper', 'Gamma'][i] ?? 'Space ' + (i + 1),
+    color: query.has('meters') ? [undefined, 'teal', 'orange'][i] : undefined})),
   active: 'default', updatedAt: 1, views: {}, ties: [], assignments: Object.fromEntries(keys.map((key, i) => [key, {space: query.has('warm') ? 'default' : spaces[i], session: {...sessions[i], machineId: 'local'}}])) }));
 if (layout) {
   const saved = JSON.parse(localStorage.getItem('happiest.spaces'));
@@ -75,6 +81,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
   async invoke(cmd, args = {}) {
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
+    if (cmd === 'android_workbench' && query.has('native')) {
+      if (args.events) f.nativeEvents = args.events;
+      f.phone = JSON.parse(args.model);
+      f.tap = (action, revision = f.phone.revision) => f.nativeEvents.onmessage({action,revision});
+      return true;
+    }
+    if (cmd === 'mac_sidebar_material') return args.width > 0;
+    if (cmd === 'mac_form') return f.formResult ?? null;
     if (query.has('vh')) {
       if (cmd === 'vh_account') return args.action === 'sessions' ? {sessions: []} : {token: 'fixture'};
       if (cmd === 'vh_bind') return;
@@ -127,11 +141,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return [f.history.index === 1, f.history.index === 0];
     }
     if (cmd === 'terminal_clipboard_write') { f.clipboard=args.text;return; }
-    if (cmd === 'machine_agent_usage' && query.has('rotate')) return {
+    if (cmd === 'machine_agent_usage' && (query.has('rotate') || query.has('meters'))) return {
       codex:{state:'available',windows:[{minutes:300,usedPercent:25,resetsAt:null},{minutes:10080,usedPercent:60,resetsAt:null}],
         credits:{hasCredits:!query.has('empty-credit'),unlimited:false,balance:query.has('empty-credit')?'0':'7500'},
         monthlyCreditLimit:{used:query.has('empty-credit')?10000:2500,limit:10000,remainingPercent:query.has('empty-credit')?0:75,resetsAt:null}},
       claude:{state:'available',quota:{source:'cli',observedAt:1,windows:[{minutes:300,usedPercent:10,resetsAt:null},{minutes:10080,usedPercent:23,resetsAt:null}]}},
+      antigravity:{state:'available',windows:[{minutes:300,usedPercent:53,resetsAt:null},{minutes:10080,usedPercent:32,resetsAt:null}]},
       antigravityInstalled:true};
     if (cmd === 'rotation_context') return [{speaker:'user', text:'Review the layout'}, {speaker:'assistant', text:'Updated CSS'}];
     if (cmd === 'terminal_auto_tied' && query.has('rotate')) {
@@ -141,6 +156,11 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     }
     if (cmd === 'terminal_stage_tied') { f.staged=args;return true; }
     if (cmd === 'lan_phone_call' && args.request.op === 'read_experiments') return {enabled:query.has('experiments'),records:fixtureExperiments};
+    if (query.has('native')) {
+      if (cmd === 'machine_store_load') return {profiles:[{host:'studio.example.test',name:'Studio',username:'demo',port:'22',remembered:true}],pinnedHosts:[]};
+      if (cmd === 'can_remember_credentials') return true;
+      if (cmd === 'connect') return {...listing, remembered:true};
+    }
     if (cmd === 'machine_store_load') return {profiles: query.has('tailscale') ? [savedTailscaleProfile] : [], pinnedHosts: []};
     if (cmd === 'tailscale_status') return {state:f.tailscaleState, tailnet:'Fixture tailnet', account:'fixture@example.test',
       peers:f.tailscaleState==='running' ? f.tailscalePeers : []};
