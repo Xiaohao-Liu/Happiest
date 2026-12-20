@@ -1,6 +1,14 @@
 # Happiest 软件开发文档
 
-## 0.3.10 Android 原生工作台
+## 0.3.13 Android WebView 工作台
+
+手机和 HD 版由 Tauri WebView 运行同一个 React 入口。导航和额度共用桌面组件，触控布局见 `src/phone-workbench.css`。Android 在 `BackNavigationPlugin` 中处理系统栏、屏幕缺口和输入法占用的空间。WebView 按剩余尺寸布局，xterm 通过原有的尺寸监听重新计算行列。
+
+运行 `node scripts/android-build.mjs` 时，脚本会清理 0.3.10 到 0.3.12 在生成项目里添加的 Compose 文件和依赖。升级沿用包名和签名密钥。手机直登 Very Happy 的快捷入口打开账号页，退出再进入插件页应回到插件列表。
+
+`node scripts/test-space-workspaces.mjs` 覆盖空间、搜索、额度、会话菜单、Esc 单次输入、账号登录与恢复、远程文件和归档。2026-12-20 在无窗口 Android 15 ARM64 模拟器上用固定数据复查系统返回、键盘输入、末行可见性、滑动与深浅主题。分发 APK 由标准构建脚本单独生成。
+
+## 0.3.10 Android 原生工作台（历史版本）
 
 2026-12-20 在 macOS 27.0.1 arm64 上使用 Tauri CLI 2.12.6、JDK 17、Android SDK 36 / 37.0、NDK 27.2.12479018 和 Rust Android 工具链。配置 `JAVA_HOME`、`ANDROID_HOME`、`NDK_HOME` 后运行 `node scripts/android-build.mjs`。脚本从生成项目读取 Kotlin 版本，加入同版本的 Compose 编译插件，并复制 `src-tauri/android` 的源码和由桌面 SVG 生成的图标。不要直接维护生成目录。覆盖安装需要沿用同一签名密钥。
 

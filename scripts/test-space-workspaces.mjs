@@ -1205,49 +1205,51 @@ try {
   }
   await cdp('Network.setUserAgentOverride',{platform:'Linux armv8l',userAgent:'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
-  await cdp('Page.navigate',{url:warmUrl+'&layout=phone&native&meters'});
-  await wait(()=>read("spaceFixture.phone?.mode==='home'"));
-  await wait(()=>read("spaceFixture.phone?.groups?.[0]?.rows.length===6 && !spaceFixture.phone.busy"));
-  await check("!JSON.stringify(spaceFixture.phone).includes('instruction') && spaceFixture.phone.limits.length===3", 'the native panel receives summaries without terminal content');
-  await read("spaceFixture.tap(spaceFixture.phone.groups[0].rows[0].select)");
-  await wait(()=>read("spaceFixture.phone.terminal?.keyboard!==undefined && !spaceFixture.phone.busy && !!document.documentElement.dataset.phoneTerminal"));
-  await read("window.oldKey=spaceFixture.phone;spaceFixture.tap(oldKey.terminal.keys[0].send)");
+  await cdp('Page.navigate',{url:warmUrl+'&layout=phone&studio&meters'});
+  await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length===6"));
+  await check("!!document.querySelector('.mobile-workbench .sidebar-toolbar .space-picker') && document.querySelectorAll('.space-dots button').length===3 && !spaceFixture.calls.some(c=>c.cmd==='android_workbench')", 'Android uses the shared sidebar directly');
+  await wait(()=>read("document.querySelectorAll('.space-strip .quota-bar:not([data-unknown])').length===6"));
+  await click('.space-quota-button');
+  await check("!!document.querySelector('.space-quota-popover:popover-open li')", 'tap shows machine limits');
+  await read("document.querySelector(':popover-open').hidePopover()");
+  await click('.session-item:last-child .session-more');
+  await check("document.querySelector('.session-action-menu:popover-open').getBoundingClientRect().bottom<=innerHeight-7", 'the last session menu fits above the navigation bar');
+  await read("document.querySelector(':popover-open').hidePopover()");
+  await click('.sidebar-tools > .command-entry');
+  await wait(()=>read("!!document.querySelector('dialog[open] .session-search-result')"));
+  await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
+  await open();
+  await wait(()=>read("!!document.querySelector('.show-terminal .terminal-key-list button:nth-child(3):enabled')"));
+  await click('.terminal-more');
+  await check("document.querySelectorAll('.terminal-menu:popover-open button').length===3", 'terminal actions stay accessible in a single menu');
+  await read("document.querySelector(':popover-open').hidePopover()");
+  await click('.terminal-key-list button:nth-child(3)');
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='terminal_input' && c.args.data===String.fromCharCode(27))"));
-  await read("spaceFixture.tap(spaceFixture.phone.terminal.back)");
-  await wait(()=>read("spaceFixture.phone.mode==='home' && !spaceFixture.phone.busy"));
-  await read("spaceFixture.tap(oldKey.terminal.keys[0].send,oldKey.revision)");
-  await check("spaceFixture.calls.filter(c=>c.cmd==='terminal_input' && c.args.data===String.fromCharCode(27)).length===1", 'a stale native shortcut cannot type into another terminal');
-  await read("window.oldFrame=spaceFixture.phone;spaceFixture.tap(oldFrame.settings.zh)");
-  await wait(()=>read("spaceFixture.phone.language==='zh'"));
-  await read("spaceFixture.tap(oldFrame.spaces[1].select,oldFrame.revision)");
-  await sleep(100);
-  await check("spaceFixture.phone.space==='default'", 'an outdated native tap cannot switch a different session or Space');
-  await read("spaceFixture.tap(spaceFixture.phone.spaces[1].select)");
-  await wait(()=>read("spaceFixture.phone.name==='Paper'"));
-  await read("spaceFixture.tap(spaceFixture.phone.settings.plugins)");
-  await wait(()=>read("spaceFixture.phone.mode==='hidden' && !!document.querySelector('dialog[open]')"));
-  await click('dialog[open] .dialog-header-actions button:last-child');
-  await wait(()=>read("spaceFixture.phone.mode==='home' && !document.querySelector('dialog[open]')"));
-  await check("spaceFixture.calls.filter(c=>c.cmd==='android_workbench' && c.args.events).length===1", 'a single ordered Android event channel survives modal navigation');
-  await read("spaceFixture.tap(spaceFixture.phone.classic)");
-  await wait(()=>read("spaceFixture.phone.mode==='hidden' && !!document.querySelector('.space-session-list')"));
-  console.log('PASS: native phone actions, stale tap rejection, dialog handoff, language, Space and full workspace.');
+  await click('.terminal-title .back');
+  await wait(()=>read("!document.querySelector('.show-terminal')"));
+  await check("spaceFixture.calls.filter(c=>c.cmd==='terminal_input' && c.args.data===String.fromCharCode(27)).length===1", 'Esc reaches the Android terminal exactly once');
+  await click('.space-dots button:nth-child(2)');
+  await wait(()=>read("document.querySelector('.space-picker .space-name').textContent==='Paper'"));
+  console.log('PASS: Android WebView sidebar, limits, search, terminal keys and Space switching.');
   for(const layout of ['phone','hd']){
     await cdp('Emulation.setDeviceMetricsOverride',{width:layout==='phone'?400:1160,height:820,deviceScaleFactor:1,mobile:true});
     const fresh = layout === 'phone';
     await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?layout='+layout+'&vh='+(fresh?'login':'restore')});
     const openMobileAccount = async () => {
       await wait(()=>read("!!document.querySelector('.settings-toggle')"));
-      await click('.settings-toggle');
+      await settings();
       await clickDialogText('Plugins');
       await clickDialogText('Very Happy');
     };
-    await openMobileAccount();
     if (fresh) {
+      await wait(()=>read("!!document.querySelector('.mobile-welcome .mobile-account')"));
+      await click('.mobile-welcome .mobile-account');
+      await wait(()=>read("!!document.querySelector('input[name=username]')"));
       await read("document.querySelector('input[name=username]').value='fixture';document.querySelector('input[name=password]').value='fixture-pass'");
       await clickDialogText('Sign in');
       await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='vh_account'&&c.args.action==='login'&&c.args.username==='fixture'&&c.args.password==='fixture-pass')"));
     } else {
+      await openMobileAccount();
       await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='vh_account'&&c.args.action==='restore')"));
     }
     await clickDialogText('Remote Mac');
@@ -1263,7 +1265,7 @@ try {
     console.log('PASS: unpaired '+layout+' Very Happy account, remote files, refresh and sign-out.');
     await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?layout='+layout});
     await wait(()=>read(`!!document.querySelector('.mobile-workbench.layout-${layout} .space-archive')`));
-    await click('.space-archive');
+    await click('.space-picker');await click('.space-archive');
     await check("!!document.querySelector('.archive-list')&&!document.querySelector('.space-switcher [title=Archive]')",layout+': Archive remains separate');
     await click('.archive-entry');
     await wait(()=>read("document.querySelector('.archive-dashboard .archive-restore')?.getClientRects().length>0"));
@@ -1280,7 +1282,7 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?layout=phone&tailscale=phone'});
   await wait(()=>read("!!document.querySelector('.settings-toggle')"));
-  await click('.settings-toggle');
+  await settings();
   await read("[...document.querySelectorAll('dialog[open] .settings-nav button')].find(e=>e.textContent.trim()==='Machines').click()");
   await read("[...document.querySelectorAll('dialog[open] .machine-row')].find(e=>e.textContent.includes('Known Workstation')).click()");
   await wait(()=>read("!!document.querySelector('dialog[open] .connection-target')"));

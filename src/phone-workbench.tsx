@@ -1,121 +1,55 @@
-import { Channel, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, Keyboard, LayoutGrid, Plus, RefreshCw, Settings, Terminal } from "lucide-react";
-import { androidClient, invoke } from "./native";
+import { ArrowDownToLine, Cloud, Ellipsis, Info, Keyboard, LogOut, QrCode, Search, Server, Settings } from "lucide-react";
+import { useToolbarPanel } from "./sidebar-toolbar";
 import { uiText } from "./ui-language";
-import { agents } from "./agents";
-import { spaceQuota } from "./agent-usage";
-import type { spaceQuotaTargets } from "./space-quotas";
-import "./phone-workbench.css";
 
 type Tap = () => void;
-type Event = { revision: number; action: number } | { edge: "top" | "bottom"; height: number };
-type Model = { mode: "home" | "terminal"; [key: string]: unknown };
-const enabled = androidClient && isTauri();
-const overlay = enabled && CSS.supports("selector(:popover-open)") ? "dialog[open], :popover-open" : "dialog[open]";
 
-// The Android view receives display values and opaque action indices only. Discard
-// delayed taps after a Space, session, permission or attachment has changed.
-export function encodePhoneModel(model: Model | null) {
-  const actions: Tap[] = [];
-  const json = JSON.stringify(model ?? {mode: "hidden"}, (_, value) =>
-    typeof value === "function" ? actions.push(value) - 1 : value);
-  return { json, actions };
+export function MobileSearch({ open }: { open: Tap }) {
+  const label = uiText("搜索会话", "Search sessions");
+  return <button type="button" className="command-entry" aria-label={label} onClick={open}>
+    <Search /><span>{label}</span>
+  </button>;
 }
 
-export function phoneMeters(targets: ReturnType<typeof spaceQuotaTargets>) {
-  return agents.flatMap(agent => {
-    const lines = targets.filter(t => t.agent === agent).map(t => {
-      const limit = spaceQuota(t.machineId, t.pairedMac, agent);
-      const remaining = (used?: number) => used == null ? undefined : Math.min(100, Math.max(0, 100 - used));
-      return { name: t.name, five: remaining(limit.fiveHour?.usedPercent), week: remaining(limit.weekly?.usedPercent),
-        credit: remaining(limit.creditPercent) };
-    });
-    return lines.length ? [{agent, lines}] : [];
-  });
+export function MobileConnections({ add, account, sync, update, welcome }: {
+  add: Tap; account?: Tap; sync: Tap; update: boolean; welcome?: boolean;
+}) {
+  const actions = <>
+    {account && <button type="button" className="toolbar-item mobile-account" onClick={account}>
+      <Cloud />{welcome ? uiText("登录 Very Happy", "Sign in to Very Happy") : "Very Happy"}
+    </button>}
+    <button type="button" className="toolbar-item" onClick={add}><Server />{uiText("添加 SSH 机器", "Add SSH machine")}</button>
+    <button type="button" className="toolbar-item" onClick={sync} data-update={update}>
+      <QrCode />{update ? uiText("更新 Happiest", "Update Happiest") : welcome ? uiText("扫码配对 Mac", "Pair with Mac") : uiText("同步与更新", "Sync and updates")}
+    </button>
+  </>;
+  if (!welcome) return actions;
+  return <section className="mobile-welcome">
+    <img src="/happiest.svg" width="48" height="48" alt="Happiest" />
+    <h3>{uiText("连接第一台机器", "Connect your first machine")}</h3>
+    {account && <p>{uiText("用 Very Happy 直连远程会话，Mac 关机也能用。", "Sign in to Very Happy to access remote sessions even when your Mac is offline.")}</p>}
+    <div>{actions}</div>
+  </section>;
 }
 
-export function usePhoneWorkbench(available: boolean, model: (classic: Tap) => Model) {
-  const [classic, setClassic] = useState(false);
-  const [blocked, setBlocked] = useState(false);
-  const [home, setHome] = useState(false);
-  const [, refresh] = useState(0);
-  const running = enabled && available && !classic;
-  const latest = useRef({ json: "", revision: 0, actions: [] as Tap[], sending: false, failed: false, linked: false });
-  const [events] = useState(() => enabled ? new Channel<Event>() : null);
-
-  useLayoutEffect(() => {
-    if (!running || latest.current.failed) return;
-    document.documentElement.dataset.phoneShell = "true";
-    return () => { delete document.documentElement.dataset.phoneShell; };
-  }, [running]);
-
-  useEffect(() => {
-    if (!running) return;
-    // Native surfaces must yield to existing web dialogs, including nested dialogs.
-    const check = () => setBlocked(!!document.querySelector(overlay));
-    const observer = new MutationObserver(check);
-    observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
-    document.addEventListener("toggle", check, true);
-    check();
-    return () => { observer.disconnect(); document.removeEventListener("toggle", check, true); };
-  }, [running]);
-
-  useLayoutEffect(() => {
-    const state = latest.current;
-    if (!events || state.failed || (!running && !state.revision)) return;
-    const snapshot = running && !document.querySelector(overlay)
-      ? model(() => setClassic(true)) : null;
-    const { json, actions } = encodePhoneModel(snapshot);
-    state.actions = actions;
-    events.onmessage = event => {
-      if ("edge" in event) {
-        if ((event.edge === "top" || event.edge === "bottom") && event.height > 0 && Number.isFinite(event.height)) {
-          document.documentElement.style.setProperty("--phone-" + event.edge, event.height / window.devicePixelRatio + "px");
-        }
-        return;
-      }
-      if (event.revision !== state.revision || !Number.isInteger(event.action) ||
-          document.querySelector(overlay)) return;
-      state.actions[event.action]?.();
-    };
-    if (running && blocked !== !snapshot) setBlocked(!snapshot);
-    if (json === state.json) return;
-    state.json = json;
-    state.revision++;
-    if (state.sending) return;
-    state.sending = true;
-    // At most one in-flight frame and one latest state, even during rapid refreshes.
-    void (async () => {
-      try {
-        for (;;) {
-          const { revision, json } = state;
-          const payload = { ...JSON.parse(json), revision };
-          if (!await invoke<boolean>("android_workbench", { model: JSON.stringify(payload), events: state.linked ? null : events })) {
-            throw new Error("Native workbench unavailable");
-          }
-          state.linked = true;
-          if (revision !== state.revision) continue;
-          setHome(payload.mode === "home");
-          if (payload.mode === "terminal") document.documentElement.dataset.phoneTerminal = "true";
-          else delete document.documentElement.dataset.phoneTerminal;
-          break;
-        }
-      } catch {
-        state.failed = true;
-        setHome(false);
-        delete document.documentElement.dataset.phoneShell;
-        delete document.documentElement.dataset.phoneTerminal;
-      } finally {
-        state.sending = false;
-      }
-    })();
-  });
-  return { home: running && home && !blocked, classic, restore: () => setClassic(false),
-    readings: running ? () => refresh(v => v + 1) : undefined };
+export function MobileTerminalMenu({ busy, settings, details, end, close }: {
+  busy: boolean; settings: Tap; details?: Tap; end?: Tap; close?: Tap;
+}) {
+  const menu = useToolbarPanel();
+  const label = uiText("会话操作", "Session actions");
+  return <>
+    <button type="button" className="icon-button terminal-more" {...menu.button} aria-label={label}><Ellipsis /></button>
+    <div {...menu.panel} className="toolbar-panel terminal-menu" role="group" aria-label={label}>
+      {details && <button type="button" className="toolbar-item" disabled={busy} onClick={details}>
+        <Info />{uiText("会话详情", "Session details")}</button>}
+      <button type="button" className="toolbar-item" onClick={settings}><Settings />{uiText("设置", "Settings")}</button>
+      {(end || close) && <button type="button" className="toolbar-item" disabled={busy} onClick={end ?? close}>
+        <LogOut />{end ? uiText("结束并移除会话", "End and remove session") : uiText("退出临时终端", "Close temporary terminal")}</button>}
+    </div>
+  </>;
 }
 
-export const phoneKeys = [
+const phoneKeys = [
   ["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"],
   ["←", "\x1b[D"], ["→", "\x1b[C"], ["Ctrl+C", "\x03"], ["Ctrl+D", "\x04"],
 ];
@@ -132,27 +66,4 @@ export function MobileKeys({ writable, type, bottom, send }: {
         onClick={() => send(value)}>{label}</button>)}
     </div>
   </div>;
-}
-
-export function MobileNavigation({ navigation, name, edit, quotas, fleet, shell, refresh, create }: {
-  navigation: ReactNode; name: string; quotas: ReactNode; edit?: Tap; fleet?: Tap; shell?: Tap; refresh?: Tap; create?: Tap;
-}) {
-  return <>{navigation}<div className="nav-heading">
-    <div className="space-heading">
-      <h2 id="sessions-title" title={name}>{name}</h2>
-      <button type="button" className="icon-button space-settings-toggle" aria-label={uiText("空间设置", "Space settings")}
-        title={uiText("空间设置", "Space settings")} disabled={!edit} onClick={edit}><Settings /></button>
-      {quotas}
-    </div>
-    <div className="nav-actions">
-      <button type="button" className="icon-button" aria-label={uiText("机器概览", "Machine overview")} title={uiText("机器概览", "Machine overview")}
-        disabled={!fleet} onClick={fleet}><LayoutGrid /></button>
-      <button type="button" className="icon-button" aria-label={uiText("打开临时终端", "Open temporary terminal")} title={uiText("打开临时终端", "Open temporary terminal")}
-        disabled={!shell} onClick={shell}><Terminal /></button>
-      <button className="icon-button" aria-label={uiText("刷新会话", "Refresh sessions")} title={uiText("刷新所有机器的会话", "Refresh sessions on all machines")}
-        disabled={!refresh} onClick={refresh}><RefreshCw /></button>
-      <button className="icon-button" aria-label={uiText("新建会话", "New session")} title={uiText("新建会话", "New session")}
-        disabled={!create} onClick={create}><Plus /></button>
-    </div>
-  </div></>;
 }

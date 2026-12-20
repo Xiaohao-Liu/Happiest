@@ -4,7 +4,6 @@ import { antigravityGroupLabel, spaceQuota, quotaRefreshInterval, refreshSpaceQu
 import { agentNames, agents, type Agent } from "./agents";
 import { getActivity, pollWhileVisible } from "./activity-state";
 import { machineName, type Profile } from "./machines";
-import { AgentLogo } from "./agent-logo";
 import { getUiLanguage, uiText } from "./ui-language";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 
@@ -28,14 +27,6 @@ function supported(agent: Agent): agent is QuotaAgent {
 
 function remaining(used: number) {
   return Math.min(100, Math.max(0, 100 - used));
-}
-
-function QuotaRing({ radius, value }: { radius: number; value?: number }) {
-  return <g transform="rotate(-90 12 12)" data-low={value !== undefined && value < 20 || undefined}>
-    <circle className="quota-track" cx="12" cy="12" r={radius} />
-    {value !== undefined && value > 0 && <circle className="quota-fill" cx="12" cy="12" r={radius}
-      pathLength="100" strokeDasharray={`${value} 100`} />}
-  </g>;
 }
 
 function QuotaBar({ value }: { value?: number }) {
@@ -108,12 +99,12 @@ function useQuotaPanel(hover: boolean) {
   return { panel, enter, leave, click, cancel };
 }
 
-function QuotaButton({ agent, entries, enabled, compact, refreshing, refresh }: {
-  compact: boolean;
+function QuotaButton({ agent, entries, enabled, desktop, refreshing, refresh }: {
+  desktop: boolean;
   agent: Agent; entries: SpaceQuotaTarget[]; enabled: boolean; refreshing: boolean; refresh: () => void;
 }) {
   const id = useId();
-  const popup = useQuotaPanel(compact && enabled);
+  const popup = useQuotaPanel(desktop && enabled);
   const locale = getUiLanguage() === "en" ? "en" : "zh-CN";
   const format = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale]);
   const date = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
@@ -135,24 +126,12 @@ function QuotaButton({ agent, entries, enabled, compact, refreshing, refresh }: 
 
   return <>
     <button type="button" className="icon-button space-quota-button" data-agent={agent} popoverTarget={id} disabled={!enabled}
-      title={compact ? undefined : title + " · " + hint} aria-label={title + " · " + hint}
+      aria-label={title + " · " + hint}
       onPointerEnter={popup.enter} onPointerLeave={popup.leave} onClick={popup.click}>
-      {compact ? <span className="quota-bars" aria-hidden="true">
+      <span className="quota-bars" aria-hidden="true">
         <QuotaBar value={lowest} />
         {week !== undefined && <QuotaBar value={week} />}
-      </span> : <>
-        <span className="space-quota-dial">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <QuotaRing radius={10.5} value={lowest} />
-            <QuotaRing radius={7.5} value={week} />
-          </svg>
-          <span className="space-quota-center" aria-hidden="true">
-            <AgentLogo agent={agent} />
-            <span className="space-quota-number">{lowest === undefined ? "–" : Math.round(lowest)}</span>
-          </span>
-        </span>
-        {creditRemaining !== undefined && <span className="quota-credit-bar" aria-hidden="true"><i style={{ height: creditRemaining + "%" }} /></span>}
-      </>}
+      </span>
     </button>
     <div id={id} ref={popup.panel} popover="auto" className="space-quota-popover" aria-label={title} role="region"
       onPointerEnter={popup.cancel} onPointerLeave={popup.leave}>
@@ -187,16 +166,15 @@ function QuotaButton({ agent, entries, enabled, compact, refreshing, refresh }: 
   </>;
 }
 
-export function SpaceQuotas({ targets, enabled, compact, onRead }: { onRead?: () => void; targets: SpaceQuotaTarget[]; enabled: boolean; compact: boolean }) {
+export function SpaceQuotas({ targets, enabled, desktop }: { targets: SpaceQuotaTarget[]; enabled: boolean; desktop: boolean }) {
   const signature = JSON.stringify(targets);
   const live = useRef({ targets, enabled });
   live.current = { targets, enabled };
-  const [reading, renderReadings] = useState(0);
-  useEffect(() => { if (reading) onRead?.(); }, [reading]);
+  const [, renderReadings] = useState(0);
   const [refreshing, setRefreshing] = useState<Agent>();
 
   function canQuery(target: SpaceQuotaTarget) {
-    return live.current.enabled && navigator.onLine && document.visibilityState === "visible" && (!compact || getActivity() === "foreground") &&
+    return live.current.enabled && navigator.onLine && document.visibilityState === "visible" && (!desktop || getActivity() === "foreground") &&
       live.current.targets.some((entry) => entry.online && entry.agent === target.agent &&
         entry.machineId === target.machineId && entry.pairedMac === target.pairedMac);
   }
@@ -225,7 +203,7 @@ export function SpaceQuotas({ targets, enabled, compact, onRead }: { onRead?: ()
     let disposed = false;
     let running = false;
     function update() {
-      if (disposed || running || document.hidden || (compact && getActivity() !== "foreground")) return;
+      if (disposed || running || document.hidden || (desktop && getActivity() !== "foreground")) return;
       running = true;
       renderReadings((value) => value + 1);
       void refresh(live.current.targets, false, () => !disposed).finally(() => {
@@ -239,8 +217,8 @@ export function SpaceQuotas({ targets, enabled, compact, onRead }: { onRead?: ()
       window.addEventListener("online", update);
       window.addEventListener("offline", update);
     }
-    const initial = compact ? window.setTimeout(start, 250) : undefined;
-    if (!compact) start();
+    const initial = desktop ? window.setTimeout(start, 250) : undefined;
+    if (!desktop) start();
     return () => {
       disposed = true;
       window.clearTimeout(initial);
@@ -248,12 +226,12 @@ export function SpaceQuotas({ targets, enabled, compact, onRead }: { onRead?: ()
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);
     };
-  }, [signature, enabled, compact]);
+  }, [signature, enabled, desktop]);
 
   if (!targets.length) return null;
   return <div className="space-quotas" role="group" aria-label={uiText("空间额度", "Space limits")}>{agents.map((agent) => {
     const entries = targets.filter((target) => target.agent === agent);
-    return entries.length ? <QuotaButton key={agent} agent={agent} entries={entries} enabled={enabled} compact={compact}
+    return entries.length ? <QuotaButton key={agent} agent={agent} entries={entries} enabled={enabled} desktop={desktop}
       refreshing={refreshing === agent} refresh={() => {
         if (refreshing) return;
         setRefreshing(agent);

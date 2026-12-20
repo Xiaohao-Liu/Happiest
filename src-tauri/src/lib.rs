@@ -1413,7 +1413,7 @@ pub fn run() {
             #[cfg(target_os = "android")]
             android_back::android_back,
             #[cfg(target_os = "android")]
-            android_back::android_workbench,
+            android_back::android_system_bars,
             lan::lan_phone_status,
             lan::lan_phone_pair,
             lan::lan_phone_edit,

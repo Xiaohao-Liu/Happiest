@@ -7,7 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowLeft, ArrowRight, Bell, BellOff, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Folder, Ghost, Info,
   Keyboard, Link2, LayoutGrid, LoaderCircle, LogOut, PanelsTopLeft, PanelRightClose, PanelRightOpen, Pin, Plus, QrCode, RefreshCw, Server,
-  Settings, Tag, Terminal as TerminalIcon, X,
+  Tag, Terminal as TerminalIcon, X,
 } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { flushSync } from "react-dom";
@@ -103,7 +103,7 @@ import { sessionIsLive, useViewedSession, waitingIcon, waitingLabel } from "./ag
 import { isUnreadActivityNotice, useAgentCompletions, type AgentNotice } from "./agent-completions";
 import { WorkbenchSettings, type WorkbenchDefaults } from "./workbench-settings";
 import { androidClient, invoke, macTerminal, mobileClient } from "./native";
-import { MobileKeys, MobileNavigation, phoneKeys, phoneMeters, usePhoneWorkbench } from "./phone-workbench";
+import { MobileKeys, MobileConnections, MobileSearch, MobileTerminalMenu } from "./phone-workbench";
 import { terminalFontKey, defaultTerminalFont, minTerminalFont, maxTerminalFont, readTerminalFont } from "./terminal-font";
 import { useAndroidBackNavigation } from "./back-navigation";
 import { MacSync, PhoneSync, syncUnavailable, useAndroidUpdate, type SyncConnection } from "./lan-sync";
@@ -118,6 +118,7 @@ import { useNearbyMacs } from "./nearby-macs";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 import "./desktop.css";
+import "./phone-workbench.css";
 import { remapSessionKey, remapSharedSpaceMachine, sharedSpacesEqual } from "./space-mapping";
 import { nativeContext, useDesktop, useAppearance } from "./desktop";
 
@@ -265,8 +266,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
     return () => { root.style.removeProperty("--interface-scale"); };
   }, [hdAndroid, hdInterfaceScale]);
-  const [phoneAccount, setPhoneAccount] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"general" | "sessions" | "machines" | "sync" | "plugins" | "skills" | "shortcuts" | "about" | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsPage | "veryHappy" | null>(null);
+  const pluginsOpen = settingsTab === "plugins" || settingsTab === "veryHappy";
   const [spaces, setSpaces] = useState(() => readSpaces<SessionRecord>());
   const spaceIds = spaces.items.map(({ id }) => id), navigableSpaces = spaces.items.filter(({ id }) => id !== archiveSpace);
   useRetainedSpaceFocus(nativeChrome, spaces.active, spaceIds);
@@ -1146,6 +1147,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       if (current?.cursor !== cursor || current?.background !== theme.background) terminal.current.options.theme = { ...theme, cursor };
     }
   }, [effectiveTheme, terminalMode, spaceColor, fontSize]);
+  useEffect(() => {
+    if (androidClient && isTauri()) void invoke("android_system_bars", { dark: effectiveTheme === "dark" }).catch(() => {});
+  }, [effectiveTheme]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const resize = () => document.documentElement.style.setProperty("--window-height", `${viewport?.height ?? window.innerHeight}px`);
@@ -3424,7 +3428,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         </div>
   );
   const visibleSpaces = displaySpaces.filter(({ id }) => id !== archiveSpace);
-  const navigation = <SpaceSwitcher menu={!mobileClient} spaces={visibleSpaces} active={spaces.active} preview={keyboardSpacePreview} activity={spaceActivity}
+  const navigation = <SpaceSwitcher menu spaces={visibleSpaces} active={spaces.active} preview={keyboardSpacePreview} activity={spaceActivity}
     trackpadPreview={trackpadSpacePreview} onTrackpadPreview={nativeChrome ? setTrackpadSpacePreview : undefined}
     archiveActive={spaces.active === archiveSpace} openArchive={() => {
       if (mobileClient) setShowTerminal(false, archiveSpace);
@@ -3439,49 +3443,18 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const canType = link === "live" && !readOnly;
   const scrollBottom = () => void touchControls.current?.bottom()?.catch(() => {});
   const shortcutKey = (value: string) => { if (!browsingTerminal.current || typeInTerminal()) sendKey(value); };
-  const phone = usePhoneWorkbench(mobileLayout === "phone" && spaces.active !== archiveSpace && !overleafMode &&
-    !tmuxInstall && (!showTerminal || hasTerminal), classic => ({
-    mode: showTerminal ? "terminal" : "home", classic, dark: effectiveTheme === "dark", language, busy, error,
-    space: spaces.active, name: activeSpaceName, editSpace: () => setSpaceSettingsId(spaces.active),
-    spaces: visibleSpaces.map(({id, name}) => ({id, name, select: () => focusSpace(id), waiting: spaceActivity.waiting.has(id)})),
-    limits: phoneMeters(quotaTargets), refresh: () => void run(refresh), search: () => setSearchingSessions(true),
-    create: canCreate ? () => openSessionForm() : undefined, shell: canOpenShell ? () => openSessionForm("temporary") : undefined,
-    add: () => openMachineForm("add"), update: !!androidUpdate.update, clearError: () => setError(""),
-    machines: topLevelMachines.map(machine => ({name: machineName(machine), state: machineStates.get(endpointId(machine)),
-      select: () => selectMachine(machine), details: () => showMachineDetails(machine)})),
-    settings: {theme, fontSize, decrease: fontSize > minTerminalFont ? () => setFontSize(fontSize - 1) : undefined,
-      increase: fontSize < maxTerminalFont ? () => setFontSize(fontSize + 1) : undefined, hd: () => changeMobileLayout("hd"),
-      zh: () => changeLanguage("zh"), en: () => changeLanguage("en"), system: () => setTheme("system"),
-      dark: () => setTheme("dark"), light: () => setTheme("light"), notices: defaults.agentNotices,
-      toggleNotices: () => setDefaults({...defaults, agentNotices: !defaults.agentNotices}),
-      account: () => { setPhoneAccount(true); setSettingsTab("plugins"); },
-      general: () => setSettingsTab("general"), machines: () => setSettingsTab("machines"), plugins: () => setSettingsTab("plugins"),
-      sync: () => setSettingsTab("sync"), sessions: () => setSettingsTab("sessions"), about: () => setSettingsTab("about")},
-    groups: showTerminal ? [] : activeGroups.map(group => ({name: group.title, key: group.key, toggle: () => toggleGroup(group.key),
-      collapsed: !!group.title && collapsedGroups.includes(groupPreference(group.key)), rows: group.blocks.flatMap(block => block.sessions.map(item => {
-        const key = sessionKey(item);
-        return {key, title: memberDisplayName(item), machine: machineName(item.machine), agent: item.agent, current: key === highlightedKey,
-          status: item.needsConnection || unreachable.has(item.machineId) ? "offline" : spaceSessionState(item),
-          unread: agentCompletions.needsReview(key), pinned: pinKeys.has(key), details: () => inspectSession(item),
-          select: item.exited && !canResumeSession(item) ? undefined : () => void run(() => selectSession(item)),
-          pin: block.tied ? undefined : () => togglePin(item), edit: () => editSession(item), rotate: rotateAction(item),
-          move: () => startMove(item), archive: () => archiveSession(item), end: () => confirmEndSession(item)};
-      }))})),
-    temp: temporaryShell?.space === sidebarSpaceId ? () => void run(() => resumeTemporary(temporaryShell)) : undefined,
-    terminal: showTerminal ? {title: currentSession ? titleOf(currentSession) : uiText("临时终端", "Temporary terminal"),
-      attachment: active.current?.id, status: terminalStatus, machine: workspaceMachine && machineName(workspaceMachine),
-      back: backToSessions, bottom: scrollBottom, keyboard: canType ? () => typeInTerminal() : undefined,
-      keys: phoneKeys.map(([name, value]) => ({name, send: canType ? () => shortcutKey(value) : undefined})),
-      details: selected ? () => inspectSession(currentSession ?? selected) : undefined,
-      files: selected && !selected.machine.syncMac && canCompose && contextKey ? () => setFilePickerKey(contextKey) : undefined,
-      browse: () => terminalBrowsing ? (canType ? typeInTerminal() : stopBrowsing()) : browseTerminal(), browsing: terminalBrowsing,
-      reconnect: currentSession && canResumeSession(currentSession) ? () => void run(() => selectSession(currentSession))
-        : selected && !currentSession?.exited && (readOnly || link === "closed") ? () => void run(() => link === "closed" ? selectSession(currentSession ?? selected) : openTerminal(selected)) : undefined,
-      readOnly, end: selected ? () => confirmEndSession(currentSession ?? selected) : closeTerminal} : undefined,
-  }));
-  const quotas = <SpaceQuotas compact={!mobileClient} targets={quotaTargets} enabled={!spacePreview && (mobileClient || sidebarVisible)} onRead={phone.readings} />;
-  const sidebarTools = !mobileClient && <SidebarTools expand={railMode ? () => setSidebarNarrow(false) : undefined}
-    search={desktop.search(shortcutText(shortcutBinding(shortcuts, "commands")))}
+  const connections = mobileClient ? {
+    add: () => openMachineForm("add"), sync: () => setSettingsTab("sync"), update: !!androidUpdate.update,
+    account: supportsVeryHappy ? () => setSettingsTab("veryHappy") : undefined,
+  } : undefined;
+  const sideBySide = mobileLayout === "hd" && splitViewport;
+  const welcome = connections && !profiles.length && !syncPaired && !syncAddress && <MobileConnections {...connections} welcome />;
+  const quotas = <SpaceQuotas desktop={!mobileClient} targets={quotaTargets}
+    enabled={!spacePreview && (mobileClient ? sideBySide || !showTerminal : sidebarVisible)} />;
+  const sidebarTools = <SidebarTools expand={railMode ? () => setSidebarNarrow(false) : undefined}
+    extra={mobileClient && <ExperimentToolbar controller={experiments} />}
+    actions={connections && <MobileConnections {...connections} />} update={connections?.update}
+    search={mobileClient ? <MobileSearch open={() => setSearchingSessions(true)} /> : desktop.search(shortcutText(shortcutBinding(shortcuts, "commands")))}
     newSession={canCreate ? () => openSessionForm() : undefined}
     temporary={canOpenShell ? () => openSessionForm("temporary") : undefined}
     fleet={profiles.length && !busy ? openFleet : undefined}
@@ -3520,29 +3493,21 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         onBlur={(event) => { if (sidebarHidden && !event.currentTarget.contains(event.relatedTarget)) sidebarReveal.leave(); }}
         onKeyDown={(event) => { if (sidebarHidden && event.key === "Escape" && !event.defaultPrevented) sidebarReveal.dismiss(); }}
         aria-label={railMode ? uiText("会话窄栏", "Session rail") : uiText("会话侧栏", "Session sidebar")}>
-        {mobileClient ? <header className="brand">
-          {phone.classic && <button className="compact" onClick={phone.restore}>{uiText("原生", "Native")}</button>}
-          <img className="brand-logo" src="/happiest.svg" alt="" /><h1>Happiest</h1>
-          <button type="button" className="icon-button settings-toggle"
-            aria-label={androidUpdate.update ? uiText("设置，有可用更新", "Settings, update available") : uiText("设置", "Settings")} title={uiText("设置", "Settings")}
-            data-update={Boolean(androidUpdate.update)}
-            onClick={() => setSettingsTab(androidUpdate.update ? "sync" : "general")}><Settings /></button>
-          <ExperimentToolbar controller={experiments} />
-        </header> : <SidebarToolbar native={nativeChrome} rail={railMode} hidden={sidebarHidden} toggleKey={railShortcut}
+        <SidebarToolbar native={nativeChrome} rail={railMode} hidden={sidebarHidden} toggleKey={railShortcut}
           toggle={!railAllowed ? undefined : () => {
             if (railMode || sidebarHidden) setSidebarNarrow(false);
             if (!railMode) setSidebarCollapsed(!sidebarHidden);
           }}
           name={activeSpaceName} navigation={navigation} previewing={Boolean(spacePreview)}
           editSpace={spaceSettingsDisabled ? undefined : () => setSpaceSettingsId(spaces.active)}
-          tools={sidebarTools} />}
-        {!mobileClient && <div className="space-strip">
+          tools={sidebarTools} />
+        <div className="space-strip">
           <SpaceDots spaces={visibleSpaces} active={spaces.active} preview={spacePreview} activity={spaceActivity} select={focusSpace} />
           {quotas}
-        </div>}
+        </div>
 
         <div className="sidebar-body">
-        {!railMode && mobileClient && (!profiles.length || (syncPaired || syncAddress) && syncConnection !== "online") && (
+        {mobileClient && (syncPaired || syncAddress) && syncConnection !== "online" && (
           <section className="mobile-sync-entry" aria-label={uiText("同步状态", "Sync status")}>
             <p>{(syncPaired || syncAddress) && syncConnection === "offline"
               ? uiText("Mac 离线", "Mac offline") + (syncAddress ? " · " + syncAddress : "")
@@ -3554,10 +3519,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         )}
 
           <section className="nav-section session-section" aria-labelledby="sessions-title">
-            {mobileClient && <MobileNavigation navigation={navigation} name={activeSpaceName} quotas={quotas}
-              edit={spaceSettingsDisabled ? undefined : () => setSpaceSettingsId(spaces.active)}
-              fleet={profiles.length && !busy ? openFleet : undefined} shell={canOpenShell ? () => openSessionForm("temporary") : undefined}
-              refresh={busy ? undefined : () => void run(refresh)} create={canCreate ? () => openSessionForm() : undefined} />}
             {!railMode && tmuxInstall && (
               <button className="nav-row setup-row" onClick={() => void run(async () => {
                 if (hasTerminal) await detachTerminal();
@@ -3566,7 +3527,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 <CircleAlert aria-hidden="true" /><span>{uiText("安装 tmux", "Install tmux")}</span><ChevronRight className="row-arrow" aria-hidden="true" />
               </button>
             )}
-            {!phone.home && <div ref={sidebarScroll} className={"space-carousel sidebar-scroll" + (railMode ? " rail-scroll" : "")} aria-label={uiText("空间会话列表", "Sessions in this space")} onScroll={railMode ? () => { if (railCard && !railCard.pinned) closeRailCard(); } : undefined}>
+            <div ref={sidebarScroll} className={"space-carousel sidebar-scroll" + (railMode ? " rail-scroll" : "")} aria-label={uiText("空间会话列表", "Sessions in this space")} onScroll={railMode ? () => { if (railCard && !railCard.pinned) closeRailCard(); } : undefined}>
               <div className={"space-session-list" + (railMode ? " rail-session-list" : "")}>
                     {sidebarSpaceId === archiveSpace && archives.list}
                     {temporaryShell?.space === sidebarSpaceId && (railMode ? (
@@ -3617,6 +3578,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                     </div>)}
                     {sidebarSpaceId !== archiveSpace && !activeGroups.length && temporaryShell?.space !== sidebarSpaceId && (railMode
                       ? <p className="rail-empty" title={profiles.length ? uiText("此空间还没有会话", "This space has no sessions yet") : uiText("在设置中添加机器后，即可新建会话", "Add a machine in Settings to create a session")}>–</p>
+                      : welcome ? sideBySide ? <p className="nav-empty">{uiText("连接机器后，会话会显示在这里。", "Connect a machine to see sessions here.")}</p> : welcome
                       : <p className="nav-empty">{activeTag ? uiText("没有符合标签「", "No sessions match the tag “") + activeTag + uiText("」的会话", "”") : profiles.length
                         ? uiText("此空间还没有会话", "This space has no sessions yet") : uiText("在设置中添加机器后，即可新建会话", "Add a machine in Settings to create a session")}</p>)}
                       {activeGroups.map((group, index) => {
@@ -4017,7 +3979,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                         );
                       })}
               </div>
-            </div>}
+            </div>
           </section>
         {!machineForm && !sessionForm && !exitForm && error && <p className="mobile nav-alert" role="alert">{error}</p>}
         </div>
@@ -4118,9 +4080,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             {layoutSupported && !overleafMode && <button type="button" className="icon-button" aria-pressed={deckLayout.value.split}
               aria-label={uiText("上下两个会话", "Two stacked sessions")} title={uiText("切换终端排布", "Toggle terminal layout")}
               onClick={toggleTerminalLayout}><PanelsTopLeft aria-hidden="true" /></button>}
-            {mobileClient && hasTerminal && (
-              <button type="button" className="icon-button" aria-label={uiText("设置", "Settings")} title={uiText("设置", "Settings")} onClick={() => setSettingsTab("general")}><Settings /></button>
-            )}
             {hasTerminal && <>
               <span className="terminal-status" title={terminalStatus} data-browsing={terminalBrowsing || currentSession?.exited || false} data-link={link === "live" && readOnly ? "read-only" : link}>
                 {terminalBrowsing ? uiText("浏览中", "Browsing") : currentSession?.exited ? uiText("已退出", "Exited") : terminalStatus}
@@ -4146,13 +4105,16 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                   {link === "closed" ? <RefreshCw aria-hidden="true" /> : <TerminalIcon aria-hidden="true" />}
                   <span>{link === "closed" ? uiText("重新接回", "Reconnect") : uiText("接管终端", "Take control")}</span>
                 </button>}
-              {selected && <>
-                {!selected.machine.syncMac && <AddContextFile disabled={!canCompose} uploading={currentFiles.uploading}
-                  onOpen={() => {
-                    if (!contextKey) return;
-                    updateContextFiles(contextKey, (current) => ({ ...current, error: "" }));
-                    setFilePickerKey(contextKey);
-                  }} />}
+              {selected && !selected.machine.syncMac && <AddContextFile disabled={!canCompose} uploading={currentFiles.uploading}
+                onOpen={() => {
+                  if (!contextKey) return;
+                  updateContextFiles(contextKey, (current) => ({ ...current, error: "" }));
+                  setFilePickerKey(contextKey);
+                }} />}
+              {mobileClient ? <MobileTerminalMenu key={contextKey} busy={busy} settings={() => setSettingsTab("general")}
+                details={selected && !overleafMode ? () => inspectSession(currentSession ?? selected) : undefined}
+                end={selected ? () => confirmEndSession(currentSession ?? selected) : undefined}
+                close={temporary ? closeTerminal : undefined} /> : selected && <>
                 {!overleafMode && <button className="icon-button" aria-label={uiText("打开当前会话详情", "Open current session details")} title={uiText("当前会话详情", "Current session details")}
                   disabled={busy} onClick={() => inspectSession(currentSession ?? selected)}><Info /></button>}
                 {desktop.more}<button className="session-exit compact" aria-label={uiText("结束并移除会话", "End and remove session")}
@@ -4160,7 +4122,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                   onClick={() => confirmEndSession(currentSession ?? selected)}>
                   <LogOut /><span>{uiText("结束", "End")}</span></button>
               </>}
-              {temporary && (
+              {!mobileClient && temporary && (
                 <button type="button" className="session-exit compact" aria-label={uiText("退出临时终端", "Close temporary terminal")} title={uiText("退出临时终端", "Close temporary terminal")}
                   disabled={busy} onClick={closeTerminal}><LogOut aria-hidden="true" /><span>{uiText("退出", "Exit")}</span></button>
               )}
@@ -4208,7 +4170,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               {tmuxInstall && connectedMachine ? (
                 <TmuxInstallPanel machineName={machineName(workspaceMachine ?? connectedMachine)} command={tmuxInstall.command} busy={busy}
                   onRefresh={() => void run(() => refreshMachine(endpointId(connectedMachine)))} />
-              ) : (
+              ) : welcome && sideBySide ? welcome : (
                 <section className="empty-state">
                   <img className="empty-logo" src="/happiest.svg" alt="" />
                   <h2>{activeSessions.length ? uiText("选择一个会话", "Select a session") : readyMachines.length ? uiText("开启第一个会话", "Start your first session") : uiText("连接机器", "Connect to a machine")}</h2>
@@ -4262,7 +4224,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
 
       {settingsTab && (
-        <Dialog title={uiText("设置", "Settings")} busy={false} close={() => { setPhoneAccount(false); setSettingsTab(null); setSyncCandidate(""); setError(""); }}>
+        <Dialog title={uiText("设置", "Settings")} busy={false} close={() => { setSettingsTab(null); setSyncCandidate(""); setError(""); }}>
           <nav className="settings-nav" aria-label={uiText("设置分类", "Settings categories")}>
             <button type="button" aria-pressed={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{uiText("通用", "General")}</button>
             <button type="button" aria-pressed={settingsTab === "sessions"} onClick={() => { setError(""); setSettingsTab("sessions"); }}>{uiText("会话", "Sessions")}</button>
@@ -4270,7 +4232,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             <button type="button" aria-pressed={settingsTab === "sync"} onClick={() => setSettingsTab("sync")}>
               {uiText("局域网同步", "LAN sync")}{androidUpdate.update && <span className="completion-dot" aria-label={uiText("有可用更新", "Update available")} />}
             </button>
-            <button type="button" aria-pressed={settingsTab === "plugins"} onClick={() => setSettingsTab("plugins")}>{uiText("插件", "Plugins")}</button>
+            <button type="button" aria-pressed={pluginsOpen} onClick={() => setSettingsTab("plugins")}>{uiText("插件", "Plugins")}</button>
             <button type="button" aria-pressed={settingsTab === "skills"} onClick={() => setSettingsTab("skills")}>Skills</button>
             <button type="button" aria-pressed={settingsTab === "shortcuts"} onClick={() => setSettingsTab("shortcuts")}>{uiText("快捷键", "Shortcuts")}</button>
             <button type="button" aria-pressed={settingsTab === "about"} onClick={() => setSettingsTab("about")}>{uiText("关于", "About")}</button>
@@ -4300,7 +4262,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 })}
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
             : settingsTab === "machines" ? machineManagement
-            : settingsTab === "plugins" ? <PluginsSettings startWithAccount={phoneAccount} veryHappy={supportsVeryHappy} inspect={(id, tab) => {
+            : pluginsOpen ? <PluginsSettings key={settingsTab} startWithAccount={settingsTab === "veryHappy"} veryHappy={supportsVeryHappy} inspect={(id, tab) => {
                 const machine = profiles.find(item => item.veryHappy === id);
                 if (machine) { setSettingsTab(null); showMachineDetails(machine, tab); }
               }} newAgent={spaces.active === archiveSpace || busy ? undefined : id => openSessionForm("agent", id)} todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />

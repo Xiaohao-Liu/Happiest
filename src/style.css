@@ -385,30 +385,10 @@ button.running-session-row[aria-current="true"] { background: var(--selected-bg)
 .space-heading h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--fg); font-size: 15px; }
 .space-heading .space-settings-toggle { width: 25px; min-height: 27px; flex: none; }
 .space-settings-toggle svg { width: 13px; height: 13px; }
-.nav-heading:has(.space-quotas) { flex-wrap: wrap; }
-.space-heading:has(.space-quotas) { min-width: min(100%, 119px); }
 .space-quotas { display: flex; gap: 1px; flex: none; align-items: center; }
 .space-quotas .space-quota-button { position: relative; width: auto; min-width: 26px; min-height: 26px; padding: 0; gap: 2px; flex: none; }
-.mobile-workbench .space-heading:has(.space-quotas) { min-width: min(100%, 147px); }
-.mobile-workbench .space-quota-button { min-width: 28px; min-height: 34px; }
-.space-quota-dial { position: relative; display: grid; place-items: center; width: 24px; height: 24px; }
-.space-quota-dial > svg { width: 24px; height: 24px; }
-.quota-credit-bar { display: flex; align-items: flex-end; width: 3px; height: 18px; border-radius: 2px; overflow: hidden; background: var(--edge-strong); }
-.quota-credit-bar i { width: 100%; background: var(--codex); }
-.space-quota-button[data-agent="claude"] .quota-credit-bar i { background: var(--claude); }
 .rotation-reference { display: flex; align-items: center; gap: 8px; }
 .rotation-reference code { flex: 1; overflow-wrap: anywhere; }
-.space-quota-center { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
-.space-quota-center .agent-logo { width: 9px; height: 9px; }
-.space-quota-number { display: none; font-size: 8px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
-.space-quota-button:is(:hover, :focus-visible) .space-quota-center .agent-logo { display: none; }
-.space-quota-button:is(:hover, :focus-visible) .space-quota-number { display: block; }
-.space-quota-button circle { fill: none; stroke-width: 1.8; }
-.space-quota-button .quota-track { stroke: var(--edge-strong); }
-.space-quota-button .quota-fill { stroke: var(--accent); }
-.space-quota-button[data-agent="claude"] .quota-fill { stroke: var(--claude); }
-.space-quota-button[data-agent="codex"] .quota-fill { stroke: var(--codex); }
-.space-quota-button[data-agent] g[data-low] .quota-fill { stroke: var(--session-unavailable); }
 .space-quota-popover {
   position: fixed; inset: 0 auto auto 0; margin: 0;
   width: min(300px, calc(var(--layout-width) - 16px)); max-height: min(53dvh, 340px); overflow: auto;
@@ -1333,11 +1313,6 @@ button.history-more { justify-self: center; }
 
 .mobile-sync-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--edge); }
 .mobile-sync-entry p { font-size: 12px; }
-.mobile-workbench .brand { min-height: calc(52px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
-.mobile-workbench .brand button.icon-button { width: 40px; min-height: 44px; }
-.mobile-workbench .space-navigation .space-archive { width: 36px; min-height: 36px; }
-.mobile-workbench .space-switcher button.space-item { width: 28px; min-width: 28px; height: 34px; min-height: 34px; }
-.mobile-workbench .space-switcher button.space-item[data-preview="true"] { width: auto; }
 .mobile-workbench .nav-row { min-height: 46px; }
 .mobile-workbench .terminal-keys { display: flex; overflow: auto; flex: none; gap: 5px; border-top: 1px solid var(--edge); padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); }
 .mobile-workbench .terminal-keys button { flex: none; min-height: 40px; min-width: 36px; }
@@ -1357,21 +1332,10 @@ button.history-more { justify-self: center; }
 }
 .mobile-workbench.layout-hd { --sidebar-default: clamp(148px, 29vw, 252px); display: grid; grid-template-columns: var(--sidebar-width) minmax(var(--terminal-min), 1fr); }
 .mobile-workbench.layout-hd.with-inspector { --sidebar-default: clamp(148px, 26vw, 232px); grid-template-columns: var(--split-columns); }
-/* Older edge-to-edge WebViews do not expose the Android status bar inset. */
-.android-client.layout-hd { --hd-top-inset: calc(max(24px, env(safe-area-inset-top)) / var(--interface-scale, 1)); }
-.android-client.layout-hd .brand {
-  min-height: calc(52px + var(--hd-top-inset));
-  padding-top: var(--hd-top-inset);
-}
-.android-client.layout-hd .terminal-header { padding-top: calc(4px + var(--hd-top-inset)); }
 .layout-hd .sidebar, .layout-hd.show-terminal .sidebar { display: flex; border-right: 1px solid var(--edge); }
 .layout-hd .workspace, .layout-hd.show-terminal .workspace { display: flex; }
 .layout-hd button.back { display: none; }
 @media (max-width: 720px) {
-  .layout-hd .brand { gap: 0; padding-inline: 5px; }
-  .layout-hd .brand h1 { font-size: 12px; }
-  .layout-hd .brand-logo { width: 20px; height: 20px; }
-  .layout-hd .brand button.icon-button { width: 32px; }
   .layout-hd .mobile-sync-entry { grid-template-columns: minmax(0, 1fr); }
   .layout-hd .nav-heading { flex-wrap: wrap; }
   .layout-hd .nav-section { padding: 8px 5px; }
@@ -1380,9 +1344,6 @@ button.history-more { justify-self: center; }
 @container terminal (max-width: 420px) {
   .mobile-workbench .terminal-actions { gap: 1px; }
   .mobile-workbench .terminal-actions .icon-button { width: 30px; }
-}
-@media (max-width: 520px) {
-  .layout-hd .brand h1 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 
 .terminal-key-list { display: flex; gap: 5px; }
@@ -1493,9 +1454,8 @@ dialog.detail-drawer,
   border-radius: 0;
 }
 
-.brand .settings-toggle { margin-left: auto; }
-.settings-toggle[data-update="true"] { position: relative; color: var(--accent); }
-.settings-toggle[data-update="true"]::after { content: ""; position: absolute; inset: 5px 5px auto auto; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+:is(.toolbar-more,.toolbar-item)[data-update="true"] { position: relative; color: var(--accent); }
+:is(.toolbar-more,.toolbar-item)[data-update="true"]::after { content: ""; position: absolute; inset: 5px 5px auto auto; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .machine-settings .machine-scroll { display: grid; padding: 3px 4px 4px; }
 .machine-settings > .nav-empty { padding: 8px 9px; }
 .settings-nav {

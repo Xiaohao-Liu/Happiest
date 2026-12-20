@@ -81,12 +81,6 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
   async invoke(cmd, args = {}) {
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
-    if (cmd === 'android_workbench' && query.has('native')) {
-      if (args.events) f.nativeEvents = args.events;
-      f.phone = JSON.parse(args.model);
-      f.tap = (action, revision = f.phone.revision) => f.nativeEvents.onmessage({action,revision});
-      return true;
-    }
     if (cmd === 'mac_sidebar_material') return args.width > 0;
     if (cmd === 'mac_form') return f.formResult ?? null;
     if (query.has('vh')) {
@@ -156,7 +150,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     }
     if (cmd === 'terminal_stage_tied') { f.staged=args;return true; }
     if (cmd === 'lan_phone_call' && args.request.op === 'read_experiments') return {enabled:query.has('experiments'),records:fixtureExperiments};
-    if (query.has('native')) {
+    if (query.has('studio')) {
       if (cmd === 'machine_store_load') return {profiles:[{host:'studio.example.test',name:'Studio',username:'demo',port:'22',remembered:true}],pinnedHosts:[]};
       if (cmd === 'can_remember_credentials') return true;
       if (cmd === 'connect') return {...listing, remembered:true};

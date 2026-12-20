@@ -1,5 +1,6 @@
 import { useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ChevronDown, Ellipsis, LayoutGrid, PanelLeft, PanelLeftOpen, Plus, RefreshCw, Settings, SlidersHorizontal, Terminal } from "lucide-react";
+import { interfaceScale, layoutRect } from "./workbench-scale";
 import { uiText as t } from "./ui-language";
 
 type Command = () => void;
@@ -19,6 +20,9 @@ type Props = {
 type ToolProps = {
   expand?: Command;
   search: ReactNode;
+  extra?: ReactNode;
+  actions?: ReactNode;
+  update?: boolean;
   newSession?: Command;
   temporary?: Command;
   fleet?: Command;
@@ -28,17 +32,17 @@ type ToolProps = {
 
 // Let the browser place the panel in the top layer and dismiss on outside click.
 // Read the anchor only on open, never on terminal updates or during a swipe.
-function useToolbarPanel() {
+export function useToolbarPanel() {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   function place(event: MouseEvent<HTMLButtonElement>) {
     const panel = ref.current;
     if (!panel || panel.matches(":popover-open")) return;
-    const rect = event.currentTarget.getBoundingClientRect();
+    const rect = layoutRect(event.currentTarget);
     panel.style.setProperty("--menu-right", Math.round(rect.right) + "px");
     panel.style.setProperty("--menu-top", Math.round(rect.bottom + 6) + "px");
-    panel.style.setProperty("--menu-bottom", Math.round(window.innerHeight - rect.top + 6) + "px");
+    panel.style.setProperty("--menu-bottom", Math.round(window.innerHeight / interfaceScale() - rect.top + 6) + "px");
     event.currentTarget.focus({ preventScroll: true });
   }
   function keyDown(event: KeyboardEvent) {
@@ -116,12 +120,14 @@ export function SidebarTools(props: ToolProps) {
   const add = <button type="button" className="icon-button toolbar-create" title={create} aria-label={create}
     disabled={!props.newSession} onClick={props.newSession}><Plus /></button>;
   return <div className={props.expand ? "rail-actions" : "sidebar-tools"} role="group" aria-label={t("快捷操作", "Quick actions")}>
+    {props.extra}
     {props.expand ? add : props.search}
-    <button type="button" className="icon-button toolbar-more" {...tools.button} title={more} aria-label={more}>
+    <button type="button" className="icon-button toolbar-more" data-update={props.update} {...tools.button} title={more} aria-label={more}>
       <Ellipsis />
     </button>
     <div {...tools.panel} className="toolbar-panel tools-panel" role="group" aria-label={more}>
       {props.search}
+      {props.actions}
       <button type="button" className="toolbar-item" disabled={!props.temporary} onClick={props.temporary}>
         <Terminal />{t("临时终端", "Temporary terminal")}</button>
       <button type="button" className="toolbar-item" disabled={!props.fleet} onClick={props.fleet}>

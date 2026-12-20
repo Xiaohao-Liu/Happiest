@@ -36,6 +36,7 @@ export function useAppearance(space: Theme | undefined) {
     root.dataset.terminal = terminal;
     root.style.setProperty("--terminal-paper", terminalThemes[terminal].background);
     root.toggleAttribute("data-desktop", !mobileClient);
+    root.toggleAttribute("data-mobile", mobileClient);
     localStorage.setItem(lookKey, JSON.stringify(look));
     localStorage.setItem(themeKey, JSON.stringify(theme));
   }, [look, terminal, theme]);

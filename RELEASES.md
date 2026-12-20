@@ -2,6 +2,14 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.3.13 — 2026-12-20
+
+- Returned Android phones to the React workbench in the Tauri WebView. Phones and tablets share the Mac Space switcher, quota bars, search, and session rows with larger touch targets. First launch offers Very Happy, direct SSH and QR pairing.
+- Adjusted the WebView for system bars, cutouts and the keyboard. Terminal details, settings and exit are grouped in the terminal menu. The keyboard row and current input remain visible while typing.
+- Checked Android 15 ARM64 in a headless emulator with simulated sessions and terminal data. Verified startup, theme changes and the Very Happy form with the distribution APK. Passed phone and HD account flows with fixtures, workspace and shortcut tests, TypeScript, rules, 45 Node tests and 120 Rust tests (28 ignored).
+- Verified the ARM64 debug APK (dev.happiest.prototype, code 3013), ZIP integrity and the same v2 signing certificate as 0.3.12. Verified the SDK 27.3 macOS debug app with ad-hoc signing and checked the unpacked archive. No personal signing identity was configured.
+- Files are `dist-mobile/Happiest-Android-arm64.apk`, `dist-mobile/releases/0.3.13/Happiest.app`, `dist-mobile/releases/0.3.13/Happiest-macOS.zip` and `dist-mobile/releases/0.3.13/preview.html`.
+
 ## 0.3.12 — 2026-12-20
 
 - Made running Space and session indicators brighter on desktop. Shortened the quota bars and kept available weekly readings visible. Hover opens cached agent details without shifting the bars. Click to pin, then press Escape to dismiss.

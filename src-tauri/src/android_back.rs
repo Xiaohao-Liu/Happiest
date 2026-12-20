@@ -40,28 +40,14 @@ pub async fn android_back(
     Ok(result.handled)
 }
 
-// A single channel carries UI choices back to the originating main WebView.
-// Never expose an Android JavascriptInterface to frames or remote content.
 #[tauri::command]
-pub async fn android_workbench(
-    webview: tauri::Webview,
+pub async fn android_system_bars(
     plugin: State<'_, BackNavigation>,
-    model: String,
-    events: Option<tauri::ipc::JavaScriptChannelId>,
-) -> Result<bool, String> {
-    if webview.label() != "main" {
-        return Err("Only the main window can present the workbench".into());
-    }
-    // Register once. Re-registering a JS channel resets its ordered message index.
-    let events: Option<tauri::ipc::Channel<serde_json::Value>> =
-        events.map(|channel| channel.channel_on(webview));
-    let result: ResultPayload = plugin
+    dark: bool,
+) -> Result<(), String> {
+    plugin
         .0
-        .run_mobile_plugin_async(
-            "workbench",
-            serde_json::json!({ "model": model, "events": events }),
-        )
+        .run_mobile_plugin_async("systemBars", serde_json::json!({ "dark": dark }))
         .await
-        .map_err(|error| error.to_string())?;
-    Ok(result.handled)
+        .map_err(|error| error.to_string())
 }
