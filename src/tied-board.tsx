@@ -26,7 +26,7 @@ export function useTiedBoardClock(active: boolean) {
   return now;
 }
 
-function relative(now: number, at: number) {
+export function relative(now: number, at: number) {
   const minutes = Math.floor(Math.max(0, now - at) / 60);
   if (!minutes) return uiText("刚刚", "just now");
   if (minutes < 60) return uiText(`${minutes}分钟前`, `${minutes}m ago`);
@@ -44,7 +44,7 @@ function duration(seconds: number) {
   return uiText(`${hours}小时`, `${hours}h`);
 }
 
-function memberView({ board, session, monitor, now }: BoardInput) {
+export function memberView({ board, session, monitor, now }: BoardInput) {
   const member = board?.members.find(({ id }) => id === session.id);
   const approval = monitor && board?.alerts.find((item) => item.member === session.id && item.kind === "approval");
   const blocker = monitor && board?.alerts.find((item) => item.member === session.id && item.kind === "blocker" && item.confirmed);
@@ -82,7 +82,7 @@ function memberView({ board, session, monitor, now }: BoardInput) {
 }
 type MemberView = ReturnType<typeof memberView>;
 
-function StateLabel({ state, since, now }: { state: State; since?: number; now: number }) {
+export function StateLabel({ state, since, now }: { state: State; since?: number; now: number }) {
   const labels: Record<State, string> = {
     running: uiText("运行", "Running"), background: uiText("后台", "Background"),
     approval: uiText("等批准", "Pending"), waiting: uiText("待确认", "Needs input"),

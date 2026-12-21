@@ -163,6 +163,7 @@ export type FleetMachine = {
   installing: boolean;
   issues: string[];
   active: number;
+  waiting: number;
   sessions: number;
 };
 
@@ -240,7 +241,8 @@ export function MachineFleet({ machines, onDetails, onInstall }: {
             <span className="fleet-state" data-state={machine.state}>
               {machineStateLabels[machine.state]}
             </span>
-            {machine.state === "online" && <span>{machine.sessions} 个会话 · {machine.active} 个运行中</span>}
+            {machine.state === "online" && <span>{uiText(`${machine.sessions} 个会话 · ${machine.active} 个运行中 · ${machine.waiting} 个待确认`,
+            `${machine.sessions} sessions · ${machine.active} running · ${machine.waiting} waiting`)}</span>}
           </div>
           {machine.state === "online" && <FleetVitals machineId={machine.id} pairedMac={machine.pairedMac} />}
           {machine.state === "online" && <AgentQuotaSummary key={machine.id} machineId={machine.id} pairedMac={machine.pairedMac} availability={machine.agents} />}

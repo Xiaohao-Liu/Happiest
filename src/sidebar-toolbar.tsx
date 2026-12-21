@@ -61,7 +61,8 @@ export function useToolbarPanel() {
     const items = [...panel.querySelectorAll<HTMLButtonElement>("button:enabled")].filter(b => b.getClientRects().length);
     if (!items.length) return;
     const index = items.findIndex(button => button === document.activeElement);
-    const next = event.key === "ArrowDown" ? index + 1 : (index < 0 ? -1 : index - 1);
+    const selected = items.findIndex(item => item.getAttribute("aria-current") === "true");
+    const next = index < 0 && selected >= 0 ? selected : event.key === "ArrowDown" ? index + 1 : (index < 0 ? -1 : index - 1);
     items[(next + items.length) % items.length]?.focus();
   }
   return {

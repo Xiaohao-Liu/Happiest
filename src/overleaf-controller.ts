@@ -7,7 +7,7 @@ export const overleaf = <T>(operation: { kind: string; [key: string]: unknown })
 export type OverleafAccount = { id: string; server: string; label: string };
 export type OverleafChoice = { id: string; name: string };
 export type OverleafBinding = { account: string; project: string; name: string; writable?: boolean; live?: boolean; url?: string };
-type BindingStatus = { binding: OverleafBinding; pending?: number };
+type BindingStatus = { binding: OverleafBinding; pending?: number; suggestions?: Suggestion[] };
 type BindingMap = Record<string, BindingStatus>;
 export type ReviewBlock = { id: number; status: "pending" | "applied" | "rejected"; line?: number; before?: string; after?: string };
 export type ReviewDecision = { kind: "approve" | "reject"; block?: number } | { kind: "edit"; block: number; text: string }
@@ -18,7 +18,7 @@ export type DeletionItem = { path: string; description: string; directory?: bool
 export type Suggestion = { id: string; revision: string; author: string; description: string; path: string;
   blocks?: ReviewBlock[]; canUndo?: boolean; kind?: "upload" | "delete"; files?: UploadItem[]; deletions?: DeletionItem[];
   directory?: boolean; descendants?: number; error?: string; dismissed?: boolean; status: "pending" | "unconfirmed" | "conflicted" | "rejected" | "applied" };
-export type OverleafTree = { lastApproval?: Suggestion | null; version: string; files: { path: string; text: boolean; directory?: boolean; blob?: string }[]; suggestions: Suggestion[] };
+export type OverleafTree = { lastApproval?: Suggestion | null; version: string; files: { path: string; text: boolean; directory?: boolean; blob?: string }[] };
 export type OverleafDocument = { version: string; text: string };
 export type OverleafBuild = { version?: string; sourceVersion?: string; pdfRevision?: string; pdf?: string; stale: boolean; error?: string; log: string };
 
@@ -37,14 +37,20 @@ export function useOverleaf(enabled: boolean, session?: string) {
   const [connected, setConnected] = useState(true);
   const refresh = useCallback(async () => {
     if (!enabled) return;
-    const started = version.current;
-    const result = await overleaf<BindingMap>({ kind: "bindings" });
+    const started = ++version.current;
+    const result = await overleaf<BindingMap>({ kind: "bindings", session });
     if (version.current !== started) return;
     setBindings((current) => {
-      const next = Object.fromEntries(Object.entries(result).map(([id, status]) => [id, { ...status, pending: status.pending ?? current[id]?.pending }]));
+      const next = Object.fromEntries(Object.entries(result).map(([id, status]) => {
+        const prior = current[id];
+        if (status.pending == null && prior && projectKey(prior.binding) === projectKey(status.binding)) {
+          return [id, { ...status, pending: prior.pending, suggestions: prior.suggestions }];
+        }
+        return [id, status];
+      }));
       return JSON.stringify(current) === JSON.stringify(next) ? current : next;
     });
-  }, [enabled]);
+  }, [enabled, session]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -55,14 +61,28 @@ export function useOverleaf(enabled: boolean, session?: string) {
       catch { if (active) setConnected(false); }
       if (active) timer = window.setTimeout(poll, 2500);
     }
+    const wake = () => { void refresh().catch(() => {}); };
+    window.addEventListener("focus", wake);
     void poll();
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => { active = false; window.clearTimeout(timer); window.removeEventListener("focus", wake); };
   }, [enabled, refresh]);
 
   const active = session ? bindings[session]?.binding : undefined;
   return {
     active,
     bindings,
+    waiting: session ? bindings[session]?.suggestions : undefined,
+    updateSuggestion(next: Suggestion) {
+      if (!session || !active) return;
+      version.current++;
+      setBindings(current => {
+        const status = current[session];
+        if (!status || projectKey(status.binding) !== projectKey(active)) return current;
+        const suggestions = (status.suggestions ?? []).filter(item => item.id !== next.id);
+        if (!next.dismissed && ["pending", "conflicted", "unconfirmed"].includes(next.status)) suggestions.push(next);
+        return { ...current, [session]: { ...status, suggestions, pending: suggestions.length } };
+      });
+    },
     connected,
     session,
     chooser,

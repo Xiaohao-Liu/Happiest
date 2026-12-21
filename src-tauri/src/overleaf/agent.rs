@@ -462,6 +462,18 @@ mod tests {
         let command = format!("printf 'Revised version\\n' | propose change-1 {version} 'Revise note' replace main.tex");
         let proposed = from_pane(tmux, &id, home.path(), &script, &command, 4).await;
         assert_eq!(proposed["status"], "pending");
+        // A proposal must be available before any tree refresh.
+        let active = service.bindings(Some(&id));
+        assert_eq!(active[&id]["pending"], 1);
+        assert_eq!(active[&id]["suggestions"][0]["id"], "change-1");
+        let background = service.bindings(None);
+        assert_eq!(background[&id]["pending"], 1);
+        assert!(background[&id].get("suggestions").is_none());
+        {
+            let grant = service.grant(&id).unwrap();
+            let _busy = grant.project.reviews.lock().await;
+            assert!(service.bindings(Some(&id))[&id].get("pending").is_none());
+        }
         assert!(second.grant(&id).is_err());
         let ordinary_file = home.path().join("note.tex");
         std::fs::write(ordinary_file, "Local writes cannot update Overleaf").unwrap();

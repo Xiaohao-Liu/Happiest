@@ -25,6 +25,7 @@ mod ssh;
 mod terminal_clipboard;
 mod todos;
 mod todos_model;
+mod overview_brief;
 #[cfg(target_os = "macos")]
 mod skills;
 #[cfg(target_os = "macos")]
@@ -1258,7 +1259,8 @@ pub fn run() {
         .plugin(android_back::plugin())
         .plugin(credentials::plugin())
         .plugin(terminal_clipboard::plugin());
-    let builder = builder.manage(forwarding::Tunnels::default()).manage(todos::Watch::default()).manage(todos_model::Monitor::default());
+    let builder = builder.manage(forwarding::Tunnels::default()).manage(todos::Watch::default()).manage(todos_model::Monitor::default())
+        .manage(overview_brief::BriefGate::default());
     #[cfg(target_os = "macos")]
     let builder = builder.manage(skills::Skills::default()).manage(web_preview::PreviewWindows::default()).manage(web_preview_design::PreviewDesign::default()).manage(web_preview_note::PreviewNotes::default()).manage(space_keys::SpaceKeys::default());
     #[cfg(target_os = "macos")]
@@ -1431,6 +1433,7 @@ pub fn run() {
             todos::todos_phone_watch,
             todos_model::todos_models,
             todos_model::todos_associate,
+            overview_brief::overview_brief,
             #[cfg(target_os = "macos")]
             skills::skills_action,
             lan::lan_mac_file_preview,

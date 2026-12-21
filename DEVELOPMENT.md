@@ -1,5 +1,31 @@
 # Happiest 软件开发文档
 
+## 0.3.17 看板资源与待做忽略
+
+`src/overview-ignore.tsx` 将 Tied 组、成员、卡片 ID 与首次记录时间组成的键保存到本机 `happiest.overview.ignored.v1`。最多保留最近 5000 个键，其他窗口通过 storage 事件同步。写入失败时保留当前列表并提示。看板在 `collectOverview` 中拆分可见和隐藏待做，项目、计数及简报输入共用可见集合。忽略不会写回 Monitor、清除审批或变更 Todos 日程。
+
+`src/overview-resources.tsx` 与空间栏通过 `useQuotaReadings` 共用额度缓存。前台每 5 分钟按机器合并请求，手动刷新间隔为 20 秒。跳过离线机器和未就绪的配对连接。读取失败时提示可能显示上次读数。每个额度窗口单独取最低已知余量，避免跨机器重复累计同一账户。设备概览复用会话状态，打开详情后再读取硬件信息。
+
+`scripts/overview.test.mjs` 覆盖跨组同名卡片、任务更新、完成及重新创建。`scripts/test-space-workspaces.mjs` 使用模拟机器验证汇总、离线跳过、详情、忽略和恢复，并检查手机从资源区切回任务时忽略按钮在可视区内。
+
+## 0.3.16 看板统计、刷新与模型简报
+
+`src/overview-data.ts` 汇总 Monitor 上报的 todaySeconds。各机器按当地午夜切日。完成时间取 done 卡片的 last，限定在当前时刻及之前的 86400 秒。图表按经过时间分桶，跨夏令时仍有 24 桶。筛选范围内的项目名、主线、监控问题与计数经字段白名单和长度限制后供模型使用。缺少监控、已停用或报告错误的组不参与，最多 24 组。模型没有访问终端、发送 Todos 或批准任务的入口。
+
+前台沿用 Tied 8 秒轮询，后台降频，隐藏后暂停。手动刷新先读已连接机器的会话，再通过 useTiedInboxes 排队读完整快照。部分失败保留上次数据。自动整理默认关闭，只在本窗口指定范围、前台、无搜索时运行。输入变化后等待稳定，同一窗口自动调用至少相隔 5 分钟。手动整理也经独立的 Rust 并发锁和 15 秒冷却。按模型、语言、范围、输入内容匹配结果，过期响应不展示。输出仅接受受限的 summary 和 next 纯文本。
+
+2026-12-21 在 macOS arm64 独立 PTY 和临时工作目录以两个虚构项目验证 CLI。Codex CLI 0.179.0 用 `--no-daemon -a never exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --sandbox read-only --model gpt-6.2-sol`，禁用 hooks、shell、MCP、apps、plugins、网页搜索，使用隔离的 CODEX_HOME，从 stdin 输入，-o 取得中文 summary 和 next JSON。相同参数以 gpt-6-luna 也成功，原 Todos 关联继续使用 Luna。Claude Code 2.1.353 用 `--print --safe-mode --no-session-persistence --model claude-haiku-5-5`，工具和 MCP 关闭，OAuth 登录过期，未得到真实 Haiku 结果。浏览器用模拟数据验证成功、失败和本地回退。
+
+## 0.3.15 总览空间
+
+`@overview` 是窗口内的临时导航目标。持久化、跨窗口和手机同步读取 storedSpaces，当前视图与终端聚焦读取 spaces。仅导航菜单和相邻空间快捷键计入总览，分配会话、重命名和数字快捷键沿用实际空间。退出后移除总览内容，已有终端沿用保留机制。侧栏滑动以稳定的 sidebar 容器为目标，预览替换会话列表时手势仍能完成。
+
+`src/overview-data.ts` 仅在展示或预览总览时汇总未归档会话。先按包含机器的会话键定位项目，再在该组读取成员状态和近 24 小时任务。复用 Tied 收件箱、memberView、待审批队列与 Overleaf 本地审批记录。停用监控时不引用旧看板。总览不增加模型调用和远端轮询。
+
+`src/overview-agenda.tsx` 使用现有 Todos 控制器和计划订阅，仅对唯一匹配的引用给出跳转。指令只在内存中保留，绑定当前写入会话，换写入会话即重置。单行最多 280 个 Unicode 字符。发送经过 requestUpdate 和原有的写入状态检查。手机走配对 Mac 的 send_shared_todo，需 Mac 在线。用户发送后编辑的新草稿不受旧请求成功回调影响。
+
+单元测试见 scripts/overview.test.mjs。scripts/test-space-workspaces.mjs 用固定项目和模拟事件检查跨空间跳转、筛选、日期、写入失败重试、手机共享计划和连接复用，并在无头浏览器中截图。
+
 ## 0.3.13 Android WebView 工作台
 
 手机和 HD 版由 Tauri WebView 运行同一个 React 入口。导航和额度共用桌面组件，触控布局见 `src/phone-workbench.css`。Android 在 `BackNavigationPlugin` 中处理系统栏、屏幕缺口和输入法占用的空间。WebView 按剩余尺寸布局，xterm 通过原有的尺寸监听重新计算行列。
@@ -330,6 +356,12 @@ CLI 对话历史由远端 CLI 保存，终端画面由 tmux 维持。应用侧�
 2026-12-07，隔离 PTY 实测 `happiest-todos` v2 的多日写入、未来条目完成状态、v1 更新保留其他日期，以及 `show --json` 完整返回未来计划。
 
 ## Overleaf
+
+0.3.14 的编译预览在设计模式下为可见页和邻页挂载 PDF.js 文字层。页面坐标按宽高归一化，SyncTeX 查询异步补充源码位置。批注按会话、账号和项目保存在内存，使用 PDF 修订标识过滤标记和失效的行号。框内截图从现有画布裁切，只有用户勾选时才附加。复制或发送超过 2400 字符的指令或带图请求时，复用本机 git_tools 的 design 暂存目录，写入 request.md 和所选图片，终端只填入短指令。暂存文件独立于内存草稿。
+
+bindings 每 2.5 秒读取本地审批队列，当前会话携带摘要，其他会话只返回计数。队列写入期间保留前一轮的显示，窗口恢复焦点时立即刷新。审批详情仍按会话和建议 ID 获取。scripts/test-space-workspaces.mjs 使用模拟项目测试文字选择、框选、缩放、草稿、重新编译、长指令、只读权限、发送失败与重试以及远程文件树不可用时的审批。
+
+2026-12-21，macOS 27.0.1 arm64、Python 3.9.6、tmux 3.8a、Happiest 0.3.14。在隔离的 TMUX_TMPDIR 和模拟项目中实跑 happiest-overleaf.py context、read、propose、tree 和 upload。验证建议在首次文件树查询前进入绑定会话的审批列表，非当前会话只返回计数，撤权后访问失败。
 
 Overleaf 使用登录后的网页 Cookie 连接本机 macOS 会话。参考 [Overleaf Workshop 的协作接口](https://github.com/overleaf-workshop/Overleaf-Workshop/blob/master/src/api/socketio.ts)，Rust 通过 Socket.IO 0.9 维持按项目复用的连接，使用 ShareJS 或 History OT 的 UTF-16 位置。TeX 编辑器使用 CodeMirror 6 的 sTeX 模式，差分使用 Rust similar 和前端 jsdiff，PDF 使用 PDF.js。
 

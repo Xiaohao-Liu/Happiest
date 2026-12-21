@@ -1,5 +1,5 @@
-import type { FleetMachine } from "./remote-details";
-import { endpointId, machineAddress, machineName, type Endpoint, type Profile, type SessionListing } from "./machines";
+import type { FleetMachine, SessionStats } from "./remote-details";
+import { endpointId, machineAddress, machineName, type Endpoint, type Profile, type Session, type SessionListing } from "./machines";
 
 export function gatewayChain(target: Endpoint, profiles: Profile[]): Profile[] {
   const seen = new Set([endpointId(target)]), chain: Profile[] = [];
@@ -57,8 +57,20 @@ export function fleetMachines(profiles: Profile[], listings: Record<string, Sess
       state: tailnetOffline?.(machine) ? "tailscaleOffline" : listing && !unreachable.has(id) ? "online" : checks[id] ?? (unreachable.has(id) ? "unreachable" : "offline"),
       agents: listing?.agents, installing: installing.has(id), issues: issues[id] ?? [], pairedMac: machine.syncMac,
       active: live.filter(({ activitySource, activity }) => activitySource === "cli" &&
-        (activity === "running" || activity === "background" || activity === "waiting")).length,
+        (activity === "running" || activity === "background")).length,
+      waiting: live.filter(({ activitySource, activity }) => activitySource === "cli" && activity === "waiting").length,
       sessions: live.length,
     };
   });
+}
+
+export function machineSessionStats(machineId: string, sessions: (Session & { machineId: string })[], current: boolean): SessionStats {
+  const stats: SessionStats = { running: 0, background: 0, waiting: 0, idle: 0, exited: 0, unknown: 0, current };
+  for (const session of sessions) {
+    if (session.machineId !== machineId) continue;
+    if (session.exited) stats.exited += 1;
+    else if (!stats.current || session.activitySource !== "cli" || !session.activity || session.activity === "unknown") stats.unknown += 1;
+    else stats[session.activity] += 1;
+  }
+  return stats;
 }

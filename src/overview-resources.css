@@ -1,0 +1,68 @@
+.ov-rail { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.ov-resources { padding: 16px 18px 0; }
+.ov-resources section { padding-bottom: 11px; border-bottom: 1px solid var(--hairline); }
+.ov-resources section + section { padding-top: 10px; }
+.ov-body .or-heading, .or-machine, .or-row > span:first-child, .or-readings strong, .ov-undo, .ov-ignored > div {
+  display: flex; align-items: center; gap: 7px;
+}
+.or-heading h3 { margin-right: auto; }
+.or-heading > svg { color: var(--muted); }
+.ov-body .ov-resources p { color: var(--muted); margin: 6px 0; font-size: 11.5px; }
+.ov-body .or-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, minmax(40px, 17%));
+  width: 100%; gap: 9px; align-items: center; text-align: right; padding-inline: 3px; font-size: 12px;
+}
+.ov-body .or-labels { color: var(--muted); font-size: 11px; margin-block: 6px 2px; }
+.ov-body .or-agent { --quota-color: var(--online); }
+.or-agent[data-agent=codex] { --quota-color: var(--codex); }
+.or-agent[data-agent=claude] { --quota-color: var(--claude); }
+.ov-body .or-agent .or-row { min-height: 33px; font-weight: 520; }
+.or-row > span:first-child { font-size: 11.5px; gap: 5px; white-space: nowrap; }
+.ov-body .or-row svg, .ov-body .or-machine svg, .ov-body .or-readings svg { width: 12px; height: 12px; color: var(--muted); }
+.or-value { display: grid; gap: 3px; font-size: 11.5px; line-height: 1.15; }
+.or-value i, .or-value b { display: block; height: 3px; border-radius: 3px; background: var(--edge); }
+.or-value b { background: var(--quota-color); }
+.or-agent [data-low=true], .or-machine .or-wait { color: var(--warning); --quota-color: var(--warning); font-weight: 650; }
+.or-readings { padding: 5px; background: var(--wash); border-radius: 10px; margin: 3px 0; }
+.ov-body .or-readings button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); padding: 6px; gap: 3px; text-align: left; font-size: 12px; }
+.or-readings button + button { border-top: 1px solid var(--hairline); }
+.or-readings button > span { display: flex; align-items: center; gap: 5px; }
+.or-readings button > span > span { width: 46px; }
+.or-readings button > span > small, .or-readings strong svg { margin-left: auto; }
+.or-readings button strong { white-space: normal; overflow-wrap: anywhere; }
+.ov-body .or-machine { gap: 6px; padding-inline: 4px; min-height: 32px; width: 100%; font-size: 12px; }
+.or-heading + .or-machine { margin-top: 4px; }
+.or-machine strong { margin-right: auto; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.or-machine i { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--offline); }
+.or-machine[data-state=online] i { background: var(--online); }
+.or-machine small { font-size: 11px; }
+.ov-rail .ov-day { padding: 13px 18px; overflow: visible; }
+.ov-rail .ov-day .ov-progress { margin: 10px 0 13px; }
+.ov-rail .ov-day .ov-timeline > div { padding-bottom: 11px; }
+.ov-rail .ov-day .ov-timeline { margin-top: 12px; }
+.ov-head .ov-open-resources { display: none; }
+.ov-body .ov-layout { position: relative; }
+.ov-undo {
+  position: absolute; bottom: 14px; left: 16px; z-index: 2; border: 1px solid var(--edge); border-radius: 10px;
+  background: var(--canvas); box-shadow: var(--panel-shadow); font-size: 12px; padding: 6px 11px; gap: 9px;
+}
+.ov-body .ov-ignore { color: var(--muted); }
+.ov-body .ov-undo button, .ov-body .ov-ignored button { color: var(--accent); padding: 3px 5px; gap: 4px; flex: none; }
+.ov-ignored { margin-top: 20px; font-size: 12px; }
+.ov-ignored summary { color: var(--muted); cursor: pointer; padding-block: 8px; }
+.ov-ignored > div { padding-block: 8px; border-top: 1px solid var(--hairline); justify-content: space-between; }
+.ov-ignored > div span { overflow-wrap: anywhere; }
+.ov-ignored small { display: block; }
+@container overview (width < 780px) {
+  .ov-rail { flex: none; overflow: visible; }
+  .ov-head .ov-open-resources { display: inline-flex; color: var(--accent); }
+  .ov-head:has(input) .ov-open-resources { display: none; }
+  .ov-body .ov-layout { position: static; }
+  .ov-body { position: relative; }
+}
+@container overview (width < 470px) {
+  .ov-head time { display: none; }
+  .ov-head { gap: 4px; }
+  .ov-head .ov-scope { max-width: 18%; }
+}
+.mobile-workbench .ov-resources .or-row:not(.or-labels), .mobile-workbench .or-machine { min-height: 42px; }

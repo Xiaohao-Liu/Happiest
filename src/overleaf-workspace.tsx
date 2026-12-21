@@ -1,6 +1,6 @@
 import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, File, FileImage, FileText, Undo2, Folder, FolderOpen, Leaf, LoaderCircle, Maximize2, Play, RefreshCw, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { overleaf, projectKey, type OverleafBinding, type OverleafBuild, type OverleafDocument, type OverleafTree, type ReviewDecision, type Suggestion } from "./overleaf-controller";
+import { overleaf, projectKey, type OverleafController, type OverleafBuild, type OverleafDocument, type OverleafTree, type ReviewDecision, type Suggestion } from "./overleaf-controller";
 import { invoke } from "./native";
 import { readPreference } from "./preferences";
 import { windowStorageKey } from "./multi-window";
@@ -9,6 +9,8 @@ import { mergeDisjoint, type OverleafCursor } from "./overleaf-live-text";
 import { texIndex } from "./overleaf-tex-index";
 import { uiText as t } from "./ui-language";
 import { displayStatus, OverleafReview } from "./overleaf-review";
+import { sessionKey } from "./machines";
+import type { NoteBook } from "./overleaf-pdf-notes";
 import type { PdfPoint, PdfPosition } from "./overleaf-pdf-reader";
 import { OverleafAgentBriefButton } from "./overleaf-agent-brief";
 import { OverleafFilePreview, previewFormat } from "./overleaf-file-preview";
@@ -29,8 +31,9 @@ const autoKey = windowStorageKey("happiest.overleaf.auto");
 type LiveDocument = { version: string; text: string | null; writable: boolean; cursors: OverleafCursor[] };
 type LiveFile = { cursors: OverleafCursor[]; writable: boolean; online?: LiveDocument; fault?: string; paused?: boolean; sending?: Promise<boolean>; cursor?: string };
 type ProjectView = {
+  book: NoteBook;
   tree?: OverleafTree; active?: string; openedFile?: boolean; tabs: string[]; folders: Set<string>; drafts: Map<string, TexDraft>;
-  indexes: Map<string, ReturnType<typeof texIndex>>; inProgress: Set<string>; treeSession?: string;
+  indexes: Map<string, ReturnType<typeof texIndex>>; inProgress: Set<string>;
   live: Map<string, LiveFile>;
   loaded: Map<string, string>; location?: number; pdf?: Uint8Array; build?: OverleafBuild; error?: string;
   sourceEpoch: number; compiledEpoch: number; compiling?: boolean; pdfError?: string; syncError?: string;
@@ -39,10 +42,11 @@ type ProjectView = {
 };
 
 function createView(): ProjectView {
-  return { tabs: [], folders: new Set(), drafts: new Map(), indexes: new Map(), inProgress: new Set(), loaded: new Map(), live: new Map(), sourceEpoch: 0, compiledEpoch: 0 };
+  return { book: { notes: [] }, tabs: [], folders: new Set(), drafts: new Map(), indexes: new Map(), inProgress: new Set(), loaded: new Map(), live: new Map(), sourceEpoch: 0, compiledEpoch: 0 };
 }
 
-export function useOverleafWorkspace(binding?: OverleafBinding, session?: string, workspace = "shared") {
+export function useOverleafWorkspace(controller: OverleafController, workspace: string, stage: (key: string, text: string) => Promise<void>) {
+  const { active: binding, session } = controller;
   const projects = useRef(new Map<string, ProjectView>());
   const editorPositions = useRef(readPreference<Record<string, EditorPosition>>(editorKey, {}));
   const positionTimer = useRef<number | undefined>(undefined);
@@ -189,7 +193,6 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
     const tree = await overleaf<OverleafTree>({ kind: "tree", session: id });
     if (viewRef.current.project !== view || viewRef.current.session !== id) return;
     view.tree = tree;
-    view.treeSession = id;
     const path = view.active ?? view.tree.files.find((item) => item.path === "main.tex")?.path
       ?? view.tree.files.find((item) => item.text)?.path;
     if (!path) return;
@@ -400,14 +403,9 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
         const next = await overleaf<Suggestion>({ kind: "decide", session: target, id, revision, decision });
         if (viewRef.current.project !== view || viewRef.current.session !== target) return;
         setReview({ key, session: target, suggestion: next });
-        const suggestions = view.tree?.suggestions;
-        if (view.tree && suggestions) {
-          view.tree = { ...view.tree,
-            lastApproval: next.canUndo ? next : view.tree.lastApproval?.id === id ? null : view.tree.lastApproval,
-            suggestions: suggestions.flatMap((item) => {
-            if (item.id !== id) return [item];
-            return !next.dismissed && ["pending", "conflicted", "unconfirmed"].includes(next.status) ? [next] : [];
-          }) };
+        controller.updateSuggestion(next);
+        if (view.tree && (next.canUndo || view.tree.lastApproval?.id === id)) {
+          view.tree.lastApproval = next.canUndo ? next : null;
         }
         accepted = true;
         if (next.kind === "delete") {
@@ -451,13 +449,27 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
     return accepted;
   }
 
-  const waiting = project?.treeSession === session ? project?.tree?.suggestions ?? [] : [];
+  const waiting = controller.waiting ?? [];
 
-  async function openSuggestion(item: Suggestion) {
+  async function stageNotes(text: string) {
+    if (session && project) {
+      const status = (await overleaf<OverleafController["bindings"]>({ kind: "bindings" }))[session];
+      if (viewRef.current.session === session && viewRef.current.project === project &&
+          status?.binding.live && status.binding.writable && projectKey(status.binding) === key) {
+        return stage(sessionKey({ machineId: "local", id: session }), text);
+      }
+    }
+    throw Error(t("会话、项目或权限已改变，请重新确认。", "Check the current session, project and permissions."));
+  }
+
+  const reviewBlocked = () => !document.hasFocus() ||
+    document.querySelector("dialog:modal, [data-retained-space]:not([hidden]) .pdf-design-editor");
+
+  async function openSuggestion(item: Suggestion, cancelled?: () => boolean) {
     setReviewError("");
     await perform("inspect", async (view, id) => {
       const suggestion = await overleaf<Suggestion>({ kind: "inspect", session: id, id: item.id });
-      if (viewRef.current.project !== view || viewRef.current.session !== id) return;
+      if (viewRef.current.project !== view || viewRef.current.session !== id || cancelled?.()) return;
       seenReviews.current.add(JSON.stringify([key, id, item.id]));
       setReview({ key, session: id, suggestion });
     });
@@ -471,18 +483,39 @@ export function useOverleafWorkspace(binding?: OverleafBinding, session?: string
     seenReviews.current.add(JSON.stringify([key, session, id]));
     setReviewError("");
     setReview({ key, session, suggestion });
-    if (project.tree) project.tree = { ...project.tree, suggestions: [...project.tree.suggestions, suggestion] };
+    controller.updateSuggestion(suggestion);
   }
 
   useEffect(() => {
-    if (selectedReview || !session || !document.hasFocus() || document.querySelector("dialog:modal")) return;
-    const unseen = waiting.find((item) => item.status === "pending" &&
+    if (selectedReview || !session) return;
+    const unseen = waiting.find(item => item.status === "pending" &&
       !seenReviews.current.has(JSON.stringify([key, session, item.id])));
-    if (unseen) void openSuggestion(unseen);
+    if (!unseen) return;
+    let disposed = false;
+    let timer: number;
+    const attempt = async () => {
+      window.clearTimeout(timer);
+      if (disposed || seenReviews.current.has(JSON.stringify([key, session, unseen.id]))) return;
+      if (reviewBlocked()) {
+        timer = window.setTimeout(attempt, 900);
+        return;
+      }
+      await openSuggestion(unseen, () => disposed || Boolean(reviewBlocked()));
+      if (!disposed && !seenReviews.current.has(JSON.stringify([key, session, unseen.id]))) timer = window.setTimeout(attempt, 2500);
+    };
+    void attempt();
+    window.addEventListener("focus", attempt);
+    document.addEventListener("close", attempt, true);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", attempt);
+      document.removeEventListener("close", attempt, true);
+    };
   }, [key, session, waiting, selectedReview]);
   const dimensions = { "--overleaf-editor-size": size.editor + "%", "--overleaf-tree-size": size.tree + "%",
     "--overleaf-pdf-size": size.pdf } as CSSProperties;
-  return { project, key, workspace, session, draft, size, dimensions, writable: binding?.writable !== false, waiting, selectedReview, reviewError, auto,
+  return { project, key, workspace, session, stageNotes, binding, draft, size, dimensions, writable: binding?.writable !== false, waiting, selectedReview, reviewError, auto,
     resize(axis: keyof PaneSize, value: number) {
       setSize((current) => {
         const next = { ...current, [axis]: axis === "pdf" ? pdfShare(value) : Math.round(Math.max(20, Math.min(axis === "editor" ? 65 : 52, value))) };
@@ -668,10 +701,10 @@ export function OverleafEditor({ model, dark, name }: { model: Workspace; dark: 
           <OverleafAgentBriefButton />
         </div>
         {!project.tree && !project.error && <p className="settings-note"><LoaderCircle className="spinner" /> {t("正在读取文件…", "Loading files…")}</p>}
-        <FileTree model={model} nodes={fileTree(project.tree?.files ?? [])} />
         {model.waiting.map((item) => <button key={item.id} type="button" className="overleaf-suggestion" title={item.description}
           onClick={() => model.openSuggestion(item)}>{displayStatus(item.status)} · {(item.deletions?.length ?? 0) > 1
             ? t(`删除 ${item.deletions!.length} 个文件`, `Delete ${item.deletions!.length} files`) : item.path}</button>)}
+        <FileTree model={model} nodes={fileTree(project.tree?.files ?? [])} />
       </div>
       <OverleafDivider model={model} axis="tree" />
       <div className="overleaf-source">
@@ -763,7 +796,10 @@ export function OverleafPdf({ model }: { model: Workspace }) {
 
   return <aside className="detail-docked overleaf-pdf" aria-label={t("Overleaf PDF 预览", "Overleaf PDF preview")}>
     {project.pdf ? <Suspense fallback={<p className="overleaf-pdf-empty" role="status">{t("正在加载 PDF…", "Loading PDF…")}</p>}>
-      <PdfReader key={JSON.stringify([model.session, model.key])} bytes={project.pdf} revision={project.build?.pdfRevision} onSource={model.jumpToPdfSource} initialPosition={position.current[JSON.stringify([model.session, model.key])] ?? position.current[model.key]} onPosition={(value) => {
+      <PdfReader key={JSON.stringify([model.session, model.key])} bytes={project.pdf}
+        design={model.binding && model.session ? { book: project.book, binding: model.binding, session: model.session,
+          stage: model.stageNotes, stale: Boolean(stale || [...project.drafts.values()].some(item => item.text !== item.clean)) } : undefined}
+        revision={project.build?.pdfRevision} onSource={model.jumpToPdfSource} initialPosition={position.current[JSON.stringify([model.session, model.key])] ?? position.current[model.key]} onPosition={(value) => {
         ownedPositions.current[JSON.stringify([model.session, model.key])] = true;
         position.current[JSON.stringify([model.session, model.key])] = value;
         window.clearTimeout(timer.current);

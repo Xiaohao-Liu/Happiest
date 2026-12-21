@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { pollWhileVisible } from "./activity-state";
 import { endpointId, type Profile, type SessionListing } from "./machines";
 import { keepUnchanged } from "./polling-value";
@@ -26,40 +26,49 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
     const throughMac = !machine && useMacRelay;
     return machineId && registration && (machine || throughMac) ? [{ machine, machineId, id: group.id, registration, throughMac }] : [];
   }));
+  const request = useRef<() => Promise<number>>(async () => 0);
   const dutiesUpdating = Boolean(tiedSettingsId && tiedInboxes[tiedSettingsId]?.projectMemory?.pending);
   useEffect(() => {
     let mounted = true;
-    let pending = false;
+    let inFlight: Promise<number> | undefined;
     const targets = JSON.parse(exchangeTargets) as { machine?: Profile; machineId: string; id: string; registration: TiedRegistration; throughMac: boolean }[];
-    if (targets.length === 0) return;
-    async function refresh(editedOnly = false) {
-      if (!mounted || pending || document.visibilityState !== "visible") return;
-      pending = true;
+    if (targets.length === 0) { request.current = async () => ties.length; return; }
+    function refresh(editedOnly = false) {
+      if (!mounted || inFlight || document.visibilityState !== "visible") return;
+      inFlight = read(editedOnly).finally(() => { inFlight = undefined; });
+      return inFlight;
+    }
+    async function read(editedOnly: boolean) {
       const revision = tiedInboxRevision.current;
-      try {
-        const requested = editedOnly ? targets.filter(({ id }) => id === tiedSettingsId) : targets;
-        const inboxes = await Promise.allSettled(requested.map(async ({ machine, machineId, id, registration, throughMac }) => {
-          const observed: Record<string, TiedObservation> = {};
-          const listing = currentListings.current[machineId];
-          if (listing) {
-            const sessions = new Map(listing.sessions.map((session) => [session.id, session]));
-            for (const member of Object.keys(registration.members)) {
-              const session = sessions.get(member);
-              if (!session || session.exited) observed[member] = ["offline"];
-              else if (session.activitySource === "cli" && session.activity && session.activity !== "unknown") {
-                observed[member] = [session.activity, session.completionToken];
-              }
+      const requested = editedOnly ? targets.filter(({ id }) => id === tiedSettingsId) : targets;
+      const inboxes = await Promise.allSettled(requested.map(async ({ machine, machineId, id, registration, throughMac }) => {
+        const observed: Record<string, TiedObservation> = {};
+        const listing = currentListings.current[machineId];
+        if (listing) {
+          const sessions = new Map(listing.sessions.map((session) => [session.id, session]));
+          for (const member of Object.keys(registration.members)) {
+            const session = sessions.get(member);
+            if (!session || session.exited) observed[member] = ["offline"];
+            else if (session.activitySource === "cli" && session.activity && session.activity !== "unknown") {
+              observed[member] = [session.activity, session.completionToken];
             }
           }
-          return [id, await readTiedInbox(machine, machineId, id, registration, id === tiedSettingsId, observed, throughMac)] as const;
-        }));
-        if (mounted && revision === tiedInboxRevision.current) setTiedInboxes((current) => keepUnchanged(current, {
-          ...current, ...Object.fromEntries(inboxes.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])),
-        }));
-      } finally { pending = false; }
+        }
+        return [id, await readTiedInbox(machine, machineId, id, registration, id === tiedSettingsId, observed, throughMac)] as const;
+      }));
+      if (mounted && revision === tiedInboxRevision.current) setTiedInboxes((current) => keepUnchanged(current, {
+        ...current, ...Object.fromEntries(inboxes.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])),
+      }));
+      if (!mounted || revision !== tiedInboxRevision.current) return ties.length;
+      return ties.length - inboxes.filter(result => result.status === "fulfilled").length;
     }
+    request.current = async () => {
+      if (inFlight) await inFlight;
+      return refresh() ?? inFlight ?? ties.length;
+    };
     const stop = pollWhileVisible(() => refresh(), 8_000);
     const stopProgress = dutiesUpdating ? pollWhileVisible(() => refresh(true), 2_000) : undefined;
     return () => { mounted = false; stop(); stopProgress?.(); };
-  }, [exchangeTargets, tiedSettingsId, dutiesUpdating]);
+  }, [exchangeTargets, tiedSettingsId, dutiesUpdating, ties.length]);
+  return () => request.current();
 }

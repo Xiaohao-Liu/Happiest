@@ -7,7 +7,7 @@ import { machineName, type Profile } from "./machines";
 import { getUiLanguage, uiText } from "./ui-language";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 
-type SpaceQuotaTarget = { machineId: string; name: string; pairedMac: boolean; online: boolean; agent: Agent };
+export type SpaceQuotaTarget = { machineId: string; name: string; pairedMac: boolean; online: boolean; agent: Agent };
 
 export function spaceQuotaTargets(sessions: { machineId: string; machine: Profile; agent: Agent }[],
   isOnline: (machineId: string, pairedMac: boolean) => boolean) {
@@ -25,7 +25,7 @@ function supported(agent: Agent): agent is QuotaAgent {
   return agent === "codex" || agent === "claude" || agent === "antigravity";
 }
 
-function remaining(used: number) {
+export function remaining(used: number) {
   return Math.min(100, Math.max(0, 100 - used));
 }
 
@@ -35,7 +35,7 @@ function QuotaBar({ value }: { value?: number }) {
   </span>;
 }
 
-function minimum(values: (number | undefined)[]) {
+export function minimum(values: (number | undefined)[]) {
   const known = values.filter((value): value is number => value !== undefined);
   return known.length ? Math.min(...known) : undefined;
 }
@@ -166,12 +166,18 @@ function QuotaButton({ agent, entries, enabled, desktop, refreshing, refresh }: 
   </>;
 }
 
-export function SpaceQuotas({ targets, enabled, desktop }: { targets: SpaceQuotaTarget[]; enabled: boolean; desktop: boolean }) {
+type QuotaOptions = { targets: SpaceQuotaTarget[]; enabled: boolean; desktop: boolean };
+
+export function useQuotaReadings({ targets, enabled, desktop }: QuotaOptions) {
   const signature = JSON.stringify(targets);
   const live = useRef({ targets, enabled });
   live.current = { targets, enabled };
   const [, renderReadings] = useState(0);
-  const [refreshing, setRefreshing] = useState<Agent>();
+  const [refreshing, setRefreshing] = useState<Agent | "all">();
+  useEffect(() => {
+    live.current.enabled = enabled;
+    return () => { live.current.enabled = false; };
+  }, [enabled]);
 
   function canQuery(target: SpaceQuotaTarget) {
     return live.current.enabled && navigator.onLine && document.visibilityState === "visible" && (!desktop || getActivity() === "foreground") &&
@@ -228,14 +234,22 @@ export function SpaceQuotas({ targets, enabled, desktop }: { targets: SpaceQuota
     };
   }, [signature, enabled, desktop]);
 
+  async function manual(agent?: Agent) {
+    if (refreshing) return;
+    setRefreshing(agent ?? "all");
+    try {
+      await refresh(agent ? targets.filter(t => t.agent === agent) : targets, true, () => live.current.enabled);
+    } finally { setRefreshing(undefined); }
+  }
+  return { refreshing, manual };
+}
+
+export function SpaceQuotas({ targets, enabled, desktop }: QuotaOptions) {
+  const { refreshing, manual } = useQuotaReadings({ targets, enabled, desktop });
   if (!targets.length) return null;
   return <div className="space-quotas" role="group" aria-label={uiText("空间额度", "Space limits")}>{agents.map((agent) => {
     const entries = targets.filter((target) => target.agent === agent);
     return entries.length ? <QuotaButton key={agent} agent={agent} entries={entries} enabled={enabled} desktop={desktop}
-      refreshing={refreshing === agent} refresh={() => {
-        if (refreshing) return;
-        setRefreshing(agent);
-        void refresh(entries, true, () => live.current.enabled).finally(() => setRefreshing(undefined));
-      }} /> : null;
+      refreshing={refreshing === agent} refresh={() => void manual(agent)} /> : null;
   })}</div>;
 }
