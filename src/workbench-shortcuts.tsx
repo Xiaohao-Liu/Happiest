@@ -182,11 +182,11 @@ export function ShortcutSettings({ settings, change, split = false }: { settings
 }
 
 type TerminalNavigation = {
-  spaceIds: string[]; space: string; sessionKeys: string[]; current?: string;
+  spaceIds: string[]; numberedSpaces?: string[]; space: string; sessionKeys: string[]; current?: string;
   selectSpace: (space: string) => void; selectSession: (session: string) => boolean;
 };
 
-export function useNavigationShortcuts({ spaceIds, space, sessionKeys, current, selectSpace, selectSession }: TerminalNavigation) {
+export function useNavigationShortcuts({ spaceIds, numberedSpaces = spaceIds, space, sessionKeys, current, selectSpace, selectSession }: TerminalNavigation) {
   const history = useRef(new Map<string, string[]>());
   useEffect(() => {
     if (!current || !sessionKeys.includes(current)) return;
@@ -208,7 +208,7 @@ export function useNavigationShortcuts({ spaceIds, space, sessionKeys, current, 
     sessionPrevious: () => goSession(step(sessionKeys, current, -1)),
     sessionNext: () => goSession(step(sessionKeys, current, 1)),
     sessionRecent: () => goSession(history.current.get(space)?.find((item) => item !== current && sessionKeys.includes(item))),
-    ...numbers("space", (index) => goSpace(spaceIds[index])),
+    ...numbers("space", (index) => goSpace(numberedSpaces[index])),
     ...numbers("session", (index) => goSession(sessionKeys[index])),
   };
 }

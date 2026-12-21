@@ -80,9 +80,9 @@ function sharedStatus(shared: NonNullable<TodosController["shared"]>) {
   return uiText("已与 Mac 同步。", "Synced with Mac.");
 }
 
-export function PluginsSettings({ todo, dia, veryHappy, startWithAccount, experiments, openSync, newAgent, inspect }: VeryHappyActions & { startWithAccount?: boolean; todo: TodosController; dia: boolean; veryHappy: boolean; experiments?: ExperimentsController; openSync: () => void }) {
+export function PluginsSettings({ todo, dia, veryHappy, startWithAccount, startWithTodos, experiments, openSync, newAgent, inspect }: VeryHappyActions & { startWithAccount?: boolean; startWithTodos?: boolean; todo: TodosController; dia: boolean; veryHappy: boolean; experiments?: ExperimentsController; openSync: () => void }) {
   const [showVeryHappy, setShowVeryHappy] = useState(!!startWithAccount && veryHappy);
-  const [showTodos, setShowTodos] = useState(false);
+  const [showTodos, setShowTodos] = useState(!!startWithTodos);
   const [showOverleaf, setShowOverleaf] = useState(false);
   const [showExperiments, setShowExperiments] = useState(false);
   const entry = useRef<HTMLButtonElement>(null);

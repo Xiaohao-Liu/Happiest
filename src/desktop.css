@@ -1,5 +1,5 @@
 /* Desktop workbench. Only the visible sidebar gets a native material. */
-:root[data-desktop] {
+:root:is([data-desktop],[data-mobile]) {
   --control-radius: 9px;
   --dialog-radius: 16px;
   --space-base-sidebar: color-mix(in srgb, var(--canvas), var(--fg) 5%);
@@ -25,8 +25,8 @@
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-:root[data-theme="dark"][data-desktop] { --canvas: color-mix(in srgb, black, white 10%); }
-:root[data-theme="light"][data-desktop] { --canvas: color-mix(in srgb, white, black 2%); }
+:root[data-theme="dark"]:is([data-desktop],[data-mobile]) { --canvas: color-mix(in srgb, black, white 10%); }
+:root[data-theme="light"]:is([data-desktop],[data-mobile]) { --canvas: color-mix(in srgb, white, black 2%); }
 :root[data-vibrant] { background: transparent; }
 /* The heading, split panes and composer share one clipped surface. Keep the
    resize targets inside it so grid columns and terminal fits stay independent. */
@@ -290,8 +290,8 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
 /* The two menus use the browser's top layer, including in the 108 pt rail. */
 .toolbar-panel {
   --menu-width: min(224px, 100vw - 16px);
-  position: fixed; margin: 0; width: var(--menu-width); max-height: calc(100dvh - var(--menu-top) - 8px);
-  inset: var(--menu-top) auto auto clamp(8px, var(--menu-right) - var(--menu-width), 100vw - var(--menu-width) - 8px);
+  position: fixed; margin: 0; width: var(--menu-width); max-height: calc(var(--layout-height) - var(--menu-top) - 8px);
+  inset: var(--menu-top) auto auto clamp(8px, var(--menu-right) - var(--menu-width), var(--layout-width) - var(--menu-width) - 8px);
   overflow: auto; padding: 6px; background: var(--dialog); color: var(--fg);
   border: 1px solid var(--hairline); border-radius: 14px; box-shadow: var(--dialog-shadow);
 }
@@ -306,12 +306,12 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
   display: grid; gap: 2px; padding: 0; grid-template-columns: minmax(0,1fr);
   max-height: min(46dvh, 354px); overflow-y: auto; overflow-x: hidden;
 }
-.sidebar .toolbar-panel :is(.toolbar-item,.space-item,.space-archive) {
+:is(.sidebar,.workspace) .toolbar-panel :is(.toolbar-item,.space-item,.space-archive) {
   width: 100%; min-height: 30px; height: auto; margin: 0; padding: 4px 9px;
   display: flex; justify-content: flex-start; gap: 9px; border: 0; border-radius: 8px;
   background: transparent; color: var(--fg); font-size: 13px; font-weight: 450; transition: none;
 }
-.sidebar .toolbar-panel :is(.toolbar-item,.space-item,.space-archive):hover:not(:disabled) { background: var(--surface-hover); }
+:is(.sidebar,.workspace) .toolbar-panel :is(.toolbar-item,.space-item,.space-archive):hover:not(:disabled) { background: var(--surface-hover); }
 .toolbar-panel .toolbar-item svg, .toolbar-panel .space-archive svg { color: var(--muted); stroke-width: 1.7; }
 .toolbar-panel .space-switcher .space-name { display: block; max-width: none; }
 .sidebar .space-panel :is(.space-item,.space-archive)[aria-current]:not([aria-current=false]) {
@@ -319,36 +319,36 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
 }
 .space-panel .space-check { margin-left: auto; }
 .toolbar-panel .command-entry { margin: 1px 1px 3px; }
-.app:not(.mobile-workbench) .sidebar:not(.is-rail) .session-section { padding: 0 10px 6px; gap: 6px; }
-.app:not(.mobile-workbench) .session-group-card { background: transparent; border: 0; padding: 0; margin-block: 1px; }
-.app:not(.mobile-workbench) .session-group-heading { margin: 3px 4px 0; }
-.app:not(.mobile-workbench) .sidebar:not(.is-rail) :is(.space-session-list, .session-group, .session-group-rows) { gap: 1px; }
+.app .sidebar:not(.is-rail) .session-section { padding: 0 10px 6px; gap: 6px; }
+.app .session-group-card { background: transparent; border: 0; padding: 0; margin-block: 1px; }
+.app .session-group-heading { margin: 3px 4px 0; }
+.app .sidebar:not(.is-rail) :is(.space-session-list, .session-group, .session-group-rows) { gap: 1px; }
 .app:not(.mobile-workbench) .session-group-heading .group-pin { opacity: 0; }
 .app:not(.mobile-workbench) .session-group-heading:is(:hover,:focus-within) .group-pin { opacity: 1; }
-.app:not(.mobile-workbench) .machine-item.session-item {
+.app .machine-item.session-item {
   border-color: transparent; border-radius: 9px;
   transition: background-color 125ms ease;
 }
-.app:not(.mobile-workbench) .session-item:has(> .session-row[aria-current=true]) {
+.app .session-item:has(> .session-row[aria-current=true]) {
   background: color-mix(in srgb, var(--accent) 7%, var(--wash));
   box-shadow: inset 0 0 0 1px var(--wash);
 }
-.app:not(.mobile-workbench) .session-item > .session-row {
+.app .session-item > .session-row {
   min-height: 38px; padding: 3px 6px; gap: 0 6px; line-height: 1.25;
 }
 .app:not(.mobile-workbench) .tied-session-members .session-item > .session-row { min-height: 28px; padding: 2px 4px; }
-.app:not(.mobile-workbench) .session-title { font-size: 13px; font-weight: 500; }
-.app:not(.mobile-workbench) [aria-current=true] .session-title { font-weight: 650; }
-.app:not(.mobile-workbench) .session-meta { opacity: .88; line-height: 1.15; }
-.app:not(.mobile-workbench) .session-status { width: 6px; height: 6px; }
-.app:not(.mobile-workbench) .session-status.idle { opacity: .45; }
-.app:not(.mobile-workbench) .session-row[data-unread] .session-status { background: var(--online); opacity: 1; }
-.app:not(.mobile-workbench) .session-row .session-status.running {
+.app .session-title { font-size: 13px; font-weight: 500; }
+.app [aria-current=true] .session-title { font-weight: 650; }
+.app .session-meta { opacity: .88; line-height: 1.15; }
+.app .session-status { width: 6px; height: 6px; }
+.app .session-status.idle { opacity: .45; }
+.app .session-row[data-unread] .session-status { background: var(--online); opacity: 1; }
+.app .session-row .session-status.running {
   width: 7px; height: 7px; background: var(--online);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--online) 14%, transparent);
 }
 .space-dots button[data-activity=running] i,
-.app:not(.mobile-workbench) .session-status.running { filter: saturate(1.6) brightness(1.08); }
+.app .session-status.running { filter: saturate(1.6) brightness(1.08); }
 .app:not(.mobile-workbench) .session-more { opacity: 0; transition: opacity 120ms; }
 .app:not(.mobile-workbench) .session-item:is(:hover,:focus-within,:has(:popover-open)) .session-more { opacity: 1; }
 :root[data-density=compact] .app:not(.mobile-workbench) .session-item > .session-row {
@@ -414,8 +414,8 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
 button.leave-focus { position: absolute; right: 18px; top: 14px; z-index: 12; font-size: 11px; min-height: 24px; opacity: .55; }
 button.leave-focus:hover { opacity: 1; }
 .app:not(.mobile-workbench) :is(.dialog,.session-action-menu,.file-preview-window) { border-color: var(--hairline); border-radius: 15px; }
-.app:not(.mobile-workbench) :is(.settings-nav,.detail-tabs) { background: var(--wash); border-radius: 10px; padding: 3px; }
-.app:not(.mobile-workbench) :is(.settings-nav,.detail-tabs) button[aria-pressed=true] { border-color: transparent; background: var(--dialog); box-shadow: 0 1px 3px var(--hairline); }
+.app :is(.settings-nav,.detail-tabs) { background: var(--wash); border-radius: 10px; padding: 3px; }
+.app :is(.settings-nav,.detail-tabs) button[aria-pressed=true] { border-color: transparent; background: var(--dialog); box-shadow: 0 1px 3px var(--hairline); }
 .app:not(.mobile-workbench) .detail-docked {
   border: none; background: var(--dialog); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow);
   margin-block: var(--chrome-top) var(--chrome-gap); margin-right: var(--chrome-gap);

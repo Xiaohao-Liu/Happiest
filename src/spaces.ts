@@ -3,6 +3,8 @@ import { readPerWindowActiveSpace } from "./shared-sync";
 import { readTiedGroups, type TiedGroup } from "./tied-sessions";
 
 export const defaultSpace = "default";
+// Window-local navigation only. Never persisted as a session destination.
+export const overviewId = "@overview";
 export const archiveSpace = "archive";
 export type ArchiveStamp = { job: string; at: number };
 export const spacesKey = "happiest.spaces";

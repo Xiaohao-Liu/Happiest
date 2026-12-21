@@ -2,6 +2,8 @@ import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import { getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy, type PageViewport, type RenderTask } from "pdfjs-dist";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { watchPdfPinch } from "./overleaf-pdf-gestures";
+import { PdfDesign, type DesignOptions } from "./overleaf-pdf-design";
+import { PageMarks } from "./overleaf-pdf-marks";
 import { pdfDensity } from "./pdf-engine";
 import { uiText as t } from "./ui-language";
 
@@ -55,6 +57,7 @@ const Paper = memo(function Paper({ document, revision, page, box, renderZoom, d
       await rendering.promise;
       if (active && paper.current) {
         const previous = paper.current.firstElementChild;
+        bitmap.dataset.revision = revision;
         paper.current.replaceChildren(bitmap);
         rendered.current = { viewport, revision };
         if (previous instanceof HTMLCanvasElement) { previous.width = 0; previous.height = 0; }
@@ -84,12 +87,13 @@ const Paper = memo(function Paper({ document, revision, page, box, renderZoom, d
       const top = viewport.viewBox[3]!;
       onSource({ revision: info.revision, page, h: h!, v: top - y! });
     }} />
+    <PageMarks pdf={document} page={page} width={box.width} />
     {error && <p role="status">{t("无法渲染此页。", "This page could not be rendered.")}</p>}
   </div>;
 });
 
-export default function OverleafPdfReader({ bytes, revision, initialPosition, onPosition, onSource }: {
-  bytes: Uint8Array; revision?: string; onSource?: (point: PdfPoint) => void; initialPosition?: PdfPosition; onPosition?: (value: PdfPosition) => void;
+export default function OverleafPdfReader({ bytes, revision, design, initialPosition, onPosition, onSource }: {
+  design?: DesignOptions; bytes: Uint8Array; revision?: string; onSource?: (point: PdfPoint) => void; initialPosition?: PdfPosition; onPosition?: (value: PdfPosition) => void;
 }) {
   const anchor = useRef<PdfPosition>(initialPosition ?? { page: 1, zoom: 1, offset: 0 });
   const [zoom, setZoom] = useState(anchor.current.zoom);
@@ -296,7 +300,16 @@ export default function OverleafPdfReader({ bytes, revision, initialPosition, on
     report.current?.(anchor.current);
   }
 
-  return <>
+  function reveal(index: number, x: number, y: number) {
+    const box = pages[index - 1];
+    const element = scroller.current;
+    if (!element || !box) return;
+    element.scrollTop = box.top + box.height * y - element.clientHeight * 0.32;
+    element.scrollLeft = (layout.width - box.width) / 2 + box.width * x - element.clientWidth / 2;
+    scroll();
+  }
+
+  return <PdfDesign pdf={activePdf?.document} options={design} revision={activePdf?.revision} current={revision} reveal={reveal}>
     <div className="overleaf-pdf-scroll" ref={scroller} aria-label={t("滚动阅读 PDF", "Scroll PDF")} tabIndex={0} onScroll={scroll}>
       {!activePdf && !error && <p className="overleaf-pdf-empty" role="status">{t("正在加载 PDF…", "Loading PDF…")}</p>}
       {activePdf && <div className="overleaf-pdf-stack" style={{ width: layout.width, height: layout.height } as CSSProperties}>
@@ -314,5 +327,5 @@ export default function OverleafPdfReader({ bytes, revision, initialPosition, on
       <button type="button" className="text-button overleaf-pdf-zoom" title={t("适合面板宽度", "Fit to panel")} aria-label={t("适合面板宽度", "Fit to panel")} onClick={() => changeZoom(1)}>{Math.round(zoom * 100)}%</button>
       <button type="button" className="icon-button" title={t("放大", "Zoom in")} aria-label={t("放大", "Zoom in")} disabled={zoom >= 2.5} onClick={() => changeZoom(zoom + 0.15)}><Plus /></button>
     </div>}
-  </>;
+  </PdfDesign>;
 }

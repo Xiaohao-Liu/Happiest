@@ -282,6 +282,29 @@ struct State {
 pub struct Overleaf(Arc<Mutex<State>>, Arc<tokio::sync::Mutex<()>>);
 
 impl Overleaf {
+    fn bindings(&self, session: Option<&str>) -> Value {
+        let grants = self.0.lock().unwrap();
+        json!(grants
+            .grants
+            .iter()
+            .map(|(key, grant)| {
+                // Approval metadata is local. Don't wait for a live file-tree
+                // request or a concurrent write to display the review queue.
+                let mut status = json!({"binding":grant.binding});
+                if let Ok(store) = grant.project.reviews.try_lock() {
+                    if session == Some(key.as_str()) {
+                        let suggestions = store.list(key);
+                        status["pending"] = json!(suggestions.len());
+                        status["suggestions"] = Value::Array(suggestions);
+                    } else {
+                        status["pending"] = json!(store.pending(key));
+                    }
+                }
+                (key, status)
+            })
+            .collect::<HashMap<_, _>>())
+    }
+
     fn grant(&self, session: &str) -> Result<Grant> {
         let state = self.0.lock().unwrap();
         let grant = state
@@ -351,7 +374,9 @@ pub enum Ui {
     Exit {
         session: String,
     },
-    Bindings,
+    Bindings {
+        session: Option<String>,
+    },
     Tree {
         session: String,
     },
@@ -611,27 +636,11 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             service.revoke(&session);
             Ok(Value::Null)
         }
-        Ui::Bindings => {
-            let grants = service.0.lock().unwrap();
-            Ok(json!(grants
-                .grants
-                .iter()
-                .map(|(key, grant)| {
-                    let pending = grant
-                        .project
-                        .reviews
-                        .try_lock()
-                        .ok()
-                        .map(|store| store.pending(key));
-                    (key, json!({"binding":grant.binding, "pending":pending}))
-                })
-                .collect::<HashMap<_, _>>()))
-        }
+        Ui::Bindings { session } => Ok(service.bindings(session.as_deref())),
         Ui::Tree { session } => {
             let grant = service.grant(&session)?;
             let mut result = tree(&grant).await?;
             let reviews = grant.project.reviews.lock().await;
-            result["suggestions"] = json!(reviews.list(&session));
             result["lastApproval"] = json!(reviews.last_approval(&session));
             drop(reviews);
             grant.check()?;

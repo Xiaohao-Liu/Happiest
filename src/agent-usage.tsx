@@ -36,6 +36,7 @@ type UsageEntry = {
   codex?: Usage["codex"];
   claude?: Usage["claude"]["quota"];
   antigravity?: AntigravityUsage;
+  failed?: Set<QuotaAgent>;
   attempted: Partial<Record<QuotaAgent, number>>;
 };
 const cache = new Map<string, UsageEntry>();
@@ -68,6 +69,11 @@ function requestUsage(machineId: string, pairedMac: boolean, agents: QuotaAgent[
     : invoke<Usage>("machine_agent_usage", { machineId, ...args }))
     .then((usage) => {
       if (!usage?.codex || !usage?.claude) throw new Error("Usage unavailable");
+      for (const agent of agents) {
+        const available = agent === "claude" ? !!usage.claude.quota : usage[agent]?.state === "available";
+        if (available) entry.failed?.delete(agent);
+        else (entry.failed ??= new Set()).add(agent);
+      }
       if (agents.includes("codex") && (usage.codex.state === "available" || !entry.codex)) entry.codex = usage.codex;
       if (agents.includes("claude") && usage.claude.quota &&
           (!entry.claude || usage.claude.quota.observedAt >= entry.claude.observedAt)) entry.claude = usage.claude.quota;
@@ -77,6 +83,9 @@ function requestUsage(machineId: string, pairedMac: boolean, agents: QuotaAgent[
         entry.full = usage;
         entry.fullAt = Date.now();
       }
+    }).catch((error) => {
+      for (const agent of agents) (entry.failed ??= new Set()).add(agent);
+      throw error;
     }).finally(() => pending.delete(key));
   pending.set(key, request);
   return request;
@@ -129,7 +138,7 @@ export function spaceQuota(machineId: string, pairedMac: boolean, agent: QuotaAg
     (limit.resetsAt == null || limit.resetsAt * 1000 > Date.now()) ? limit : undefined;
   const creditPercent = credit ? Math.min(100, 100 * credit.used / credit.limit)
     : agent === "claude" ? entry?.claude?.creditUsedPercent : undefined;
-  return { creditPercent, fiveHour: quotaWindowFor(entry, agent, 300), weekly: quotaWindowFor(entry, agent, 10080), credit,
+  return { failed: entry?.failed?.has(agent), credits: codex?.credits, creditPercent, fiveHour: quotaWindowFor(entry, agent, 300), weekly: quotaWindowFor(entry, agent, 10080), credit,
     groups: agent === "antigravity" ? antigravityGroupsFor(entry?.antigravity, 300) : [] };
 }
 
@@ -220,7 +229,7 @@ async function fetchUsage(machineId: string, pairedMac: boolean, force: boolean)
   };
 }
 
-function shortReset(resetsAt: number) {
+export function shortReset(resetsAt: number) {
   const date = new Date(resetsAt * 1000);
   const locale = getUiLanguage() === "en" ? "en" : "zh-CN";
   const time = date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });

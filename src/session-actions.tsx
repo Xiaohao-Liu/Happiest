@@ -32,10 +32,19 @@ export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied
     const panel = menu.current;
     if (!panel) return;
     const anchor = layoutRect(event.currentTarget);
-    panel.style.left = Math.max(8, anchor.right - 172) + "px";
-    const count = panel.querySelectorAll("button").length;
-    const height = count * 34 + 10;
-    panel.style.top = Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight / interfaceScale() - height)) + "px";
+    const scale = interfaceScale();
+    panel.style.left = "auto";
+    panel.style.right = Math.max(8, window.innerWidth / scale - anchor.right) + "px";
+    panel.style.top = anchor.bottom + 4 + "px";
+  }
+
+  function fit() {
+    const panel = menu.current;
+    if (!panel?.matches(":popover-open")) return;
+    const bounds = layoutRect(panel);
+    if (bounds.left < 8) { panel.style.right = "auto"; panel.style.left = "8px"; }
+    const top = window.innerHeight / interfaceScale() - bounds.height - 8;
+    if (bounds.top > top) panel.style.top = Math.max(8, top) + "px";
   }
 
   function choose(action: () => void) {
@@ -45,10 +54,10 @@ export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied
 
   return (
     <>
-      <button type="button" className="icon-button session-more" aria-label={"会话操作 " + title}
+      <button type="button" className="icon-button session-more" aria-label={uiText("会话操作 ", "Session actions ") + title}
         title={uiText("会话操作", "Session actions")} popoverTarget={id} disabled={disabled} onClick={place}
         onContextMenu={(event) => { if (!disabled) { event.preventDefault(); place(event); menu.current?.showPopover(); } }}><Ellipsis /></button>
-      <div id={id} ref={menu} popover="auto" className="session-action-menu" role="group" aria-label={uiText("会话操作", "Session actions")}>
+      <div id={id} ref={menu} onToggle={fit} popover="auto" className="session-action-menu" role="group" aria-label={uiText("会话操作", "Session actions")}>
         <button type="button" onClick={() => choose(onPin)}>
           {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}{pinned ? uiText("取消置顶", "Unpin") : tied ? uiText("置顶 Tied 组", "Pin tied group") : uiText("置顶会话", "Pin session")}
         </button>

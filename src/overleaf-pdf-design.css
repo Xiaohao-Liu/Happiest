@@ -1,0 +1,91 @@
+.overleaf-pdf:has(.pdf-design-bar) { container-type: inline-size; }
+.overleaf-pdf:has(.pdf-design-bar[data-open=true]) .overleaf-pdf-scroll { inset-block: 44px 44px; }
+.overleaf-pdf:has(.pdf-design-bar[data-open=true]) :is(.overleaf-pdf-build-controls, .overleaf-pdf-log) { display: none; }
+.pdf-design-bar, .pdf-design-editor, .pdf-design-list, .pdf-design-hint {
+  color: var(--fg); font-size: 12px; max-width: calc(100% - 16px); box-shadow: var(--panel-shadow);
+}
+.pdf-design-bar { top: 8px; left: 8px; display: flex; align-items: center; gap: 2px; padding: 2px; }
+.pdf-design-bar[data-open=true] { left: 50%; translate: -50% 0; }
+.pdf-design-bar button, .pdf-design-editor footer button {
+  min-height: 24px; padding: 3px 7px; border-radius: 6px; font-size: 11px; gap: 4px; font-weight: 550;
+}
+.pdf-design-bar button:not(.primary) { border: none; background: transparent; }
+.pdf-design-bar button:not(.primary):hover:not(:disabled) { background: var(--surface-hover); }
+.pdf-design-bar .overleaf-pdf-separator { margin-inline: 2px; flex: none; }
+.pdf-design-bar .pdf-send { margin-left: 2px; }
+.pdf-design-bar .pdf-send:disabled { background: var(--surface); color: var(--muted); border-color: transparent; }
+.pdf-design-bar .pdf-notes-toggle { font-variant-numeric: tabular-nums; }
+.pdf-design-hint, .pdf-no-text {
+  position: absolute; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 20px);
+  bottom: 51px; padding: 6px 10px; font-size: 11px; color: var(--muted); pointer-events: none;
+}
+.pdf-design-editor, .pdf-design-list {
+  right: 9px; width: 310px; max-height: calc(100% - 102px); padding: 10px; overflow: auto;
+  display: flex; flex-direction: column; gap: 8px; border-radius: 12px; z-index: 3;
+}
+.pdf-design-list { top: 48px; }
+.pdf-design-editor > *, .pdf-design-list > * { flex: none; }
+:is(.pdf-design-editor, .pdf-design-list) header, .pdf-design-editor footer { display: flex; align-items: center; gap: 7px; }
+:is(.pdf-design-editor, .pdf-design-list) header strong { white-space: nowrap; font-weight: 600; }
+:is(.pdf-design-editor, .pdf-design-list) small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+:is(.pdf-design-editor, .pdf-design-list) header button, .pdf-design-editor .pdf-save { margin-left: auto; }
+.pdf-design-editor blockquote, .pdf-design-list > button span {
+  margin: 0; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; white-space: normal; overflow-wrap: anywhere;
+}
+.pdf-design-editor blockquote { color: var(--muted); font-size: 11px; padding-left: 8px; border-left: 2px solid var(--selected-edge); }
+.pdf-design-editor textarea {
+  padding: 8px; background: var(--canvas); color: var(--fg); border: 1px solid var(--edge);
+  border-radius: 7px; resize: vertical; min-height: 64px; height: 76px; line-height: 1.5; width: 100%; font-size: 13px;
+}
+.pdf-design-editor textarea:focus { outline: none; border-color: var(--accent); }
+.pdf-design-list > button {
+  display: grid; justify-content: stretch; gap: 3px; text-align: left; padding: 8px;
+  grid-template-columns: minmax(0, 1fr); background: var(--canvas);
+}
+.pdf-design-list [role=alert], .pdf-design-editor .pdf-delete:hover:not(:disabled) { color: var(--danger); overflow-wrap: anywhere; }
+
+.pdf-page-marks, .pdf-design-area { position: absolute; inset: 0; }
+.pdf-design-area { cursor: crosshair; touch-action: none; user-select: none; }
+.pdf-page-marks[data-locked=true] :is(.pdf-design-text,.pdf-design-area),
+.pdf-page-marks:has(.pdf-design-area) .pdf-design-text { pointer-events: none; }
+.pdf-no-text { background: var(--dialog); border-radius: 8px; }
+.pdf-page-marks:has(.pdf-design-area) .pdf-no-text { display: none; }
+/* PDF.js positions glyph runs in an unscaled page. Zoom the layer as one unit. */
+.pdf-design-text {
+  position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0;
+  -webkit-text-size-adjust: none; forced-color-adjust: none;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+}
+.pdf-design-text, .pdf-design-text :is(span, br) { -webkit-user-select: text; user-select: text; cursor: text; }
+.pdf-design-text :is(span, br) { position: absolute; color: transparent; white-space: pre; transform-origin: 0 0; }
+.pdf-design-text .markedContent { display: contents; }
+.pdf-design-text span:not(.markedContent) {
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.pdf-design-text ::selection, .pdf-note-box { background: color-mix(in srgb, var(--accent) 28%, transparent); color: transparent; }
+.pdf-note-box { position: absolute; pointer-events: none; border-radius: 2px; }
+.pdf-note-box[data-mode=area] {
+  border: 1.5px solid var(--accent); border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.pdf-page-marks [data-staged=true] { opacity: .6; }
+.pdf-page-marks .pdf-note-pin {
+  position: absolute; translate: -95% -65%; min-height: 18px; min-width: 18px; padding: 0 4px;
+  background: var(--accent); color: var(--accent-ink); font: 650 10px/1 system-ui;
+  box-shadow: var(--panel-shadow); border: 0; border-radius: 10px 10px 3px 10px;
+}
+.pdf-page-marks .pdf-note-pin:hover:not(:disabled) { background: var(--accent-hover); }
+@container (max-width: 325px) {
+  .pdf-design-bar button span { display: none; }
+  .pdf-design-bar button:not(.icon-button) { padding-inline: 5px; }
+}
+@container (max-width: 213px) {
+  .pdf-design-bar { gap: 0; overflow: auto; }
+  .pdf-design-bar .overleaf-pdf-separator { display: none; }
+}
+.pdf-design-crop { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; cursor: pointer; }
+.pdf-design-crop input { flex: none; width: 14px; height: 14px; padding: 0; margin: 0; accent-color: var(--accent); }
+.pdf-design-crop img { margin-left: auto; width: 58px; height: 26px; object-fit: contain; border-radius: 3px; }

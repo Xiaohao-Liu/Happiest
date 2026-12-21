@@ -1,9 +1,10 @@
+import { OverviewIcon } from "./overview-icon";
 import { eventShortcut, shortcutAllowed, shortcutAria, shortcutText } from "./workbench-shortcuts";
 import { uiText } from "./ui-language";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Archive, Check } from "lucide-react";
 import { useTrackpadSpaces } from "./trackpad-scroll";
-import { archiveSpace, type Space } from "./spaces";
+import { archiveSpace, overviewId, type Space } from "./spaces";
 
 export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string, select: (id: string) => void) {
   const panel = useRef<HTMLElement>(null);
@@ -19,7 +20,7 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
       const { spaces, active } = latest.current;
       if (event.touches.length !== 1 || spaces.length < (active === archiveSpace ? 1 : 2)) return;
       if (!(event.target instanceof Element) || !event.target.closest(".session-section, .archive-dashboard") ||
-          event.target.closest("input, select, textarea, [popover]")) return;
+          event.target.closest("input, select, textarea, [popover], .ov-tabs")) return;
       const touch = event.touches[0];
       start = { id: touch.identifier, x: touch.clientX, y: touch.clientY };
     }
@@ -114,6 +115,7 @@ export function SpaceDots({ spaces, active, activity, preview, select }: SpaceLi
         event.preventDefault();
         const next = event.key === "ArrowLeft" ? event.currentTarget.previousElementSibling : event.currentTarget.nextElementSibling;
         if (next instanceof HTMLButtonElement) next.focus();
+        else if (event.key === "ArrowLeft") list.current?.parentElement?.querySelector<HTMLButtonElement>(".overview-button")?.focus();
       }}>
       <i aria-hidden="true" />
     </button>)}
@@ -227,7 +229,7 @@ export function SpaceSwitcher({ menu = false, spaces, active, activity, preview:
             select(space.id);
           }}>
           <span className="space-indicator" aria-hidden="true">
-            <i className="space-dot" />
+            {space.id === overviewId ? <OverviewIcon /> : <i className="space-dot" />}
             {props["data-activity"] && <span className="space-orbit"><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="7" pathLength="100" /></svg></span>}
           </span>
           <span className="space-name">{space.name}</span>

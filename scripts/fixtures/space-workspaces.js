@@ -6,8 +6,9 @@ if (query.has('vh') && query.get('vh') !== 'login') localStorage.setItem('happie
 if (layout) localStorage.setItem('happiest.mobileLayout', JSON.stringify(layout));
 localStorage.setItem('happiest.language', query.get('language') || 'en');
 localStorage.setItem('happiest.theme', JSON.stringify(query.get('theme') || 'dark'));
-const ids = (query.has('warm') ? [1,2,3,4,5,6] : [1,2,3]).map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
-const keys = ids.map(id => JSON.stringify(['local', id]));
+const ids = (query.has('overview') ? [1,2,3,4,5,6,7,8,9] : query.has('warm') ? [1,2,3,4,5,6] : [1,2,3]).map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
+const overviewMachine = query.has('overview') && query.has('studio') ? JSON.stringify(['studio.example.test',22,'demo']) : 'local';
+const keys = ids.map(id => JSON.stringify([overviewMachine, id]));
 const sessions = ids.map((id, i) => ({ id, title: query.has('warm') ? 'Session '+i : ['Alpha CLI', 'Paper CLI', 'Gamma CLI'][i], agent: 'codex', cwd: '/fixture',
   instruction: i === 2 ? 'Check the PDF toolbar and 中文回归' : undefined,
   agentSessionId: query.has('rotate') ? '20000000-0000-4000-8000-00000000000'+(i+1) : undefined,
@@ -29,12 +30,53 @@ if (layout) {
     archive: {job: 'a1b90000-0000-4000-8000-000000000001', at: 1780000000000}};
   localStorage.setItem('happiest.spaces', JSON.stringify(saved));
 }
+const overviewData = {};
+if (query.has('overview')) {
+  const names = ['地图搜索', '论文修订', '移动工作台', '数据处理'];
+  const summaries = ['地图缩放与地点搜索已经联通，等待确认搜索范围。','正在统一图表编号和引用格式，正文修订已合并。','后台同步已通过回归测试，正在检查弱网重连。','完成数据清洗，正在复核导出文件。'];
+  const done = ['支持地图区域内检索', '完成摘要和引言的第一轮校对', '修复后台恢复时重复连接', '导出预处理后的样本'];
+  const now = Math.floor(Date.now()/1000);
+  const demo = JSON.parse(localStorage.getItem('happiest.spaces'));
+  demo.items.forEach((item, i) => { item.name = ['开发','研究','个人'][i]; item.color=['indigo','teal','orange'][i]; });
+  demo.ties = names.map((name, i) => {
+    const id = 'tied-' + i;
+    const indexes = [[0,1],[2,3],[4,5],[6,7]][i];
+    const members = indexes.map((n,j) => {
+      const role = [['交互设计','服务端'],['主笔','审校'],['Android','测试'],['数据','分析']][i][j];
+      Object.assign(sessions[n],{title:name+' · '+role,agent:j?'claude':'codex',activity: n===0?'waiting':n===3?'background':j?'idle':'running',
+        instruction:n===0?'默认搜索当前地图区域，还是全部城市？':['优化检索接口','复核图表和引用','处理断线重连','检查导出结果'][i]});
+      demo.assignments[keys[n]]={space:spaces[i%2],session:{...sessions[n],machineId:overviewMachine}};
+      return {key:keys[n],role};
+    });
+    const monitor={enabled:true,provider:'codex',goal:name};
+    overviewData[id] = { monitor, board: { version:2, updatedAt:now-130*(i+1),mainline:{line:summaries[i]},
+      monitor:{...monitor,lastRunAt:now-130,calls:8,errors:0,lastError:''},
+      members:indexes.map((n,j)=>({id:ids[n],role:members[j].role,state:sessions[n].activity,doing:sessions[n].instruction,todaySeconds:[5100,3700,2600,1350][i]*(j?1:2),turnStartedAt:now-300})),
+      alerts:[],cards:[{id:'todo',member:ids[indexes[0]],text:['确认默认搜索范围','调小图注间距','测试离线启动','复核导出'][i],col:'todo',first:now-500,last:now-120},
+        {id:'done',member:ids[indexes[1]],text:done[i],col:'done',first:now-1500,last:now-870*(i+1)},
+        ...(query.has('dashboard') ? [1,2,3,4,5,6,7,8].map(k => ({id:'prior'+k,member:ids[indexes[1]],
+          text:'完成阶段校验 '+k,col:'done',first:now-86400,last:now-3600*(1+(k*(i+2)+i*i)%23)})) : [])] } };
+    return {id,tags:[name],members};
+  });
+  sessions[8].title='日程助手';
+  demo.assignments[keys[8]]={space:spaces[2],session:{...sessions[8],machineId:overviewMachine}};
+  localStorage.setItem('happiest.spaces',JSON.stringify(demo));
+  localStorage.setItem('happiest.todos.settings', JSON.stringify({enabled:true,writer:keys[8],model:'off',scheduled:false,time:'09:00'}));
+}
 const listing = {sessions, agents: {codex: true, claude: true, antigravity: true}, tmuxInstall: null};
-const source = '\\documentclass{article}\n\\begin{document}\n\\section{Retained workspace}\nA draft stays in its own space.\n\\end{document}\n';
-const binding = {account: 'fixture', project: 'paper', name: 'Retained paper', writable: true, live: false};
+const source = query.has('pdfDesign')
+  ? '\\documentclass{article}\n\\begin{document}\n\\section{Understanding visual attention}\nWe compare three methods for tracking visual attention.\nAccuracy increases with the size of the training set.\n\\end{document}\n'
+  : '\\documentclass{article}\n\\begin{document}\n\\section{Retained workspace}\nA draft stays in its own space.\n\\end{document}\n';
+const binding = {account: 'fixture', project: 'paper', name: 'Retained paper', writable: true, live: query.has('pdfDesign')};
 const version = '1'.repeat(40);
 function samplePdf() {
-  const stream = 'BT /F1 16 Tf 60 700 Td (Retained workspace preview) Tj ET';
+  const stream = query.has('pdfDesign') ? [
+    'BT /F1 24 Tf 60 690 Td (Understanding visual attention) Tj ET',
+    'BT /F1 14 Tf 60 650 Td (We compare three methods for tracking visual attention.) Tj ET',
+    'BT /F1 14 Tf 60 628 Td (Accuracy increases with the size of the training set.) Tj ET',
+    '0.91 g 60 433 475 156 re f 0.36 g 93 448 80 62 re f 230 448 80 90 re f 367 448 80 120 re f 0 g',
+    'BT /F1 13 Tf 60 406 Td (Figure 1. Accuracy across the three methods.) Tj ET',
+  ].join('\n') : 'BT /F1 16 Tf 60 700 Td (Retained workspace preview) Tj ET';
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
@@ -72,7 +114,7 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener(event, id) {
   if (events.get(event) === id) events.delete(event);
   handlers.delete(id);
 }};
-window.spaceFixture = {ids, keys, tailscaleState: 'missing', tailscalePeers, archives: {}, calls: [], attachments: {}, writes: [], owners: {}, bindings: {[ids[1]]: {binding}},
+window.spaceFixture = {ids, keys, tailscaleState: 'missing', tailscalePeers, archives: {}, calls: [], attachments: {}, writes: [], owners: {}, bindings: query.has("overview") ? {} : {[ids[1]]: {binding}},
   emit(event, payload) { const id = events.get(event); if (id) handlers.get(id)?.({event, id, payload}); },
   data(id, text) { this.attachments[id]?.events.onmessage({kind: 'data', data: btoa(text)}); },
 };
@@ -81,12 +123,6 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
   async invoke(cmd, args = {}) {
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
-    if (cmd === 'android_workbench' && query.has('native')) {
-      if (args.events) f.nativeEvents = args.events;
-      f.phone = JSON.parse(args.model);
-      f.tap = (action, revision = f.phone.revision) => f.nativeEvents.onmessage({action,revision});
-      return true;
-    }
     if (cmd === 'mac_sidebar_material') return args.width > 0;
     if (cmd === 'mac_form') return f.formResult ?? null;
     if (query.has('vh')) {
@@ -141,6 +177,19 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return [f.history.index === 1, f.history.index === 0];
     }
     if (cmd === 'terminal_clipboard_write') { f.clipboard=args.text;return; }
+    if (query.has('resources')) {
+      if (cmd === 'machine_store_load') return {profiles:['Studio','Lab'].map(name=>({
+        name,host:name.toLowerCase()+'.example.test',username:'demo',port:'22',remembered:true})),pinnedHosts:[]};
+      if (cmd === 'can_remember_credentials') return true;
+      if (cmd === 'probe_machine') return false;
+      if (cmd === 'connect' && args.host==='lab.example.test') throw 'offline';
+      if (cmd === 'connect' || (cmd==='list_sessions' && args.machineId.includes('studio.example.test'))) return {
+        ...listing,agents:{codex:true,claude:false,antigravity:false},sessions:[],remembered:true};
+      if (cmd === 'machine_agent_usage' && args.machineId!=='local') return {
+        codex:{state:'available',windows:[{minutes:300,usedPercent:88,resetsAt:Math.floor(Date.now()/1000)+7200},
+          {minutes:10080,usedPercent:23,resetsAt:Math.floor(Date.now()/1000)+172800}]},
+        claude:{state:'noData'}, antigravityInstalled:false};
+    }
     if (cmd === 'machine_agent_usage' && (query.has('rotate') || query.has('meters'))) return {
       codex:{state:'available',windows:[{minutes:300,usedPercent:25,resetsAt:null},{minutes:10080,usedPercent:60,resetsAt:null}],
         credits:{hasCredits:!query.has('empty-credit'),unlimited:false,balance:query.has('empty-credit')?'0':'7500'},
@@ -154,9 +203,9 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       f.staged = args;
       return true;
     }
-    if (cmd === 'terminal_stage_tied') { f.staged=args;return true; }
+    if (cmd === 'terminal_stage_tied') { f.staged=args;return !f.rejectStage; }
     if (cmd === 'lan_phone_call' && args.request.op === 'read_experiments') return {enabled:query.has('experiments'),records:fixtureExperiments};
-    if (query.has('native')) {
+    if (query.has('studio')) {
       if (cmd === 'machine_store_load') return {profiles:[{host:'studio.example.test',name:'Studio',username:'demo',port:'22',remembered:true}],pinnedHosts:[]};
       if (cmd === 'can_remember_credentials') return true;
       if (cmd === 'connect') return {...listing, remembered:true};
@@ -206,8 +255,40 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       if (args.operation === 'restore') return {};
     }
     if (cmd === 'terminal_input') { f.writes.push(args); return; }
-    if (cmd === 'lan_phone_status') return query.has('experiments') ? {paired:true,address:'127.0.0.1'} : {paired: false};
+    if (query.has('pairedOverview') && cmd === 'lan_phone_call') {
+      if (args.request.op === 'sync_workspace') return {profiles:[], pins:[], recent:[], sessionRemovals:[]};
+      if (args.request.op === 'send_shared_todo') {
+        f.plan=args.request.args; f.newPlan='更新后的计划'; f.schedule();
+        return;
+      }
+    }
+    if (cmd === 'lan_phone_status') return query.has('experiments') || query.has('pairedOverview') ? {paired:true,address:'127.0.0.1'} : {paired: false};
     if (cmd === 'lan_host_status') return {active: false, devices: 0, clients: []};
+    if (query.has('overview') && (cmd === 'todos_watch' || cmd === 'todos_phone_watch')) {
+      f.schedule = () => {
+        const snapshot = {updatedAt:Date.now(),done:['a'],content:{version:2,
+        date:new Date().toLocaleDateString('sv-SE'),items:[
+          {id:'a',time:'09:00 – 10:00',title:'阅读昨日实验报告'},
+          {id:'b',time:'10:00 – 11:30',title:'确认搜索交互',actions:[{text:'核对默认搜索范围',refs:['tied:地图搜索']}]},
+          {id:'c',time:'14:00 – 15:30',title:'审阅论文排版'},
+          {id:'d',time:'16:00 – 17:00',title:f.newPlan || '移动端回归测试'}]}};
+        args.events.onmessage({kind:'snapshot', snapshot:cmd === 'todos_watch' ? snapshot :
+          {enabled:true, writerKey:keys[8], acceptsInstructions:true, snapshot}});
+      };
+      f.schedule();
+      return;
+    }
+    if (cmd === 'todos_action') {
+      if (args.action.kind === 'requestUpdate') {
+        if (f.failPlan) throw 'Writer is busy';
+        f.plan=args; f.newPlan='更新后的计划'; f.schedule();
+      }
+      return;
+    }
+    if (cmd === 'overview_brief') {
+      if (f.failBrief) throw 'Provider unavailable';
+      return {summary:'移动端与论文修订都已进入复核阶段，地图搜索仍待确认范围。',next:'先确认搜索范围，再安排弱网重连测试。'};
+    }
     if (cmd === 'todos_models') return {codex: 'missing', claude: 'missing'};
     if (cmd === 'tied_exchange') {
       const state = f.tiedPolicy ??= {};
@@ -223,14 +304,25 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         id: 'f1e20001-0000-4000-8000-000000000001', kind: 'spawn', sender: ids[2], role: 'Review assistant', agent: 'codex',
         worktree: 'current', name: null, text: 'Review the revised draft.', createdAt: Date.now(),
       }] : [];
-      return {initialized: true, version: 15, path: '/fixture/exchange.py', messages: [], memberRequests, spawnPolicy: state[args.group] ?? []};
+      return {initialized: true, version: 15, path: '/fixture/exchange.py', ...overviewData[args.group], messages: [], memberRequests, spawnPolicy: state[args.group] ?? []};
     }
     if (cmd === 'overleaf_ui') {
       const op = args.operation;
-      if (op.kind === 'bindings') return f.bindings;
+      if (op.kind === 'bindings') return structuredClone(f.bindings);
+      if (op.kind === 'tree' && f.noTree) throw Error("Offline tree");
+      if (op.kind === 'liveRead') return {version, text:source, writable:true, cursors:[]};
+      if (op.kind === 'syncPdf') return [{path:'main.tex',line:3,column:1}];
+      if (op.kind === 'inspect') {
+        const item = f.bindings[op.session]?.suggestions?.find(row=>row.id===op.id);
+        if (!item) throw Error("Unknown suggestion");
+        return {...item,blocks:[{id:0,line:3,status:'pending',before:'\\section{Understanding visual attention}',after:'\\section{Visual attention in image classification}'}]};
+      }
       if (op.kind === 'tree') return {version, files: [{path: 'main.tex', text: true}], suggestions: []};
       if (op.kind === 'read') return {version, text: source};
-      if (op.kind === 'compile') return {version, sourceVersion: version, pdfRevision: 'pdf-1', stale: false, log: '', pdf: op.known === 'pdf-1' ? undefined : pdf};
+      if (op.kind === 'compile') {
+        const pdfRevision = f.pdfRevision || 'pdf-1';
+        return {version, sourceVersion: version, pdfRevision, stale: false, log: '', pdf: op.known === pdfRevision ? undefined : pdf};
+      }
       if (op.kind === 'exportPdf') { f.pdfExport = op; return true; }
       return null;
     }
@@ -250,3 +342,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     return null;
   },
 };
+
+if (query.has('pdfDesign')) {
+  window.spaceFixture.suggest = (id,description) => {
+    const author=ids[1];
+    const current=window.spaceFixture.bindings[author];
+    current.suggestions=[...(current.suggestions||[]),{author,id,description,path:'main.tex',revision:id+'-1',status:'pending'}];
+    current.pending=current.suggestions.length;
+  };
+}

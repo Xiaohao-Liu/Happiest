@@ -47,14 +47,6 @@ const resources = join(android, "app/src/main/res");
 function prepareLauncherIcons() {
   const generated = mkdtempSync(join(tmpdir(), "happiest-icons-"));
   try {
-    // Rasterize the same agent symbols used by the Mac sidebar for Compose.
-    const images = join(resources, "drawable-nodpi");
-    mkdirSync(images, { recursive: true });
-    for (const agent of ["claude", "codex", "antigravity"]) {
-      const out = join(generated, agent);
-      run(["icon", "public/agents/" + agent + ".svg", "--output", out]);
-      copyFileSync(join(out, "64x64.png"), join(images, "agent_" + agent + ".png"));
-    }
     run(["icon", "src-tauri/icons/icon.png", "--output", generated]);
     for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
       const folder = "mipmap-" + density;
@@ -80,32 +72,29 @@ function prepareLauncherIcons() {
 
 prepareLauncherIcons();
 const java = join(android, "app/src/main/java/dev/happiest/prototype");
-for (const file of ["PhoneWorkbench.kt", "PhoneControls.kt"]) {
-  copyFileSync(join("src-tauri/android", file), join(java, file));
-}
 copyFileSync("src-tauri/android/PhoneUpdatePlugin.kt", join(java, "PhoneUpdatePlugin.kt"));
 copyFileSync("src-tauri/android/SshCredentialsPlugin.kt", join(java, "SshCredentialsPlugin.kt"));
 copyFileSync("src-tauri/android/BackNavigationPlugin.kt", join(java, "BackNavigationPlugin.kt"));
 copyFileSync("src-tauri/android/TerminalClipboardPlugin.kt", join(java, "TerminalClipboardPlugin.kt"));
 
 let settings = readFileSync(gradle, "utf8");
-// Tauri regenerates this project. Match its Kotlin version, including on clean builds.
-const rootGradle = join(android, "build.gradle.kts");
-const rootSettings = readFileSync(rootGradle, "utf8");
-const kotlin = rootSettings.match(/kotlin-gradle-plugin:([\d.]+)/)?.[1];
-if (!kotlin?.startsWith("2.")) throw new Error("Run tauri android init with a Kotlin 2 template");
-if (!rootSettings.includes("compose-compiler-gradle-plugin:")) {
-  writeFileSync(rootGradle, rootSettings.replace(/classpath\("org.jetbrains.kotlin:kotlin-gradle-plugin:.*?"\)/,
-    `$&\n        classpath("org.jetbrains.kotlin:compose-compiler-gradle-plugin:${kotlin}")`));
-}
-if (!settings.includes('id("org.jetbrains.kotlin.plugin.compose")')) {
-  settings = settings.replace('id("org.jetbrains.kotlin.android")', '$&\n    id("org.jetbrains.kotlin.plugin.compose")')
-    .replace("buildFeatures {", "$&\n        compose = true")
-    .replace("dependencies {", `$&
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.compose.foundation:foundation:1.8.3")
-    implementation("androidx.compose.material3:material3:1.3.2")
-    implementation("androidx.compose.material:material-icons-core:1.7.8")`);
+// Migrate Android projects generated for 0.3.10–12 without reinitializing local Gradle settings.
+if (settings.includes('id("org.jetbrains.kotlin.plugin.compose")')) {
+  for (const file of ["PhoneWorkbench.kt", "PhoneControls.kt"]) rmSync(join(java, file), { force: true });
+  for (const agent of ["claude", "codex", "antigravity"]) {
+    rmSync(join(resources, "drawable-nodpi", "agent_" + agent + ".png"), { force: true });
+  }
+  const rootGradle = join(android, "build.gradle.kts");
+  const rootSettings = readFileSync(rootGradle, "utf8");
+  writeFileSync(rootGradle, rootSettings.replace(/^ *classpath\("org\.jetbrains\.kotlin:compose-compiler-gradle-plugin:[\d.]+"\)\r?\n/m, ""));
+  const obsolete = new Set([
+    'id("org.jetbrains.kotlin.plugin.compose")', "compose = true",
+    'implementation("androidx.activity:activity-compose:1.10.1")',
+    'implementation("androidx.compose.foundation:foundation:1.8.3")',
+    'implementation("androidx.compose.material3:material3:1.3.2")',
+    'implementation("androidx.compose.material:material-icons-core:1.7.8")',
+  ]);
+  settings = settings.split("\n").filter(line => !obsolete.has(line.trim())).join("\n");
 }
 // API 37 requires a separate runtime permission for private IPv4 connections.
 settings = settings.replace(/targetSdk = \d+/, "targetSdk = 36");

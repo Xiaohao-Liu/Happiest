@@ -2,6 +2,47 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.3.17 — 2026-12-22
+
+- Added per-task ignore controls to project cards and Open tasks. Dismissals persist on this device, update dashboard and brief counts, and can be undone for five seconds or restored later under Ignored. The original monitor records, approvals and Todos plans stay intact.
+- Added global Agent limits and connected machines above the day plan. Each quota window shows the lowest known online reading, with machine details and reset times on expansion. The phone layout includes a resource shortcut and returns to the list when switching tabs.
+- Passed TypeScript, repository rules, 55 Node tests, headless workspace, shortcut and Overleaf search checks. Tested multi-machine limits, offline handling, task persistence, undo and restore on seeded desktop and phone layouts. No live devices were used. This update changed no Rust behavior.
+- Verified the ad-hoc signed macOS debug app built with SDK 27.3 and its extracted archive. No personal signing identity was configured. Verified the ARM64 debug APK (dev.happiest.prototype, code 3017), ZIP integrity and the same v2 signing certificate as 0.3.16.
+- Files are `dist-mobile/releases/0.3.17/Happiest.app`, `dist-mobile/releases/0.3.17/Happiest-macOS.zip`, `dist-mobile/releases/0.3.17/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
+## 0.3.16 — 2026-12-21
+
+- Replaced the Overview split-window glyph with a custom three-bar and sparkle icon. Added dashboard focus mode, four interactive counters, project time distribution, hourly completions, an open-task queue and responsive project cards.
+- Kept the live Tied feeds and added manual refresh for connected sessions and monitor snapshots. Desktop users can opt into a scoped Sol or Haiku brief with a suggested next step, on demand or automatically on changed inputs at five-minute intervals. Suggestions go into editable Todos drafts.
+- Passed TypeScript, repository rules, 54 Node tests, 122 Rust tests (28 ignored), headless workspace, shortcut and Overleaf search flows. Verified UI with sample projects on desktop and phone. In an isolated PTY, GPT-6.2 Sol returned structured JSON on synthetic data. Claude's OAuth session expired, so Haiku inference was not verified. Checked fallback with simulated failures.
+- Verified the SDK 27.3 macOS debug app and extracted ZIP with ad-hoc signing. No personal signing identity was configured. Verified the ARM64 debug APK (dev.happiest.prototype, code 3016), ZIP integrity and the same v2 signing certificate as 0.3.15.
+- Files are `dist-mobile/releases/0.3.16/Happiest.app`, `dist-mobile/releases/0.3.16/Happiest-macOS.zip`, `dist-mobile/releases/0.3.16/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
+## 0.3.15 — 2026-12-21
+
+- Added a window-local Overview at the left edge of the Space strip. The sidebar switches between cross-space views, filters and Tied project shortcuts. The dashboard brings together requests, monitor summaries, member activity and completions from the last 24 hours. Existing numbered shortcuts and retained terminal connections continue to work.
+- Added a day timeline and Todos Agent composer with editable drafts, explicit sending, error recovery and shared plan updates on paired phones. Narrow layouts use a calendar shortcut to reach the agenda. The dashboard reuses existing feeds and does not start new monitor or model jobs.
+- Passed TypeScript, repository rules, 51 Node tests and headless workspace, shortcut and Overleaf search tests. Checked light and dark layouts, Space swipe boundaries, cross-space terminal reuse, mobile layouts, writer failure and retry, shared plan updates and exact agenda links with seeded data. No live Agent or device pairing was used.
+- Verified the ad-hoc signed macOS debug app built with SDK 27.3 and its extracted archive. No personal signing identity was configured. Verified the ARM64 debug APK (dev.happiest.prototype, code 3015), ZIP integrity and the same v2 signing certificate as 0.3.14. Gradle logged local connection handshake warnings and completed successfully.
+- Files are `dist-mobile/releases/0.3.15/Happiest.app`, `dist-mobile/releases/0.3.15/Happiest-macOS.zip`, `dist-mobile/releases/0.3.15/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
+## 0.3.14 — 2026-12-21
+
+- Added Design mode to the compiled Overleaf PDF in local Mac sessions. Select text or mark a layout region, optionally include the cropped area, and save or send notes together. The Agent receives page references, quotes and available SyncTeX hints. Staging leaves Enter and approval to the user.
+- Kept drafts per session and project in memory. Recompilation keeps old notes in the list without placing them on the new PDF. Long or illustrated requests use the local design folder.
+- Decoupled pending Agent proposals from remote file tree refreshes. The local queue remains available during network failures and defers approval dialogs until the window regains focus and the draft closes.
+- Passed TypeScript, repository rules, 48 Node tests, 120 Rust tests (28 ignored) and a separate isolated tmux Agent CLI test. Headless workspace, shortcut and Overleaf search flows passed. Checked PDF selection, zoom, attachments, retry, recompile and approval with simulated data in light, dark and narrow views. No live Overleaf account was used.
+- Verified the SDK 27.3 macOS debug app and extracted archive with ad-hoc signing. No personal signing identity was configured. Verified the ARM64 debug APK (dev.happiest.prototype, code 3014), ZIP integrity and the same v2 signing certificate as 0.3.13. Gradle logged local connection handshake warnings and completed the build.
+- Files are `dist-mobile/releases/0.3.14/Happiest.app`, `dist-mobile/releases/0.3.14/Happiest-macOS.zip`, `dist-mobile/releases/0.3.14/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
+## 0.3.13 — 2026-12-20
+
+- Returned Android phones to the React workbench in the Tauri WebView. Phones and tablets share the Mac Space switcher, quota bars, search, and session rows with larger touch targets. First launch offers Very Happy, direct SSH and QR pairing.
+- Adjusted the WebView for system bars, cutouts and the keyboard. Terminal details, settings and exit are grouped in the terminal menu. The keyboard row and current input remain visible while typing.
+- Checked Android 15 ARM64 in a headless emulator with simulated sessions and terminal data. Verified startup, theme changes and the Very Happy form with the distribution APK. Passed phone and HD account flows with fixtures, workspace and shortcut tests, TypeScript, rules, 45 Node tests and 120 Rust tests (28 ignored).
+- Verified the ARM64 debug APK (dev.happiest.prototype, code 3013), ZIP integrity and the same v2 signing certificate as 0.3.12. Verified the SDK 27.3 macOS debug app with ad-hoc signing and checked the unpacked archive. No personal signing identity was configured.
+- Files are `dist-mobile/Happiest-Android-arm64.apk`, `dist-mobile/releases/0.3.13/Happiest.app`, `dist-mobile/releases/0.3.13/Happiest-macOS.zip` and `dist-mobile/releases/0.3.13/preview.html`.
+
 ## 0.3.12 — 2026-12-20
 
 - Made running Space and session indicators brighter on desktop. Shortened the quota bars and kept available weekly readings visible. Hover opens cached agent details without shifting the bars. Click to pin, then press Escape to dismiss.

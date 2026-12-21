@@ -6,7 +6,7 @@ import { archiveSpace, type Space } from "./spaces";
 
 const distancePerSpace = 112;
 const boundaryMargin = 8;
-const sidebar = ".sidebar, .archive-dashboard";
+const sidebar = ".sidebar, .archive-dashboard, .overview-workspace";
 const wheelIdle = 135;
 const excluded = "dialog:modal, [popover]:popover-open, select, input, textarea, [contenteditable]";
 
@@ -71,8 +71,8 @@ export function useTrackpadSpaces(spaces: Space[], active: string, keyboardPrevi
     }
 
     function surfaceFor(element: Element) {
-      const owner = element.closest<HTMLElement>(sidebar);
-      return owner?.matches(".sidebar") ? owner.querySelector<HTMLElement>(".session-section") : owner;
+      // A preview can replace the entire session section with the global index.
+      return element.closest<HTMLElement>(sidebar);
     }
 
     function start(element: Element, native: boolean) {
