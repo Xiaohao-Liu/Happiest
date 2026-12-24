@@ -1,10 +1,11 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { createContext, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { androidClient, invoke } from "./native";
 
 const layers = new WeakMap<HTMLElement, () => boolean>();
 const layerSelector = "[data-android-back-layer]";
+export const TerminalReturn = createContext<(() => void) | undefined>(undefined);
 
 export function useAndroidBackLayer<T extends HTMLElement>(ref: RefObject<T | null>, back: () => boolean) {
   const latest = useRef(back);
@@ -25,7 +26,8 @@ function backWithinDialogs() {
   const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
   // Modal dialogs sit above inline inspectors in the browser’s top layer.
   const modal = Array.from(document.querySelectorAll<HTMLDialogElement>("dialog:modal")).at(-1);
-  const top = modal ?? dialogs[dialogs.length - 1];
+  // A different Space can retain an open inspector inside a hidden view.
+  const top = modal ?? Array.from(dialogs).reverse().find(dialog => dialog.getClientRects().length);
   if (!top) return false;
 
   const candidates = Array.from(top.querySelectorAll<HTMLElement>(layerSelector)).reverse();

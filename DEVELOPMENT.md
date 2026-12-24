@@ -1,5 +1,19 @@
 # Happiest 软件开发文档
 
+## 0.3.19 Android 窗口与额度显示
+
+`useAndroidWindow` 在主题、空间底色过渡结束和窗口变化时，把工作台计算后的 sRGB 颜色传给 `android_system_bars`。Android 插件继续处理安全区和输入法，按亮度选择状态图标颜色。Android 12 起通过 `WindowInsets.getRoundedCorner` 读取四角并换算为 dp。CSS 按 HD 缩放与面板外边距调整，半径限制在 6 到 34 px。旧系统、无读数或键盘遮挡的下角沿用原面板半径。
+
+`src/agent-usage.tsx` 的 Android 汇总仅选当前有效的 Gemini 分组，按时间窗口独立处理。缺失分组的旧数据不使用混合汇总值。其他模型组仍可在详情中查看，桌面端沿用原汇总方式。
+
+`scripts/test-space-workspaces.mjs` 覆盖不对称圆角、键盘和无半径回退、HD 覆盖层、主题与空间换色，以及 Gemini 额度高于其他组和单项过期的情况。Android 15 ARM64 模拟器验证了 0 px 和 91 px 屏幕圆角，并比对状态栏和工作台相邻像素。
+
+## 0.3.18 HD 文件预览与返回
+
+HD 的双栏判断复用 `splitViewport`。工作区和详情各自经过 `RetainedSpaceViews` 包裹，旧的直接子元素选择器无法同时匹配两者。覆盖时用工作区的 `inert` 状态将两者固定在同一网格位置，保留终端尺寸与连接。窄窗口使用全屏详情，旋转和分屏调整不重建预览。
+
+`TerminalReturn` 只给 HD 已打开终端的会话详情提供关闭回调。文件预览在 Android 返回栈中先于文件列表处理返回键，编辑弹窗和键盘仍优先。选择返回目标时跳过其他空间保留的隐藏详情。`scripts/test-space-workspaces.mjs` 验证区域重合、列表切换、不同宽度下的标题和操作、两种返回方式以及覆盖期间的终端输出。
+
 ## 0.3.17 看板资源与待做忽略
 
 `src/overview-ignore.tsx` 将 Tied 组、成员、卡片 ID 与首次记录时间组成的键保存到本机 `happiest.overview.ignored.v1`。最多保留最近 5000 个键，其他窗口通过 storage 事件同步。写入失败时保留当前列表并提示。看板在 `collectOverview` 中拆分可见和隐藏待做，项目、计数及简报输入共用可见集合。忽略不会写回 Monitor、清除审批或变更 Todos 日程。

@@ -1,6 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { invoke, macTerminal } from "./native";
+import { androidClient, invoke, macTerminal } from "./native";
 import { getUiLanguage, uiText } from "./ui-language";
 import { agentAvailable, agentNames, type AgentAvailability } from "./agents";
 
@@ -103,12 +103,25 @@ export function antigravityGroupLabel(name: string) {
   return name;
 }
 
+export function quotaLabel(agent: QuotaAgent) {
+  return androidClient && agent === "antigravity" ? "Antigravity · Gemini" : agentNames[agent];
+}
+
+function isGemini(group: { name: string }) {
+  return /^gemini\b/i.test(group.name.trim());
+}
+
+function orderedGroups(usage?: AntigravityUsage) {
+  const groups = usage?.groups ?? [];
+  return androidClient ? [...groups].sort((a, b) => Number(isGemini(b)) - Number(isGemini(a))) : groups;
+}
+
 function activeWindow(windows: QuotaWindow[] | undefined, minutes: number) {
   return windows?.find((window) => window.minutes === minutes && (window.resetsAt === null || window.resetsAt * 1000 > Date.now()));
 }
 
 function antigravityGroupsFor(antigravity: AntigravityUsage | undefined, minutes: number) {
-  return (antigravity?.groups ?? []).flatMap((group) => {
+  return orderedGroups(antigravity).flatMap((group) => {
     const window = activeWindow(group.windows, minutes);
     return window ? [{ name: group.name, window }] : [];
   });
@@ -117,7 +130,9 @@ function antigravityGroupsFor(antigravity: AntigravityUsage | undefined, minutes
 function quotaWindowFor(entry: UsageEntry | undefined, agent: QuotaAgent, minutes: number) {
   if (agent === "codex") return activeWindow(entry?.codex?.windows, minutes);
   if (agent === "claude") return activeWindow(entry?.claude?.windows, minutes);
-  const groups = antigravityGroupsFor(entry?.antigravity, minutes);
+  const all = antigravityGroupsFor(entry?.antigravity, minutes);
+  // The server's combined window may reflect Claude/GPT, even when Gemini is missing.
+  const groups = androidClient ? all.filter(isGemini) : all;
   if (groups.length) {
     return groups.reduce((tightest, current) => {
       const a = current.window;
@@ -127,7 +142,7 @@ function quotaWindowFor(entry: UsageEntry | undefined, agent: QuotaAgent, minute
       return (a.resetsAt ?? Infinity) < (b.resetsAt ?? Infinity) ? current : tightest;
     }).window;
   }
-  return activeWindow(entry?.antigravity?.windows, minutes);
+  return androidClient ? undefined : activeWindow(entry?.antigravity?.windows, minutes);
 }
 
 export function spaceQuota(machineId: string, pairedMac: boolean, agent: QuotaAgent) {
@@ -203,7 +218,7 @@ export function AgentQuotaSummary({ machineId, pairedMac = false, availability }
     </header>
     <table aria-label={label}>
       <thead><tr><th scope="col">Agent</th><th scope="col">{uiText("5 小时", "5h")}</th><th scope="col">{uiText("每周", "Weekly")}</th><th scope="col">Credits</th></tr></thead>
-      <tbody>{visible.map((agent) => <tr key={agent}><th scope="row">{agentNames[agent]}</th>
+      <tbody>{visible.map((agent) => <tr key={agent}><th scope="row">{quotaLabel(agent)}</th>
         <td>{quota(agent, 300)}</td><td>{quota(agent, 10_080)}</td>
         <td>{agent === "codex" ? <CodexCredits codex={entry?.codex} compact /> : "–"}</td></tr>)}</tbody>
     </table>
@@ -294,7 +309,7 @@ export function AgentUsage({ machineId, pairedMac = false }: { machineId: string
   const claudeQuota = usage?.claude.quota;
   const claudeWindows = claudeQuota?.windows.filter(({ resetsAt }) => resetsAt === null || resetsAt * 1000 > Date.now()) ?? [];
   const codexWindows = usage?.codex.windows.filter(({ resetsAt }) => resetsAt === null || resetsAt * 1000 > Date.now()) ?? [];
-  const antigravityGroups = (usage?.antigravity?.groups ?? [])
+  const antigravityGroups = orderedGroups(usage?.antigravity)
     .map((group) => ({
       name: group.name,
       windows: group.windows.filter(({ resetsAt }) => resetsAt === null || resetsAt * 1000 > Date.now()),
@@ -366,7 +381,7 @@ export function AgentUsage({ machineId, pairedMac = false }: { machineId: string
         {antigravityGroups.length > 0 ? antigravityGroups.map((group) => {
           const groupLabel = antigravityGroupLabel(group.name);
           return <div key={group.name} className="quota-group">
-            {antigravityGroups.length > 1 && <small className="quota-group-title">{groupLabel}</small>}
+            {(androidClient || antigravityGroups.length > 1) && <small className="quota-group-title">{groupLabel}</small>}
             {group.windows.map(({ usedPercent, minutes, resetsAt }, index) => {
               const remaining = Math.max(0, Math.min(100, 100 - usedPercent));
               return <div key={`${minutes ?? "limit"}-${index}`} className="quota-window">

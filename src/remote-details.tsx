@@ -5,13 +5,13 @@ import { androidClient, invoke, macTerminal } from "./native";
 import { isTauri } from "@tauri-apps/api/core";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Download, ExternalLink, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ImagePreview, MarkdownPreview, imageMime, readPreviewBytes } from "./markdown-preview";
 import { PortForwards } from "./port-forwards";
 import type { Forward } from "./port-links";
 import { shortcutAria, shortcutText, usePreviewBinding } from "./workbench-shortcuts";
 import { useDelayedFeedback } from "./async-feedback";
-import { useAndroidBackLayer } from "./back-navigation";
+import { TerminalReturn, useAndroidBackLayer } from "./back-navigation";
 import { machineStateLabels } from "./machine-state";
 import { agentAvailable, agentNames, agents, type AgentAvailability } from "./agents";
 import { SessionOutputsPanel, type OutputContext } from "./session-outputs-panel";
@@ -547,6 +547,14 @@ function FilePreviewPanel({ entry, download, downloading, openExternal, openingE
   children: (refresh: number) => ReactNode;
 }) {
   const previewRefreshShortcut = usePreviewBinding();
+  const returnToTerminal = useContext(TerminalReturn);
+  const preview = useRef<HTMLElement>(null);
+  const busy = downloading || openingExternal;
+  useAndroidBackLayer(preview, () => {
+    if (!returnToTerminal) return false;
+    if (!busy) returnToTerminal();
+    return true;
+  });
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -554,15 +562,18 @@ function FilePreviewPanel({ entry, download, downloading, openExternal, openingE
   const format = fileFormat(entry.name).kind;
   const canEdit = editTarget && entry.kind === "file" && (format === "markdown" || format === "text") &&
     (entry.size === null || entry.size <= 2 * 1024 ** 2 || refresh > 0);
-  return <section className="file-preview" aria-labelledby={heading}>
+  return <section ref={preview} className="file-preview" aria-labelledby={heading}>
     <div className="file-preview-window">
       <div className="file-preview-header">
-        {androidClient && onDismiss && <button type="button" className="icon-button" aria-label={uiText("返回文件列表", "Back to file list")}
-          disabled={downloading || openingExternal} onClick={onDismiss}><ArrowLeft aria-hidden="true" /></button>}
+        {androidClient && onDismiss && <button type="button" className="icon-button"
+          aria-label={returnToTerminal ? uiText("返回终端", "Back to terminal") : uiText("返回文件列表", "Back to file list")}
+          disabled={busy} onClick={returnToTerminal ?? onDismiss}><ArrowLeft aria-hidden="true" /></button>}
         <div className="file-preview-name"><strong id={heading} title={entry.name}>{entry.name}</strong>
           {entry.modifiedAt !== null && <small>{formatDate(entry.modifiedAt)}</small>}
         </div>
         <div className="file-preview-actions">
+          {returnToTerminal && onDismiss && <button type="button" className="icon-button" disabled={busy} onClick={onDismiss}
+            aria-label={uiText("返回列表", "Back to list")} title={uiText("返回列表", "Back to list")}><FolderOpen /></button>}
           {canEdit && <button type="button" className="icon-button" aria-label={uiText("编辑文件", "Edit file")}
             title={uiText("编辑文件", "Edit file")} onClick={() => { setSaved(false); setEditing(true); }}><Pencil /></button>}
           <button type="button" className="icon-button" aria-label={uiText("刷新预览", "Refresh preview")} data-preview-refresh=""

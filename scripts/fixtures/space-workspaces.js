@@ -123,6 +123,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
   async invoke(cmd, args = {}) {
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
+    if (cmd === 'android_system_bars') return f.corners ?? (query.has('rounded') ? [32,36,40,30] : []);
     if (cmd === 'mac_sidebar_material') return args.width > 0;
     if (cmd === 'mac_form') return f.formResult ?? null;
     if (query.has('vh')) {
@@ -195,7 +196,11 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         credits:{hasCredits:!query.has('empty-credit'),unlimited:false,balance:query.has('empty-credit')?'0':'7500'},
         monthlyCreditLimit:{used:query.has('empty-credit')?10000:2500,limit:10000,remainingPercent:query.has('empty-credit')?0:75,resetsAt:null}},
       claude:{state:'available',quota:{source:'cli',observedAt:1,windows:[{minutes:300,usedPercent:10,resetsAt:null},{minutes:10080,usedPercent:23,resetsAt:null}]}},
-      antigravity:{state:'available',windows:[{minutes:300,usedPercent:53,resetsAt:null},{minutes:10080,usedPercent:32,resetsAt:null}]},
+      antigravity:{state:'available',windows:[{minutes:300,usedPercent:53,resetsAt:null},{minutes:10080,usedPercent:32,resetsAt:null}],
+        groups:[
+          {name:'Claude and GPT models',windows:[{minutes:300,usedPercent:53,resetsAt:null},{minutes:10080,usedPercent:32,resetsAt:null}]},
+          {name:'Gemini Models',windows:[{minutes:300,usedPercent:16,resetsAt:query.has('expiredGemini')?1:null},{minutes:10080,usedPercent:8,resetsAt:null}]}
+        ]},
       antigravityInstalled:true};
     if (cmd === 'rotation_context') return [{speaker:'user', text:'Review the layout'}, {speaker:'assistant', text:'Updated CSS'}];
     if (cmd === 'terminal_auto_tied' && query.has('rotate')) {

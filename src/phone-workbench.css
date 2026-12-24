@@ -71,11 +71,38 @@
 }
 .mobile-workbench .plugin-card form > button { min-height: 42px; }
 
-.mobile-workbench .workspace {
+.mobile-workbench .workspace, .mobile-workbench .detail-dialog.detail-terminal-overlay {
   margin: calc(var(--mobile-top) + 4px) 6px 6px;
   height: calc(100% - var(--mobile-top) - 10px);
   background: var(--canvas); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow);
 }
+/* Radii are reported in dp. Keep the outer curve independent of HD interface zoom. */
+.android-client {
+  --default-curve: calc((var(--panel-radius) + 6px) * var(--interface-scale, 1));
+  --corner-tl: clamp(6px, var(--device-tl, var(--default-curve)) / var(--interface-scale, 1) - 6px, 34px);
+  --corner-tr: clamp(6px, var(--device-tr, var(--default-curve)) / var(--interface-scale, 1) - 6px, 34px);
+  --corner-br: clamp(6px, var(--device-br, var(--default-curve)) / var(--interface-scale, 1) - 6px, 34px);
+  --corner-bl: clamp(6px, var(--device-bl, var(--default-curve)) / var(--interface-scale, 1) - 6px, 34px);
+}
+.android-client :is(.workspace, .detail-dialog.detail-terminal-overlay) {
+  border-radius: var(--corner-tl) var(--corner-tr) var(--corner-br) var(--corner-bl);
+}
+@media (min-width: 601px) {
+  .android-client.layout-hd { --corner-tl: var(--panel-radius); --corner-bl: var(--panel-radius); }
+}
+.mobile-workbench .detail-dialog.detail-terminal-overlay {
+  justify-self: stretch;
+  padding-top: 0;
+}
+.layout-hd .android-file-pages:has(.file-preview) { padding: 0; }
+.layout-hd .android-file-pages :is(.file-explorer:has(.file-preview), .file-content.with-preview) { margin-top: 0; }
+.layout-hd .android-file-pages .file-preview { border: 0; border-radius: 0; padding: 0; }
+.layout-hd .file-preview-header { padding: 5px 10px; flex-wrap: wrap; }
+.layout-hd .file-preview-header button { min-height: 40px; }
+.layout-hd .file-preview-header .icon-button { width: 40px; }
+.layout-hd .file-preview-name { flex: 1 1 110px; }
+.layout-hd .file-preview-actions { max-width: 100%; flex-wrap: wrap; }
+.layout-hd .file-preview-body { padding: 0 14px 12px; }
 .mobile-workbench.layout-hd .sidebar { border: 0; }
 .mobile-workbench .workspace .terminal-header { min-height: 50px; padding: 4px 8px; border-color: var(--hairline); }
 .mobile-workbench .terminal-actions > .icon-button { min-height: 40px; width: 40px; }

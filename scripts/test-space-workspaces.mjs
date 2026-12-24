@@ -1446,6 +1446,7 @@ try {
   await click('.ov-open-resources');
   await wait(()=>read("document.querySelector('.or-agent[data-agent=codex]')?.textContent.includes('75%')"));
   await check("document.querySelector('.ov-resources').getBoundingClientRect().top<innerHeight && document.querySelector('.or-machine').textContent.includes('Studio')","phone shortcut opens connected machines and quotas");
+  await check("document.querySelector('.or-agent[data-agent=antigravity] .or-row').textContent.includes('Gemini84%92%')","Android Overview uses Gemini windows, not the lower combined reading");
   await screenshot('mobile-resources');
   await click('.ov-tabs [data-view=open]');
   await check("Array.from(document.querySelectorAll('.ov-alert .ov-ignore')).some(button=>{const rect=button.getBoundingClientRect();return rect.top>=0 && rect.bottom<=innerHeight && rect.height>0})","switching from resources brings open tasks into view");
@@ -1467,7 +1468,7 @@ try {
   await wait(()=>read("document.querySelector('.ov-day').textContent.includes('更新后的计划')"));
   await check("spaceFixture.plan.writerKey===spaceFixture.keys[8] && spaceFixture.plan.instruction.includes('全部城市')","paired phone submits to the shared writer");
   console.log("PASS: Overview in paired Android layout, calendar jump, shared writer and plan updates.");
-  await cdp('Page.navigate',{url:warmUrl+'&layout=phone&studio&meters'});
+  await cdp('Page.navigate',{url:warmUrl+'&layout=phone&studio&meters&rounded'});
   await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length===6"));
   await check("!!document.querySelector('.mobile-workbench .sidebar-toolbar .space-picker') && document.querySelectorAll('.space-dots button').length===3 && !spaceFixture.calls.some(c=>c.cmd==='android_workbench')", 'Android uses the shared sidebar directly');
   await click('.overview-button');
@@ -1479,6 +1480,18 @@ try {
   await click('.ov-head button:first-child');
   await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length===6"));
   await wait(()=>read("document.querySelectorAll('.space-strip .quota-bar:not([data-unknown])').length===6"));
+  const barColor = "spaceFixture.calls.filter(c=>c.cmd==='android_system_bars').at(-1)?.args.background";
+  await wait(()=>read(barColor+"===0x242425"));
+  await check("getComputedStyle(document.querySelector('.workspace')).borderRadius==='26px 30px 34px 24px'",'Android applies four independent corner radii');
+  await click('.space-quota-button[data-agent=antigravity]');
+  await check(`(() => {
+    const button=document.querySelector('.space-quota-button[data-agent=antigravity]');
+    const panel=document.querySelector('.space-quota-popover:popover-open');
+    return [...button.querySelectorAll('.quota-bar i')].map(el=>el.style.width).join(',')==='84%,92%' &&
+      panel.querySelector('header').textContent.includes('Gemini') && panel.textContent.includes('Claude and GPT models');
+  })()`, 'Android shows Gemini in the strip and preserves other groups in details');
+  await screenshot('android-gemini');
+  await read("document.querySelector(':popover-open').hidePopover()");
   await click('.space-quota-button');
   await check("!!document.querySelector('.space-quota-popover:popover-open li')", 'tap shows machine limits');
   await read("document.querySelector(':popover-open').hidePopover()");
@@ -1490,6 +1503,9 @@ try {
   await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
   await open();
   await wait(()=>read("!!document.querySelector('.show-terminal .terminal-key-list button:nth-child(3):enabled')"));
+  await screenshot('android-rounded');
+  await read("spaceFixture.corners=[32,36,0,0];window.dispatchEvent(new Event('resize'))");
+  await wait(()=>read("getComputedStyle(document.querySelector('.workspace')).borderRadius==='26px 30px 12px 12px'"));
   await click('.terminal-more');
   await check("document.querySelectorAll('.terminal-menu:popover-open button').length===3", 'terminal actions stay accessible in a single menu');
   await read("document.querySelector(':popover-open').hidePopover()");
@@ -1500,7 +1516,65 @@ try {
   await check("spaceFixture.calls.filter(c=>c.cmd==='terminal_input' && c.args.data===String.fromCharCode(27)).length===1", 'Esc reaches the Android terminal exactly once');
   await click('.space-dots button:nth-child(2)');
   await wait(()=>read("document.querySelector('.space-picker .space-name').textContent==='Paper'"));
+  await wait(()=>read(barColor+"===0x2c3434"));
+  await cdp('Page.navigate',{url:warmUrl+'&layout=phone&studio&meters&expiredGemini&theme=light'});
+  await wait(()=>read("document.querySelector('.space-quota-button[data-agent=antigravity]')?.ariaLabel.includes('92% remaining')"));
+  await check("document.querySelector('.space-quota-button[data-agent=antigravity] .quota-bar').hasAttribute('data-unknown')","expired Gemini window never borrows a different model's limit");
+  await wait(()=>read(barColor+">0xcccccc"));
+  await check("getComputedStyle(document.querySelector('.workspace')).borderRadius==='12px'","missing Android corner data falls back to the existing panel radius");
   console.log('PASS: Android WebView sidebar, limits, search, terminal keys and Space switching.');
+  // HD details share the terminal's grid cell even when Spaces retain separate DOM trees.
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1160,height:820,deviceScaleFactor:1,mobile:true});
+  await cdp('Page.navigate',{url:warmUrl+'&layout=hd&studio&meters&rounded'});
+  await wait(()=>read("!!document.querySelector('.mobile-workbench.layout-hd .session-row[data-session-key]')"));
+  await open();
+  await wait(()=>read("!!document.querySelector('.terminal-pane[data-link=live] .xterm')"));
+  await read("window.hdScreen=document.querySelector('.terminal-pane[data-link=live] .xterm');window.hdId=Object.keys(spaceFixture.attachments)[0];window.hdRect=hdScreen.closest('.workspace').getBoundingClientRect()");
+  const hdDetails = async () => {
+    await click('.terminal-more');
+    await click('.terminal-menu:popover-open button');
+    await wait(()=>read("!!document.querySelector('dialog[open] .remote-details')"));
+  };
+  const hdOverlay = `(() => {
+    const panel=document.querySelector('.detail-terminal-overlay[open]');
+    const workspace=hdScreen.closest('.workspace');
+    const sidebar=document.querySelector('.sidebar').getBoundingClientRect();
+    const bounds=workspace.getBoundingClientRect();
+    return panel && workspace.inert && getComputedStyle(workspace).visibility==='hidden' &&
+      sidebar.height>innerHeight-2 && sidebar.right<=bounds.left && bounds.height>innerHeight-24 &&
+      ['left','top','width','height'].every(k=>Math.abs(bounds[k]-panel.getBoundingClientRect()[k])<1);
+  })()`;
+  const hdRestored = `!document.querySelector('dialog[open]') && hdScreen===document.querySelector('.terminal-pane[data-link=live] .xterm') &&
+    !hdScreen.closest('.workspace').inert && getComputedStyle(hdScreen).visibility==='visible' && !!spaceFixture.attachments[hdId]`;
+  const hdFile = '.remote-details .file-row[title="/fixture/sample.py"]';
+  await hdDetails();
+  await check("['.workspace','.detail-terminal-overlay'].every(s=>getComputedStyle(document.querySelector(s)).borderRadius==='12px 30px 34px 12px')","HD keeps the two inside corners aligned with the sidebar");
+  await read("[...document.querySelectorAll('dialog[open] .detail-tabs button')].find(e=>e.textContent.trim()==='Files').click()");
+  await wait(()=>read("!!document.querySelector('.remote-details .file-row')"));
+  await check(hdOverlay+" && Math.abs(hdRect.width-hdScreen.closest('.workspace').getBoundingClientRect().width)<1",'HD file list covers the original terminal without moving the sidebar');
+  await screenshot('hd-files');
+  await click(hdFile);
+  await wait(()=>read("!!document.querySelector('.preview-code .code-keyword')"));
+  await check(hdOverlay+" && !document.querySelector('.file-entries').getClientRects().length",'HD preview hides the directory and terminal');
+  await screenshot('hd-preview');
+  await click('.file-preview button[aria-label="Back to list"]');
+  await check("!document.querySelector('.file-preview') && !!document.querySelector('.file-row')",'folder button restores the directory inside the overlay');
+  await click(hdFile);
+  await click('.file-preview button[aria-label="Back to terminal"]');
+  await wait(()=>read(hdRestored));
+  await hdDetails();
+  await wait(()=>read("!!document.querySelector('.file-preview')"));
+  for (const [width,height] of [[820,1160],[640,850],[510,800],[1160,820]]) {
+    await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
+    await wait(()=>read(width>600?hdOverlay:"!!document.querySelector('.android-detail-page:modal .file-preview')"));
+    await check("document.querySelector('.file-preview-name').clientWidth>80 && document.querySelector('.file-preview-actions').getBoundingClientRect().right<=innerWidth",'HD file title and actions fit at '+width);
+    if (width===640) await screenshot('hd-narrow-preview');
+  }
+  await read("spaceFixture.data(hdId,'behind-preview');spaceFixture.calls.find(c=>c.cmd==='plugin:app|register_listener' && c.args.event==='back-button').args.handler.onmessage({canGoBack:false})");
+  await wait(()=>read(hdRestored+" && hdScreen.textContent.includes('behind-preview')"));
+  await check("spaceFixture.calls.filter(c=>c.cmd==='attach').length===1 && !spaceFixture.calls.some(c=>c.cmd==='detach'||(c.cmd==='android_back'&&c.args.background))",'Android Back restores the live terminal without reconnect or backgrounding');
+  await screenshot('hd-terminal-restored');
+  console.log('PASS: HD file overlay, portrait and narrow layouts, list, header and Android Back, and retained terminal output.');
   for(const layout of ['phone','hd']){
     await cdp('Emulation.setDeviceMetricsOverride',{width:layout==='phone'?400:1160,height:820,deviceScaleFactor:1,mobile:true});
     const fresh = layout === 'phone';
