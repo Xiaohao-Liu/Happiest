@@ -12,7 +12,6 @@ import { DiaBrowserSettings } from "./dia-browser";
 import { SelectField } from "./select-field";
 import { SwitchRow } from "./setting-controls";
 import { uiText } from "./ui-language";
-import { mobileClient } from "./native";
 import { interfaceScale } from "./workbench-scale";
 import type { TodosController } from "./todos-controller";
 import { groupMemberFor, todosDayOn, todosLocalDate, type ActionMatch, type ModelMatch, type TodoTarget, type TodosProvider } from "./todos-data";
@@ -226,8 +225,8 @@ function ActionTags({ action, open }: { action?: ResolvedAction; open: TodosCont
   </span>;
 }
 
-export function TodosIsland({ todo, alignRight, leftRegion }: {
-  todo: TodosController; alignRight: boolean; leftRegion?: RefObject<HTMLElement | null>;
+export function TodosIsland({ todo, leftRegion }: {
+  todo: TodosController; leftRegion?: RefObject<HTMLElement | null>;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -301,14 +300,13 @@ export function TodosIsland({ todo, alignRight, leftRegion }: {
   }
   const placement = leftRegion && center !== undefined ? { "--todos-center": center + "%" } as CSSProperties : undefined;
   return createPortal(<>
-    <button ref={trigger} type="button" className="todos-island" style={placement} popoverTarget={id} data-mobile={mobileClient || undefined}
+    <button ref={trigger} type="button" className="todos-island" style={placement} popoverTarget={id}
       aria-label={["Todos", timeLabel === heading ? "" : timeLabel, heading].filter(Boolean).join(" · ")}
       title={[heading, todo.shared && !todo.shared.live && sharedStatus(todo.shared)].filter(Boolean).join(" · ")} data-status={status}>
       <span className="todos-status-dot" aria-hidden="true" />
       <TodosIslandLabels key={timeLabel === heading ? "one" : "two"} time={timeLabel} title={heading} />
     </button>
     <div id={id} className="todos-panel" style={placement} popover="auto" role="region" aria-label="Todos" ref={panel}
-      data-mobile={mobileClient || undefined} data-align-right={alignRight || undefined}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); } }}
       onToggle={(event) => {
         changeView("today", undefined, false);

@@ -75,6 +75,7 @@ const java = join(android, "app/src/main/java/dev/happiest/prototype");
 copyFileSync("src-tauri/android/PhoneUpdatePlugin.kt", join(java, "PhoneUpdatePlugin.kt"));
 copyFileSync("src-tauri/android/SshCredentialsPlugin.kt", join(java, "SshCredentialsPlugin.kt"));
 copyFileSync("src-tauri/android/BackNavigationPlugin.kt", join(java, "BackNavigationPlugin.kt"));
+copyFileSync("src-tauri/android/WorkspaceSyncJob.kt", join(java, "WorkspaceSyncJob.kt"));
 copyFileSync("src-tauri/android/TerminalClipboardPlugin.kt", join(java, "TerminalClipboardPlugin.kt"));
 
 let settings = readFileSync(gradle, "utf8");
@@ -120,6 +121,16 @@ if (!xml.includes("android:allowBackup")) {
 }
 if (!xml.includes("android:roundIcon")) {
   xml = xml.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"');
+}
+for (const permission of ["ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED"]) {
+  if (!xml.includes("android.permission." + permission)) {
+    xml = xml.replace("<application", `<uses-permission android:name="android.permission.${permission}" />\n    <application`);
+  }
+}
+if (!xml.includes('android:name=".WorkspaceSyncJob"')) {
+  xml = xml.replace("</application>", `    <service android:name=".WorkspaceSyncJob"
+            android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+    </application>`);
 }
 writeFileSync(manifest, xml);
 

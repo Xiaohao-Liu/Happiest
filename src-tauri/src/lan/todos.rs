@@ -53,7 +53,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 use crate::todos::SharedTodos;
 
-const CACHE_FILE: &str = "lan-todos.json";
+pub(super) const CACHE_FILE: &str = "lan-todos.json";
 
 #[derive(Deserialize, Serialize)]
 struct CachedTodos {
@@ -61,7 +61,11 @@ struct CachedTodos {
     board: SharedTodos,
 }
 
-fn pairing_id(link: &Link) -> String {
+pub(super) fn save_board(path: &std::path::Path, pairing: String, board: SharedTodos) -> Result<(), SshError> {
+    super::save(path, &CachedTodos { pairing, board })
+}
+
+pub(super) fn pairing_id(link: &Link) -> String {
     let mut hash = Sha256::new();
     hash.update(link.token.as_bytes());
     hash.update(link.certificate.as_bytes());
@@ -100,7 +104,7 @@ pub(crate) async fn watch_shared_todos(
             let current = state.phone.lock().unwrap();
             if !current.as_ref().is_some_and(|link| pairing_id(link) == pairing) { return Ok(()); }
             if let Ok(path) = super::storage(&app, CACHE_FILE) {
-                let _ = super::save(&path, &CachedTodos { pairing: pairing.clone(), board });
+                let _ = save_board(&path, pairing.clone(), board);
             }
         }
         if send.send(snapshot).await.is_err() { return Ok(()); }

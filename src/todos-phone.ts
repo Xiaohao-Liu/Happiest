@@ -1,3 +1,4 @@
+import { useActivity } from "./activity-state";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { uiText } from "./ui-language";
@@ -10,12 +11,17 @@ type SyncState = { revision: number; board: SharedTodos | null; live: boolean; e
 
 export function usePhoneTodos(link?: TodosPhoneLink) {
   const [state, setState] = useState<SyncState>();
+  const visible = useActivity() !== "hidden";
   const paired = link?.paired ?? false;
   const online = link?.online ?? false;
   const revision = link?.revision ?? 0;
   useEffect(() => {
     if (!paired) {
       setState(undefined);
+      return;
+    }
+    if (!visible) {
+      setState(previous => previous?.live ? { ...previous, live: false } : previous);
       return;
     }
     let active = true;
@@ -63,7 +69,7 @@ export function usePhoneTodos(link?: TodosPhoneLink) {
     }
     if (online) connect();
     return () => { active = false; window.clearTimeout(retry); stop(); };
-  }, [paired, online, revision]);
+  }, [paired, online, revision, visible]);
 
   const current = paired && state?.revision === revision ? state : undefined;
   return { board: current?.board, paired, online, live: online && (current?.live ?? false), error: current?.error };

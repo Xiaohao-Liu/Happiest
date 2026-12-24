@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "happiest"
-version = "0.3.19"
+version = "0.3.20"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2011,6 +2011,7 @@ dependencies = [
  "futures-util",
  "glob",
  "if-addrs",
+ "jni",
  "libc",
  "notify",
  "objc2",

@@ -2,6 +2,14 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.3.20 — 2026-12-24
+
+- Adjusted Android terminal and HD overlay corners for native insets, panel margins and zoom. Mobile Todos now opens in Overview. The desktop island remains available.
+- Added background workspace and shared Todos sync for paired Android devices. The resident process checks on backgrounding and network recovery. A persisted network job can run after process reclamation. Disable it in LAN Sync settings. Android may defer execution.
+- Passed repository rules, TypeScript, 55 Node tests, 122 Rust tests (28 ignored), headless workspace, shortcut and desktop Todos checks. Tested the paired protocol with a local Rust host and used a TLS fixture on an Android 15 ARM64 emulator for Home, network recovery, a forced scheduler run with the app process gone, offline restore, disabling and unpairing. No physical device was used.
+- Verified the ad-hoc signed SDK 27.3 macOS debug app and its extracted ZIP. No personal signing identity was configured. Verified the ARM64 APK (dev.happiest.prototype, code 3020), ZIP integrity, JNI export and matching v2 signing certificate with 0.3.19.
+- Files are `dist-mobile/releases/0.3.20/Happiest.app`, `dist-mobile/releases/0.3.20/Happiest-macOS.zip`, `dist-mobile/releases/0.3.20/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.3.19 — 2026-12-24 (synced)
 
 - Adapted the Android terminal and HD file overlay to device corner radii. The status bar follows the workspace background and Space tint, with contrasting system icons.

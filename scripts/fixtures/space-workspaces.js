@@ -123,7 +123,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
   async invoke(cmd, args = {}) {
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
-    if (cmd === 'android_system_bars') return f.corners ?? (query.has('rounded') ? [32,36,40,30] : []);
+    if (cmd === 'android_background_sync') return args.enabled ?? true;
+    if (cmd === 'lan_background_cache') {
+      if (args.workspace) f.pending = args.workspace;
+      else return f.background ?? null;
+    }
+    if (cmd === 'android_system_bars') return {radii:f.corners ?? (query.has('rounded') ? [32,36,40,30] : []),insets:f.insets ?? [2,20,4,10]};
     if (cmd === 'mac_sidebar_material') return args.width > 0;
     if (cmd === 'mac_form') return f.formResult ?? null;
     if (query.has('vh')) {

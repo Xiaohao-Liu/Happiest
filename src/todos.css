@@ -20,7 +20,7 @@
 .todos-island-summary { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 640; }
 .todos-island-title { position: absolute; inset: 0; opacity: 0; transform: translateY(3px); }
 @media (prefers-reduced-motion: no-preference) {
-  .todos-island, .todos-panel:not([data-mobile]) { transition: left 180ms ease; }
+  .todos-island, .todos-panel { transition: left 180ms ease; }
   .todos-island-copy {
     transition: width 180ms ease;
     overflow: clip;
@@ -147,32 +147,6 @@ button.todos-writer-option { min-height: 34px; gap: 6px; }
 .todos-writer-option > span { display: grid; min-width: 0; }
 .todos-writer-option :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .todos-writer-option small { color: var(--muted); }
-@media (max-width: 600px) {
-  .todos-island[data-mobile] { max-width: min(46vw, calc(100vw - 200px)); }
-}
-.todos-island[data-mobile] { min-width: 44px; min-height: 44px; }
-.todos-panel[data-mobile] {
-  inset: auto auto 0 50%;
-  width: min(440px, 100%);
-  max-height: min(680px, 76dvh);
-  border-radius: var(--dialog-radius) var(--dialog-radius) 0 0;
-  padding-bottom: env(safe-area-inset-bottom);
-}
-.todos-panel[data-align-right] {
-  --todos-right-inset: calc(max(12px, env(safe-area-inset-right)) / var(--interface-scale, 1));
-  inset-inline: auto var(--todos-right-inset);
-  translate: none;
-  width: min(440px, calc(var(--layout-width) - var(--todos-right-inset) - 8px));
-}
-.todos-panel[data-mobile] button:not(.todos-tag) { min-height: 44px; min-width: 44px; }
-.todos-panel[data-mobile] .todos-tag {
-  min-height: 0;
-  margin-block: 0;
-  line-height: 1;
-  vertical-align: middle;
-}
-.todos-panel[data-mobile] .todos-tag-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 .todos-composer {
   flex: none;
   padding: 7px 12px;
@@ -202,7 +176,6 @@ button.todos-writer-option { min-height: 34px; gap: 6px; }
   background: transparent;
 }
 .todos-composer-entry input:not(:focus)::placeholder { color: transparent; }
-.todos-panel[data-mobile] .todos-composer-entry input { min-height: 44px; font-size: 16px; }
 .todos-composer-row > .icon-button { flex: none; background: transparent; color: var(--accent); }
 .todos-views {
   position: relative;

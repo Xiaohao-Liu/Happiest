@@ -1416,6 +1416,10 @@ pub fn run() {
             android_back::android_back,
             #[cfg(target_os = "android")]
             android_back::android_system_bars,
+            #[cfg(target_os = "android")]
+            android_back::android_background_sync,
+            #[cfg(target_os = "android")]
+            lan::background::lan_background_cache,
             lan::lan_phone_status,
             lan::lan_phone_pair,
             lan::lan_phone_edit,

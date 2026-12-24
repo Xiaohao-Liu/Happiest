@@ -40,15 +40,17 @@ pub async fn android_back(
     Ok(result.handled)
 }
 
+#[derive(Deserialize, serde::Serialize)]
+pub struct Geometry {
+    radii: Vec<f32>,
+    insets: [f32; 4],
+}
+
 #[tauri::command]
 pub async fn android_system_bars(
     plugin: State<'_, BackNavigation>,
     background: u32,
-) -> Result<Vec<f32>, String> {
-    #[derive(Deserialize)]
-    struct Geometry {
-        radii: Vec<f32>,
-    }
+) -> Result<Geometry, String> {
     let geometry: Geometry = plugin
         .0
         .run_mobile_plugin_async(
@@ -57,5 +59,17 @@ pub async fn android_system_bars(
         )
         .await
         .map_err(|error| error.to_string())?;
-    Ok(geometry.radii)
+    Ok(geometry)
+}
+
+#[tauri::command]
+pub async fn android_background_sync(
+    plugin: State<'_, BackNavigation>,
+    enabled: Option<bool>,
+) -> Result<bool, String> {
+    let result: ResultPayload = plugin.0
+        .run_mobile_plugin_async("backgroundSync", serde_json::json!({ "enabled": enabled }))
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(result.handled)
 }

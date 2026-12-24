@@ -1440,6 +1440,8 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
   await cdp('Page.navigate',{url:warmUrl+'&overview&pairedOverview&layout=phone&studio&meters&language=zh'});
   await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length>0"));
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='todos_phone_watch')"));
+  await check("!document.querySelector('.todos-island')","phone shows shared Todos only in Overview");
   await click('.overview-button');
   await wait(()=>read("document.querySelectorAll('.ov-project').length===4 && !!document.querySelector('.ov-alert .ov-plan') && !!document.querySelector('.ov-finished')"));
   await screenshot('zh-phone');
@@ -1467,7 +1469,16 @@ try {
   await click('.ov-entry button');
   await wait(()=>read("document.querySelector('.ov-day').textContent.includes('更新后的计划')"));
   await check("spaceFixture.plan.writerKey===spaceFixture.keys[8] && spaceFixture.plan.instruction.includes('全部城市')","paired phone submits to the shared writer");
-  console.log("PASS: Overview in paired Android layout, calendar jump, shared writer and plan updates.");
+  await read(`Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  await wait(()=>read("!!spaceFixture.pending?.spaces && spaceFixture.calls.some(c=>c.cmd==='todos_unwatch')"));
+  await read(`spaceFixture.calls.length=0;
+    spaceFixture.background={profiles:[],recent:[],mac:{name:'Studio',username:'demo',address:'192.0.2.5',terminalAccess:true,
+      sessions:[{id:'codex-10000000-0000-4000-8000-000000000012',title:'From background',agent:'codex',cwd:'/fixture'}]}};
+    delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
+  await wait(()=>read("localStorage.getItem('happiest.syncMacSessions')?.includes('From background') && spaceFixture.calls.some(c=>c.cmd==='todos_phone_watch')"));
+  await check("!spaceFixture.calls.some(c=>c.args.request?.op==='mac_terminal') && spaceFixture.calls.some(c=>c.args.request?.op==='sync_workspace')","cached sessions restore without granting terminal access and live sync resumes");
+  console.log("PASS: Android Overview, shared writer, hidden workspace handoff and offline cache restore.");
   await cdp('Page.navigate',{url:warmUrl+'&layout=phone&studio&meters&rounded'});
   await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length===6"));
   await check("!!document.querySelector('.mobile-workbench .sidebar-toolbar .space-picker') && document.querySelectorAll('.space-dots button').length===3 && !spaceFixture.calls.some(c=>c.cmd==='android_workbench')", 'Android uses the shared sidebar directly');
@@ -1482,7 +1493,7 @@ try {
   await wait(()=>read("document.querySelectorAll('.space-strip .quota-bar:not([data-unknown])').length===6"));
   const barColor = "spaceFixture.calls.filter(c=>c.cmd==='android_system_bars').at(-1)?.args.background";
   await wait(()=>read(barColor+"===0x242425"));
-  await check("getComputedStyle(document.querySelector('.workspace')).borderRadius==='26px 30px 34px 24px'",'Android applies four independent corner radii');
+  await check("getComputedStyle(document.querySelector('.workspace')).borderRadius==='16px 19px 27px 18px'",'Android applies four independent corner radii');
   await click('.space-quota-button[data-agent=antigravity]');
   await check(`(() => {
     const button=document.querySelector('.space-quota-button[data-agent=antigravity]');
@@ -1504,8 +1515,10 @@ try {
   await open();
   await wait(()=>read("!!document.querySelector('.show-terminal .terminal-key-list button:nth-child(3):enabled')"));
   await screenshot('android-rounded');
+  await read("spaceFixture.corners=[];window.dispatchEvent(new Event('resize'))");
+  await wait(()=>read("getComputedStyle(document.querySelector('.workspace')).borderRadius==='12px'"));
   await read("spaceFixture.corners=[32,36,0,0];window.dispatchEvent(new Event('resize'))");
-  await wait(()=>read("getComputedStyle(document.querySelector('.workspace')).borderRadius==='26px 30px 12px 12px'"));
+  await wait(()=>read("getComputedStyle(document.querySelector('.workspace')).borderRadius==='16px 19px 12px 12px'"));
   await click('.terminal-more');
   await check("document.querySelectorAll('.terminal-menu:popover-open button').length===3", 'terminal actions stay accessible in a single menu');
   await read("document.querySelector(':popover-open').hidePopover()");
@@ -1548,7 +1561,7 @@ try {
     !hdScreen.closest('.workspace').inert && getComputedStyle(hdScreen).visibility==='visible' && !!spaceFixture.attachments[hdId]`;
   const hdFile = '.remote-details .file-row[title="/fixture/sample.py"]';
   await hdDetails();
-  await check("['.workspace','.detail-terminal-overlay'].every(s=>getComputedStyle(document.querySelector(s)).borderRadius==='12px 30px 34px 12px')","HD keeps the two inside corners aligned with the sidebar");
+  await check("['.workspace','.detail-terminal-overlay'].every(s=>getComputedStyle(document.querySelector(s)).borderRadius==='12px 19px 27px 12px')","HD keeps the two inside corners aligned with the sidebar");
   await read("[...document.querySelectorAll('dialog[open] .detail-tabs button')].find(e=>e.textContent.trim()==='Files').click()");
   await wait(()=>read("!!document.querySelector('.remote-details .file-row')"));
   await check(hdOverlay+" && Math.abs(hdRect.width-hdScreen.closest('.workspace').getBoundingClientRect().width)<1",'HD file list covers the original terminal without moving the sidebar');
