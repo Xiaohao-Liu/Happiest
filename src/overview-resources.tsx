@@ -2,7 +2,8 @@ import { ArrowUpRight, ChevronDown, ChevronRight, Gauge, RefreshCw, Server } fro
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { AgentLogo } from "./agent-logo";
 import { agentAvailable, agentNames, agents, type Agent } from "./agents";
-import { antigravityGroupLabel, shortReset, spaceQuota } from "./agent-usage";
+import { antigravityGroupLabel, quotaLabel, shortReset, spaceQuota } from "./agent-usage";
+import { androidClient } from "./native";
 import { machineStateLabels } from "./machine-state";
 import type { FleetMachine } from "./remote-details";
 import { minimum, remaining, useQuotaReadings, type SpaceQuotaTarget } from "./space-quotas";
@@ -37,11 +38,11 @@ function QuotaRows({ agent, entries, inspect }: {
   const [expanded, setExpanded] = useState(false);
   const rows = entries.map(reading);
   const labels = [t("5 小时", "5h"), t("每周", "Week"), "Credit"];
-  const name = agent === "claude" ? "Claude" : agentNames[agent];
+  const name = agent === "claude" ? "Claude" : androidClient && agent === "antigravity" ? "Gemini" : agentNames[agent];
   const values = labels.map((_, index) => minimum(rows.map(row => row.amounts[index])));
   const hint = labels.map((label, i) => label + " " + percent(values[i])).join(" · ");
   return <div className="or-agent" data-agent={agent}>
-    <button className="or-row" aria-expanded={expanded} aria-label={name + " · " + hint}
+    <button className="or-row" aria-expanded={expanded} aria-label={quotaLabel(agent) + " · " + hint}
       onClick={() => setExpanded(!expanded)}>
       <span><AgentLogo agent={agent} tooltip={false} />{name}{expanded ? <ChevronDown /> : <ChevronRight />}</span>
       {values.map((value, i) => <Limit key={i} value={value} />)}

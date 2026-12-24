@@ -107,7 +107,8 @@ import { WorkbenchSettings, type WorkbenchDefaults } from "./workbench-settings"
 import { androidClient, invoke, macTerminal, mobileClient } from "./native";
 import { MobileKeys, MobileConnections, MobileSearch, MobileTerminalMenu } from "./phone-workbench";
 import { terminalFontKey, defaultTerminalFont, minTerminalFont, maxTerminalFont, readTerminalFont } from "./terminal-font";
-import { useAndroidBackNavigation } from "./back-navigation";
+import { TerminalReturn, useAndroidBackNavigation } from "./back-navigation";
+import { useAndroidWindow } from "./android-window";
 import { MacSync, PhoneSync, syncUnavailable, useAndroidUpdate, type SyncConnection } from "./lan-sync";
 import { parseTags, readPreference, terminalThemes, type SessionDetails, type Theme } from "./preferences";
 import { rememberOutput, remapSessionOutputs, type SessionOutput } from "./session-outputs";
@@ -1132,9 +1133,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       if (current?.cursor !== cursor || current?.background !== theme.background) terminal.current.options.theme = { ...theme, cursor };
     }
   }, [effectiveTheme, terminalMode, spaceColor, fontSize]);
-  useEffect(() => {
-    if (androidClient && isTauri()) void invoke("android_system_bars", { dark: effectiveTheme === "dark" }).catch(() => {});
-  }, [effectiveTheme]);
+  useAndroidWindow(spaceSwipePanel, effectiveTheme, previewSpaceColor);
   useEffect(() => {
     const viewport = window.visualViewport;
     const resize = () => document.documentElement.style.setProperty("--window-height", `${viewport?.height ?? window.innerHeight}px`);
@@ -2338,7 +2337,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const inspectedSession = requestedSession && (sessions.find((session) => sessionKey(session) === sessionKey(requestedSession)) ?? requestedSession);
   const canDockInspector = !nativeChrome && !androidClient && wideLayout && (!mobileClient || mobileLayout === "hd");
   const docked = Boolean(inspector && (nativeChrome || (inspectedSession && inspectorDocked && canDockInspector)));
-  const inspectorOverlay = Boolean(inspector && androidClient && mobileLayout === "hd" && landscapeAndroid);
   const withRightPanel = Boolean(webPreview || docked || overleafMode);
   const nearbyCandidates = nearby.filter((mac) => !profiles.some((machine) => machine.host === mac.host));
   const machineInView = selected?.machine ?? temporary ?? connectedMachine;
@@ -3425,6 +3423,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     account: supportsVeryHappy ? () => setSettingsTab("veryHappy") : undefined,
   } : undefined;
   const sideBySide = mobileLayout === "hd" && splitViewport;
+  const inspectorOverlay = Boolean(hdAndroid && sideBySide && !overleafMode && !webPreview && inspectedMachine && agentMachine(inspectedMachine));
   const singleOverview = !desktop.focused && (mobileClient ? !sideBySide : !wideLayout);
   const overview = useOverview({ visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue,
     sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s),
@@ -4029,7 +4028,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
 
       <RetainedSpaceViews space={spaces.active} spaces={onOverview ? spaceIds : spaceIds.slice(1)}>
-      {onOverview ? <section ref={workspacePanel} className="workspace overview-workspace">{!singleOverview && overview.content}</section> :
+      {onOverview ? <section ref={workspacePanel} className="workspace overview-workspace" inert={inspectorOverlay}>{!singleOverview && overview.content}</section> :
       <section ref={workspacePanel} className="workspace" inert={inspectorOverlay} aria-label={uiText("终端", "Terminal")}>
         {!sidebarHidden && <PanelResize side="left" panel={sidebarPanel} collapsed={railMode}
           onCollapseChange={railAllowed ? setSidebarNarrow : undefined}
@@ -4495,7 +4494,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               {docked ? <PanelRightClose /> : <PanelRightOpen />}
             </button>}
           </>}>
-          {detailsContent(inspectedMachine, closeInspector, inspector, inspectedSession)}
+          <TerminalReturn.Provider value={hdAndroid && inspectedSession && showTerminal ? closeInspector : undefined}>
+            {detailsContent(inspectedMachine, closeInspector, inspector, inspectedSession)}
+          </TerminalReturn.Provider>
         </Dialog>
       )}
       </RetainedSpaceViews>

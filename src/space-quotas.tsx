@@ -1,7 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
-import { antigravityGroupLabel, spaceQuota, quotaRefreshInterval, refreshSpaceQuota, type QuotaAgent } from "./agent-usage";
-import { agentNames, agents, type Agent } from "./agents";
+import { antigravityGroupLabel, quotaLabel, spaceQuota, quotaRefreshInterval, refreshSpaceQuota, type QuotaAgent } from "./agent-usage";
+import { agents, type Agent } from "./agents";
 import { getActivity, pollWhileVisible } from "./activity-state";
 import { machineName, type Profile } from "./machines";
 import { getUiLanguage, uiText } from "./ui-language";
@@ -117,7 +117,7 @@ function QuotaButton({ agent, entries, enabled, desktop, refreshing, refresh }: 
   const week = minimum(lines.map(line => line.weekRemaining));
   const usage = lines.flatMap(({ creditPercent }) => creditPercent === undefined ? [] : [creditPercent]);
   const creditRemaining = usage.length ? remaining(Math.max(...usage)) : undefined;
-  const title = agentNames[agent] + " · " + uiText("额度", "Limits");
+  const title = quotaLabel(agent) + " · " + uiText("额度", "Limits");
   const fiveLabel = uiText("5 小时", "5-hour"), weekLabel = uiText("周额度", "Weekly");
   const percent = (value?: number) => value === undefined ? uiText("暂无数据", "No data")
     : uiText(`剩余 ${format.format(value)}%`, `${format.format(value)}% remaining`);

@@ -5,7 +5,10 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.InsetDrawable
+import android.os.Build
+import android.view.RoundedCorner
 import android.view.View
+import android.view.WindowInsets
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -16,22 +19,24 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import org.json.JSONArray
 
 @InvokeArg
 class SystemBarArgs {
-    var dark: Boolean = false
+    var background: Int = 0
 }
 
 @TauriPlugin
 class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
-    private var dark: Boolean? = null
+    private var background: Int? = null
 
     // Tauri enables edge-to-edge. Older WebViews report neither the IME nor
     // the gesture/navigation area to CSS. Resize the whole viewport once so
     // xterm, dialogs and popovers all observe the same usable bounds.
     override fun load(webView: android.webkit.WebView) {
         val content = activity.findViewById<View>(android.R.id.content)
-        var appearance: Triple<Boolean, Boolean, Insets>? = null
+        if (Build.VERSION.SDK_INT >= 29) activity.window.isStatusBarContrastEnforced = false
+        var appearance: Triple<Int, Boolean, Insets>? = null
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
             val bounds = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
@@ -40,17 +45,15 @@ class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
             val systemDark = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
             val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            val next = Triple(dark ?: systemDark, systemDark, nav)
+            val gray = if (systemDark) 37 else 239
+            val navigation = Color.rgb(gray, gray, gray)
+            val next = Triple(background ?: navigation, systemDark, nav)
             if (appearance != next) {
                 appearance = next
-                fun surface(night: Boolean): ColorDrawable {
-                    val gray = if (night) 37 else 239
-                    return ColorDrawable(Color.rgb(gray, gray, gray))
-                }
-                activity.window.setBackgroundDrawable(surface(systemDark))
-                view.background = InsetDrawable(surface(next.first), nav.left, nav.top, nav.right, nav.bottom)
+                activity.window.setBackgroundDrawable(ColorDrawable(navigation))
+                view.background = InsetDrawable(ColorDrawable(next.first), nav.left, nav.top, nav.right, nav.bottom)
                 WindowCompat.getInsetsController(activity.window, view).apply {
-                    isAppearanceLightStatusBars = !next.first
+                    isAppearanceLightStatusBars = Color.luminance(next.first) > 0.179f
                     isAppearanceLightNavigationBars = !systemDark
                 }
             }
@@ -60,13 +63,33 @@ class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
         ViewCompat.requestApplyInsets(content)
     }
 
+    // CSS corner order, in dp. Only the outer screen edges should influence the panel.
+    private fun cornerRadii(view: View): JSONArray {
+        val result = JSONArray()
+        if (Build.VERSION.SDK_INT < 31) return result
+        val insets = view.rootWindowInsets ?: return result
+        val keyboard = insets.isVisible(WindowInsets.Type.ime())
+        val density = view.resources.displayMetrics.density
+        for (position in intArrayOf(RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT,
+            RoundedCorner.POSITION_BOTTOM_RIGHT, RoundedCorner.POSITION_BOTTOM_LEFT)) {
+            val bottom = position == RoundedCorner.POSITION_BOTTOM_LEFT || position == RoundedCorner.POSITION_BOTTOM_RIGHT
+            val radius = if (bottom && keyboard) 0 else insets.getRoundedCorner(position)?.radius ?: 0
+            result.put((radius / density).toDouble())
+        }
+        return result
+    }
+
     @Command
     fun systemBars(invoke: Invoke) {
         val args = invoke.parseArgs(SystemBarArgs::class.java)
         activity.runOnUiThread {
-            dark = args.dark
-            ViewCompat.requestApplyInsets(activity.findViewById(android.R.id.content))
-            invoke.resolve()
+            val content = activity.findViewById<View>(android.R.id.content)
+            val color = args.background or Color.BLACK
+            if (color != background) {
+                background = color
+                ViewCompat.requestApplyInsets(content)
+            }
+            invoke.resolve(JSObject().apply { put("radii", cornerRadii(content)) })
         }
     }
 

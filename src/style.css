@@ -1561,14 +1561,15 @@ dialog.detail-drawer,
   margin: 0; border: 0; border-radius: 0;
   padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
 }
-.layout-hd:has(> .detail-terminal-overlay) > .workspace {
+/* Retained Space wrappers use display: contents. The covered terminal keeps its grid cell. */
+.layout-hd .workspace[inert] {
   grid-area: 1 / 2;
   visibility: hidden;
 }
 .detail-dialog.detail-terminal-overlay {
   position: relative; grid-area: 1 / 2; inset: auto; z-index: 1;
   margin: 0; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
-  width: 100%; max-width: none; height: 100%; min-height: 0; max-height: none;
+  width: auto; min-width: 0; max-width: none; height: 100%; min-height: 0; max-height: none;
   border: 0; border-radius: 0; box-shadow: none;
 }
 :is(.android-detail-page, .detail-terminal-overlay) > .dialog-header { justify-content: flex-start; }
