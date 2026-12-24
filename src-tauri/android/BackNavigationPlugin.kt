@@ -26,6 +26,11 @@ class SystemBarArgs {
     var background: Int = 0
 }
 
+@InvokeArg
+class BackgroundSyncArgs {
+    var enabled: Boolean? = null
+}
+
 @TauriPlugin
 class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
     private var background: Int? = null
@@ -34,6 +39,8 @@ class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
     // the gesture/navigation area to CSS. Resize the whole viewport once so
     // xterm, dialogs and popovers all observe the same usable bounds.
     override fun load(webView: android.webkit.WebView) {
+        // Plugin registration can follow the Activity's first onResume.
+        WorkspaceSyncJob.visibility(activity, true)
         val content = activity.findViewById<View>(android.R.id.content)
         if (Build.VERSION.SDK_INT >= 29) activity.window.isStatusBarContrastEnforced = false
         var appearance: Triple<Int, Boolean, Insets>? = null
@@ -89,7 +96,30 @@ class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
                 background = color
                 ViewCompat.requestApplyInsets(content)
             }
-            invoke.resolve(JSObject().apply { put("radii", cornerRadii(content)) })
+            val density = content.resources.displayMetrics.density
+            invoke.resolve(JSObject().apply {
+                put("radii", cornerRadii(content))
+                put("insets", JSONArray(listOf(content.paddingLeft, content.paddingTop,
+                    content.paddingRight, content.paddingBottom).map { (it / density).toDouble() }))
+            })
+        }
+    }
+
+    override fun onResume(activity: androidx.appcompat.app.AppCompatActivity) {
+        WorkspaceSyncJob.visibility(activity, true)
+    }
+
+    override fun onStop(activity: androidx.appcompat.app.AppCompatActivity) {
+        WorkspaceSyncJob.visibility(activity, false)
+    }
+
+    @Command
+    fun backgroundSync(invoke: Invoke) {
+        val args = invoke.parseArgs(BackgroundSyncArgs::class.java)
+        activity.runOnUiThread {
+            runCatching { WorkspaceSyncJob.configure(activity, args.enabled) }
+                .onSuccess { enabled -> invoke.resolve(JSObject().apply { put("handled", enabled) }) }
+                .onFailure { invoke.reject("Android 无法设置后台同步。") }
         }
     }
 

@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod background;
 mod todos;
 pub(crate) use todos::{cached_todos, todos_action, watch_shared_todos, watch_todos};
 #[cfg(desktop)]
@@ -201,6 +203,11 @@ pub async fn lan_phone_pair(
     let mut current = state.phone.lock().unwrap();
     save(&storage(&app, PHONE_RECORD)?, &link)?;
     let display_name = link.display_name.clone();
+    #[cfg(target_os = "android")]
+    if let Ok(dir) = app.path().app_data_dir() {
+        background::clear(&dir);
+        todos::clear_cache(&app);
+    }
     *current = Some(link);
     Ok(PhoneStatus {
         paired: true,
@@ -257,6 +264,8 @@ pub async fn lan_phone_edit(
 pub fn lan_phone_forget(app: AppHandle, state: State<'_, LanState>) -> Result<(), SshError> {
     let mut current = state.phone.lock().unwrap();
     delete(&storage(&app, PHONE_RECORD)?)?;
+    #[cfg(target_os = "android")]
+    if let Ok(dir) = app.path().app_data_dir() { background::clear(&dir); }
     current.take();
     todos::clear_cache(&app);
     Ok(())
@@ -264,18 +273,34 @@ pub fn lan_phone_forget(app: AppHandle, state: State<'_, LanState>) -> Result<()
 
 #[tauri::command]
 pub async fn lan_phone_call(
+    app: AppHandle,
     state: State<'_, LanState>,
     request: Request,
 ) -> Result<Value, SshError> {
     let link = state.link()?;
-    let workspace = matches!(request, Request::Workspace | Request::SyncWorkspace { .. });
-    let (stream, mut response) = link.request(request).await?;
-    if workspace && response.get("mac").is_some() && !response["mac"].is_null() {
-        if let Ok(peer) = stream.get_ref().get_ref().0.peer_addr() {
-            response["mac"]["address"] = Value::String(peer.ip().to_string());
-        }
+    #[cfg(target_os = "android")]
+    let revision = matches!(request, Request::SyncWorkspace { .. }).then(background::begin_live);
+    let result = link.call(request).await?;
+    #[cfg(target_os = "android")]
+    if let Some(revision) = revision {
+        if let Ok(dir) = app.path().app_data_dir() { background::finish_live(&dir, revision); }
     }
-    Ok(response)
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+    Ok(result)
+}
+
+impl Link {
+    async fn call(&self, request: Request) -> Result<Value, SshError> {
+        let workspace = matches!(request, Request::Workspace | Request::SyncWorkspace { .. });
+        let (stream, mut response) = self.request(request).await?;
+        if workspace && response["mac"].is_object() {
+            if let Ok(peer) = stream.get_ref().get_ref().0.peer_addr() {
+                response["mac"]["address"] = Value::String(peer.ip().to_string());
+            }
+        }
+        Ok(response)
+    }
 }
 
 #[tauri::command]

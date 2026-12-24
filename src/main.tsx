@@ -37,7 +37,7 @@ import { createSharedSyncGuard, serializeSharedSpaces, stripActiveSpace, writePe
 import { TmuxInstallPanel } from "./tmux-install-panel";
 import { ShortcutSettings, shortcutAccelerator, shortcutBinding, shortcutText, useNavigationShortcuts, useShortcuts } from "./workbench-shortcuts";
 import { SessionHistory, type HistoryItem } from "./session-history";
-import { pollWhileVisible } from "./activity-state";
+import { usePhoneWorkspace } from "./phone-workspace";
 import { keepUnchanged } from "./polling-value";
 import { useHostWorkspace, usePublishPairedSpaces } from "./paired-workspace";
 import { SessionCloudBackground } from "./session-cloud-background";
@@ -295,17 +295,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const [portLink, setPortLink] = useState<{ machine: Profile; link: LoopbackLink; session?: string } | null>(null);
   const [openingPortLink, setOpeningPortLink] = useState(false);
   const [wideLayout, setWideLayout] = useState(wideWorkbench.matches);
-  const [landscapeAndroid, setLandscapeAndroid] = useState(() => androidClient && screen.width > screen.height);
-  useEffect(() => {
-    if (!androidClient) return;
-    const update = () => setLandscapeAndroid(screen.width > screen.height);
-    window.addEventListener("resize", update);
-    screen.orientation?.addEventListener("change", update);
-    return () => {
-      window.removeEventListener("resize", update);
-      screen.orientation?.removeEventListener("change", update);
-    };
-  }, []);
   const nearby = useNearbyMacs(androidClient);
   const [syncCandidate, setSyncCandidate] = useState("");
   const [macStatus, setMacStatus] = useState({ active: false, devices: 0 });
@@ -884,18 +873,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }, []);
 
 
-  useEffect(() => {
-    if (!syncPaired || !removalsReady) return;
-    const poll = () => {
-      if (document.visibilityState === "visible") void syncWorkspace().catch(() => {});
-    };
-    const stop = pollWhileVisible(poll, sessionRefreshInterval);
-    window.addEventListener("online", poll);
-    return () => {
-      stop();
-      window.removeEventListener("online", poll);
-    };
-  }, [syncPaired, removalsReady]);
+  const backgroundSync = usePhoneWorkspace<WorkspaceSync>(syncPaired, removalsReady, syncRevision.current,
+    sessionRefreshInterval, outgoingWorkspace, (snapshot) => {
+      if (!syncing.current) applyWorkspace(snapshot, syncRevision.current, false, true);
+    }, syncWorkspace);
 
   useEffect(() => {
     if (removalsReady && syncPaired && syncConnection === "online" &&
@@ -918,9 +899,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     return () => { alive = false; };
   }, []);
 
-  function syncWorkspace(replaceMac = false) {
-    if (syncing.current) return syncing.current;
-    const revision = syncRevision.current;
+  function outgoingWorkspace(replaceMac = false) {
     const pins = Object.values(currentPins.current).filter((pin) => (!replaceMac || pin.machineId !== "local") &&
       newerPin(pin, acknowledgedPins.current.get(sessionKey(pin)))).slice(0, 24);
     const sharedSpaces = sharedSpacesRef.current;
@@ -929,86 +908,95 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       : sharedSpaces;
     const publishedRemovals = (spacesForHost.sessionRemovals ?? []).filter((key) =>
       !replaceMac || !key.startsWith('["local",'));
-    const operation = invoke<WorkspaceSync>("lan_phone_call", {
-      request: { op: "sync_workspace", args: { workspace: { ...outgoingMetadata.current, pins, spaces: stripActiveSpace(spacesForHost), sessionRemovals: publishedRemovals } } },
-    }).then((snapshot) => {
-      if (revision !== syncRevision.current) return;
-      const reconnecting = macWasOffline.current;
-      macWasOffline.current = false;
-      if (snapshot.spaces) acknowledgedSpaceRevision.current = snapshot.spaces.updatedAt;
-      const sharedMac = snapshot.mac;
-      if (androidClient && sharedMac?.address && sharedMac.username && Array.isArray(sharedMac.sessions)) {
-        const previousMachine = currentMacProfile.current;
-        const previous = !replaceMac ? currentProfiles.current.find((item) => endpointId(item) === previousMachine) : undefined;
-        const profile = { host: sharedMac.address, port: previous?.port ?? "22",
-          username: sharedMac.username, name: syncDisplayName.current || previous?.name || sharedMac.name, syncMac: true };
-        const machineId = endpointId(profile);
-        const macSessions = sharedMac.sessions.map((session) => ({ ...session, machineId }));
-        if (!replaceMac && previousMachine && previousMachine !== machineId) {
-          remapSessionOutputs(previousMachine, machineId);
-          setProfiles((current) => current.filter((item) => endpointId(item) !== previousMachine));
-          setRecent((current) => {
-            const next = new Map<string, RecentSession>();
-            for (const item of current) {
-              const session = item.machineId === previousMachine ? { ...item, machineId } : item;
-              const key = sessionKey(session);
-              if (!next.has(key) || (next.get(key)?.lastOpenedAt ?? 0) < session.lastOpenedAt) next.set(key, session);
-            }
-            return [...next.values()].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
-          });
-          setDetails((current) => {
-            const next = { ...current };
-            for (const [key, detail] of Object.entries(current)) {
-              const [id, sessionId] = JSON.parse(key) as [string, string];
-              if (id !== previousMachine) continue;
-              next[sessionKey({ machineId, id: sessionId })] ??= detail;
-              delete next[key];
-            }
-            return next;
-          });
-          const { collapsedGroups, pinnedGroups, ...localSpaces } =
-            remapSharedSpaceMachine(sharedSpacesRef.current, previousMachine, machineId);
-          sharedSpacesRef.current = { ...localSpaces, collapsedGroups, pinnedGroups };
-          setSpaces(localSpaces);
-          setCollapsedGroups(collapsedGroups);
-          setPinnedGroups(pinnedGroups);
-          localStorage.setItem(collapsedGroupsKey, JSON.stringify(collapsedGroups));
-          localStorage.setItem(pinnedGroupsKey, JSON.stringify(pinnedGroups));
-          for (const [space, key] of lastSpaceSession.current) {
-            const [id, sessionId] = JSON.parse(key) as [string, string];
-            if (id === previousMachine) lastSpaceSession.current.set(space, sessionKey({ machineId, id: sessionId }));
-          }
+    return { ...outgoingMetadata.current, pins, spaces: stripActiveSpace(spacesForHost), sessionRemovals: publishedRemovals };
+  }
 
+  function applyWorkspace(snapshot: WorkspaceSync, revision: number, replaceMac: boolean, cached: boolean) {
+    const reconnecting = macWasOffline.current;
+    if (!cached) macWasOffline.current = false;
+    if (snapshot.spaces) acknowledgedSpaceRevision.current = snapshot.spaces.updatedAt;
+    const sharedMac = snapshot.mac;
+    if (androidClient && sharedMac?.address && sharedMac.username && Array.isArray(sharedMac.sessions)) {
+      const previousMachine = currentMacProfile.current;
+      const previous = !replaceMac ? currentProfiles.current.find((item) => endpointId(item) === previousMachine) : undefined;
+      const profile = { host: sharedMac.address, port: previous?.port ?? "22",
+        username: sharedMac.username, name: syncDisplayName.current || previous?.name || sharedMac.name, syncMac: true };
+      const machineId = endpointId(profile);
+      const macSessions = sharedMac.sessions.map((session) => ({ ...session, machineId }));
+      if (!replaceMac && previousMachine && previousMachine !== machineId) {
+        remapSessionOutputs(previousMachine, machineId);
+        setProfiles((current) => current.filter((item) => endpointId(item) !== previousMachine));
+        setRecent((current) => {
+          const next = new Map<string, RecentSession>();
+          for (const item of current) {
+            const session = item.machineId === previousMachine ? { ...item, machineId } : item;
+            const key = sessionKey(session);
+            if (!next.has(key) || (next.get(key)?.lastOpenedAt ?? 0) < session.lastOpenedAt) next.set(key, session);
+          }
+          return [...next.values()].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+        });
+        setDetails((current) => {
+          const next = { ...current };
+          for (const [key, detail] of Object.entries(current)) {
+            const [id, sessionId] = JSON.parse(key) as [string, string];
+            if (id !== previousMachine) continue;
+            next[sessionKey({ machineId, id: sessionId })] ??= detail;
+            delete next[key];
+          }
+          return next;
+        });
+        const { collapsedGroups, pinnedGroups, ...localSpaces } =
+          remapSharedSpaceMachine(sharedSpacesRef.current, previousMachine, machineId);
+        sharedSpacesRef.current = { ...localSpaces, collapsedGroups, pinnedGroups };
+        setSpaces(localSpaces);
+        setCollapsedGroups(collapsedGroups);
+        setPinnedGroups(pinnedGroups);
+        localStorage.setItem(collapsedGroupsKey, JSON.stringify(collapsedGroups));
+        localStorage.setItem(pinnedGroupsKey, JSON.stringify(pinnedGroups));
+        for (const [space, key] of lastSpaceSession.current) {
+          const [id, sessionId] = JSON.parse(key) as [string, string];
+          if (id === previousMachine) lastSpaceSession.current.set(space, sessionKey({ machineId, id: sessionId }));
         }
-        currentMacProfile.current = machineId;
-        setSyncMacProfileId(machineId);
-        setMacTerminalAccess(Boolean(sharedMac.terminalAccess));
-        if (sharedMac.terminalAccess && (reconnecting || !currentListings.current[machineId] || previousMachine !== machineId)) {
-          void macTerminal<SessionListing>("list", { backgroundActivity: true }).then((listing) => {
-            if (revision === syncRevision.current && currentMacProfile.current === machineId) updateListing(machineId, listing);
-          }).catch(() => {});
-        }
-        const phoneSpaces = snapshot.spaces ? remapSharedSpaceMachine(snapshot.spaces, "local", machineId) : undefined;
-        const sessionRemovals = snapshot.sessionRemovals?.map((key) => remapSessionKey(key, "local", machineId));
-        mergeMetadata({ ...snapshot, sessionRemovals, spaces: phoneSpaces, profiles: [...snapshot.profiles, profile] });
-        const removed = new Set(sharedSpacesRef.current.sessionRemovals);
-        setSharedMacSessions((current) => keepUnchanged(current, withoutRemovedSessions(macSessions, removed)));
-      } else {
-        const phoneSpaces = snapshot.spaces && androidClient && currentMacProfile.current
-          ? remapSharedSpaceMachine(snapshot.spaces, "local", currentMacProfile.current)
-          : snapshot.spaces;
-        const sessionRemovals = snapshot.sessionRemovals?.flatMap((key) => currentMacProfile.current
-          ? [remapSessionKey(key, "local", currentMacProfile.current)] : key.startsWith('["local",') ? [] : [key]);
-        mergeMetadata({ ...snapshot, sessionRemovals, spaces: phoneSpaces });
+
       }
-      const removed = new Set((sharedSpacesRef.current.sessionRemovals ?? [])
-        .map((key) => remapSessionKey(key, currentMacProfile.current, "local")));
-      setSyncedSessionData((current) => keepUnchanged(current, cleanSyncedSessions({
-        pendingLegacyRemovalKeys: Array.isArray(snapshot.sessionRemovals) ? undefined : current.pendingLegacyRemovalKeys,
-        details: snapshot.details ?? current.details,
-        sessionCatalog: snapshot.sessionCatalog ? { ...current.sessionCatalog, ...snapshot.sessionCatalog } : current.sessionCatalog,
-      }, removed)));
-      setSyncConnection("online");
+      currentMacProfile.current = machineId;
+      setSyncMacProfileId(machineId);
+      if (!cached) setMacTerminalAccess(Boolean(sharedMac.terminalAccess));
+      if (!cached && sharedMac.terminalAccess && (reconnecting || !currentListings.current[machineId] || previousMachine !== machineId)) {
+        void macTerminal<SessionListing>("list", { backgroundActivity: true }).then((listing) => {
+          if (revision === syncRevision.current && currentMacProfile.current === machineId) updateListing(machineId, listing);
+        }).catch(() => {});
+      }
+      const phoneSpaces = snapshot.spaces ? remapSharedSpaceMachine(snapshot.spaces, "local", machineId) : undefined;
+      const sessionRemovals = snapshot.sessionRemovals?.map((key) => remapSessionKey(key, "local", machineId));
+      mergeMetadata({ ...snapshot, sessionRemovals, spaces: phoneSpaces, profiles: [...snapshot.profiles, profile] });
+      const removed = new Set(sharedSpacesRef.current.sessionRemovals);
+      setSharedMacSessions((current) => keepUnchanged(current, withoutRemovedSessions(macSessions, removed)));
+    } else {
+      const phoneSpaces = snapshot.spaces && androidClient && currentMacProfile.current
+        ? remapSharedSpaceMachine(snapshot.spaces, "local", currentMacProfile.current)
+        : snapshot.spaces;
+      const sessionRemovals = snapshot.sessionRemovals?.flatMap((key) => currentMacProfile.current
+        ? [remapSessionKey(key, "local", currentMacProfile.current)] : key.startsWith('["local",') ? [] : [key]);
+      mergeMetadata({ ...snapshot, sessionRemovals, spaces: phoneSpaces });
+    }
+    const removed = new Set((sharedSpacesRef.current.sessionRemovals ?? [])
+      .map((key) => remapSessionKey(key, currentMacProfile.current, "local")));
+    setSyncedSessionData((current) => keepUnchanged(current, cleanSyncedSessions({
+      pendingLegacyRemovalKeys: Array.isArray(snapshot.sessionRemovals) ? undefined : current.pendingLegacyRemovalKeys,
+      details: snapshot.details ?? current.details,
+      sessionCatalog: snapshot.sessionCatalog ? { ...current.sessionCatalog, ...snapshot.sessionCatalog } : current.sessionCatalog,
+    }, removed)));
+    if (!cached) setSyncConnection("online");
+  }
+
+  function syncWorkspace(replaceMac = false) {
+    if (syncing.current) return syncing.current;
+    const revision = syncRevision.current;
+    const operation = invoke<WorkspaceSync>("lan_phone_call", {
+      request: { op: "sync_workspace", args: { workspace: outgoingWorkspace(replaceMac) } },
+    }).then((snapshot) => {
+      if (revision === syncRevision.current) applyWorkspace(snapshot, revision, replaceMac, false);
     }).catch((error) => {
       if (revision === syncRevision.current) {
         macWasOffline.current = true;
@@ -3450,7 +3438,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   return (
     <main ref={spaceSwipePanel} style={{ ...dimensions, ...overleafWorkspace.dimensions }} data-space-color={previewSpaceColor} className={"app" + (desktop.focused ? " focus-mode" : "") + (railMode ? " sidebar-rail" : sidebarHidden ? " sidebar-hidden" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (overleafMode ? " with-overleaf" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
       {desktop.overlay}
-      {!onOverview && <TodosIsland todo={todos} alignRight={hdAndroid && landscapeAndroid} leftRegion={withRightPanel ? workspacePanel : undefined} />}
+      {!mobileClient && !onOverview && <TodosIsland todo={todos} leftRegion={withRightPanel ? workspacePanel : undefined} />}
       {searchingSessions && <SessionSearch sessions={sessions} keyOf={sessionKey} titleOf={titleOf} contextOf={activityContext}
         summaryOf={(session) => [session.instruction, tiedInboxes[tiedByKey.get(sessionKey(session))?.id ?? ""]?.board?.members.find(({ id }) => id === session.id)?.doing]}
         close={() => setSearchingSessions(false)} select={(session) => { revealTiedMember(session); void run(() => selectSession(session)); }}
@@ -3467,7 +3455,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           else if (place.kind === "settings") setSettingsTab(place.key as SettingsPage);
           else if (place.key === "experiments") experiments.show();
           else if (place.key === "overleaf") overleaf.open();
-          else document.querySelector<HTMLElement>("button.todos-island")?.click();
+          else if (mobileClient || onOverview) {
+            focusSpace(overviewId);
+            requestAnimationFrame(() => document.querySelector(".ov-day")?.scrollIntoView({ block: "start" }));
+          } else document.querySelector<HTMLElement>("button.todos-island")?.click();
         }} />}
       {sidebarHidden && <button type="button" className="sidebar-edge-trigger" aria-label={uiText("显示侧栏", "Reveal sidebar")}
         onPointerEnter={sidebarReveal.approach} onPointerLeave={sidebarReveal.leave}
@@ -4262,7 +4253,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             : settingsTab === "shortcuts" ? <ShortcutSettings settings={shortcuts} change={setShortcuts} split={layoutSupported} />
             : settingsTab === "about" ? <AboutSettings />
             : mobileClient
-              ? <PhoneSync key={syncCandidate} initialAddress={syncCandidate} paired={syncPaired} state={syncConnection} savedAddress={syncAddress} displayName={syncDisplayName.current} edit={editPairedMac} terminalAccess={macTerminalAccess} manualAddress={androidClient} pair={pairPhone} forget={forgetPhone} refresh={syncWorkspace} android={androidUpdate} />
+              ? <PhoneSync background={backgroundSync} key={syncCandidate} initialAddress={syncCandidate} paired={syncPaired} state={syncConnection} savedAddress={syncAddress} displayName={syncDisplayName.current} edit={editPairedMac} terminalAccess={macTerminalAccess} manualAddress={androidClient} pair={pairPhone} forget={forgetPhone} refresh={syncWorkspace} android={androidUpdate} />
               : <MacSync initial={macStatus} onStatus={setMacStatus} />}
         </Dialog>
       )}

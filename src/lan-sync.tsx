@@ -1,3 +1,4 @@
+import { SwitchRow } from "./setting-controls";
 import { uiText } from "./ui-language";
 import { invoke } from "@tauri-apps/api/core";
 import { Download, PackageCheck, Upload, Copy, LoaderCircle, QrCode, RefreshCw, ScanLine, Smartphone, Unplug } from "lucide-react";
@@ -254,7 +255,8 @@ export function MacSync({ initial, onStatus }: { initial: HostStatus; onStatus: 
   );
 }
 
-export function PhoneSync({ paired, state, savedAddress, displayName, edit, terminalAccess, initialAddress, manualAddress, pair, forget, refresh, android }: {
+export function PhoneSync({ background, paired, state, savedAddress, displayName, edit, terminalAccess, initialAddress, manualAddress, pair, forget, refresh, android }: {
+  background?: { enabled?: boolean; configure: (value: boolean) => Promise<void> };
   paired: boolean;
   state: SyncConnection;
   savedAddress: string;
@@ -361,6 +363,12 @@ export function PhoneSync({ paired, state, savedAddress, displayName, edit, term
             {displayName && <strong>{displayName}</strong>}
             <code>{savedAddress || uiText("配对地址", "Paired address")}</code>
           </div>
+          {background && <>
+            <SwitchRow label={uiText("后台同步", "Background sync")} checked={background.enabled === true}
+              change={value => { if (!pending) void run(() => background.configure(value)); }} />
+            <p className="settings-note">{uiText("退到后台后自动同步工作区和 Todos。系统省电模式可能延迟更新。",
+              "Sync your workspace and Todos in the background. Battery saver may delay updates.")}</p>
+          </>}
           {manualAddress && terminalAccess === false && <p className="settings-note">{uiText("请用新版 Mac 的 Happiest 生成二维码，再扫码授权本机会话。", "Generate a QR code in the latest Happiest for Mac, then scan it to authorize local sessions.")}</p>}
           {android.update && (
             <section className="sync-update" aria-label={uiText("Happiest 更新", "Happiest update")}>

@@ -71,18 +71,25 @@
 }
 .mobile-workbench .plugin-card form > button { min-height: 42px; }
 
+.mobile-workbench {
+  --frame-top: calc(var(--mobile-top) + 4px);
+  --frame-side: 6px;
+  --frame-bottom: 6px;
+}
 .mobile-workbench .workspace, .mobile-workbench .detail-dialog.detail-terminal-overlay {
-  margin: calc(var(--mobile-top) + 4px) 6px 6px;
-  height: calc(100% - var(--mobile-top) - 10px);
+  margin: var(--frame-top) var(--frame-side) var(--frame-bottom);
+  height: calc(100% - var(--frame-top) - var(--frame-bottom));
   background: var(--canvas); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow);
 }
-/* Radii are reported in dp. Keep the outer curve independent of HD interface zoom. */
 .android-client {
-  --default-curve: calc((var(--panel-radius) + 6px) * var(--interface-scale, 1));
-  --corner-tl: clamp(6px, var(--device-tl, var(--default-curve)) / var(--interface-scale, 1) - 6px, 34px);
-  --corner-tr: clamp(6px, var(--device-tr, var(--default-curve)) / var(--interface-scale, 1) - 6px, 34px);
-  --corner-br: clamp(6px, var(--device-br, var(--default-curve)) / var(--interface-scale, 1) - 6px, 34px);
-  --corner-bl: clamp(6px, var(--device-bl, var(--default-curve)) / var(--interface-scale, 1) - 6px, 34px);
+  --top-gap: calc((var(--frame-side) + var(--frame-top)) / 2);
+  --bottom-gap: calc((var(--frame-side) + var(--frame-bottom)) / 2);
+  --top-default: calc((var(--panel-radius) + var(--top-gap)) * var(--interface-scale, 1));
+  --bottom-default: calc((var(--panel-radius) + var(--bottom-gap)) * var(--interface-scale, 1));
+  --corner-tl: clamp(6px, var(--device-tl, var(--top-default)) / var(--interface-scale, 1) - var(--top-gap), 34px);
+  --corner-tr: clamp(6px, var(--device-tr, var(--top-default)) / var(--interface-scale, 1) - var(--top-gap), 34px);
+  --corner-br: clamp(6px, var(--device-br, var(--bottom-default)) / var(--interface-scale, 1) - var(--bottom-gap), 34px);
+  --corner-bl: clamp(6px, var(--device-bl, var(--bottom-default)) / var(--interface-scale, 1) - var(--bottom-gap), 34px);
 }
 .android-client :is(.workspace, .detail-dialog.detail-terminal-overlay) {
   border-radius: var(--corner-tl) var(--corner-tr) var(--corner-br) var(--corner-bl);

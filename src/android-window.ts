@@ -25,11 +25,14 @@ export function useAndroidWindow(panel: RefObject<HTMLElement | null>, theme: st
       const background = surfaceColor(app);
       if (background === undefined) return;
       const request = ++revision;
-      void invoke<number[]>("android_system_bars", { background }).then(radii => {
-        if (request !== revision || !Array.isArray(radii)) return;
+      void invoke<{ radii: number[]; insets: number[] }>("android_system_bars", { background }).then(({ radii, insets }) => {
+        if (request !== revision) return;
+        // A circular arc fits the two inset edges best at their mean offset.
+        // Native padding is in dp. The CSS margins are applied after interface zoom.
         for (const [index, corner] of ["tl", "tr", "br", "bl"].entries()) {
           const key = "--device-" + corner;
-          const radius = radii[index];
+          const inset = (insets[index] + insets[(index + 1) % 4]) / 2;
+          const radius = radii[index] - inset;
           if (Number.isFinite(radius) && radius > 0) app.style.setProperty(key, radius + "px");
           else app.style.removeProperty(key);
         }

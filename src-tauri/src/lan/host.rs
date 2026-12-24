@@ -1136,6 +1136,32 @@ mod tests {
         assert_eq!(experiments, json!({"enabled": false, "records": []}));
         super::super::publish_todos(&state, board.clone());
         super::super::publish_todos(&state, crate::todos::SharedTodos { snapshot: None, ..board.clone() });
+        // A cold Android job has only its private data directory and the saved pairing.
+        {
+            use super::super::{background, protocol::Link, PHONE_RECORD};
+            let phone = tempfile::tempdir().unwrap();
+            let dir = phone.path();
+            let link = Link { addresses: vec![Ipv4Addr::LOCALHOST], port, certificate: cert.clone(),
+                token, manual_address: None, display_name: None };
+            super::super::save(&dir.join(PHONE_RECORD), &link).unwrap();
+            let mut pending = Metadata::default();
+            pending.machine_removals.insert("background@removed:22".into(), 100);
+            let older = background::begin_live();
+            background::exchange(dir, &link, Some(pending)).unwrap();
+            background::finish_live(dir, older);
+            background::sync(dir, || true).await.unwrap();
+            let snapshot = background::exchange(dir, &link, None).unwrap().unwrap();
+            assert_eq!(snapshot["mac"]["address"], "127.0.0.1");
+            assert_eq!(snapshot["machineRemovals"]["background@removed:22"], 100);
+            let cache: serde_json::Value = super::super::load(&dir.join("lan-todos.json")).unwrap();
+            assert_eq!(cache["board"], json!(board));
+            let other = Link { token: uuid::Uuid::new_v4(), ..link.clone() };
+            assert!(background::exchange(dir, &other, None).unwrap().is_none());
+            background::clear(dir);
+            let mut checks = 0;
+            background::sync(dir, || { checks += 1; checks < 3 }).await.unwrap();
+            assert!(background::exchange(dir, &link, None).unwrap().is_none());
+        }
         let send_todo = |writer_key| Request::SendSharedTodo {
             writer_key, today: "2026-12-08".into(), instruction: Some("调整下午的行程".into()),
         };
