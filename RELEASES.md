@@ -2,15 +2,16 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.3.19 — 2026-12-24
+## 0.3.19 — 2026-12-24 (synced)
 
 - Adapted the Android terminal and HD file overlay to device corner radii. The status bar follows the workspace background and Space tint, with contrasting system icons.
 - Android now uses Gemini for Antigravity's five-hour and weekly summaries. Missing or expired Gemini readings remain unknown. Other groups are available in details.
 - Passed repository rules, TypeScript, 55 Node tests and headless workspace, shortcut and Overleaf search checks. Tested quotas with fixture data. Installed the APK on an Android 15 ARM64 emulator, checked rounded and fallback layouts, and verified matching status bar and workspace pixels in light and dark themes. No physical device was used.
 - Verified the ad-hoc signed macOS debug app built with SDK 27.3 and its extracted ZIP. No personal signing identity was configured. Verified the ARM64 debug APK (dev.happiest.prototype, code 3019), ZIP integrity and the same v2 signing certificate as 0.3.18.
 - Files are `dist-mobile/releases/0.3.19/Happiest.app`, `dist-mobile/releases/0.3.19/Happiest-macOS.zip`, `dist-mobile/releases/0.3.19/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+- Git Sync rebuilt on this Mac 2026-12-24. Frontend build and rules, 55 JavaScript tests, the Python Tied bridge, exchange and tmux client tests and 122 Rust library tests passed. Released `dist-mobile/releases/0.3.19/Happiest.app` (ad-hoc and personal signatures verified) and `dist-mobile/releases/0.3.19/Happiest-Android-arm64.apk` (versionCode 3019, ARM64, retained upgrade signer).
 
-## 0.3.18 — 2026-12-22
+## 0.3.18 — 2026-12-22 (synced)
 
 - Fixed the Android HD inspector so files and previews cover the terminal while preserving sidebar width, terminal geometry and the active connection. The layout follows viewport width through rotations and split-screen changes.
 - The header arrow and Android Back now return directly from a session file preview to the terminal on HD. A folder button returns to the list. Hidden inspectors in other Spaces no longer consume Back. Phone navigation remains layered.
