@@ -1,6 +1,9 @@
-localStorage.clear();
 window.isTauri = true;
 const query = new URLSearchParams(location.search);
+const retained = query.has('keepSettings') ? ['happiest.android.terminalCorners','happiest.desktop.appearance']
+  .map(key => [key,localStorage.getItem(key)]) : [];
+localStorage.clear();
+for (const [key,value] of retained) if (value) localStorage.setItem(key,value);
 const layout = query.get('layout');
 if (query.has('vh') && query.get('vh') !== 'login') localStorage.setItem('happiest.veryHappy.enabled', '1');
 if (layout) localStorage.setItem('happiest.mobileLayout', JSON.stringify(layout));
