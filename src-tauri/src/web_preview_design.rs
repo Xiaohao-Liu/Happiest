@@ -24,7 +24,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Webview};
 use tokio::{sync::oneshot, time::timeout};
 
-use crate::{ssh::SshError, windows::is_workbench_window};
+use crate::{ssh::SshError, windows::{is_workbench_window, SessionOwnership, WindowManager}};
 
 const PAGE_SCRIPT: &str = concat!(
     include_str!("../../extensions/dia-browser/design-capture.js"),
@@ -69,16 +69,23 @@ pub fn remember_targets(app: &AppHandle, workbench: &str, targets: Value) -> Val
     let state = app.state::<PreviewDesign>();
     let mut windows = state.targets.lock().unwrap();
     windows.insert(workbench.to_owned(), targets);
+    combined_targets(&windows, workbench)
+}
+
+fn combined_targets(windows: &HashMap<String, Value>, preferred: &str) -> Value {
+    let mut labels: Vec<_> = windows.keys().collect();
+    labels.sort_unstable_by_key(|&label| (label.as_str() != preferred, label));
     let mut seen = std::collections::HashSet::new();
-    let ordered = windows.get(workbench).into_iter()
-        .chain(windows.iter().filter(|(label, _)| label.as_str() != workbench).map(|(_, value)| value));
-    Value::Array(ordered.filter_map(Value::as_array).flatten()
+    Value::Array(labels.into_iter().filter_map(|label| windows[label].as_array()).flatten()
         .filter(|item| item["key"].as_str().is_some_and(|key| seen.insert(key)))
         .cloned().collect())
 }
 
 pub fn forget_workbench(app: &AppHandle, label: &str) {
-    app.state::<PreviewDesign>().targets.lock().unwrap().remove(label);
+    let state = app.state::<PreviewDesign>();
+    state.targets.lock().unwrap().remove(label);
+    // Drop outstanding senders immediately when their workbench closes.
+    state.replies.lock().unwrap().retain(|_, reply| reply.owner != label);
 }
 
 fn native_error() -> SshError {
@@ -197,9 +204,22 @@ async fn snapshot(view: &Webview, rect: ViewRect) -> Result<Option<String>, SshE
     Ok(timeout(Duration::from_secs(5), recv).await.ok().and_then(Result::ok).flatten())
 }
 
-fn owner_workbench(app: &AppHandle, caller: &Webview) -> Result<String, SshError> {
-    if is_workbench_window(caller.label()) { return Ok(caller.label().to_owned()); }
-    crate::web_preview::focused_workbench(app).map(|window| window.label().to_owned()).ok_or_else(crate::web_preview::workbench_unavailable)
+// Window focus can change after the picker opens. Route to the live terminal
+// owner when possible, otherwise to a workbench that actually lists this key.
+fn delivery_owner(
+    targets: &HashMap<String, Value>,
+    ownership: &SessionOwnership,
+    target: &str,
+    live: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let eligible = |label: &str| is_workbench_window(label) && live(label) &&
+        targets.get(label).and_then(Value::as_array).is_some_and(|items|
+            items.iter().any(|item| item["key"].as_str() == Some(target)));
+    if let Some(pane) = ownership.owner_of(target).filter(|pane| eligible(&pane.window)) {
+        return Some(pane.window);
+    }
+    ownership.last_focused_workbench(targets.keys().map(String::as_str).filter(|label| eligible(label)))
+        .map(str::to_owned)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -252,14 +272,29 @@ pub async fn web_preview_design(
         }
         "source" => Ok(crate::web_preview::preview_source(&app, webview.label()).map(Value::String).unwrap_or_default()),
         "targets" => {
-            let owner = owner_workbench(&app, &webview).ok();
-            let targets = state.targets.lock().unwrap();
-            Ok(owner.and_then(|label| targets.get(&label).cloned()).or_else(|| targets.values().next().cloned()).unwrap_or(Value::Array(vec![])))
+            if is_workbench_window(webview.label()) {
+                return Ok(state.targets.lock().unwrap().get(webview.label()).cloned().unwrap_or_else(|| Value::Array(vec![])));
+            }
+            let preferred = crate::web_preview::focused_workbench(&app);
+            Ok(combined_targets(&state.targets.lock().unwrap(), preferred.as_ref().map_or("", |window| window.label())))
         }
         "send" | "copy" => {
             let batch = batch.ok_or("没有要发送的设计要求。")?;
             if serde_json::to_vec(&batch).map_or(true, |data| data.len() > MAX_BATCH_BYTES) { return Err("设计要求太大。".into()); }
-            let owner = owner_workbench(&app, &webview)?;
+            let owner = if is_workbench_window(webview.label()) {
+                webview.label().to_owned()
+            } else {
+                let target = batch["target"].as_str().ok_or("请选择目标会话。")?;
+                let views = app.webviews();
+                if !views.keys().any(|label| is_workbench_window(label)) {
+                    return Err(crate::web_preview::workbench_unavailable());
+                }
+                let manager = app.state::<WindowManager>();
+                let ownership = manager.ownership.lock().unwrap();
+                let targets = state.targets.lock().unwrap();
+                delivery_owner(&targets, &ownership, target, |label| views.contains_key(label))
+                    .ok_or("目标会话已不可用，请重新选择会话。")?
+            };
             let request = uuid::Uuid::new_v4().to_string();
             let (send, recv) = oneshot::channel();
             state.replies.lock().unwrap().insert(request.clone(), DeliveryReply { owner: owner.clone(), send });
@@ -340,7 +375,30 @@ pub async fn web_preview_design(
 
 #[cfg(test)]
 mod tests {
-    use super::ViewRect;
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn floating_notes_follow_the_selected_terminal_across_workbench_focus_changes() {
+        let mut ownership = SessionOwnership::default();
+        ownership.claim("shared", crate::windows::PaneRef { window: "main".into(), slot: 0 }, false);
+        ownership.focus_window("workbench-b");
+        let targets = HashMap::from([
+            ("main".to_owned(), json!([{"key":"shared"}, {"key":"only-main"}])),
+            ("workbench-b".to_owned(), json!([{"key":"shared","focused":true}, {"key":"only-b"}])),
+        ]);
+        assert_eq!(combined_targets(&targets, "workbench-b"), json!([
+            {"key":"shared","focused":true}, {"key":"only-b"}, {"key":"only-main"}
+        ]));
+        // A webview with child content remains live even if absent from webview_windows().
+        let live = ["main", "web-preview-content-main-id", "workbench-b", "web-preview-window-id"];
+        let route = |key| delivery_owner(&targets, &ownership, key, |label| live.contains(&label));
+        assert_eq!(route("shared").as_deref(), Some("main"));
+        assert_eq!(route("only-main").as_deref(), Some("main"));
+        assert_eq!(route("only-b").as_deref(), Some("workbench-b"));
+        assert_eq!(route("gone"), None);
+        assert_eq!(delivery_owner(&targets, &ownership, "only-main", |label| label != "main"), None);
+    }
 
     #[test]
     fn snapshot_rects_are_validated_and_clipped_to_the_view() {

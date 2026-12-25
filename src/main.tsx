@@ -51,7 +51,7 @@ import { SessionSearch } from "./session-search";
 import { EphemeralSessionHint, MachineRenameDialog, SessionEditDialog, SessionExitDialog } from "./session-dialogs";
 import { removeWorktree, useWorktreeDraft, WorktreeStatus, WorktreeTag, type WorktreeRemovalChoice } from "./worktree-ui";
 import { forgetReviews, InspectorTabs, ReviewButton, ReviewHost } from "./review-panel";
-import { stageApproval, readyRecipient, guardedAgyPaste } from "./tied-delivery";
+import { stageAttachedDraft, stageApproval, readyRecipient, guardedAgyPaste } from "./tied-delivery";
 import { autoCandidates, useTiedAuto } from "./tied-auto";
 import { otherTiedQueues, tiedApprovalQueue } from "./tied-queue";
 import { useTiedMemberRequests } from "./tied-spawn";
@@ -87,7 +87,7 @@ import { SidebarActivity } from "./sidebar-activity";
 import { ExperimentBoard, ExperimentToolbar, experimentStagedMessage } from "./experiments";
 import { briefing, type Coordination } from "./coordination";
 import { useDeliveryQueue, track, record } from "./work-log";
-import { stageExperimentReport, useExperiments } from "./experiments-controller";
+import { useExperiments } from "./experiments-controller";
 import { useSidebarReveal } from "./sidebar-reveal";
 import { useSidebarMaterial } from "./sidebar-material";
 import { RailActivityPopover, RailHoverCard, RailSessionTile, RailStatusIcon, type RailCardData, type RailCardState, type RailStatus, type RailTiedInfo } from "./sidebar-rail";
@@ -1991,7 +1991,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       await selectSession(target, undefined, undefined, false, true);
       const pane = paneBank.get(sessionSpace(sharedSpacesRef.current, key)).panes.find((item) => item.active.current?.sessionKey === key);
       if (pane) { typeInTerminal(pane); await pane.inputWait.current; }
-      const attachmentId = await track(key, text, "CLI", () => stageExperimentReport(() => pane?.active.current?.sessionKey === key ? pane.active.current : null, target.id, text));
+      const attachmentId = await track(key, text, "CLI", () => stageAttachedDraft(() => pane?.active.current?.sessionKey === key && !pane.browsing.current ? pane.active.current : null, target.id, text));
       setTerminalTip({ attachmentId, text: tip });
     }, true);
   }
@@ -4552,7 +4552,7 @@ if (nativeChrome && previewParams.has("preview-note")) {
   setUiLanguage(previewParams.get("preview-language") === "en" ? "en" : "zh");
   const theme = readPreference<"system" | "dark" | "light">(themeKey, "system");
   document.documentElement.dataset.theme = theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
-  root.render(<WebPreview url={windowPreviewUrl} standalone />);
+  root.render(<WebPreview url={windowPreviewUrl} storageKey={previewParams.get("preview-draft") ?? undefined} standalone />);
 } else {
   root.render(<App initialPreview={nativeChrome ? initialDockedPreview(previewParams) : undefined} />);
 }

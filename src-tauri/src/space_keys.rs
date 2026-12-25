@@ -14,7 +14,7 @@ use objc2::{
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType, NSWindow};
 use serde::Deserialize;
-use tauri::{AppHandle, Emitter, EventTarget, Manager, Webview, WebviewWindow};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, Webview, Window};
 
 use crate::{ssh::SshError, web_preview, windows::is_workbench_window};
 
@@ -114,7 +114,7 @@ pub fn child_has_focus(view: &Webview) -> bool {
     focused.load(Ordering::Relaxed)
 }
 
-fn preview_owns_focus(app: &AppHandle, window: &WebviewWindow) -> bool {
+fn preview_owns_focus(app: &AppHandle, window: &Window) -> bool {
     app.webviews().into_iter().any(|(label, view)| {
         web_preview::is_preview_child(&label)
             && view.window().label() == window.label()
@@ -165,7 +165,7 @@ pub fn handle(
         .cast::<std::ffi::c_void>()
         .cast_mut();
     let Some(source) = app
-        .webview_windows()
+        .windows()
         .into_values()
         .find(|view| view.ns_window().ok() == Some(pointer))
     else {

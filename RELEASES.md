@@ -2,6 +2,14 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.4.5 — 2026-12-26
+
+- Fixed standalone browser design delivery when a workbench contains child WebViews. Merge session choices across workbenches and route to the selected CLI owner. Keep annotation drafts when moving between windows and show native errors on failure.
+- Tied approvals and manual sends to attached terminals share a bounded retry policy. Retry only explicit refusals. Stop on an attachment change, read-only state or uncertain acknowledgement. Preserve drafts and leave Enter to the user.
+- Passed project rules, TypeScript, 78 Node tests, 130 default Rust tests and an additional isolated tmux PTY test. Checked capture privacy and headless preview workflows. Two hidden native windows exercised copy and send with a simulated workbench reply. No user CLI received test input. The full headless desktop, phone and HD suite passed on rerun after one timeout checking terminal focus following agent rotation.
+- Verified the ad-hoc Mac debug app and its extracted ZIP with SDK 27.3. Verified the ARM64 APK, package dev.happiest.prototype, code 4005 and v2 signer matching 0.4.4.
+- Local artifacts are `dist-mobile/releases/0.4.5/Happiest.app`, `dist-mobile/releases/0.4.5/Happiest-macOS.zip`, `dist-mobile/releases/0.4.5/Happiest-Android-arm64.apk` and `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.4.4 — 2026-12-25 (synced)
 
 - Added a cross-project memory review in Overview. The sidebar count and the pending list use the same records. Confirm, edit or reject a suggestion on the dashboard and see the next one in place. Filter by space, project, source or text.

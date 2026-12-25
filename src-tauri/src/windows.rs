@@ -119,7 +119,7 @@ impl SessionOwnership {
     }
 
     #[cfg(target_os = "macos")]
-    fn last_focused_workbench<'a>(&self, labels: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    pub(crate) fn last_focused_workbench<'a>(&self, labels: impl Iterator<Item = &'a str>) -> Option<&'a str> {
         labels.filter(|label| is_workbench_window(label))
             .max_by_key(|&label| (self.focus_rank(label), label == "main", label))
     }
@@ -326,8 +326,8 @@ impl WindowManager {
     #[cfg(target_os = "macos")]
     pub fn focused_workbench(
         &self,
-        windows: &HashMap<String, tauri::WebviewWindow>,
-    ) -> Option<tauri::WebviewWindow> {
+        windows: &HashMap<String, tauri::Window>,
+    ) -> Option<tauri::Window> {
         let ownership = self.ownership.lock().unwrap();
         let label = ownership.last_focused_workbench(windows.keys().map(String::as_str))?;
         windows.get(label).cloned()
