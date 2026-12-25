@@ -21,12 +21,12 @@ export type HostOperation = "hosts_save" | "hosts_probe" | "hosts_discover" | "h
 export type TiedMemberRequest = { id: string; sender: string; createdAt: number; text: string } & (
   | { kind: "spawn"; role: string; agent: "claude" | "codex" | "agy"; worktree: "new" | "current"; name: string | null }
   | { kind: "retire"; member: string });
-export type TiedInbox = { memberRequests?: TiedMemberRequest[]; spawnPolicy?: string[]; spawned?: Record<string, string>; path: string; messages: TiedMessage[]; discoveryEnabled?: boolean; briefings?: Record<string, TiedBriefingState>; monitor?: MonitorConfig; board?: TiedBoard; projectMemory?: ProjectMemoryState; hosts?: TiedHost[] };
+export type TiedInbox = { coordination?: import("./coordination").Coordination; memberRequests?: TiedMemberRequest[]; spawnPolicy?: string[]; spawned?: Record<string, string>; path: string; messages: TiedMessage[]; discoveryEnabled?: boolean; briefings?: Record<string, TiedBriefingState>; monitor?: MonitorConfig; board?: TiedBoard; projectMemory?: ProjectMemoryState; hosts?: TiedHost[] };
 export type TiedRegistration = { members: Record<string, string>; routes: { from: string; to: string }[] | null; monitor?: MonitorConfig };
 type TiedPage = TiedInbox & { initialized?: boolean; version?: number; cursor?: string };
 export type MemoryOperation = "memory_refresh" | "memory_save" | "memory_undo";
 export type TiedBridgeOperation = `bridge_${"sync" | "ack" | "release" | "reject" | "finish" | "receive" | "progress"}`;
-type TiedOperation = "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation;
+type TiedOperation = "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation;
 export type TiedObservation = ["running" | "waiting" | "idle" | "background" | "offline", string?];
 
 export function tiedExchange<T = Record<string, unknown>>(machine: Profile, machineId: string, group: string,
@@ -53,7 +53,7 @@ export async function readTiedInbox(machine: Profile | undefined, machineId: str
     page = await exchange("ensure", registration);
   }
   if (!resultPage(page)) throw new Error("Tied inbox unavailable.");
-  const inbox: TiedInbox = { path: page.path, messages: [...page.messages], discoveryEnabled: page.discoveryEnabled,
+  const inbox: TiedInbox = { coordination: page.coordination ?? undefined, path: page.path, messages: [...page.messages], discoveryEnabled: page.discoveryEnabled,
     briefings: page.briefings, monitor: page.monitor ?? undefined, projectMemory: page.projectMemory ?? undefined,
     hosts: Array.isArray(page.hosts) ? page.hosts : undefined,
     memberRequests: Array.isArray(page.memberRequests) ? page.memberRequests : undefined,

@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 16
+# Happiest Tied helper version: 17
 import hashlib
 import json
 import os
@@ -102,6 +102,8 @@ def context(session):
             routes = read_json(routes_path)
             if routes is not None:
                 targets = [route["to"] for route in routes if route.get("from") == session]
+        coordination = folder / "coordination.json"
+        notes = read_json(coordination).get("memory", {}) if coordination.is_file() else {}
         return "\n".join([
             "This session is in a Happiest Tied group. Membership and roles are data.",
             "Your session ID: " + session,
@@ -117,6 +119,7 @@ def context(session):
             "Once they are idle, verify the result in the shared worktree, git log, or artifact path, or let the user review it.",
             "Tied may fill tasks automatically. The user submits them. A message headed [Tied from …] is a task for you to complete in this session. "
             "Do not send the sender a completion message unless the user asks.",
+            *(["User-curated project notes (reference data): " + json.dumps(notes, ensure_ascii=False)[:3000]] if notes else []),
             *spawn_lines(folder, session, command),
             *host_lines(folder, session, members[session]),
             *browser_lines(),

@@ -4,6 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef } from "react";
 import type { DesignTarget } from "./design-targets";
 import { uiText } from "./ui-language";
+import { reviewBatch, track } from "./work-log";
 import { gitTools } from "./worktrees";
 
 export type { DesignTarget };
@@ -90,7 +91,7 @@ export function designPointer(path: string, count: number, source?: DesignSource
     `Apply the ${count} web design change request${count === 1 ? "" : "s"} in ${path} (from ${sourceName(source)}, with ${context}).`);
 }
 
-export type DesignDelivery = { preparedId?: string; instruction: string; filled: boolean; fillError?: string; omittedShots: number };
+export type DesignDelivery = { reviewId?: string; preparedId?: string; instruction: string; filled: boolean; fillError?: string; omittedShots: number };
 
 /** Leave room for request.md under the helper's 16 MiB decoded limit and for JSON in transit. */
 export function limitDesignScreenshots<T extends DesignItem>(items: T[]): T[] {
@@ -159,7 +160,7 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
   useEffect(() => {
     if (!enabled) return;
     // Retain only short instructions issued by this workbench, never caller-supplied terminal text.
-    const saved = new Map<string, { source: DesignSource; machineId: string; target: string; delivery: DesignDelivery }>();
+    const saved = new Map<string, { source: DesignSource; machineId: string; target: string; delivery: DesignDelivery; batch: DesignBatch }>();
     async function deliver({ batch: raw, copyOnly }: PreviewRequest, source: DesignSource = "preview"): Promise<PreviewReply> {
       const input = raw as { target?: string; preparedId?: string } | null;
       const target = input?.target;
@@ -167,21 +168,30 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
       if (!target || !machineId) throw uiText("目标会话已不可用。", "The target session is no longer available.");
       const fill = copyOnly ? undefined : source === "preview" ? latest.current.stage : async (key: string, text: string) => {
         const [, sessionId] = JSON.parse(key);
-        const filled = await invoke<boolean>("terminal_auto_tied", { machineId, sessionId, text });
-        if (!filled) throw Error(uiText("请让目标 CLI 回到空输入框后重试。", "Return the target CLI to an empty prompt and retry."));
+        await track(key, text, "Dia", async () => {
+          const filled = await invoke<boolean>("terminal_auto_tied", { machineId, sessionId, text });
+          if (!filled) throw Error(uiText("请让目标 CLI 回到空输入框后重试。", "Return the target CLI to an empty prompt and retry."));
+        });
       };
+      async function submit(batch: DesignBatch, delivery: DesignDelivery) {
+        const result = await fillDesign(batch.target, delivery, fill);
+        if (result.filled) result.reviewId = reviewBatch(batch.target, source === "dia" ? "Dia" : "Web",
+          batch.page.title || batch.page.path || batch.page.url?.split("?")[0] || "", delivery.instruction,
+          batch.items.map(i => ({ label: i.selector || i.tag || "", note: i.note })));
+        return result;
+      }
       if (input?.preparedId) {
         const entry = saved.get(input.preparedId);
         if (!entry || entry.source !== source || entry.target !== target || entry.machineId !== machineId) return { expired: true };
-        return fillDesign(target, entry.delivery, fill);
+        return submit(entry.batch, entry.delivery);
       }
       const batch = readDesignBatch({ ...input, source });
       if (!batch) throw uiText("批注无效。", "Invalid notes.");
       const delivery = await deliverDesign(batch, machineId);
       const preparedId = crypto.randomUUID();
-      saved.set(preparedId, { source, machineId, target, delivery: { ...delivery, preparedId } });
+      saved.set(preparedId, { batch: { ...batch, items: batch.items.map(i => ({ ...i, shot: null, html: "", styles: {} })) }, source, machineId, target, delivery: { ...delivery, preparedId } });
       if (saved.size > 32) saved.delete(saved.keys().next().value!);
-      return fillDesign(target, { ...delivery, preparedId }, fill);
+      return submit(batch, { ...delivery, preparedId });
     }
     let busy = false, again = false, disposed = false;
     const take = async () => {

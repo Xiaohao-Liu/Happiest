@@ -27,6 +27,8 @@ mod todos;
 mod todos_model;
 mod overview_brief;
 #[cfg(target_os = "macos")]
+mod autopilot;
+#[cfg(target_os = "macos")]
 mod skills;
 #[cfg(target_os = "macos")]
 mod trackpad;
@@ -1438,6 +1440,8 @@ pub fn run() {
             todos_model::todos_models,
             todos_model::todos_associate,
             overview_brief::overview_brief,
+            #[cfg(target_os = "macos")]
+            autopilot::autopilot_check,
             #[cfg(target_os = "macos")]
             skills::skills_action,
             lan::lan_mac_file_preview,

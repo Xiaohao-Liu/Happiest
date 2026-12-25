@@ -8,7 +8,7 @@ import { uiText as t } from "./ui-language";
 import { waitingLabel, type WaitingReason } from "./agent-attention";
 
 export type OverviewSession = TiedBoardSession & {
-  key: string; space: string; machine: string; agent: Agent; approval?: string; waitingReason?: WaitingReason;
+  key: string; machineId?: string; paired?: boolean; createdAt?: number | null; completionToken?: string; space: string; machine: string; agent: Agent; approval?: string; waitingReason?: WaitingReason;
 };
 export type OverviewSource = {
   spaces: Space[]; sessions: () => OverviewSession[]; ties: TiedGroup[];

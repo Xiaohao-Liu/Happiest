@@ -4,6 +4,10 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { gitTools } from "./worktrees";
 import { invoke } from "./native";
 import { overleaf, type OverleafBinding } from "./overleaf-controller";
+import { Fragment } from "react";
+import { NoteAcceptance } from "./note-acceptance";
+import { reviewBatch } from "./work-log";
+import { sessionKey } from "./machines";
 import { Marks } from "./overleaf-pdf-marks";
 import { pdfInstructions, replaceNote, type NoteBook, type PdfNote } from "./overleaf-pdf-notes";
 import { useSpaceVisibility } from "./retained-space";
@@ -175,7 +179,9 @@ export function PdfDesign({ options, pdf, revision, current, children, reveal }:
         hint(t("已复制 Agent 指令", "Agent instructions copied"));
       } else {
         await stage(text);
-        for (const item of batch) item.staged = true;
+        const receipt = reviewBatch(sessionKey({ machineId: "local", id: session }), "Overleaf", binding.name + " · " + binding.project, text,
+          batch.map(n => ({ label: "p." + n.page + " · " + (n.source || n.quote.slice(0, 160)), note: n.message })));
+        batch.forEach((item,index) => { item.staged = true; item.review = receipt ? { batch: receipt, index } : undefined; });
         setList(false);
         hint(t("已填入当前终端，按回车提交", "Ready in the terminal. Press Enter to submit."));
       }
@@ -219,11 +225,11 @@ export function PdfDesign({ options, pdf, revision, current, children, reveal }:
         <button type="button" className="icon-button" aria-label={close} onClick={() => setList(false)}><X /></button></header>
       {error && <div role="alert">{error}</div>}
       {!notes.length && <small>{guide(mode)}</small>}
-      {notes.map((item, i) => <button type="button" key={item.id} disabled={busy} onClick={() => edit({ ...item })}>
+      {notes.map((item, i) => <Fragment key={item.id}><button type="button" disabled={busy} onClick={() => edit({ ...item })}>
         <small>{i + 1} · {pageLabel(item)} · {tool(item.mode)}{item.revision !== valid && " · " + old}
           {item.staged && t(" · 已填入", " · Staged")}</small>
         <span>{item.message}</span>
-      </button>)}
+      </button>{item.staged && item.review && <NoteAcceptance reference={item.review} note={item.message} />}</Fragment>)}
     </div>}
     {mode && draft && <div className="pdf-design-editor overleaf-pdf-float"
       onKeyDown={event => {

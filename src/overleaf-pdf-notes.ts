@@ -2,7 +2,7 @@
 export type Box = { x: number; y: number; width: number; height: number };
 export type PdfNote = {
   id: string; revision: string; page: number; mode: "text" | "area"; boxes: Box[];
-  quote: string; message: string; source?: string; staged?: boolean; crop?: string; attach?: boolean;
+  quote: string; message: string; source?: string; staged?: boolean; review?: import("./note-acceptance").ReviewRef; crop?: string; attach?: boolean;
 };
 export type NoteBook = { notes: PdfNote[]; draft?: PdfNote; mode?: PdfNote["mode"]; busy?: boolean };
 const unit = (n: number) => Math.max(0, Math.min(1, n));

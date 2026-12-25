@@ -1,3 +1,4 @@
+import { track } from "./work-log";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePhoneTodos, type TodosPhoneLink, type SharedTodos } from "./todos-phone";
@@ -165,14 +166,15 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
     return () => { live = false; void invoke("todos_unwatch", { id }).catch(() => {}); };
   }, [Boolean(phone), settings.enabled, source, paired, canRead, reconnect]);
 
-  async function act(label: "install" | "request", run: () => Promise<unknown>) {
+  async function act(label: "install" | "request", run: () => Promise<unknown>, instruction?: string) {
     if (work.current) return false;
     work.current = true;
     setWorking(label);
     setFailure("");
     setNotice("");
     try {
-      await run();
+      if (label === "request") await track(settings.writer, instruction || "Todos · " + todosLocalDate(new Date()), "Todos", run, "confirmed");
+      else await run();
       setNotice(label === "request" ? uiText("已发送更新指令。", "Update requested.") : uiText("写入命令已就绪。", "Writer command is ready."));
       return true;
     } catch (cause) {
@@ -202,11 +204,11 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
     if (phone) {
       return act("request", () => invoke("lan_phone_call", { request: {
         op: "send_shared_todo", args: { writerKey: settings.writer, today, instruction },
-      } }));
+      } }), instruction);
     }
     if (!writer) return;
     const action: WriteAction = { kind: "requestUpdate", sessionId: writer.id, today, instruction };
-    return act("request", () => invoke("todos_action", { machineId: writer.machineId, paired, action }));
+    return act("request", () => invoke("todos_action", { machineId: writer.machineId, paired, action }), instruction);
   };
   const scheduleRef = useRef({ updateReason, writerKey: writer?.key, requestUpdate, working });
   scheduleRef.current = { updateReason, writerKey: writer?.key, requestUpdate, working };

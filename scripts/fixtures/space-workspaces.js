@@ -303,7 +303,25 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return {summary:'移动端与论文修订都已进入复核阶段，地图搜索仍待确认范围。',next:'先确认搜索范围，再安排弱网重连测试。'};
     }
     if (cmd === 'todos_models') return {codex: 'missing', claude: 'missing'};
+    if (cmd === 'autopilot_check') return {status:'ok', summary:'Checked fixture group'};
     if (cmd === 'tied_exchange') {
+      if (args.operation === 'coordinate' && overviewData[args.group]) {
+        const g = overviewData[args.group];
+        const data = g.coordination ?? {revision:0, marks:{}, proposal:{}, history:[], memory:{}, workflow:{mode:'free',steps:[],index:0}};
+        const p = args.payload;
+        if (p.kind === 'generate') data.proposal = {at:Date.now()/1000,draft:{mode:'sequence', index:0, steps:
+          g.board.members.map((m,i)=>({member:m.id,text:i?'核对输出并记录验收证据':'实现调整并补充测试',gate:!!i}))}};
+        else if (p.kind === 'mark') data.marks[p.key] = p.until;
+        else {
+          if (data.revision !== p.revision) throw Error('Conflict');
+          data.revision++;
+          if (p.workflow) data.workflow=p.workflow;
+          if (p.memory) data.memory=p.memory;
+          if (p.kind==='advance') data.workflow.index++;
+        }
+        g.coordination=data;
+        return structuredClone(data);
+      }
       const state = f.tiedPolicy ??= {};
       if (args.operation === 'spawn_policy') {
         await new Promise((resolve) => setTimeout(resolve, 400));

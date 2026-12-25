@@ -1,3 +1,10 @@
+import { Workflow, Send, ListChecks } from "lucide-react";
+import { Board } from "./workflow";
+import { checks, useAutopilot } from "./autopilot";
+import { Acceptance, Outbox } from "./dispatch";
+import { type Controls } from "./coordination";
+import { DecisionActions, decisionTokens, decisionKey, markOf, useDecisionMarks, type Decision } from "./decisions";
+import "./coordination.css";
 import { OverviewIcon } from "./overview-icon";
 import { Server, Maximize2, Activity, ArrowLeft, ArrowUpRight, CalendarDays, CalendarPlus, CheckCheck, ChevronDown, ChevronRight, CircleAlert,
   CircleCheck, CircleDashed, Inbox, Layers, ListFilter, Search, Settings2, X } from "lucide-react";
@@ -28,14 +35,15 @@ export function OverviewButton({ active, selected, select }: { active: boolean; 
     }}><OverviewIcon /></button>;
 }
 
-type View = "all" | Metric;
+type View = "all" | "board" | "outbox" | "accept" | Metric;
 type Options = OverviewSource & {
+  controls: Controls;
   resources: Resources; active: boolean; focus?: () => void; refresh: Refresh;
   visible: boolean; rail: boolean; compact: boolean; native: boolean;
   todo: TodosController; open: (key: string) => void; group: (id: string, tab?: "inbox") => void;
   settings: () => void; back: () => void;
 };
-type Actions = Pick<Options, "open" | "group"> & { now: number; ignore: (id: string) => void; plan?: (title: string, text: string) => void };
+type Actions = Pick<Options, "open" | "group"> & { workflow: (id: string) => void; now: number; ignore: (id: string) => void; plan?: (title: string, text: string) => void };
 
 function PlanButton({ title, text, plan }: { title: string; text: string; plan: Actions["plan"] }) {
   const label = t("带入 Todos 草稿", "Add to Todos draft");
@@ -96,6 +104,7 @@ function Project({ project: p, actions, expanded, toggle }: {
         </div>;
       })}
       <footer>
+        <button onClick={() => actions.workflow(p.id)}><Workflow />{t("工作流", "Workflow")}</button>
         <button onClick={() => actions.group(p.id)}><Settings2 />{settings}</button>
         {!!p.pending && <button onClick={() => actions.group(p.id, "inbox")}><Inbox />{p.pending}</button>}
         {actions.plan && <button onClick={() => actions.plan!(p.name, p.line || "")}><CalendarPlus />{t("带入计划草稿", "Draft plan")}</button>}
@@ -106,9 +115,14 @@ function Project({ project: p, actions, expanded, toggle }: {
 
 export function useOverview(options: Options) {
   const refreshLimits = useRef<(() => Promise<void>) | null>(null);
-  const { ignored, ignore, restore, notice } = useIgnoredTasks();
+  useAutopilot(options);
+  const local = useDecisionMarks();
+  const pilots = checks.useRows();
+  const { ignored, ignore, restore, notice } = useIgnoredTasks(options);
+  const { controls } = options;
   const [digest, setDigest] = useState<Digest>({ provider: "codex" });
   const [view, setView] = useState<View>("all");
+  const [projectId, setProjectId] = useState("");
   const [scope, setScope] = useState("");
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string>();
@@ -120,11 +134,14 @@ export function useOverview(options: Options) {
   const layout = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (layout.current) layout.current.scrollTop = 0;
-  }, [view, scope, query]);
+    const tab = layout.current?.parentElement?.querySelector<HTMLElement>(".ov-tab-scroll [aria-pressed=true]");
+    if (tab) tab.parentElement!.scrollLeft = tab.offsetLeft - (tab.parentElement!.clientWidth - tab.offsetWidth) / 2;
+  }, [view, scope, query, options.visible]);
   if (!options.visible) return {};
   const { spaces, todo, group, open, compact, rail, back } = options;
   const { groups, members } = collectOverview(options, now, ignored);
-  const actions: Actions = { open, group, now, ignore, plan: todo.settings.enabled ?
+  function workflow(id: string) { setProjectId(id); choose("board"); }
+  const actions: Actions = { open, group, now, ignore, workflow, plan: todo.settings.enabled ?
     (title, text) => composer.fill?.(planInstruction(title, text)) : undefined };
   const activeScope = spaces.find(s => s.id === scope);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/);
@@ -141,19 +158,30 @@ export function useOverview(options: Options) {
   const working = visible.filter(m => m.running);
   const tasks = projects.flatMap(g => g.todo.map(card => ({ g, card })));
   const completed = projects.flatMap(g => g.done.map(card => ({ g, card }))).sort((a, b) => b.card.last - a.card.last);
-  const attention = [
-    ...projects.filter(g => g.pending).map(g => ({ key: g.id, label: t("Tied 收件箱", "Tied inbox"), name: g.name,
+  const decisions: Decision[] = [
+    ...projects.filter(g => g.pending).map(g => ({ key: g.id, project: g, groupId: g.id, token: decisionTokens(g, options), label: t("Tied 收件箱", "Tied inbox"), name: g.name,
       text: t(g.pending + " 条请求待审批", g.pending + " requests to review"), click: () => group(g.id, "inbox") })),
-    ...visible.filter(m => m.issue).map(m => ({ key: m.session.key, label: m.issue,
+    ...visible.filter(m => m.issue).map(m => ({ key: m.session.key, member: m, groupId: m.group?.id, token: decisionKey(m), label: m.issue,
       name: [m.group?.external?.name || m.group?.tags[0] || m.spaceName, m.role || m.session.title].filter(Boolean).join(" · "),
       text: m.detail || m.session.title, click: () => open(m.session.key) })),
   ];
+  const mark = (item: Decision) => markOf(item, options, local);
+  const hidden = decisions.filter(a => mark(a) === -2 || mark(a) > now);
+  const attention = decisions.filter(a => !hidden.includes(a));
+  const gates = projects.filter(p => {
+    const flow = options.inboxes[p.id]?.coordination?.workflow;
+    return flow?.steps[flow.index]?.gate;
+  });
+  const alerts = pilots.filter(check => projects.some(p => p.id === check.id) && check.history[0] && check.history[0].status !== "ok");
   const views = [
     { key: "all", name: t("工作概览", "Overview"), icon: OverviewIcon, count: null },
     { key: "attention", name: t("等我处理", "Needs me"), icon: Inbox, count: attention.length },
     { key: "working", name: t("运行中", "Running"), icon: Activity, count: working.length },
     { key: "open", name: t("项目待做", "Open tasks"), icon: CircleDashed, count: tasks.length },
     { key: "finished", name: t("最近完成", "Recently done"), icon: CheckCheck, count: completed.length },
+    { key: "board", name: t("协作看板", "Workflows"), icon: Workflow, count: projects.length },
+    { key: "outbox", name: t("指令投递", "Deliveries"), icon: Send, count: null },
+    { key: "accept", name: t("设计验收", "Acceptance"), icon: ListChecks, count: null },
   ] as const;
   const title = views.find(v => v.key === view)!.name;
   const counts = spaces.filter(s => s.id !== archiveSpace).map(s => {
@@ -162,6 +190,7 @@ export function useOverview(options: Options) {
   });
   const choose = (next: View) => {
     if (next === view && layout.current) layout.current.scrollTop = 0;
+    if (next !== "board") setProjectId("");
     setView(next);
     setExpanded(undefined);
   };
@@ -221,28 +250,40 @@ export function useOverview(options: Options) {
         <button className="icon-button" aria-label={t("关闭搜索", "Close search")} onClick={() => { setShowSearch(false); setQuery(""); }}><X /></button></div> :
         <button className="icon-button" title={search} aria-label={search} onClick={() => setShowSearch(true)}><Search /></button>}
     </header>
-    {compact && <nav className="ov-tabs">{viewButtons}<label><ListFilter /><select aria-label={t("按空间筛选", "Filter by space")}
+    {compact && <nav className="ov-tabs"><div className="ov-tab-scroll">{viewButtons}</div><label><ListFilter /><select aria-label={t("按空间筛选", "Filter by space")}
       value={activeScope?.id ?? ""} onChange={e => setScope(e.target.value)}><option value="">{t("全部空间", "All spaces")}</option>
       {counts.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label></nav>}
     <div className="ov-layout" ref={layout}>
       <div className="ov-feed" key={JSON.stringify([view, scope, query])}>
+        {view === "board" && <Board initialId={projectId} projects={projects} fleet={members} controls={controls} inboxes={options.inboxes} settings={group} />}
+        {view === "outbox" && <Outbox members={visible} controls={controls} open={open} />}
+        {view === "accept" && <Acceptance members={members} controls={controls} open={open} />}
         {overview && !!(visible.length || projects.length) && <>
           <Metrics projects={projects} working={working.length} attention={attention.length} open={tasks.length}
             dates={completed.map(({ card }) => card.last)} now={now} choose={choose} reveal={reveal} />
           <BriefPanel scope={activeScope?.id || ""} projects={projects} active={options.active} desktop={!todo.shared} searching={!!query}
             digest={digest} change={setDigest} plan={actions.plan} />
         </>}
+        {overview && !!(gates.length || alerts.length) && <section className="co">
+          <h3><Workflow />{t("协作提醒", "Workflow alerts")}</h3>
+          {gates.map(g => <button key={g.id} onClick={() => workflow(g.id)}>{g.name} · {t("待验收", "Verify")}</button>)}
+          {alerts.map(c => <button key={c.id} onClick={() => workflow(c.id)}>Autopilot · {projects.find(g => g.id === c.id)?.name} · {c.history[0].summary}</button>)}
+        </section>}
         {(overview && !!attention.length || view === "attention") && <section className="ov-attention">
           <h3><Inbox />{t("等我处理", "Needs me")}<small>{attention.length}</small></h3>
-          {attention.slice(0, overview ? 3 : undefined).map(a => <div className="ov-alert" key={a.key}>
+          {attention.slice(0, overview ? 3 : undefined).map(a => <div key={a.key}><div className="ov-alert">
             <button onClick={a.click}><CircleAlert /><span><strong>{a.text}</strong><small>{a.name} · {a.label}</small></span><ArrowUpRight /></button>
             <PlanButton plan={actions.plan} title={a.name} text={a.text} />
-          </div>)}
+          </div>
+          <DecisionActions item={a} until={mark(a)} controls={controls} now={now} /></div>)}
+          {controls.error && <p role="alert">{controls.error}</p>}
+          {view === "attention" && !!hidden.length && <details><summary>{t("稍后与归档", "Snoozed and archived")} · {hidden.length}</summary>
+            {hidden.map(a => <DecisionActions key={a.key} item={a} until={mark(a)} controls={controls} now={now} restore />)}</details>}
           {overview && attention.length > 3 && <button className="text-button" onClick={() => choose("attention")}>{t("查看全部", "Show all")} {attention.length}</button>}
           {!attention.length && <p>{t("当前没有待处理事项。", "Nothing needs your input.")}</p>}
         </section>}
         {overview && !!projects.length && <section>
-          <h3><Layers />{t("项目进展", "Project updates")}<small>{projects.length}</small></h3>
+          <h3><Layers />{t("项目进展", "Project updates")}<small>{projects.length}</small><button className="co-link" onClick={() => choose("board")}><Workflow />{t("工作流", "Workflows")}</button></h3>
           <div className="ov-projects">{projects.map(p => <Project key={p.id} project={p} actions={actions} expanded={expanded === p.id}
             toggle={() => setExpanded(expanded === p.id ? undefined : p.id)} />)}</div>
         </section>}

@@ -490,7 +490,7 @@ async fn serve(
 impl HostShared {
     async fn tied_settings(&self, group: &str, operation: &str, mut payload: serde_json::Value) -> Reply {
         if !matches!(operation, "read" | "ensure" | "setup" | "disable" | "hosts_save" | "hosts_probe" |
-            "hosts_discover" | "hosts_registered" | "hosts_trust" | "memory_refresh" | "memory_save" | "memory_undo") {
+            "hosts_discover" | "hosts_registered" | "hosts_trust" | "memory_refresh" | "memory_save" | "memory_undo" | "coordinate") {
             return Err("无效的 Tied 设置操作。".into());
         }
         let machine_id = {

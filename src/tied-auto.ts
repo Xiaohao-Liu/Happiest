@@ -1,17 +1,25 @@
 import { useEffect, useRef } from "react";
-import type { TiedMessage } from "./tied-exchange";
+import type { TiedInbox, TiedMessage } from "./tied-exchange";
 import type { TiedGroup } from "./tied-sessions";
 import { bridgeRiskParts } from "./tied-bridge-risk";
 
 type Candidate = { group: TiedGroup; message: TiedMessage };
 
-export function autoCandidates(groups: TiedGroup[], requests: (group: TiedGroup) => TiedMessage[]) {
+export function autoCandidates(groups: TiedGroup[], requests: (group: TiedGroup) => TiedMessage[], inboxes?: Record<string, TiedInbox>) {
   const enabled = groups.filter((group) => group.autoMode !== false);
   const candidates: Candidate[] = [];
   for (const group of enabled) {
     for (const message of requests(group)) {
       const bridge = message.bridge;
       if (message.receipt || bridge?.blocked) continue;
+      const destination = bridge?.targetGroup ?? group.id;
+      const flow = inboxes?.[destination]?.coordination?.workflow;
+      // Only the current assignee may receive automatic fills in a guided group.
+      // A gate pauses automatic delivery. Explicit approvals keep their normal checks.
+      if (flow && flow.mode !== "free") {
+        const step = flow.steps[flow.index];
+        if (!step || step.gate || message.target !== step.member) continue;
+      }
       if (bridge && (!enabled.some(({ id }) => id === bridge.targetGroup)
         || bridgeRiskParts(message.text).length)) continue;
       candidates.push({ group, message });
