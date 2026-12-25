@@ -2,7 +2,7 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
-## 0.4.1 — 2026-12-25
+## 0.4.1 — 2026-12-25 (synced)
 
 - Added optional local memory and Hindsight v1 sync on Mac and Android. Personal preferences, project decisions, Tied group rules and Agent experience have separate scopes. Link projects and directories explicitly to share across machines.
 - Added recent decisions, memory search, source and usage history, review, pinning, expiry, conflict replacement, cross-project recommendations and member transfers. Monitor evidence, design verdicts and Autopilot findings can be reviewed before use.
@@ -10,8 +10,9 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Passed rules, TypeScript, 70 Node tests, 125 Rust tests (28 ignored), 13 Python integration tests, shortcuts and headless desktop, phone and HD flows. Checked HTTP on loopback, simulated two clients and used fixture model output. No live Hindsight service, external model or physical phone was used.
 - Verified ad-hoc signatures for the Mac debug app and extracted ZIP. Verified Android ARM64 package dev.happiest.prototype, version code 4001, archive integrity and matching v2 signer from 0.4.0.
 - Files are `dist-mobile/releases/0.4.1/Happiest.app`, `dist-mobile/releases/0.4.1/Happiest-macOS.zip`, `dist-mobile/releases/0.4.1/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+- Git Sync rebuilt on this Mac 2026-12-25. Frontend build and rules, 70 JavaScript tests, the Python Tied bridge, exchange and tmux client tests and 125 Rust library tests passed. Released `dist-mobile/releases/0.4.1/Happiest.app` (ad-hoc and personal signatures verified) and `dist-mobile/releases/0.4.1/Happiest-Android-arm64.apk` (versionCode 4001, ARM64, retained upgrade signer).
 
-## 0.4.0 — 2026-12-25
+## 0.4.0 — 2026-12-25 (synced)
 
 - Added a Tied group board and list, decision actions, reminders and shared project notes. Request an editable workflow from Monitor, choose a lead or sequence, then advance, verify or return a step. Guided groups limit automatic fills to the current assignee and pause at review gates.
 - Added quota and load suggestions, a local delivery log and an idle queue with guarded terminal input. Added item-level design review for web, Dia and Overleaf with selective rework.
@@ -20,7 +21,7 @@ Newest first. Dev agents add an entry for each packaged version; Git Sync publis
 - Verified the macOS debug app and extracted ZIP with ad-hoc signatures. Verified the ARM64 APK (dev.happiest.prototype, code 4000), archive integrity and matching v2 signer from 0.3.21.
 - Files are `dist-mobile/releases/0.4.0/Happiest.app`, `dist-mobile/releases/0.4.0/Happiest-macOS.zip`, `dist-mobile/releases/0.4.0/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
 
-## 0.3.21 — 2026-12-25
+## 0.3.21 — 2026-12-25 (synced)
 
 - Android now offers automatic terminal corners and a custom 0–36 dp slider with live preview. Manual corners also apply to HD file overlays and retain their physical size across HD zoom levels.
 - Added Android session density settings. Comfortable Tied member rows use 44 px. Compact mode reduces inactive groups to 36 px per member, preserves status summaries for the active group and places machine information alongside ordinary session titles.
