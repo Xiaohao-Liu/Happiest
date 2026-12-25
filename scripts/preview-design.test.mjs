@@ -95,7 +95,7 @@ const item = (note, shot = "data:image/png;base64,AAAA") => ({ uid: "u-" + note,
 
 test("the unsent list is saved per preview tab, keeps requests when screenshots do not fit, and old tabs are pruned", () => {
   const storage = memoryStorage();
-  preview.saveDesign(storage, "tab-1", [item("one"), item("two")], 1000);
+  assert.equal(preview.saveDesign(storage, "tab-1", [item("one"), item("two")], 1000), true);
   const restored = preview.readSavedDesign(storage, "tab-1", 2000);
   assert.deepEqual(restored.map(({ note, shot, selector }) => [note, shot, selector]), [["one", "data:image/png;base64,AAAA", "#one"], ["two", "data:image/png;base64,AAAA", "#two"]]);
   assert.ok(restored.every(({ uid }) => typeof uid === "string" && uid.length > 8));
@@ -103,7 +103,7 @@ test("the unsent list is saved per preview tab, keeps requests when screenshots 
   assert.equal(storage.data.size, 0, "an empty list removes the entry");
 
   const small = memoryStorage(400);
-  preview.saveDesign(small, "tab-2", [item("kept", "data:image/png;base64," + "A".repeat(600))], 1000);
+  assert.equal(preview.saveDesign(small, "tab-2", [item("kept", "data:image/png;base64," + "A".repeat(600))], 1000), false, "partial drafts cannot move to another window");
   assert.deepEqual(preview.readSavedDesign(small, "tab-2", 1000).map(({ note, shot }) => [note, shot]), [["kept", null]]);
 
   const old = memoryStorage();

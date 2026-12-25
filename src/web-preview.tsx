@@ -22,10 +22,10 @@ export type WebPreviewSource = {
   forward?: { id: string; name: string | null; remotePort: number };
 };
 export type OpenWebLink = (url: string, destination: WebDestination, source: WebPreviewSource) => Promise<void>;
-export type FloatingPreview = { label: string; url: string; source?: WebPreviewSource; minimized: boolean };
+export type FloatingPreview = { label: string; draftKey?: string; url: string; source?: WebPreviewSource; minimized: boolean };
 
-export function openWebPreviewWindow(url: string, source?: WebPreviewSource, id?: string) {
-  return invoke<FloatingPreview>("open_web_preview_window", { url, id, source, language: getUiLanguage() });
+export function openWebPreviewWindow(url: string, source?: WebPreviewSource, id?: string, draftKey?: string) {
+  return invoke<FloatingPreview>("open_web_preview_window", { url, id, source, draftKey, language: getUiLanguage() });
 }
 
 export function usePreviewEvents<T>(event: string, callback: (payload: T) => void, enabled = true) {
@@ -320,7 +320,8 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
 
   async function act(action: "back" | "forward" | "dia" | "refresh" | "download" | "window" | "dock" | "browser" | "close" | "minimize" | "pin" | "unpin") {
     if (busy) return;
-    if (["back", "forward", "close", "browser", "window", "dock"].includes(action) && !design.confirmClose()) return;
+    if ((action === "window" || action === "dock") && !design.prepareMove()) return;
+    if (["back", "forward", "close", "browser"].includes(action) && !design.confirmClose()) return;
     if (action !== "pin" && action !== "unpin" && action !== "download" && action !== "dia") design.stop();
     if (action === "close" && !standalone) {
       close?.();
@@ -342,7 +343,7 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
         await invoke("web_preview_history", { id, direction: action });
         syncHistory.current?.();
       } else if (action === "window") {
-        onPopOut?.(await openWebPreviewWindow(address, source, id));
+        onPopOut?.(await openWebPreviewWindow(address, source, id, storageKey));
       } else {
         await invoke("web_preview_action", { id, action, url: address, sourceSession: action === "dia" ? source?.session : undefined });
         if (action === "browser") {

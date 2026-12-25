@@ -126,13 +126,18 @@ export async function deliverDesign(batch: DesignBatch, machineId: string, stage
   return fillDesign(batch.target, delivery, stage);
 }
 
+export function designErrorMessage(error: unknown) {
+  const message = error && typeof error === "object" && "message" in error ? error.message : error;
+  return typeof message === "string" && message ? message : uiText("未能保存批注。", "Could not save notes.");
+}
+
 async function fillDesign(target: string, delivery: DesignDelivery, stage?: (key: string, text: string) => Promise<void>) {
   if (!stage) return delivery;
   try {
     await stage(target, delivery.instruction);
     return { ...delivery, filled: true };
   } catch (error) {
-    return { ...delivery, fillError: error instanceof Error ? error.message : String(error) };
+    return { ...delivery, fillError: designErrorMessage(error) };
   }
 }
 
@@ -170,7 +175,7 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
         const [, sessionId] = JSON.parse(key);
         await track(key, text, "Dia", async () => {
           const filled = await invoke<boolean>("terminal_auto_tied", { machineId, sessionId, text });
-          if (!filled) throw Error(uiText("请让目标 CLI 回到空输入框后重试。", "Return the target CLI to an empty prompt and retry."));
+          if (filled !== true) throw Error(uiText("请让目标 CLI 回到空输入框后重试。", "Return the target CLI to an empty prompt and retry."));
         });
       };
       async function submit(batch: DesignBatch, delivery: DesignDelivery) {
@@ -228,7 +233,7 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
     localPreviewDelivery = deliver;
     const stop = listen<PreviewRequest & { request: string }>("web-preview-design", ({ payload }) => {
       const done = (error?: string, result?: PreviewReply) => void invoke("web_preview_design", { id: "", action: "done", request: payload.request, error: error ?? null, batch: result ?? null }).catch(() => {});
-      deliver(payload).then((result) => done(undefined, result), (error) => done(String(error)));
+      deliver(payload).then((result) => done(undefined, result), (error) => done(designErrorMessage(error)));
     }, { target: getCurrentWebview().label });
     void stop.catch(() => {});
     return () => {

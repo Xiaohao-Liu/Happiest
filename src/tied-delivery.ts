@@ -1,3 +1,4 @@
+import { invoke } from "./native";
 import type { Session, SessionListing } from "./machines";
 import { uiText as t } from "./ui-language";
 
@@ -26,19 +27,16 @@ type Approval = {
   paste: () => Promise<boolean>;
 };
 
-// The caller holds a single inbox receipt throughout. Only an explicit false
-// guarantees the terminal did not receive anything. Never replay a lost reply.
-export async function stageApproval({ automatic, expected, paired, refresh, current, paste }: Approval) {
-  const deadline = performance.now() + 3500;
+// One manual action, one receipt. Only false guarantees nothing was written.
+// Never replay a lost reply or retry on a replacement terminal.
+async function guardedPaste<T>(automatic: boolean, validate: () => Promise<T>, paste: () => Promise<boolean>,
+  deadline = performance.now() + 3500) {
   for (const delay of automatic ? [0] : [0, 180, 360, 720, 1000]) {
     if (delay) {
       if (performance.now() + delay > deadline) break;
       await new Promise(resolve => setTimeout(resolve, delay));
     }
-    const session = readyRecipient(expected, paired, await refresh());
-    if (!current() || (automatic && session.activity !== "idle")) {
-      throw new Error(t("目标终端已变化，请重新检查。", "The target terminal changed. Please check it again."));
-    }
+    const session = await validate();
     if (delay && performance.now() > deadline) break;
     try {
       const result = await paste();
@@ -48,4 +46,41 @@ export async function stageApproval({ automatic, expected, paired, refresh, curr
     return { status: "uncertain" } as const;
   }
   return { status: "blocked" } as const;
+}
+
+export function stageApproval({ automatic, expected, paired, refresh, current, paste }: Approval) {
+  return guardedPaste(automatic, async () => {
+    const session = readyRecipient(expected, paired, await refresh());
+    if (!current() || (automatic && session.activity !== "idle")) {
+      throw new Error(t("目标终端已变化，请重新检查。", "The target terminal changed. Please check it again."));
+    }
+    return session;
+  }, paste);
+}
+
+type Attachment = { id: string; ready: boolean; readOnly: boolean };
+
+export async function stageAttachedDraft(find: () => Attachment | null | undefined, sessionId: string, text: string) {
+  const deadline = performance.now() + 3500;
+  const initial = find()?.id;
+  while (!find()?.ready && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  const attachmentId = initial ?? find()?.id;
+  if (!attachmentId) throw new Error(t("目标终端尚未连接。", "The target terminal is not connected yet."));
+  const result = await guardedPaste(false, async () => {
+    const current = find();
+    if (current?.id !== attachmentId || !current.ready) {
+      throw new Error(t("目标终端已变化或未连接，请重新检查。", "The target terminal changed or disconnected. Check it before retrying."));
+    }
+    if (current.readOnly) throw new Error(t("目标终端为只读。", "The target terminal is read-only."));
+    return current;
+  }, () => invoke<boolean>("terminal_stage_tied", { attachmentId, sessionId, text }), deadline);
+  if (result.status === "uncertain") {
+    throw new Error(t("未收到明确的填入回执，请先检查目标 CLI，避免重复提交。",
+      "Delivery is uncertain. Check the target CLI before retrying to avoid duplicates."));
+  }
+  if (result.status === "blocked") {
+    throw new Error(t("请退出历史滚动或确认菜单，保留好草稿，等 CLI 回到空输入框后重试。",
+      "Exit scrollback or confirmation menus, save any draft and retry at an empty CLI prompt."));
+  }
+  return attachmentId;
 }

@@ -19,7 +19,7 @@ const require = createRequire(import.meta.url);
 new Function("module", "exports", "require", "localStorage", "document", "window", outputFiles[0].text)(
   mod, mod.exports, name => name === "@tauri-apps/api/core" ? { invoke: (...args) => paste(...args) } : require(name),
   storage, { documentElement: {} }, new EventTarget());
-const { stageApproval, deliveries, enqueue, drain, corrections, autoCandidates, snooze } = mod.exports;
+const { stageAttachedDraft, stageApproval, deliveries, enqueue, drain, corrections, autoCandidates, snooze } = mod.exports;
 const target = { createdAt: 1, machineId: "local", id: "a", paired: false, idle: true };
 
 test("queue refuses duplicates, busy input and changed session identities", async () => {
@@ -129,4 +129,30 @@ test("automatic approval defers retry to its scheduler and unknown paste results
   assert.equal(await attempt(false, undefined), "uncertain");
   assert.equal(await attempt(false, null), "uncertain");
   assert.equal(attempts, 3);
+});
+
+test("a design request retries a transient refusal on the same CLI and never adds Enter", async () => {
+  const attachment = { id: "attachment-a", ready: true, readOnly: false };
+  const text = "请阅读 /tmp/fixture/request.md";
+  const calls = [];
+  paste = async (cmd, args) => { calls.push([cmd, args]); return calls.length === 2; };
+  assert.equal(await stageAttachedDraft(() => attachment, "session-a", text), attachment.id);
+  const expected = ["terminal_stage_tied", { attachmentId: attachment.id, sessionId: "session-a", text }];
+  assert.deepEqual(calls, [expected, expected]);
+});
+
+test("an attached draft never follows a replacement terminal or replays an unknown result", async () => {
+  for (const outcome of ["replaced", "readOnly", "lost", "invalid"]) {
+    let current = { id: "a", ready: true, readOnly: false };
+    let attempts = 0;
+    paste = async () => {
+      attempts++;
+      if (outcome === "lost") throw Error("connection lost");
+      if (outcome === "invalid") return "true";
+      current = outcome === "replaced" ? { ...current, id: "b" } : { ...current, readOnly: true };
+      return false;
+    };
+    await assert.rejects(stageAttachedDraft(() => current, "session-a", "draft"));
+    assert.equal(attempts, 1, outcome);
+  }
 });

@@ -7,6 +7,12 @@
 - Run the real CLI in an isolated PTY before adding or relying on an option. Record the version, date, platform and observed result in DEVELOPMENT.md. Help output is useful for finding candidates.
 - Keep verification in the background. Use detached tmux or a headless renderer with seeded data and screenshots. Test native focus behavior on an isolated display. Do not raise or focus test windows on the user's desktop.
 
+## CLI delivery
+
+Treat filling the selected CLI as a critical user flow across Tied approvals, design notes, reviews and other manual sends. Verify the recipient and input permissions before writing. Keep existing drafts intact and leave Enter to the user. Show “filled” only after a positive terminal acknowledgement. Saving a request or copying its instruction is a separate result.
+
+For changes to these paths, test transient refusals, a changed recipient or attachment, busy or read-only terminals, duplicate clicks and lost replies. Retry only explicit refusals within a short deadline. Preserve the message or notes after failure and prompt the user to check the terminal if the result is uncertain. Exercise both docked and standalone previews when changing design delivery. Use isolated PTYs or fixtures for these checks.
+
 ## Packaging
 
 After each completed application change, run the relevant checks and rebuild the macOS app and the Android APK before reporting completion. Use the next patch version so installed builds can detect the update. Keep the versions in package.json, package-lock.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock, and src-tauri/tauri.conf.json in sync.

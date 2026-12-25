@@ -249,7 +249,11 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       f.staged = args;
       return true;
     }
-    if (cmd === 'terminal_stage_tied') { f.staged=args;return !f.rejectStage; }
+    if (cmd === 'terminal_stage_tied') {
+      if (f.rejectNextStage) { f.rejectNextStage=false; return false; }
+      if (f.rejectStage) return false;
+      f.staged=args;return true;
+    }
     if (cmd === 'lan_phone_call' && args.request.op === 'read_experiments') return {enabled:query.has('experiments'),records:fixtureExperiments};
     if (query.has('studio')) {
       if (cmd === 'machine_store_load') return {profiles:[{host:'studio.example.test',name:'Studio',username:'demo',port:'22',remembered:true}],pinnedHosts:[]};

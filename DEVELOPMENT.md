@@ -1,5 +1,12 @@
 # Happiest 软件开发文档
 
+## 0.4.5 独立预览与 CLI 填入
+
+- macOS 上 Tauri 的 webview_windows() 会排除包含子 WebView 的窗口。预览使用 windows() 查找工作台。独立窗口按会话键合并目标，优先使用拥有该终端的工作台，其次选择最近聚焦且列出该会话的工作台。工作台关闭时取消等待中的回执。预览的 draftKey 在移出、移回和恢复时保持不变，网页子视图不接收批注或终端权限。
+- 2026-12-26 使用两个隐藏、禁用聚焦的 macOS 原生窗口，每个窗口均包含子视图。旧查询返回空列表。使用本地测试页面和模拟回执验证 web_preview_design 复制与发送携带 150 KB 模拟图片的中文批次。无头工作台测试另行检查 request.md、截图与 CLI 写入。
+- Tied 审批和已连接终端的手动填入共用 src/tied-delivery.ts 中的 guardedPaste。返回 true 才算填入。仅明确返回 false 时短暂重试，重新检查原连接、只读和浏览状态。回执异常停止投递，提示核对终端。受保护的粘贴不追加回车。
+- 回归覆盖 scripts/coordination.test.mjs、scripts/test-preview-design-ui.mjs、scripts/test-space-workspaces.mjs 和 Rust 的 floating_notes_follow_the_selected_terminal_across_workbench_focus_changes。另用独立 TMUX_TMPDIR 运行 agent_stages_to_the_pane_without_a_terminal_client，模拟 Codex、Claude Code 和 Antigravity 的输入框，检查粘贴内容与已有草稿保护。
+
 ## 0.4.4 Hindsight 记忆总览
 
 - src/memory-overview.ts 按当前服务地址和命名空间读取本机副本。对组和目录建立索引后逐条匹配，按存储记录计数。多个组关联同一项目时，共享记忆只出现一次。未筛选时也能查看失去组或目录关联的旧记录。按空间筛选时保留个人记录并校验组和成员归属。
@@ -228,7 +235,7 @@ GHOSTTY_VT_MACOS=/path/to/ghostty-vt.xcframework/macos-arm64_x86_64 node scripts
 
 Tied 新成员请求复用收件箱文件：`requests/` 存请求，`spawn-policy.json` 存允许的成员，`spawned.json` 记录谁开了谁。`scripts/test-tied-spawn.py` 覆盖默认关闭、8 人上限、角色和名称校验，以及只能结束自己开过的成员。
 
-Dia 设计模式不新增常驻服务。Happiest 在 Mac 上每 30 秒把会话列表写到 `~/.local/share/happiest/dia-browser/design/targets.json`，Dia 启动的连接程序把用户发送的内容写进 `outbox/`，Happiest 每 3 秒取走并删除。连接程序只接受 targets 里列出的会话，文件名由它自己生成。元素读取代码 `extensions/dia-browser/design-capture.js` 同时被 Happiest 网页预览的设计模式复用（在 `web_preview_design.rs` 中拼接到 `web-preview-design.js` 前面，运行在名为 `dev.happiest.preview-design` 的隔离 WKContentWorld 里）。预览截图不需要扩展接口：页面脚本把元素滚动到可见处，用 `viewRect` 把 `getBoundingClientRect()` 换成 WKWebView 自身坐标（pt，左上为原点，按 visualViewport 的缩放和偏移换算并裁到可见区域；devicePixelRatio 只影响输出像素），Rust 用 `takeSnapshotWithConfiguration:`（`rect` 为该区域、`snapshotWidth` 最多 1200、`afterScreenUpdates`）截图并转成 PNG。预览窗口和工作台之间不新增服务：工作台发布会话列表时同时存在内存里供预览读取，预览发送时 Rust 把批次转给所属或最近聚焦的工作台，工作台复用 Dia 的写入和填入代码后回复结果（最多等 120 秒）。会话列表加了 space、group、tie 字段，连接程序升到第 3 版透传它们，插件升到 1.2.0。`scripts/test-design-capture.mjs` 用无头 Chrome 检查表单值、密码框、脚本和事件属性不会带出，HTML 截断在 8 KB，选择器唯一，并用替身的扩展运行时驱动设计模式列表，并通过 DevTools 穿透封闭的 shadow root 按分组和角色搜索目标会话。`node --test scripts/preview-design.test.mjs` 覆盖矩形换算（双指缩放、滚动、超出视口）、Dia 与应用两份目标分组逻辑一致、侧栏展开为目标、按预览标签页保存与清理、发送内容组装。`node scripts/test-preview-design-ui.mjs` 渲染真实的 WebPreview，中英文、深浅色各走一遍选择、写要求、搜索目标、关闭提示、恢复和发送。`scripts/test-space-workspaces.mjs` 检查工作台发布的目标按侧栏空间排列，并把预览批次写成 request.md 和截图、只填入终端。
+Dia 设计模式不新增常驻服务。Happiest 在 Mac 上每 30 秒把会话列表写到 `~/.local/share/happiest/dia-browser/design/targets.json`，Dia 启动的连接程序把用户发送的内容写进 `outbox/`，Happiest 每 3 秒取走并删除。连接程序只接受 targets 里列出的会话，文件名由它自己生成。元素读取代码 `extensions/dia-browser/design-capture.js` 同时被 Happiest 网页预览的设计模式复用（在 `web_preview_design.rs` 中拼接到 `web-preview-design.js` 前面，运行在名为 `dev.happiest.preview-design` 的隔离 WKContentWorld 里）。预览截图不需要扩展接口：页面脚本把元素滚动到可见处，用 `viewRect` 把 `getBoundingClientRect()` 换成 WKWebView 自身坐标（pt，左上为原点，按 visualViewport 的缩放和偏移换算并裁到可见区域；devicePixelRatio 只影响输出像素），Rust 用 `takeSnapshotWithConfiguration:`（`rect` 为该区域、`snapshotWidth` 最多 1200、`afterScreenUpdates`）截图并转成 PNG。预览窗口和工作台之间不新增服务：工作台发布会话列表时同时存在内存里供预览读取，预览发送时 Rust 按目标会话键把批次转给对应工作台，工作台复用 Dia 的写入和填入代码后回复结果（最多等 120 秒）。会话列表加了 space、group、tie 字段，连接程序升到第 3 版透传它们，插件升到 1.2.0。`scripts/test-design-capture.mjs` 用无头 Chrome 检查表单值、密码框、脚本和事件属性不会带出，HTML 截断在 8 KB，选择器唯一，并用替身的扩展运行时驱动设计模式列表，并通过 DevTools 穿透封闭的 shadow root 按分组和角色搜索目标会话。`node --test scripts/preview-design.test.mjs` 覆盖矩形换算（双指缩放、滚动、超出视口）、Dia 与应用两份目标分组逻辑一致、侧栏展开为目标、按预览标签页保存与清理、发送内容组装。`node scripts/test-preview-design-ui.mjs` 渲染真实的 WebPreview，中英文、深浅色各走一遍选择、写要求、搜索目标、关闭提示、恢复和发送。`scripts/test-space-workspaces.mjs` 检查工作台发布的目标按侧栏空间排列，并把预览批次写成 request.md 和截图、只填入终端。
 
 2026-12-16，macOS 27.0 arm64：`scripts/test-preview-snapshot.swift` 在从不显示的离屏窗口里加载测试页，运行真实页面脚本和与 Rust 相同的截图配置。可见元素量得 40,30 200×100，截图四角和中心都是该元素的颜色；折叠线以下的元素先滚动到可见处，截图左上角是元素左上角的标记（坐标与 CSS 同向，不需要翻转）；2× 屏幕输出 320 px 宽的 160 pt 元素；比视口宽的元素被裁到可见宽度；页面自己的脚本看不到 `happiestPreviewDesign`。颜色有色彩管理带来的轻微偏差（纯蓝读回约 4,50,255）。
 

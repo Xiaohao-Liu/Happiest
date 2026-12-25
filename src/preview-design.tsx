@@ -4,7 +4,7 @@ import { useDesignFloat } from "./preview-design-float";
 import { Copy, Crosshair, MousePointer2, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AnnotationNumber, type AnnotationAnchor } from "./preview-annotation-notes";
-import { localPreviewDelivery, limitDesignScreenshots, type DesignDelivery, type DesignItem } from "./dia-design";
+import { designErrorMessage, localPreviewDelivery, limitDesignScreenshots, type DesignDelivery, type DesignItem } from "./dia-design";
 import { htmlPagePath } from "./html-page";
 import { DesignTargetPicker } from "./design-target-picker";
 import type { DesignTarget } from "./design-targets";
@@ -50,14 +50,15 @@ export function readSavedDesign(storage: Pick<Storage, "getItem" | "removeItem" 
 
 /** Saves the list; when screenshots do not fit in storage, the requests are kept without them. */
 export function saveDesign(storage: Pick<Storage, "setItem" | "removeItem">, key: string, items: PreviewDesignItem[], now = Date.now()) {
-  if (!items.length) { storage.removeItem(storagePrefix + key); return; }
+  if (!items.length) { storage.removeItem(storagePrefix + key); return true; }
   // Prefer pasted references over recapturable screenshots if storage is tight.
   for (const mode of ["all", "references", "text"]) {
     const saved = items.filter(item => mode !== "text" || item.tag !== "@reference")
       .map(({ uid: _uid, pickedId: _pickedId, ...item }) => mode === "all" || item.tag === "@reference" ? item : { ...item, shot: null });
-    try { storage.setItem(storagePrefix + key, JSON.stringify({ at: now, items: saved })); return; }
+    try { storage.setItem(storagePrefix + key, JSON.stringify({ at: now, items: saved })); return mode === "all"; }
     catch { /* Keep the complete list in memory. */ }
   }
+  return false;
 }
 
 /** The batch sent to a workbench, in the same shape as a Dia batch. */
@@ -115,7 +116,12 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
   const binding = usePreviewBinding("previewDesign");
   const call = <T,>(action: string, extra: Record<string, unknown> = {}) => invoke<T>("web_preview_design", { id, action, ...extra });
 
-  useEffect(() => { saveDesign(localStorage, storageKey, items); }, [storageKey, items]);
+  useEffect(() => {
+    if (!saveDesign(localStorage, storageKey, items)) setStatus(storageWarning());
+  }, [storageKey, items]);
+  function storageWarning() {
+    return uiText("存储空间不足，部分批注或图片仅保留在当前窗口。请先发送或复制。", "Storage full. Some notes or images are only in this window. Send or copy them first.");
+  }
   function setDrafts(next: PreviewDesignItem[]) {
     setCopied([]);
     setManualInstruction("");
@@ -391,7 +397,7 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
           uiText("可重试或复制下方指令。", "Retry or copy the instruction below."), warning].filter(Boolean).join(" "));
       }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : typeof error === "string" ? error : uiText("未能保存批注。", "Could not save notes."));
+      setStatus(designErrorMessage(error));
     } finally {
       sending.current = false;
       setBusy(false);
@@ -472,6 +478,19 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
   const count = pageItems.length;
   return {
     confirmClose,
+    prepareMove() {
+      if (sending.current || capturing) {
+        setStatus(uiText("请等待截图或发送完成后再移动。", "Wait for capture or delivery to finish before moving."));
+        return false;
+      }
+      if (!saveDesign(localStorage, storageKey, queued.current)) {
+        setStatus(storageWarning());
+        setOpen(true);
+        setExpanded(true);
+        return false;
+      }
+      return true;
+    },
     surfaceLayout: floating.surfaceLayout,
     stop: stopPicking,
     toggle: () => { if (surfaceVisible()) toggleLatest.current(); },

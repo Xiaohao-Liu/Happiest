@@ -36,7 +36,7 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
     const host = document.getElementById('root');
     const root = createRoot(host);
     window.mount = (key, standalone = false, width = 520, url = "http://localhost:5173/") => root.render(<aside className="detail-docked web-preview-docked" style={{ width, height: 760 }}>
-      <WebPreview source={standalone ? {machineId:"gpu",machineName:"GPU",session:"k-plan"} : undefined} url={url} storageKey={key} standalone={standalone} close={() => window.closeCount = (window.closeCount || 0) + 1} /></aside>);
+      <WebPreview source={standalone ? {machineId:"gpu",machineName:"GPU",session:"k-plan"} : undefined} url={url} storageKey={key} standalone={standalone} onPopOut={win => native.poppedOut = win} close={() => window.closeCount = (window.closeCount || 0) + 1} /></aside>);
     window.mountLink = () => root.render(<PortLinkPrompt machineId="remote" machineName="Fixture" link={loopbackLink("http://localhost:3000/mistake")}
       onBusy={()=>{}} close={()=>{}} onOpen={async (url, destination, source)=>{native.opened={url, destination, source}}} onOpened={url=>native.remembered=url}/>);
     window.unmount = () => root.render(null);
@@ -105,6 +105,7 @@ const fixture = `
           return shot();
         }
         if (args.action === 'send' || args.action === 'copy') {
+          if (native.bridgeError) throw {kind:'message',message:native.bridgeError};
           if (args.batch.preparedId) {
             if (args.batch.preparedId !== 'fixture-id' || args.batch.items) throw 'Unexpected upload';
           } else native.saved = args.batch;
@@ -384,6 +385,12 @@ try {
     await cdp('Input.insertText',{text:'reviewer'});
     await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
     await wait("native.note.controls.target==='k-review'", 'changed quick target');
+    await read("native.bridgeError='Workbench offline. Reopen it and retry.'");
+    await click('.quick-send');
+    await wait("!!document.querySelector('.quick-status') && !document.querySelector('.quick-send').disabled", 'rejected delivery unlocks the toolbar');
+    assert.equal(await read("document.querySelector('.quick-status').textContent"),'Workbench offline. Reopen it and retry.');
+    assert.deepEqual(await read("JSON.parse(localStorage.getItem('happiest.previewDesign.quick')).items.map(i=>i.note)"), notes);
+    await read("native.bridgeError=null");
     await click('.quick-copy');
     await wait("native.clipboard?.includes('request.md') && !!document.querySelector('.quick-clear')", 'copied in place');
     assert.deepEqual(await read("native.saved.items.map(i=>i.note)"),notes);
@@ -426,6 +433,17 @@ try {
     await click('.quick-overview');
     await wait("!!document.querySelector('.preview-design') && !document.querySelector('.design-quick')", 'overview opens explicitly');
     assert.deepEqual(errors, []);
+    await click('button[aria-label="' + (language === 'zh' ? '移到右侧预览' : 'Move to right preview') + '"]');
+    await wait("native.calls.some(c=>c.cmd==='web_preview_action'&&c.args.action==='dock')", 'move to sidebar without discarding drafts');
+    await read("unmount()");
+    await sleep(50);
+    await read("mount('quick',false)");
+    await wait("!!document.querySelector('.preview-design-toggle[data-count]')", 'docked preview keeps floating drafts');
+    await click('.preview-design-toggle');
+    await click('.preview-design-expand');
+    await wait("!!document.querySelector('.preview-design li button[title=\"Final spacing change\"]')", 'the same text is available after moving');
+    await click('button[aria-label="' + (language === 'zh' ? '在独立窗口打开' : 'Open in separate window') + '"]');
+    await wait("native.calls.some(c=>c.cmd==='open_web_preview_window'&&c.args.draftKey==='quick')", 'pop out with the same draft key');
     console.log('PASS: floating design actions, '+theme+', '+width+' px');
   }
   console.log('Screenshots: ' + artifacts);

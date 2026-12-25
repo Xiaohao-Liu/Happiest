@@ -10,13 +10,13 @@ import {
   type FloatingPreview, type OpenWebLink, type WebDestination, type WebPreviewEntry, type WebPreviewSource,
 } from "./web-preview";
 
-type PreviewPage = { source?: WebPreviewSource; url: string };
+type PreviewPage = { source?: WebPreviewSource; url: string; draftKey?: string };
 type PreviewTitle = PreviewPage & { title: string };
 
 export function initialDockedPreview(params: URLSearchParams) {
   const url = params.get("dock-web-preview");
   if (!url || !isWebPreviewUrl(url)) return;
-  const entry = dockedWebPreview(url, crypto.randomUUID());
+  const entry = dockedWebPreview(url, params.get("preview-draft") || crypto.randomUUID());
   try {
     const source: unknown = JSON.parse(params.get("dock-web-source") ?? "null");
     const parsed = readSavedWebPreviews([{ ...entry, source }])[0];
@@ -38,8 +38,8 @@ export function useWorkbenchWebPreviews(enabled: boolean, storageKey: string, sp
     windowsRevision.current += 1;
     setFloating(windows);
   }, enabled);
-  usePreviewEvents<PreviewPage>("web-preview-docked", ({ url, source }) => {
-    addDocked(url, source);
+  usePreviewEvents<PreviewPage>("web-preview-docked", ({ url, source, draftKey }) => {
+    addDocked(url, source, draftKey);
   }, enabled);
   usePreviewEvents<PreviewTitle>("web-preview-title-changed", ({ source, url, title }) => {
     if (source) updateTitle(source, url, title);
@@ -77,8 +77,8 @@ export function useWorkbenchWebPreviews(enabled: boolean, storageKey: string, sp
     setActivation((value) => value + 1);
   }
 
-  function addDocked(url: string, source?: WebPreviewSource) {
-    const entry = dockedWebPreview(url, crypto.randomUUID());
+  function addDocked(url: string, source?: WebPreviewSource, draftKey?: string) {
+    const entry = dockedWebPreview(url, draftKey || crypto.randomUUID());
     setDocked((current) => [...current, { ...entry, space, source: source ?? entry.source }]);
     activate(entry.key);
   }
@@ -110,12 +110,12 @@ export function useWorkbenchWebPreviews(enabled: boolean, storageKey: string, sp
       if (!found) {
         setFloating((current) => current.filter(({ label }) => label !== key));
         if (action === "restore") {
-          const preview = { ...dockedWebPreview(window.url, key), space };
+          const preview = { ...dockedWebPreview(window.url, window.draftKey || key), space };
           if (window.source) preview.source = window.source;
           setDocked((current) => [...current, { ...preview, dormant: true }]);
           const restored = await restoreForwardedAddress(preview);
-          setDocked((current) => current.map((item) => item.key === key ? { ...restored, dormant: false } : item));
-          activate(key);
+          setDocked((current) => current.map((item) => item.key === preview.key ? { ...restored, dormant: false } : item));
+          activate(preview.key);
         }
       }
       return;

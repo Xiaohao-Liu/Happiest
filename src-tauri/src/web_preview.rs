@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{
     LogicalPosition, LogicalSize, Rect,
     webview::{NewWindowResponse, WebviewBuilder, WebviewWindowBuilder},
-    AppHandle, Emitter, EventTarget, Manager, Url, Webview, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, EventTarget, Manager, Url, Webview, WebviewUrl, Window,
 };
 
 use crate::{html_preview::{FilePage, Previews}, ssh::SshError, windows::is_workbench_window, AppState};
@@ -16,10 +16,11 @@ const CONTENT_PREFIX: &str = "web-preview-content-";
 #[derive(Default)]
 pub struct PreviewWindows(Mutex<HashMap<String, PreviewWindow>>);
 
-pub(crate) fn focused_workbench(app: &AppHandle) -> Option<WebviewWindow> {
+// Tauri excludes windows with child WebViews from webview_windows(), even when the
+// children are hidden. Both the workbench and the floating preview can have children.
+pub(crate) fn focused_workbench(app: &AppHandle) -> Option<Window> {
     app.get_focused_window().filter(|window| is_workbench_window(window.label()))
-        .and_then(|window| app.get_webview_window(window.label()))
-        .or_else(|| app.state::<crate::windows::WindowManager>().focused_workbench(&app.webview_windows()))
+        .or_else(|| app.state::<crate::windows::WindowManager>().focused_workbench(&app.windows()))
 }
 
 pub(super) fn preview_source(app: &AppHandle, label: &str) -> Option<String> {
@@ -75,7 +76,7 @@ fn forget_window(app: &AppHandle, label: &str) {
 }
 
 fn emit_workbenches<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
-    for label in app.webview_windows().keys().filter(|label| is_workbench_window(label)) {
+    for label in app.windows().keys().filter(|label| is_workbench_window(label)) {
         let _ = app.emit_to(EventTarget::webview(label), event, payload.clone());
     }
 }
@@ -322,7 +323,7 @@ pub async fn web_preview_layout(
 #[tauri::command]
 pub async fn open_web_preview_window(
     app: AppHandle, webview: Webview, url: String, id: Option<String>, language: Option<String>,
-    source: Option<serde_json::Value>,
+    source: Option<serde_json::Value>, draft_key: Option<String>,
 ) -> Result<PreviewWindow, SshError> {
     if !is_workbench_window(webview.label()) && floating_preview(&app, webview.label()).is_none() {
         return Err("网页预览操作无效。".into());
@@ -338,10 +339,12 @@ pub async fn open_web_preview_window(
     let mut location = Url::parse("http://localhost/index.html").expect("static preview route");
     location.query_pairs_mut().append_pair("web-preview", url.as_str())
         .append_pair("preview-language", if language.as_deref() == Some("en") { "en" } else { "zh-CN" });
-    let route = format!("index.html?{}", location.query().unwrap_or_default());
     let label = format!("{WINDOW_PREFIX}{}", uuid::Uuid::new_v4());
+    let draft_key = draft_key.filter(|key| !key.is_empty() && key.len() <= 128).unwrap_or_else(|| label.clone());
+    location.query_pairs_mut().append_pair("preview-draft", &draft_key);
+    let route = format!("index.html?{}", location.query().unwrap_or_default());
     let previews = app.state::<PreviewWindows>();
-    let entry = PreviewWindow { label: label.clone(), url: url.to_string(), source, minimized: false };
+    let entry = PreviewWindow { label: label.clone(), url: url.to_string(), source, draft_key: Some(draft_key), minimized: false };
     let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
         .disable_drag_drop_handler()
         .title("Happiest")
@@ -374,6 +377,8 @@ pub async fn open_web_preview_window(
 #[derive(Clone, Deserialize, Serialize)]
 pub struct PreviewWindow {
     label: String,
+    #[serde(rename = "draftKey", default)]
+    draft_key: Option<String>,
     url: String,
     source: Option<serde_json::Value>,
     minimized: bool,
@@ -503,15 +508,17 @@ pub async fn web_preview_action(
         }
         "dock" if webview.label().starts_with(WINDOW_PREFIX) => {
             let url = current_url(&app, &webview, &id, url.as_deref().unwrap_or_default())?;
-            let source = floating_preview(&app, webview.label()).and_then(|window| window.source);
+            let preview = floating_preview(&app, webview.label());
+            let draft_key = preview.as_ref().and_then(|window| window.draft_key.as_deref()).unwrap_or(webview.label());
+            let source = preview.as_ref().and_then(|window| window.source.as_ref());
             if let Some(target) = focused_workbench(&app) {
                 target.show().map_err(preview_error)?;
                 target.set_focus().map_err(preview_error)?;
                 target.emit_to(EventTarget::webview(target.label()), "web-preview-docked",
-                    serde_json::json!({"url":url,"source":source})).map_err(preview_error)?;
+                    serde_json::json!({"url":url,"source":source,"draftKey":draft_key})).map_err(preview_error)?;
             } else {
                 let mut location = Url::parse("http://localhost/index.html").expect("static workbench route");
-                location.query_pairs_mut().append_pair("dock-web-preview", url.as_str());
+                location.query_pairs_mut().append_pair("dock-web-preview", url.as_str()).append_pair("preview-draft", draft_key);
                 if let Some(source) = source {
                     location.query_pairs_mut().append_pair("dock-web-source", &source.to_string());
                 }
