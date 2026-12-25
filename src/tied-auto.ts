@@ -32,6 +32,7 @@ export function autoCandidates(groups: TiedGroup[], requests: (group: TiedGroup)
 export function useTiedAuto(enabled: boolean, candidates: () => Candidate[], deliver: (item: Candidate) => Promise<void>) {
   const current = useRef({ enabled, candidates, deliver });
   current.current = { enabled, candidates, deliver };
+  const messages = useRef(new Set<string>()).current;
   const running = useRef(false);
   const tried = useRef(new Map<string, number>());
   useEffect(() => {
@@ -43,7 +44,7 @@ export function useTiedAuto(enabled: boolean, candidates: () => Candidate[], del
       for (const [id, timestamp] of tried.current) {
         if (now - timestamp >= 8000) tried.current.delete(id);
       }
-      const next = queue.find(({ message }) => !tried.current.has(message.id));
+      const next = queue.find(({ message }) => !messages.has(message.id) && !tried.current.has(message.id));
       if (!next) return;
       tried.current.set(next.message.id, now);
       running.current = true;
@@ -52,5 +53,6 @@ export function useTiedAuto(enabled: boolean, candidates: () => Candidate[], del
     }
     const timer = window.setInterval(() => void tick(), 1500);
     return () => window.clearInterval(timer);
-  }, [enabled]);
+  }, [enabled, messages]);
+  return { messages, allowed: (id: string) => current.current.enabled && !messages.has(id) };
 }
