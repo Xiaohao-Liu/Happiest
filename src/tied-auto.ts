@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { TiedInbox, TiedMessage } from "./tied-exchange";
 import type { TiedGroup } from "./tied-sessions";
-import { bridgeRiskParts } from "./tied-bridge-risk";
+import { bridgeRiskParts, relayPaths } from "./tied-bridge-risk";
 
 type Candidate = { group: TiedGroup; message: TiedMessage };
 
@@ -21,7 +21,7 @@ export function autoCandidates(groups: TiedGroup[], requests: (group: TiedGroup)
         if (!step || step.gate || message.target !== step.member) continue;
       }
       if (bridge && (!enabled.some(({ id }) => id === bridge.targetGroup)
-        || bridgeRiskParts(message.text).length)) continue;
+        || bridgeRiskParts(message.text).length || (bridge.relayKey && relayPaths(message.text).length))) continue;
       candidates.push({ group, message });
     }
   }

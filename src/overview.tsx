@@ -1,8 +1,4 @@
-import { MemoryHub, MemorySummary } from "./memory-hub";
-import { memoryIndex } from "./memory-overview";
-import { area, library, useSettings } from "./hindsight";
-import { Brain, Workflow, Send, ListChecks } from "lucide-react";
-import { useMemoryEvents } from "./memory-events";
+import { Workflow, Send, ListChecks } from "lucide-react";
 import { Board } from "./workflow";
 import { checks, useAutopilot } from "./autopilot";
 import { Acceptance, Outbox } from "./dispatch";
@@ -39,7 +35,7 @@ export function OverviewButton({ active, selected, select }: { active: boolean; 
     }}><OverviewIcon /></button>;
 }
 
-type View = "all" | "board" | "outbox" | "accept" | "knowledge" | Metric;
+type View = "all" | "board" | "outbox" | "accept" | Metric;
 type Options = OverviewSource & {
   controls: Controls;
   resources: Resources; active: boolean; focus?: () => void; refresh: Refresh;
@@ -120,9 +116,6 @@ function Project({ project: p, actions, expanded, toggle }: {
 export function useOverview(options: Options) {
   const refreshLimits = useRef<(() => Promise<void>) | null>(null);
   useAutopilot(options);
-  useMemoryEvents(options);
-  const memorySettings = useSettings();
-  const memories = library.useRows(options.visible && memorySettings.enabled);
   const local = useDecisionMarks();
   const pilots = checks.useRows();
   const { ignored, ignore, restore, notice } = useIgnoredTasks(options);
@@ -180,15 +173,12 @@ export function useOverview(options: Options) {
     return flow?.steps[flow.index]?.gate;
   });
   const alerts = pilots.filter(check => projects.some(p => p.id === check.id) && check.history[0] && check.history[0].status !== "ok");
-  const knowledge = memoryIndex(memorySettings,memories,projects,visible,!!activeScope || !!query.trim());
-  const proposals = knowledge.filter(m=>m.saved.row.state==="pending");
   const views = [
     { key: "all", name: t("工作概览", "Overview"), icon: OverviewIcon, count: null },
     { key: "attention", name: t("等我处理", "Needs me"), icon: Inbox, count: attention.length },
     { key: "working", name: t("运行中", "Running"), icon: Activity, count: working.length },
     { key: "open", name: t("项目待做", "Open tasks"), icon: CircleDashed, count: tasks.length },
     { key: "finished", name: t("最近完成", "Recently done"), icon: CheckCheck, count: completed.length },
-    { key: "knowledge", name:t("记忆总览","Memory"), icon:Brain, count:proposals.length || null },
     { key: "board", name: t("协作看板", "Workflows"), icon: Workflow, count: projects.length },
     { key: "outbox", name: t("指令投递", "Deliveries"), icon: Send, count: null },
     { key: "accept", name: t("设计验收", "Acceptance"), icon: ListChecks, count: null },
@@ -265,7 +255,6 @@ export function useOverview(options: Options) {
       {counts.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label></nav>}
     <div className="ov-layout" ref={layout}>
       <div className="ov-feed" key={JSON.stringify([view, scope, query])}>
-        {view === "knowledge" && <MemoryHub key={area(memorySettings)+memorySettings.enabled} projects={projects} members={visible} items={knowledge} settings={memorySettings}/>}
         {view === "board" && <Board initialId={projectId} projects={projects} fleet={members} controls={controls} inboxes={options.inboxes} settings={group} />}
         {view === "outbox" && <Outbox members={visible} controls={controls} open={open} />}
         {view === "accept" && <Acceptance members={members} controls={controls} open={open} />}
@@ -275,7 +264,6 @@ export function useOverview(options: Options) {
           <BriefPanel scope={activeScope?.id || ""} projects={projects} active={options.active} desktop={!todo.shared} searching={!!query}
             digest={digest} change={setDigest} plan={actions.plan} />
         </>}
-        {overview && !!knowledge.length && <MemorySummary items={knowledge} open={()=>choose("knowledge")}/>}
         {overview && !!(gates.length || alerts.length) && <section className="co">
           <h3><Workflow />{t("协作提醒", "Workflow alerts")}</h3>
           {gates.map(g => <button key={g.id} onClick={() => workflow(g.id)}>{g.name} · {t("待验收", "Verify")}</button>)}

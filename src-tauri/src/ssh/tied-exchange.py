@@ -1,5 +1,6 @@
 # Happiest Tied helper version: 18
 import argparse
+import base64
 import concurrent.futures
 import fcntl
 import glob
@@ -12,6 +13,7 @@ import re
 import runpy
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,7 +22,7 @@ import unicodedata
 import uuid
 
 VERSION = 18
-BOARD_REVISION = 18
+BOARD_REVISION = 19
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
@@ -841,6 +843,92 @@ def bridge_event(root, member, kind, task):
         monitor(root, "save_timeline", [*events, {"t": now, "kind": kind, "member": member, "ref": task}])
 
 
+RELAY_MAX = 4 * 1024 * 1024
+
+
+def relay_paths(payload):
+    paths = payload.get("paths")
+    if (not isinstance(paths, list) or not 1 <= len(paths) <= 4 or
+            not all(isinstance(p, str) and 0 < len(p) <= 1024 and not re.search(r"[\x00-\x1f\x7f]", p)
+                    for p in paths) or len(set(paths)) != len(paths)):
+        raise ValueError("Choose up to four files to relay.")
+    return paths
+
+
+def relay_export(cwd, paths):
+    # Walk relative to the session's open directory. Never follow links,
+    # traverse out of the project, or block on a FIFO.
+    base = Path(cwd)
+    if not base.is_absolute() or base == Path("/"):
+        raise ValueError("Select a project directory first.")
+    remaining = RELAY_MAX
+    files = []
+    for supplied in paths:
+        path = Path(supplied).expanduser()
+        if path.is_absolute():
+            path = path.relative_to(base)
+        if not path.parts or any(part.startswith(".") or
+                re.search(r"(?i)(?:^|[-_\.])(?:id_rsa|id_ed25519|credentials?|secrets?|passwords?|pem|key|p12|pfx)(?:$|[-_\.])", part)
+                for part in path.parts):
+            raise ValueError("Only regular non-private files inside the sender's project can be relayed.")
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(base, flags | os.O_DIRECTORY)
+        try:
+            for i, part in enumerate(path.parts):
+                child = os.open(part, flags | (os.O_DIRECTORY if i + 1 < len(path.parts) else 0), dir_fd=fd)
+                os.close(fd)
+                fd = child
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Only regular files can be relayed.")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                data = stream.read(remaining + 1)
+            remaining -= len(data)
+            if remaining < 0:
+                raise ValueError("Selected files exceed 4 MiB.")
+            files.append(base64.b64encode(data).decode("ascii"))
+        finally:
+            os.close(fd)
+    return files
+
+
+def relay_import(payload):
+    paths, files = relay_paths(payload), payload["files"]
+    if not isinstance(files, list) or len(files) != len(paths):
+        raise ValueError("Incomplete relay.")
+    folder = Path(tempfile.mkdtemp(prefix="happiest-tied-", dir="/tmp"))
+    copies, remaining = [], RELAY_MAX
+    try:
+        for i, (source, encoded) in enumerate(zip(paths, files)):
+            name = re.sub(r"[^\w.-]", "_", Path(source).name)[-60:]
+            copy = folder / (str(i + 1) + "-" + name)
+            data = base64.b64decode(encoded, validate=True)
+            remaining -= len(data)
+            if remaining < 0:
+                raise ValueError("Selected files exceed 4 MiB.")
+            with os.fdopen(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+                stream.write(data)
+            copies.append(str(copy))
+        return copies
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+def relay_approval(request, payload):
+    paths = relay_paths(payload)
+    grant = json.loads(request["grant"])
+    if (request["sender"] != payload["sender"] or grant[1:3] != [payload["targetGroup"], payload["targetKey"]]
+            or request["delivery"] != payload["delivery"]):
+        raise ValueError("The approved route or message changed.")
+    header, chain, body = request["delivery"].split("\n", 2)
+    alternatives = "|".join(re.escape(p) for p in sorted(paths, key=len, reverse=True))
+    pattern = re.compile(r"(?<![\w./~-])(?:" + alternatives + r")(?![\w/~-]|\.\w)")
+    if set(pattern.findall(body)) != set(paths):
+        raise ValueError("A selected file is not in the approved message.")
+    return header, chain, body, paths, pattern
+
+
 def bridge_app(root, action, payload, members):
     authority = bridge_file(root / "bridge-authority.json", {})
     public = bridge_file(root / "bridges.json", {})
@@ -866,6 +954,10 @@ def bridge_app(root, action, payload, members):
         received = bridge_file(root / "bridge-received.json", {})
         return {"pending": bridge_pending(root, routes, members), "history": list(history.values()), "received": len(received)}
     task = str(uuid.UUID(payload["id"]))
+    if action == "bridge_import":
+        if payload["liaison"] != authority.get("liaison") or payload["liaison"] not in members:
+            raise ValueError("The destination liaison changed.")
+        return relay_import(payload)
     if action == "bridge_receive":
         path = payload["chain"]
         member = payload["liaison"]
@@ -908,6 +1000,21 @@ def bridge_app(root, action, payload, members):
         atomic_json(path, request)
         return {"delivery": delivery_text, "header": header}
     if request.get("receipt") and request["receipt"] == payload.get("receipt"):
+        if action in ("bridge_export", "bridge_attach"):
+            header, chain, body, paths, pattern = relay_approval(request, payload)
+            if action == "bridge_export":
+                return relay_export(payload["cwd"], paths)
+            copies = payload["copies"]
+            if (not isinstance(copies, list) or len(copies) != len(paths) or
+                    not all(re.fullmatch(r"/tmp/happiest-tied-[\w-]+/[1-4]-[\w.-]{1,60}", p) for p in copies)):
+                raise ValueError("Invalid relay destination.")
+            mapping = dict(zip(paths, copies))
+            updated = pattern.sub(lambda m: mapping[m[0]], body)
+            if not all(copy in updated for copy in copies) or len(updated) > 2400:
+                raise ValueError("Check the file paths in the approved message.")
+            request["delivery"] = "\n".join([header, chain, updated])
+            atomic_json(path, request)
+            return {"delivery": request["delivery"]}
         if action == "bridge_release":
             for field in ("receipt", "delivery", "header"):
                 request.pop(field, None)

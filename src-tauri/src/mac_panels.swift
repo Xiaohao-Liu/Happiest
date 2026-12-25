@@ -1,41 +1,6 @@
 import AppKit
 import SwiftUI
 
-// Only the visible sidebar samples the desktop. Keep the terminal and any
-// docked views out of AppKit's behind-window filter, even during live resize.
-private final class SidebarMaterial: NSVisualEffectView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-@_cdecl("happiest_sidebar_material")
-func sidebarMaterial(_ parent: UnsafeMutableRawPointer, _ width: UInt32) -> Bool {
-    let window = Unmanaged<NSWindow>.fromOpaque(parent).takeUnretainedValue()
-    guard let content = window.contentView else { return false }
-    let existing = content.subviews.first { $0 is SidebarMaterial }
-    guard width > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else {
-        existing?.removeFromSuperview()
-        window.backgroundColor = .windowBackgroundColor
-        window.isOpaque = true
-        return false
-    }
-
-    var frame = content.bounds
-    frame.size.width = min(CGFloat(width), frame.width)
-    if let existing {
-        if existing.frame != frame { existing.frame = frame }
-    } else {
-        let material = SidebarMaterial(frame: frame)
-        material.material = .sidebar
-        material.blendingMode = .behindWindow
-        material.state = .followsWindowActiveState
-        material.autoresizingMask = [.height]
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        content.addSubview(material, positioned: .below, relativeTo: nil)
-    }
-    return true
-}
-
 private struct Entry: Decodable {
     let title: String
     let detail: String

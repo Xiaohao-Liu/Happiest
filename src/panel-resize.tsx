@@ -30,7 +30,7 @@ export function PanelResize({ side, panel, onResize, collapsed = false, onCollap
     const grip = handle.current;
     // Preview tabs can replace the dock element without replacing the divider.
     // Measure its share from the stable workspace on the other side of the split.
-    const element = left ? panel.current : grip?.closest<HTMLElement>(".workspace");
+    const element = left ? panel.current : grip?.closest(".retained-space-view")?.querySelector<HTMLElement>(".workspace");
     const app = grip?.closest<HTMLElement>(".app");
     if (!grip || !app || !element) return;
     const sidebar = left ? null : app.querySelector<HTMLElement>(".sidebar");

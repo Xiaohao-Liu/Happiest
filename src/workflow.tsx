@@ -1,9 +1,7 @@
-import { MemoryPanel } from "./memory-panel";
-import { useExperience } from "./recall";
 import { useState } from "react";
 import { ChevronLeft, Workflow } from "lucide-react";
 import { Autopilot, checks } from "./autopilot";
-import { briefing, column, fields, initial, type Controls, type Coordination, type Flow, type Memory, type Step } from "./coordination";
+import { column, initial, type Controls, type Coordination, type Flow, type Step } from "./coordination";
 import { Composer, rank } from "./dispatch";
 import type { OverviewGroup, OverviewMember, OverviewSource } from "./overview-data";
 import { uiText as t } from "./ui-language";
@@ -11,14 +9,12 @@ import { mobileClient } from "./native";
 
 type Props = { g: OverviewGroup; state: Coordination; controls: Controls; fleet: OverviewMember[] };
 function Editor({ g, state, controls, fleet }: Props) {
-  const { workflow: flow, proposal, memory } = state;
+  const { workflow: flow, proposal } = state;
   const [draft, setDraft] = useState<{ revision: number; flow: Flow }>();
-  const [notes, setNotes] = useState<{ revision: number; memory: Memory }>();
   const [error, report] = useState("");
   const [note, comment] = useState("");
   const [tab, select] = useState("workflow");
   const choices = rank(g.members, fleet);
-  const experience = useExperience({group:g.id,query:[g.name,memory.goal].join(" "),enabled:tab === "workflow" && !!g.monitor?.enabled});
   const name = (id: string) => {
     const member = g.members.find(m => m.session.id === id);
     return member?.role || member?.session.title || id;
@@ -36,9 +32,10 @@ function Editor({ g, state, controls, fleet }: Props) {
     if (draft) setDraft({ ...draft, flow: { ...draft.flow, steps } });
   }
   const pending = proposal.pending && Date.now()/1000 - (proposal.at || 0) < 420;
-  const tabs = { workflow: t("工作流", "Workflow"), memory: t("项目记忆", "Memory"),
+  const tabs = { workflow: t("工作流", "Workflow"),
     ...(!mobileClient && { autopilot: "Autopilot" }), history: t("变更记录", "History") };
-  const actions: Record<string,string> = { workflow: t("设置工作流", "Workflow changed"), memory: t("更新记忆", "Memory updated"),
+  const history = state.history.filter(row => row.kind !== "memory");
+  const actions: Record<string,string> = { workflow: t("设置工作流", "Workflow changed"),
     verify: t("验收通过", "Verified"), advance: t("推进", "Advanced"), return: t("退回", "Returned") };
   return <article className="co-stack">
     <div className="co-row">{Object.entries(tabs).map(([id, label]) =>
@@ -47,14 +44,13 @@ function Editor({ g, state, controls, fleet }: Props) {
     {tab === "workflow" && <>
       <div className="co-row">
         {!draft && <button onClick={() => setDraft({ revision: state.revision, flow })}>{t("编辑工作流", "Edit workflow")}</button>}
-        <button disabled={!g.monitor?.enabled || controls.busy || pending} onClick={() => void save("generate",{experience:experience.text}, () => experience.record("Monitor · "+g.name))}>
+        <button disabled={!g.monitor?.enabled || controls.busy || pending} onClick={() => void save("generate")}>
           {pending ? t("Monitor 制定中…", "Drafting…") : t("让 Monitor 制定", "Ask Monitor to draft")}</button>
         {proposal.draft && <button onClick={() => setDraft({ revision: state.revision, flow: proposal.draft! })}>
           {t("载入草稿", "Load draft")} · {new Date(proposal.at! * 1000).toLocaleTimeString()}</button>}
         {!g.monitor?.enabled && <small>{t("请先在 Tied 设置启用 Monitor", "Enable Monitor in Tied settings first")}</small>}
         {proposal.error && <small>{proposal.error}</small>}
       </div>
-      {g.monitor?.enabled && experience.panel && <div><small>Monitor</small>{experience.panel}</div>}
       {draft && draftFlow ? <>
         <select value={draftFlow.mode} aria-label={t("协作方式", "Workflow mode")} onChange={e => {
           const mode = e.target.value as Flow["mode"];
@@ -94,8 +90,8 @@ function Editor({ g, state, controls, fleet }: Props) {
         </div>)}
         {!step && flow.steps.length > 0 && <strong>{t("工作流已完成", "Workflow complete")}</strong>}
         {step && !next && <small>{t("成员已变化，请编辑工作流。", "Member missing. Edit workflow.")}</small>}
-        {(flow.mode === "free" || next) && <Composer memoryGroup={g.id} memoryQuery={step?.text || g.name} key={state.revision} members={g.members} fleet={fleet} controls={controls} fixed={!!next} target={next?.session.key}
-          text={step ? [step.text, state.history.at(-1)?.note, briefing(memory)].filter(Boolean).join("\n\n") : ""} />}
+        {(flow.mode === "free" || next) && <Composer key={state.revision} members={g.members} fleet={fleet} controls={controls} fixed={!!next} target={next?.session.key}
+          text={step ? [step.text, state.history.at(-1)?.note].filter(Boolean).join("\n\n") : ""} />}
         {!!flow.steps.length && <>
           <input maxLength={200} value={note} placeholder={t("交接说明、验证证据或退回原因", "Handoff, evidence or reason for return")} onChange={e => comment(e.target.value)} />
           <div className="co-row">
@@ -106,19 +102,8 @@ function Editor({ g, state, controls, fleet }: Props) {
         </>}
       </>}
     </>}
-    {tab === "memory" && <>
-      <small>{t("工作流、轮转和成员启动时使用。Monitor 不会改写这些内容。", "Used for handoffs, rotation and member startup. Only you can edit these notes.")}</small>
-      {Object.entries(fields()).map(([key,label]) => <label key={key}>{label}
-        <textarea rows={2} maxLength={400} value={(notes?.memory || memory)[key as keyof Memory] || ""} onChange={e =>
-          setNotes({ revision: notes?.revision ?? state.revision, memory: { ...(notes?.memory || memory), [key]: e.target.value } })} /></label>)}
-      <div className="co-row">
-        <button disabled={!notes || controls.busy || !g.connected} onClick={() => void save("memory", notes, () => setNotes(undefined))}>{t("保存记忆", "Save memory")}</button>
-        <button disabled={!notes} onClick={() => setNotes(undefined)}>{t("放弃更改", "Discard")}</button>
-      </div>
-      <MemoryPanel embedded projects={[g]} members={g.members}/>
-    </>}
     {tab === "autopilot" && <Autopilot g={g} controls={controls} />}
-    {tab === "history" && (!state.history.length ? t("暂无变更", "No changes") : [...state.history].reverse().map((r,i) =>
+    {tab === "history" && (!history.length ? t("暂无变更", "No changes") : [...history].reverse().map((r,i) =>
       <div key={i}><small>{new Date(r.at*1000).toLocaleString()} · {actions[r.kind]} · {r.index}</small><p>{r.note}</p></div>))}
   </article>;
 }

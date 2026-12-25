@@ -1271,7 +1271,7 @@ impl Machine {
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
         const VERSION: u64 = 18;
-        const BOARD_REVISION: u64 = 18;
+        const BOARD_REVISION: u64 = 19;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
@@ -1543,6 +1543,33 @@ impl Machine {
         Ok(result)
     }
 
+    // Keep file bytes off the UI, phone snapshots and approval history. Only
+    // the source's approved receipt can authorize export and update delivery.
+    pub(crate) async fn relay_tied(
+        &self, group: &str, mut payload: serde_json::Value,
+        machines: &Mutex<HashMap<String, Machine>>, source: &str,
+    ) -> Result<serde_json::Value, SshError> {
+        use serde_json::json;
+        const HELPER: &str = include_str!("ssh/tied-exchange.py");
+        if payload.to_string().len() > 24 * 1024 || payload["receipt"].as_str().and_then(|s| Uuid::parse_str(s).ok()).is_none() {
+            return Err("无效的中转请求。".into());
+        }
+        let group = Uuid::parse_str(group).map_err(|_| "无效的发送组。")?;
+        let dest = Uuid::parse_str(payload["targetGroup"].as_str().unwrap_or_default()).map_err(|_| "无效的接收组。")?;
+        let [machine, liaison] = payload["targetKey"].as_str().and_then(crate::session_removal::parse_key)
+            .ok_or("无效的中转目标。")?;
+        if machine == source || dest == group { return Err("仅跨机器任务需要中转。".into()); }
+        let target = crate::machine_for(machines, &machine)?;
+        target.require_agent_machine()?;
+        let cwd = self.session_directory(payload["sender"].as_str().ok_or("无效的发送人。")?).await?;
+        payload["cwd"] = cwd.into();
+        let files = self.run_tied_helper(HELPER, group, "bridge_export", &payload, SSH_TIMEOUT).await?;
+        let transfer = json!({"id": payload["id"], "liaison": liaison, "paths": payload["paths"], "files": files});
+        let copies = target.run_tied_helper(HELPER, dest, "bridge_import", &transfer, SSH_TIMEOUT).await?;
+        payload["copies"] = copies;
+        self.run_tied_helper(HELPER, group, "bridge_attach", &payload, SSH_TIMEOUT).await
+    }
+
     async fn run_tied_helper(
         &self, source: &str, group: Uuid, operation: &str, payload: &serde_json::Value, timeout: Duration,
     ) -> Result<serde_json::Value, SshError> {
@@ -1551,11 +1578,12 @@ impl Machine {
             shell_quote(source),
         );
         let input = payload.to_string();
+        let limit = if operation == "bridge_export" { 6 * 1024 * 1024 } else { 262_144 };
         let output = if self.0.is_some() {
             let ssh = self.execution().await?;
-            Self::capture_on_with_input(&ssh, command, timeout, Some(input.as_bytes())).await?
+            Self::capture_bounded(&ssh, command, timeout, Some(input.as_bytes()), limit).await?
         } else {
-            local::capture_with_input(command, timeout, Some(input.as_bytes())).await?
+            local::capture_bounded(command, timeout, Some(input.as_bytes()), limit).await?
         };
         serde_json::from_str(&output).map_err(|_| "无法读取 Tied 收件箱。".into())
     }

@@ -1,4 +1,4 @@
-import { sensitive } from "./experience";
+import { sensitive } from "./sensitive";
 import { afterCheck, type Result, type Check } from "./check-history";
 import { useEffect, useRef, useState } from "react";
 import type { Controls } from "./coordination";
@@ -80,7 +80,7 @@ export function Autopilot({ g, controls }: { g: OverviewGroup; controls: Control
       <button onClick={() => setAuthor(!author)}>{t("指定 Agent 编写", "Choose script author")}</button>
       {!!saved?.interval && <button onClick={() => { checks.put({ ...saved, at: Date.now(), interval: 0 }); setIntervalMinutes(0); approve(false); }}>{t("暂停", "Pause")}</button>}
     </div>
-    {author && <Composer memoryGroup={g.id} memoryQuery={g.name+" Autopilot Python 检查 失败 监督脚本"} members={g.members} controls={controls} text={request} />}
+    {author && <Composer members={g.members} controls={controls} text={request} />}
     <small>{t("粘贴 Agent 返回的源码，或从本机导入。只执行已授权的副本。", "Paste the agent’s source or import a local file. Only the approved copy runs.")}</small>
     <input type="file" accept=".py,text/x-python" onChange={async e => {
       const file = e.target.files?.[0];

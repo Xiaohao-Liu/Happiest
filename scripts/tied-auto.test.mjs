@@ -34,3 +34,7 @@ test("never resend uncertain deliveries or automatically forward blocked or flag
     { ...remote, text: "Read /home/user/private" },
   ]), []);
 });
+
+test("relative relay files wait for manual approval", () => {
+  assert.deepEqual(selected(groups, [{ ...remote, bridge: { ...remote.bridge, relayKey: "B1" }, text: "Review src/result.md" }]), []);
+});

@@ -72,10 +72,10 @@ function rangeContains(range: IBufferRange, x: number, y: number) {
     (y !== range.end.y || x <= range.end.x);
 }
 
-export function bindTerminalLinks(terminal: Terminal, activate: (text: string) => void, commandFileClick = false) {
+export function bindTerminalLinks(terminal: Terminal, activate: (text: string) => void, commandFileClick = false, codex = () => false) {
   const element = terminal.element;
   let hoveredLink: { text: string; range: IBufferRange } | undefined;
-  let pressedLink: { text: string; x: number; y: number } | undefined;
+  let pressedLink: { text?: string; x: number; y: number } | undefined;
   const isFile = (text: string) => Boolean(terminalFilePath(text, "/"));
   const hover = (_event: MouseEvent, text: string, range: IBufferRange) => {
     hoveredLink = isFile(text) || /^https?:\/\//i.test(text) ? { text, range } : undefined;
@@ -99,15 +99,18 @@ export function bindTerminalLinks(terminal: Terminal, activate: (text: string) =
     const uri = cell?.extended?.urlId ? core?._oscLinkService?.getLinkData(cell.extended.urlId)?.uri : undefined;
     if (uri && (isFile(uri) || /^https?:\/\//i.test(uri))) return uri;
     if (hoveredLink && rangeContains(hoveredLink.range, x, y)) return hoveredLink.text;
-    return [...linksOnLine(terminal, y, webToken), ...(!commandFileClick || event.metaKey ? linksOnLine(terminal, y, fileToken) : [])].find((file) => rangeContains(file.range, x, y))?.text;
+    return [...linksOnLine(terminal, y, webToken), ...(!commandFileClick || event.metaKey || codex() ? linksOnLine(terminal, y, fileToken) : [])].find((file) => rangeContains(file.range, x, y))?.text;
   }
 
   function onMouseDown(event: MouseEvent) {
     pressedLink = undefined;
     if (event.button !== 0) return;
     const text = linkAt(event);
-    if (!text || (commandFileClick && isFile(text) && !event.metaKey)) return;
-    pressedLink = { text, x: event.clientX, y: event.clientY };
+    if (!text) return;
+    // Swallow both mouse reports before xterm forwards them to Codex's file opener.
+    const plainFile = commandFileClick && isFile(text) && !event.metaKey;
+    if (plainFile && (!codex() || terminal.modes.mouseTrackingMode === "none" || event.altKey)) return;
+    pressedLink = { text: plainFile ? undefined : text, x: event.clientX, y: event.clientY };
     event.preventDefault();
     event.stopImmediatePropagation();
   }
@@ -118,7 +121,7 @@ export function bindTerminalLinks(terminal: Terminal, activate: (text: string) =
     pressedLink = undefined;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (Math.hypot(event.clientX - file.x, event.clientY - file.y) < 6) activate(file.text);
+    if (file.text && Math.hypot(event.clientX - file.x, event.clientY - file.y) < 6) activate(file.text);
   }
 
   element?.addEventListener("mousedown", onMouseDown, true);

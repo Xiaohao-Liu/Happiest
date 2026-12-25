@@ -1,4 +1,3 @@
-import { useExperience } from "./recall";
 import { useState } from "react";
 import { spaceQuota } from "./agent-usage";
 import { minimum, remaining } from "./space-quotas";
@@ -22,9 +21,9 @@ export function rank(members: OverviewMember[], fleet = members) {
   }).sort((a,b) => b.score - a.score);
 }
 
-export function Composer({ members, controls, text = "", target, fleet, fixed, onSent, memoryGroup, memoryQuery }: {
+export function Composer({ members, controls, text = "", target, fleet, fixed, onSent }: {
   members: OverviewMember[]; controls: Controls; text?: string; target?: string;
-  memoryGroup?: string; memoryQuery?: string; fleet?: OverviewMember[]; fixed?: boolean; onSent?: () => void;
+  fleet?: OverviewMember[]; fixed?: boolean; onSent?: () => void;
 }) {
   const choices = rank(members, fleet);
   const [selected, select] = useState(target || choices[0]?.s.key || "");
@@ -32,9 +31,7 @@ export function Composer({ members, controls, text = "", target, fleet, fixed, o
   const [notice, report] = useState("");
   const [busy, setBusy] = useState(false);
   const session = choices.find(c => c.s.key === selected)?.s;
-  const memory = useExperience({ enabled: !!memoryGroup, group:memoryGroup, agent:session?.id,
-    query:memoryQuery || session?.title || "", budget:Math.min(1550,2398-value.trim().length) });
-  const instruction = [value.trim(),memory.text].filter(Boolean).join("\n\n");
+  const instruction = value.trim();
   const disabled = !session || !value.trim() || busy;
   async function send(queue: boolean) {
     if (disabled) return;
@@ -42,7 +39,6 @@ export function Composer({ members, controls, text = "", target, fleet, fixed, o
     try {
       if (queue) enqueue(selected, instruction, session.createdAt);
       else await controls.stage(selected, instruction);
-      memory.record(session.agent+" · "+session.id);
       edit("");
       report(queue ? t("已排队，填入后仍需按回车。", "Queued. Press Enter after filling.") : t("已填入", "Filled"));
       onSent?.();
@@ -55,7 +51,6 @@ export function Composer({ members, controls, text = "", target, fleet, fixed, o
       {choices.map(({ s, label }, i) => <option key={s.key} value={s.key}>{!i && !fixed ? t("推荐 · ", "Suggested · ") : ""}{label}</option>)}
     </select>
     <textarea rows={3} aria-label={t("指令草稿", "Instruction draft")} value={value} onChange={e => edit(e.target.value)} placeholder={t("写下指令，或回复 Agent…", "Give instructions or reply…")} />
-    {memory.panel}
     <div className="co-row">
       <button disabled={disabled} onClick={() => void send(false)}>{t("立即填入", "Fill now")}</button>
       <button disabled={disabled || value.length > 2400 || session?.createdAt == null} onClick={() => void send(true)}>{t("空闲后填入", "Queue until idle")}</button>

@@ -207,7 +207,10 @@
         release.stopImmediatePropagation();
         if (type === 'click') tail.abort();
       }, options);
-      for (const type of ['pointerdown', 'blur']) window.addEventListener(type, () => tail.abort(), options);
+      // Opening a note blurs the previously focused form field during pointerup.
+      // Only a window blur should cancel our guard against the following click.
+      window.addEventListener('pointerdown', () => tail.abort(), options);
+      window.addEventListener('blur', () => tail.abort(), { signal: tail.signal });
       pick(selected);
     };
     const handlers = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: reset, blur: reset, wheel };

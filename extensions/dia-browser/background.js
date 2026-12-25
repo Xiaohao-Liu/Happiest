@@ -441,9 +441,24 @@ function designRequest(payload, timeout = 15_000) {
   });
 }
 
+// Only a user-initiated design session may annotate local HTML. Agent tab
+// operations still go through the HTTP(S)-only URL guard above.
+function designPage(value) {
+  try {
+    const url = new URL(value);
+    if (/^https?:$/.test(url.protocol)) return url;
+    if (url.protocol === 'file:' && !url.host && !url.pathname.startsWith('//') &&
+        /\.x?html?$/i.test(url.pathname)) return url;
+  } catch { /* unavailable page */ }
+}
+
 async function toggleDesign(tabId) {
   const tab = tabId ? await chrome.tabs.get(tabId) : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
-  if (!tab?.id || !/^https?:/.test(tab.url ?? '')) return { ok: false, error: 'Design mode works on http and https pages.' };
+  const page = designPage(tab?.url);
+  if (!tab?.id || !page) return { ok: false, error: 'unsupported-design-page' };
+  if (page.protocol === 'file:' && !await chrome.extension.isAllowedFileSchemeAccess()) {
+    return { ok: false, error: 'allow-file-access' };
+  }
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: DESIGN_FILES });
   return { ok: true };
 }
@@ -451,7 +466,7 @@ async function toggleDesign(tabId) {
 chrome.commands?.onCommand.addListener(command => { if (command === 'toggle-design-mode') void toggleDesign().catch(() => {}); });
 
 const designKey = tabId => 'design:' + tabId;
-const samePage = (a, b) => { try { const x = new URL(a), y = new URL(b); return x.origin === y.origin && x.pathname === y.pathname; } catch { return false; } };
+const samePage = (a, b) => { try { const x = new URL(a), y = new URL(b); return x.protocol === y.protocol && x.host === y.host && x.pathname === y.pathname; } catch { return false; } };
 
 function base64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -495,6 +510,7 @@ function cleanItems(items) {
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !sender.tab?.id || !String(message?.type).startsWith('design-')) return false;
   const tab = sender.tab;
+  if (!designPage(tab.url) || sender.frameId !== 0 || !samePage(sender.url, tab.url)) return false;
   const run = async () => {
     switch (message.type) {
       case 'design-shot': return designShot(tab, message.rect ?? {}, message.scale);
@@ -526,7 +542,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         });
         const preparedId = typeof message.preparedId === 'string' ? message.preparedId.slice(0, 64) : '';
         if ((!items.length && !preparedId) || typeof message.target !== 'string' || !message.target) return { ok: false, error: 'Nothing to send.' };
-        const page = { url: String(message.page?.url ?? tab.url).slice(0, 2000), title: String(message.page?.title ?? '').slice(0, 200) };
+        const page = { url: tab.url.slice(0, 2000), title: String(message.page?.title ?? '').slice(0, 200) };
         const answer = await designRequest({ op: message.type === 'design-copy' ? 'copy-confirmed' : 'send-confirmed', batch: { target: message.target.slice(0, 300), page, items, preparedId } }, 115_000);
         if (answer.error === 'Unknown design request.') return { ok: false, error: 'Reload the Happiest Dia extension to reconnect its updated host.' };
         if (omitted && answer.result) answer.result.omittedShots = (answer.result.omittedShots || 0) + omitted;

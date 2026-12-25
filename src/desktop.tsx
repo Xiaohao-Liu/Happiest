@@ -8,9 +8,9 @@ import { useSessionOutputs, type SessionOutput } from "./session-outputs";
 import { ChoiceRow } from "./setting-controls";
 import { machineName, sessionKey, type Profile, type Session } from "./machines";
 
-type Look = { density: "compact" | "comfortable"; terminal: Theme | "inherit"; glass: boolean };
+type Look = { density: "compact" | "comfortable"; terminal: Theme | "inherit" };
 const lookKey = "happiest.desktop.appearance";
-const initial: Look = { density: "comfortable", terminal: "inherit", glass: true };
+const initial: Look = { density: "comfortable", terminal: "inherit" };
 export type Appearance = ReturnType<typeof useAppearance>;
 type Mode = Theme | "system";
 const themeKey = "happiest.theme";
@@ -48,8 +48,6 @@ export function DesktopChoices({ model }: { model: Appearance }) {
   return <>
     <ChoiceRow label={t("终端主题", "Terminal theme")} value={look.terminal}
       options={{ inherit: t("跟随界面", "Match app"), light: t("明亮", "Light"), dark: t("暗黑", "Dark") }} change={terminal => change({ terminal })} />
-    <ChoiceRow label={t("侧栏材质", "Sidebar material")} value={look.glass ? "glass" : "solid"}
-      options={{ glass: t("半透明", "Translucent"), solid: t("纯色", "Solid") }} change={v => change({ glass: v === "glass" })} />
   </>;
 }
 
@@ -133,8 +131,6 @@ export function useDesktop<T extends Workspace>(options: Options<T>) {
       i => appearance.change({ terminal: i === 0 ? "inherit" : i === 1 ? "light" : "dark" }));
     group(t("会话密度","Session density"), [t("舒适","Comfortable"), t("紧凑","Compact")], Number(appearance.look.density === "compact"),
       i => appearance.change({ density: i ? "compact" : "comfortable" }));
-    group(t("侧栏材质","Sidebar material"), [t("半透明","Translucent"), t("纯色","Solid")], Number(!appearance.look.glass),
-      i => appearance.change({ glass: !i }));
     void present({ kind: "appearance", title: t("外观设置", "Appearance"), entries });
   };
   function contextual() {

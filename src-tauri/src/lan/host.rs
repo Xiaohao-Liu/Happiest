@@ -517,7 +517,7 @@ impl HostShared {
     }
 
     async fn bridge_action(&self, group: &str, operation: &str, payload: serde_json::Value) -> Reply {
-        if !matches!(operation, "bridge_ack" | "bridge_reject" | "bridge_release" | "bridge_finish") {
+        if !matches!(operation, "bridge_ack" | "bridge_relay" | "bridge_reject" | "bridge_release" | "bridge_finish") {
             return Err("无效的跨组审批操作。".into());
         }
         let (machine_id, delivery) = {
@@ -528,7 +528,11 @@ impl HostShared {
                 .and_then(|inbox| inbox.iter().find(|item| item["id"] == payload["id"]))
                 .ok_or("此任务已不在跨组收件箱。")?;
             let mut delivery = None;
-            if matches!(operation, "bridge_ack" | "bridge_finish") {
+            if matches!(operation, "bridge_ack" | "bridge_relay" | "bridge_finish") {
+                if operation == "bridge_relay" && (request["bridge"]["targetKey"] != payload["targetKey"]
+                    || request["bridge"]["targetGroup"] != payload["targetGroup"] || request["sender"] != payload["sender"]) {
+                    return Err("中转请求已变更。".into());
+                }
                 let dest = request["bridge"]["targetGroup"].as_str().and_then(|id| spaces.ties.iter().find(|item| item.id == id))
                     .ok_or("目标组已移除。")?;
                 if !source.external.as_ref().is_some_and(|external| external.targets.contains(&dest.id))
@@ -549,6 +553,9 @@ impl HostShared {
                 .ok_or("未找到发送组所在的机器。")?.session.machine_id.clone(), delivery)
         };
         let machine = crate::machine_for(&self.machines, &machine_id)?;
+        if operation == "bridge_relay" {
+            return machine.relay_tied(group, payload, &self.machines, &machine_id).await;
+        }
         let result = machine.tied_exchange(group, operation, payload).await?;
         if let Some((group, machine, event)) = delivery {
             if let Ok(target) = crate::machine_for(&self.machines, &machine) {

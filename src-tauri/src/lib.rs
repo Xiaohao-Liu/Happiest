@@ -26,8 +26,6 @@ mod terminal_clipboard;
 mod todos;
 mod todos_model;
 mod overview_brief;
-#[cfg(any(target_os = "macos", mobile))]
-mod hindsight;
 #[cfg(target_os = "macos")]
 mod autopilot;
 #[cfg(target_os = "macos")]
@@ -526,6 +524,9 @@ async fn tied_exchange(
     operation: String,
     mut payload: serde_json::Value,
 ) -> Result<serde_json::Value, SshError> {
+    if operation == "bridge_relay" {
+        return state.machine(&machine_id)?.relay_tied(&group, payload, &state.machines, &machine_id).await;
+    }
     machine_groups::augment_tied_read(state.machine_store.lock().unwrap().profiles(), &machine_id, &operation, &mut payload);
     state.machine(&machine_id)?.tied_exchange(&group, &operation, payload).await
 }
@@ -1444,8 +1445,6 @@ pub fn run() {
             todos_model::todos_models,
             todos_model::todos_associate,
             overview_brief::overview_brief,
-            #[cfg(any(target_os = "macos", mobile))]
-            hindsight::hindsight,
             #[cfg(target_os = "macos")]
             autopilot::autopilot_check,
             #[cfg(target_os = "macos")]
@@ -1502,8 +1501,6 @@ pub fn run() {
             web_preview_design::web_preview_design,
             #[cfg(target_os = "macos")]
             mac_panels::mac_panel,
-            #[cfg(target_os = "macos")]
-            mac_panels::mac_sidebar_material,
             #[cfg(target_os = "macos")]
             mac_panels::mac_form,
             #[cfg(target_os = "macos")]

@@ -47,8 +47,13 @@ export function readDesignBatch(value: unknown): DesignBatch | null {
   if (!items.length) return null;
   const page = (batch.page && typeof batch.page === "object" ? batch.page : {}) as Record<string, unknown>;
   let url = oneLine(page.url, 2000);
-  try { if (!/^https?:$/.test(new URL(url).protocol)) url = ""; } catch { url = ""; }
-  const path = typeof page.path === "string" && page.path.startsWith("/") && !/[\u0000-\u001f\u007f]/.test(page.path) ? page.path.slice(0, 4096) : undefined;
+  let source = page.path;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "file:" && !parsed.host && /\.x?html?$/i.test(parsed.pathname)) source = decodeURIComponent(parsed.pathname);
+    if (!/^https?:$/.test(parsed.protocol)) url = "";
+  } catch { url = ""; }
+  const path = typeof source === "string" && /^\/(?!\/)/.test(source) && !/[\u0000-\u001f\u007f]/.test(source) ? source.slice(0, 4096) : undefined;
   return { target: batch.target, page: { url, title: oneLine(page.title, 200), path }, items, at: typeof batch.at === "number" ? batch.at : undefined,
     source: batch.source === "preview" ? "preview" : "dia" };
 }

@@ -1,34 +1,22 @@
 import type { TiedGroup } from "./tied-sessions";
 import type { TiedMessage } from "./tied-exchange";
 import type { OverviewMember, OverviewGroup } from "./overview-data";
-import { uiText as t } from "./ui-language";
 
 export type Step = { member: string; text: string; gate: boolean };
 export type Flow = { mode: "free" | "lead" | "sequence"; steps: Step[]; index: number };
-export const fields = () => ({
-  goal: t("目标", "Goal"), decisions: t("已定决策", "Decisions"), preferences: t("偏好与限制", "Preferences"),
-  tests: t("构建与验证", "Build and tests"), open: t("未解决问题", "Open questions"),
-});
-export type Memory = Partial<Record<keyof ReturnType<typeof fields>, string>>;
-export function briefing(memory?: Memory) {
-  return Object.entries(fields()).flatMap(([key, label]) => {
-    const text = memory?.[key as keyof Memory];
-    return text ? [label + " · " + text] : [];
-  }).join("\n");
-}
 export type Coordination = {
-  revision: number; workflow: Flow; memory: Memory; marks: Record<string, number>;
+  revision: number; workflow: Flow; marks: Record<string, number>;
   proposal: { at?: number; pending?: boolean; draft?: Flow; error?: string };
   history: { at: number; kind: string; index: number; note: string }[];
 };
 export const initial: Coordination = { revision: 0, workflow: { mode: "free", steps: [], index: 0 },
-  memory: {}, marks: {}, proposal: {}, history: [] };
+  marks: {}, proposal: {}, history: [] };
 export type Controls = {
   reviewing: Set<string>;
   stage: (key: string, text: string) => Promise<void>;
   save: (group: TiedGroup, payload: object) => Promise<void>;
   requests: (group: TiedGroup) => TiedMessage[];
-  resolve: (group: TiedGroup, message: TiedMessage, action: "approve" | "reject", editedText?: string) => Promise<void>;
+  resolve: (group: TiedGroup, message: TiedMessage, action: "approve" | "reject", editedText?: string, files?: string[]) => Promise<void>;
   error: string; busy: boolean;
 };
 export function fingerprint(value: string) {
