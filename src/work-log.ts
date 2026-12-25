@@ -20,14 +20,28 @@ export function shelf<T extends { id: string; at: number }>(name: string, limit:
     localStorage.removeItem(prefix + id);
     window.dispatchEvent(new Event(prefix));
   }
-  function put(row: T) {
-    localStorage.setItem(prefix + row.id, JSON.stringify(row));
+  // Group synchronous imports into a single retention pass and subscriber update.
+  let depth = 0, changed = false;
+  function publish() {
+    if (!changed || depth) return;
+    changed = false;
     for (const item of all().filter(item => !keep(item)).slice(limit)) localStorage.removeItem(prefix + item.id);
     window.dispatchEvent(new Event(prefix));
   }
-  function useRows() {
-    const [rows, set] = useState(all);
+  function put(row: T) {
+    localStorage.setItem(prefix + row.id, JSON.stringify(row));
+    changed = true;
+    publish();
+  }
+  function batch(write: () => void) {
+    depth++;
+    try { write(); } finally { depth--; publish(); }
+  }
+  function useRows(enabled = true) {
+    const [rows, set] = useState(() => enabled ? all() : []);
     useEffect(() => {
+      if (!enabled) return;
+      set(all());
       const update = (event: Event) => {
         if (event instanceof StorageEvent && !event.key?.startsWith(prefix)) return;
         set(all());
@@ -35,10 +49,10 @@ export function shelf<T extends { id: string; at: number }>(name: string, limit:
       window.addEventListener(prefix, update);
       window.addEventListener("storage", update);
       return () => { window.removeEventListener(prefix, update); window.removeEventListener("storage", update); };
-    }, []);
-    return rows;
+    }, [enabled]);
+    return enabled ? rows : [];
   }
-  return { read, all, remove, put, useRows };
+  return { read, all, remove, put, batch, useRows };
 }
 
 type State = "queued" | "uncertain" | "filled" | "confirmed";

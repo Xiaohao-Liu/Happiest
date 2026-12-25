@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 17
+# Happiest Tied helper version: 18
 import hashlib
 import json
 import os

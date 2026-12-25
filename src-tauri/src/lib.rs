@@ -26,6 +26,8 @@ mod terminal_clipboard;
 mod todos;
 mod todos_model;
 mod overview_brief;
+#[cfg(any(target_os = "macos", mobile))]
+mod hindsight;
 #[cfg(target_os = "macos")]
 mod autopilot;
 #[cfg(target_os = "macos")]
@@ -1440,6 +1442,8 @@ pub fn run() {
             todos_model::todos_models,
             todos_model::todos_associate,
             overview_brief::overview_brief,
+            #[cfg(any(target_os = "macos", mobile))]
+            hindsight::hindsight,
             #[cfg(target_os = "macos")]
             autopilot::autopilot_check,
             #[cfg(target_os = "macos")]

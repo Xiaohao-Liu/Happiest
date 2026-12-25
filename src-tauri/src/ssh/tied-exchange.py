@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 17
+# Happiest Tied helper version: 18
 import argparse
 import concurrent.futures
 import fcntl
@@ -19,8 +19,8 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 17
-BOARD_REVISION = 17
+VERSION = 18
+BOARD_REVISION = 18
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
