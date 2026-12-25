@@ -135,6 +135,11 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'mac_sidebar_material') return args.width > 0;
     if (cmd === 'mac_form') return f.formResult ?? null;
     if (query.has('vh')) {
+      if (cmd === 'vh_account' && f.vhBlocked) {
+        if (args.action !== 'access' || args.accessPass !== 'fixture-grant') throw 'VH_NETWORK_RESTRICTED';
+        f.vhBlocked = false;
+        return null;
+      }
       if (cmd === 'vh_account') return args.action === 'sessions' ? {sessions: []} : {token: 'fixture'};
       if (cmd === 'vh_bind') return;
       if (cmd === 'list_port_forwards') return f.forwards ?? [];

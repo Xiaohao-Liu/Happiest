@@ -12,7 +12,8 @@ import { pairInBrowser } from "./very-happy-pairing";
 import { VeryHappy, agentSessions, type SessionIndex, encode, type Account, type Request } from "./very-happy-client";
 
 type Machine = { id: string; active: boolean; name: string; locked?: boolean };
-type Status = { fingerprint?: string; machines: Machine[]; connected: boolean; pending: boolean; error: string };
+type Status = { fingerprint?: string; approvalUrl?: string; access?: "restricted" | "verified";
+  machines: Machine[]; connected: boolean; pending: boolean; error: string };
 const empty: Status = { machines: [], connected: false, pending: false, error: "" };
 const listeners = new Set<() => void>();
 let status = empty;
@@ -21,6 +22,19 @@ let client: VeryHappy | undefined;
 const previews = new Map<string, Terminal>();
 const remember = "happiest.veryHappy.enabled";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+const restricted = "VH_NETWORK_RESTRICTED";
+function accountError(error: unknown) {
+  const message = errorMessage(error);
+  if (message === restricted) return uiText("Very Happy 限制了当前网络的访问（403）。请连接获准的网络或 VPN，再验证访问。",
+    "Very Happy restricted access from this network (403). Connect to an authorized network or VPN, then verify access.");
+  if (message === "VH_ACCESS_INVALID") return uiText("请只填写有效的 vh_edge_pass，不能包含其他 Cookie。", "Enter only a valid vh_edge_pass without other cookies.");
+  if (message === "VH_ACCESS_CHECK_FAILED") return uiText("访问验证失败，请检查网络授权。", "Access check failed. Check your network authorization.");
+  return message;
+}
+function accountFailure(error: unknown) {
+  update({ ...status, pending: false, error: accountError(error),
+    access: errorMessage(error) === restricted ? "restricted" : status.access === "verified" ? undefined : status.access });
+}
 function update(next: Status) {
   status = next;
   listeners.forEach(listener => listener());
@@ -41,14 +55,14 @@ async function account(action: "restore" | "login" | "logout" | "google", userna
       const controller = new AbortController();
       browserLogin = controller;
       try {
-        pairing = await pairInBrowser(controller.signal, fingerprint => update({ ...status, fingerprint }));
+        pairing = await pairInBrowser(controller.signal, (fingerprint, approvalUrl) => update({ ...status, fingerprint, approvalUrl }));
         controller.signal.throwIfAborted();
       } catch (error) {
         if (controller.signal.aborted) { update(empty); return; }
         throw error;
       } finally {
         browserLogin = undefined;
-        update({ ...status, fingerprint: undefined });
+        update({ ...status, fingerprint: undefined, approvalUrl: undefined });
       }
     }
     const auth = await invoke<Account>("vh_account", { action: pairing ? "paired" : action, username, password, pairing });
@@ -68,9 +82,13 @@ async function account(action: "restore" | "login" | "logout" | "google", userna
         if (data === undefined) terminal.writeln("\r\n[Disconnected]");
         else terminal.write(terminalBytes(data));
       } else await invoke("vh_output", { id, data });
-    });
+    }, auth.nativeSocket);
     next = connection;
     const machines = await connection.connect(auth);
+    connection.onAccessDenied(() => {
+      if (client !== connection || status.pending) return;
+      update({ ...empty, access: "restricted", error: accountError(restricted) });
+    });
     events.onmessage = async ({ machine, request, payload }) => {
       let value: unknown = null;
       let error: string | undefined;
@@ -84,8 +102,51 @@ async function account(action: "restore" | "login" | "logout" | "google", userna
     update({ machines, pending: false, connected: true, error: "" });
   } catch (error) {
     next?.dispose();
-    update({ ...status, pending: false, error: errorMessage(error) });
+    accountFailure(error);
   }
+}
+
+async function verifyAccess(accessPass: string) {
+  if (status.pending) return;
+  update({ ...status, pending: true, error: "" });
+  try {
+    await invoke("vh_account", { action: "access", accessPass });
+    update({ ...status, pending: false, access: "verified" });
+    if (localStorage.getItem(remember)) await account("restore");
+  } catch (error) { accountFailure(error); }
+}
+
+function NetworkAccess({ state }: { state: Status }) {
+  const blocked = state.access === "restricted";
+  return <details className="vh-access" open={blocked}>
+    <summary>{uiText("网络访问", "Network access")}</summary>
+    <p className="settings-note">{uiText(
+      "在获准的网络上直接验证。如已获发本设备的访问凭证，可在下方填写。登录成功后仅保存在本机。",
+      "Verify on an authorized network, or enter the pass issued for this device. It stays on this device after sign-in.")}</p>
+    <form autoComplete="off" onSubmit={event => {
+      event.preventDefault();
+      const field = event.currentTarget.elements.namedItem("networkPass") as HTMLInputElement;
+      void verifyAccess(field.value);
+      field.value = "";
+    }}>
+      <label className="settings-row">{uiText("访问凭证（可选）", "Access pass (optional)")}
+        <input type="password" autoComplete="off" autoCapitalize="none" spellCheck={false}
+          name="networkPass" placeholder="vh_edge_pass" disabled={state.pending} />
+      </label>
+      <div className="settings-actions"><button type="submit" disabled={state.pending}>
+        {uiText("验证访问", "Verify access")}</button></div>
+    </form>
+  </details>;
+}
+
+function ApprovalLink({ url }: { url: string }) {
+  const [result, setResult] = useState("");
+  return <button type="button" onClick={async () => {
+    try {
+      await invoke("terminal_clipboard_write", { text: url }).catch(() => navigator.clipboard.writeText(url));
+      setResult(uiText("已复制", "Copied"));
+    } catch { setResult(uiText("复制失败，请重试", "Copy failed. Retry")); }
+  }}>{result || uiText("复制授权链接", "Copy approval link")}</button>;
 }
 
 export function useVeryHappy(enabled: boolean, publish: (profiles: Profile[]) => void) {
@@ -209,7 +270,13 @@ function MachineBrowser({ machine, open, newAgent, inspect }: VeryHappyActions &
     let live = true;
     const id = machine.id;
     function failed(source: string, error: unknown) {
-      if (live) setErrors(current => [...current, source + " · " + errorMessage(error)]);
+      if (!live) return;
+      if (errorMessage(error) === restricted && !status.pending) {
+        accountFailure(error);
+        if (source === "Agent") setAgents({sessions: [], unreadable: 0});
+        return;
+      }
+      setErrors(current => [...current, source + " · " + accountError(error)]);
     }
     if (machine.active) {
       void connection.rpc(id, "list-terminals", {}).then(({ terminals }) => {
@@ -259,9 +326,17 @@ export function VeryHappySettings({ close, newAgent, inspect }: VeryHappyActions
   const state = useSyncExternalStore(subscribe, () => status);
   const [selected, setSelected] = useState<Machine>();
   const [active, setActive] = useState<Target>();
+  useEffect(() => {
+    if (!state.connected) { setActive(undefined); setSelected(undefined); }
+  }, [state.connected]);
   return <PluginDetail close={close}>
     <section className="plugin-card">
       <h3>Very Happy</h3>
+      {state.error && <p role="alert" className="form-error">{state.error}</p>}
+      {state.access === "verified" && !state.pending && <p className="settings-note" role="status">
+        {uiText("网络访问已验证，请继续登录。", "Network access verified. Continue signing in.")}</p>}
+      {!active && !state.fingerprint && (!state.connected || state.access === "restricted") &&
+        <NetworkAccess key={state.access} state={state} />}
       {!state.connected ? <form onSubmit={event => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
@@ -273,7 +348,11 @@ export function VeryHappySettings({ close, newAgent, inspect }: VeryHappyActions
           <p role="status" className="settings-note">{uiText(
             "请在浏览器选择 Google 登录，核对指纹后批准连接。已登录时可直接批准。",
             "Sign in with Google in the browser, then verify the fingerprint and approve. If signed in, approve directly.")} <code>{state.fingerprint}</code></p>
-          <button type="button" onClick={() => browserLogin?.abort()}>{uiText("取消授权", "Cancel sign-in")}</button>
+          <p className="settings-note">{uiText("如需换用其他浏览器个人资料，请复制授权链接。", "Copy the link to approve in another browser profile.")}</p>
+          <div className="settings-actions">
+            {state.approvalUrl && <ApprovalLink url={state.approvalUrl} />}
+            <button type="button" onClick={() => browserLogin?.abort()}>{uiText("取消授权", "Cancel sign-in")}</button>
+          </div>
         </div> : <button type="button" disabled={state.pending} onClick={() => void account("google")}>
           {uiText("使用 Google 登录", "Continue with Google")}
         </button>}
@@ -300,7 +379,6 @@ export function VeryHappySettings({ close, newAgent, inspect }: VeryHappyActions
           void account("logout");
         }}>{uiText("退出并清除凭证", "Sign out and remove credentials")}</button>
       </div>}
-      {state.error && <p role="alert" className="form-error">{state.error}</p>}
     </section>
   </PluginDetail>;
 }

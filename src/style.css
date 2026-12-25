@@ -1807,6 +1807,12 @@ button.tied-approval-entry {
 :is(.settings-heading, .tied-card-heading, .management-heading) :is(.compact, .icon-button) { min-height: 26px; font-size: 11px; }
 :is(.settings-heading, .tied-card-heading, .management-heading) .icon-button { width: 26px; }
 :is(.settings-heading, .tied-card-heading, .management-heading) svg { width: 12px; height: 12px; }
+.vh-access { margin: 6px 0 10px; border: 1px solid var(--edge); border-radius: 8px; }
+.vh-access summary { padding: 8px 9px; cursor: pointer; font-size: 12px; font-weight: 550; }
+.dialog .vh-access form { padding: 0; gap: 2px; }
+.vh-access .settings-row { white-space: nowrap; }
+.vh-access input { min-width: 0; }
+.mobile-workbench .plugin-card .vh-access form > label.settings-row { padding-inline: 9px; }
 .settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 6px 9px 9px; }
 .tied-add { border-top: 1px solid var(--edge); }
 .tied-add .select-field { flex: 1; min-width: 0; }

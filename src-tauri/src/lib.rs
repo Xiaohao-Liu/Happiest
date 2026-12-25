@@ -1378,6 +1378,8 @@ pub fn run() {
                     WindowEvent::Destroyed => {
                         let label = window.label();
                         window.state::<todos::Watch>().close_window(label);
+                        #[cfg(any(target_os = "macos", mobile))]
+                        very_happy::socket::close_window(label);
                         lan::release_bridge_relay(&window.state::<lan::LanState>(), label);
                         window.state::<AppState>().terminal.lock().unwrap().retain(|_, a| a.window != label);
                         window.state::<AppState>().temporary_terminal.lock().unwrap().retain(|_, a| a.window != label);
@@ -1556,7 +1558,13 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             set_preview_accelerator,
             #[cfg(any(target_os = "macos", mobile))]
-            very_happy::vh_account,
+            very_happy::account::vh_account,
+            #[cfg(any(target_os = "macos", mobile))]
+            very_happy::socket::vh_socket_open,
+            #[cfg(any(target_os = "macos", mobile))]
+            very_happy::socket::vh_socket_write,
+            #[cfg(any(target_os = "macos", mobile))]
+            very_happy::socket::vh_socket_close,
             very_happy::vh_bind,
             very_happy::vh_reply,
             very_happy::vh_output,

@@ -2,6 +2,15 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.4.2 — 2026-12-25
+
+- Very Happy now distinguishes a network access restriction from an account sign-in error. Verify access under Settings → Plugins → Very Happy on an authorized network, or enter a pass issued for this device. The plugin keeps the network grant with local credentials and uses it for pairing, sign-in, machine and session lists, and terminal reconnects.
+- Copy the public approval link to use another signed-in browser profile. Happiest does not read browser cookie stores.
+- Passed rules, frontend build, 72 Node tests and 129 Rust tests (29 ignored by default). Also passed the isolated paired-phone integration and the read-only network diagnostic. The live service returned the network restriction. Successful access, credential rotation, revocation, redirects and WebSocket reconnects were tested with fixtures, without signing in to a real account.
+- Passed the headless Mac, phone and HD workbench suite. The HD return-to-terminal assertion reads visible xterm buffer rows so it also works with WebGL.
+- Verified the ad-hoc Mac app, extracted ZIP and separate personal build. Verified the universal Android ARM64 APK, package dev.happiest.prototype, version code 4002, archive integrity and matching v2 signer from 0.4.1.
+- Artifacts include `dist-mobile/releases/0.4.2/Happiest.app`, `dist-mobile/releases/0.4.2/Happiest-macOS.zip` and `dist-mobile/releases/0.4.2/Happiest-Android-arm64.apk`. The APK also lives at `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.4.1 — 2026-12-25 (synced)
 
 - Added optional local memory and Hindsight v1 sync on Mac and Android. Personal preferences, project decisions, Tied group rules and Agent experience have separate scopes. Link projects and directories explicitly to share across machines.
