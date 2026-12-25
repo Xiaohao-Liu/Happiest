@@ -2,6 +2,14 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.3.21 — 2026-12-25
+
+- Android now offers automatic terminal corners and a custom 0–36 dp slider with live preview. Manual corners also apply to HD file overlays and retain their physical size across HD zoom levels.
+- Added Android session density settings. Comfortable Tied member rows use 44 px. Compact mode reduces inactive groups to 36 px per member, preserves status summaries for the active group and places machine information alongside ordinary session titles.
+- Passed repository rules, TypeScript, 55 Node tests, shortcut tests and headless phone and HD regression checks. Verified the slider, compact selection and cold restart persistence on an Android 15 ARM64 emulator. Session layouts were checked with fixture data. No physical device was used.
+- Verified the SDK 27.3 macOS debug app and extracted ZIP with ad-hoc signatures. No personal signing identity was configured. Verified the ARM64 APK (dev.happiest.prototype, code 3021), ZIP integrity and the same v2 signer as 0.3.20.
+- Files are `dist-mobile/releases/0.3.21/Happiest.app`, `dist-mobile/releases/0.3.21/Happiest-macOS.zip`, `dist-mobile/releases/0.3.21/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.3.20 — 2026-12-24 (synced)
 
 - Adjusted Android terminal and HD overlay corners for native insets, panel margins and zoom. Mobile Todos now opens in Overview. The desktop island remains available.

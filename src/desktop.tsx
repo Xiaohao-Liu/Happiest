@@ -46,8 +46,6 @@ export function useAppearance(space: Theme | undefined) {
 export function DesktopChoices({ model }: { model: Appearance }) {
   const { look, change } = model;
   return <>
-    <ChoiceRow label={t("会话密度", "Session density")} value={look.density}
-      options={{ comfortable: t("舒适", "Comfortable"), compact: t("紧凑", "Compact") }} change={density => change({ density })} />
     <ChoiceRow label={t("终端主题", "Terminal theme")} value={look.terminal}
       options={{ inherit: t("跟随界面", "Match app"), light: t("明亮", "Light"), dark: t("暗黑", "Dark") }} change={terminal => change({ terminal })} />
     <ChoiceRow label={t("侧栏材质", "Sidebar material")} value={look.glass ? "glass" : "solid"}

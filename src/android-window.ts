@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { useEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, type RefObject } from "react";
 import { androidClient, invoke } from "./native";
+import { applyCorners, readCorners } from "./android-corners";
 
 // Let the WebView resolve color-mix and CSS Color 4 to the same sRGB bytes it paints.
 function surfaceColor(element: HTMLElement) {
@@ -15,6 +16,9 @@ function surfaceColor(element: HTMLElement) {
 }
 
 export function useAndroidWindow(panel: RefObject<HTMLElement | null>, theme: string, tint: string) {
+  useLayoutEffect(() => {
+    if (androidClient) applyCorners(readCorners());
+  }, []);
   useEffect(() => {
     const app = panel.current;
     if (!androidClient || !isTauri() || !app) return;

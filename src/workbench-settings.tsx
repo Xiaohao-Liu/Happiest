@@ -3,6 +3,8 @@ import { ChoiceRow, SwitchRow } from "./setting-controls";
 import { agentNames, type Agent } from "./agents";
 import { SelectField } from "./select-field";
 import { DesktopChoices, type Appearance } from "./desktop";
+import { androidClient } from "./native";
+import { AndroidCorners } from "./android-corners";
 import { interfaceScaleOptions } from "./workbench-scale";
 
 export type WorkbenchDefaults = {
@@ -19,7 +21,7 @@ export type WorkbenchDefaults = {
 
 export function WorkbenchSettings({ appearance, theme, setTheme, font, setFont, minFont, maxFont, defaultFont, layout, setLayout,
   interfaceScale, setInterfaceScale, preferences, setPreferences, allowDockDetails, language, setLanguage }: {
-  appearance?: Appearance; theme: Appearance["theme"]; setTheme: (theme: Appearance["theme"]) => void;
+  appearance: Appearance; theme: Appearance["theme"]; setTheme: (theme: Appearance["theme"]) => void;
   font: number; setFont: (font: number) => void; minFont: number; maxFont: number; defaultFont: number;
   layout?: "phone" | "hd"; setLayout: (layout: "phone" | "hd") => void;
   interfaceScale?: typeof interfaceScaleOptions[number]; setInterfaceScale: (scale: typeof interfaceScaleOptions[number]) => void;
@@ -31,8 +33,11 @@ export function WorkbenchSettings({ appearance, theme, setTheme, font, setFont, 
       <h3>{uiText("外观", "Appearance")}</h3>
       <ChoiceRow label={uiText("语言", "Language")} value={language} options={{ zh: "简体中文", en: "English" }} change={setLanguage} />
       <ChoiceRow label={uiText("主题", "Theme")} value={theme} options={{ system: uiText("跟随系统", "System"), dark: uiText("暗黑", "Dark"), light: uiText("明亮", "Light") }} change={setTheme} />
-      {appearance && <DesktopChoices model={appearance} />}
-      {appearance && <SwitchRow label={uiText("空白页动态云海", "Animate clouds on empty workspaces")}
+      {(!layout || androidClient) && <ChoiceRow label={uiText("会话密度", "Session density")} value={appearance.look.density}
+        options={{ comfortable: uiText("舒适", "Comfortable"), compact: uiText("紧凑", "Compact") }}
+        change={density => appearance.change({ density })} />}
+      {!layout && <DesktopChoices model={appearance} />}
+      {!layout && <SwitchRow label={uiText("空白页动态云海", "Animate clouds on empty workspaces")}
         checked={preferences.animatedClouds === true}
         change={(animatedClouds) => setPreferences({ ...preferences, animatedClouds })} />}
       <div className="settings-row"><span>{uiText("终端字号", "Terminal font size")}</span>
@@ -42,6 +47,7 @@ export function WorkbenchSettings({ appearance, theme, setTheme, font, setFont, 
             return { value: size, label: size + " px" + (size === defaultFont ? uiText("（默认）", " (default)") : "") };
           })} />
       </div>
+      {androidClient && <AndroidCorners />}
       {layout && <ChoiceRow label={uiText("手机布局", "Mobile layout")} value={layout} options={{ phone: uiText("普通版", "Standard"), hd: uiText("HD 版", "HD") }} change={setLayout} />}
       {interfaceScale !== undefined && <div className="settings-row">
         <span>{uiText("界面缩放", "Interface scale")}</span>

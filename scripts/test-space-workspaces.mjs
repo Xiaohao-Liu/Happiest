@@ -1438,6 +1438,72 @@ try {
   }
   await cdp('Network.setUserAgentOverride',{platform:'Linux armv8l',userAgent:'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
+  // Android appearance is local to this device. Exercise settings and persistence across layouts.
+  const tiedPhone=warmUrl+'&overview&pairedOverview&layout=phone&studio&meters&language=zh&rounded';
+  await cdp('Page.navigate',{url:tiedPhone});
+  await wait(()=>read("document.querySelectorAll('.tied-session-members .session-item').length===4"));
+  const memberHeight=(size)=>`[...document.querySelectorAll('.tied-session-block:not([data-active-tie]) .tied-session-members .session-item')].every(item=>
+    [item,item.querySelector('.session-row'),item.querySelector('.session-more')].every(el=>el.offsetHeight===${size}))`;
+  await check(memberHeight(44),'comfortable single-line members have full-height actions');
+  await screenshot('android-comfortable');
+  const appearanceChoice=async caption=>{
+    await read(`[...document.querySelectorAll('.settings-choices label')].find(x=>x.textContent==='${caption}').click()`);
+    await sleep(70);
+  };
+  const changeRadius=async n=>{
+    await read(`(()=>{const slider=document.querySelector('.corner-adjustment input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,${n});
+      slider.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+    await wait(()=>read(`document.querySelector('.corner-adjustment output').textContent==='${n} dp'`));
+  };
+  const closeGeneral=async()=>{
+    await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
+    await wait(()=>read("!document.querySelector('dialog[open]')"));
+  };
+  const panelRadius="getComputedStyle(document.querySelector('.workspace')).borderRadius";
+  await settings();
+  await appearanceChoice('紧凑');
+  await appearanceChoice('自定义');
+  await changeRadius(0);
+  await check(panelRadius+"==='0px'","custom radius can reach square corners");
+  await changeRadius(22);
+  await screenshot('android-appearance');
+  await appearanceChoice('自动');
+  await check(panelRadius+"==='16px 19px 27px 18px'","automatic mode restores physical insets");
+  await appearanceChoice('自定义');
+  await check(panelRadius+"==='22px'","manual mode remembers its last radius");
+  await closeGeneral();
+  await check(memberHeight(36),'compact Tied members and actions occupy 36px each');
+  await screenshot('android-compact');
+  await click('.tied-session-members .session-more');
+  await check("!!document.querySelector('.session-action-menu:popover-open')","compact row action opens its menu");
+  await read("document.querySelector(':popover-open').hidePopover()");
+  await open();
+  await wait(()=>read("!!document.querySelector('.show-terminal .terminal-key-list')"));
+  await screenshot('android-custom-terminal');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:960,height:650,deviceScaleFactor:1,mobile:true});
+  await cdp('Page.navigate',{url:tiedPhone.replace('layout=phone','layout=hd')+'&keepSettings'});
+  await wait(()=>read("!!document.querySelector('.layout-hd .tied-session-members .session-row')"));
+  await check(memberHeight(36)+" && "+panelRadius+"==='22px'","saved appearance survives restart in HD");
+  await open();
+  await wait(()=>read("!!document.querySelector('.tied-session-block[data-active-tie] .tied-member-strip')"));
+  await check(`document.querySelector('.tied-session-block[data-active-tie] .session-row').offsetHeight===40 &&
+    document.querySelector('.tied-session-block[data-active-tie] .tied-member-strip').offsetHeight>=24 &&
+    document.querySelector('.tied-session-block:not([data-active-tie]) .session-row').offsetHeight===36`,"active group keeps status strips without stretching inactive rows");
+  await screenshot('android-hd-compact');
+  await click('.terminal-more');
+  await click('.terminal-menu:popover-open button');
+  await wait(()=>read("!!document.querySelector('.detail-terminal-overlay[open]')"));
+  await check("getComputedStyle(document.querySelector('.detail-terminal-overlay')).borderRadius==='22px'","HD overlay follows custom corners");
+  await read("document.documentElement.style.setProperty('--interface-scale','0.8')");
+  await check(panelRadius+"==='27.5px'","HD zoom preserves the selected physical radius");
+  await cdp('Emulation.setDeviceMetricsOverride',{width:340,height:720,deviceScaleFactor:1,mobile:true});
+  await cdp('Page.navigate',{url:warmUrl+'&layout=phone&studio&keepSettings'});
+  await wait(()=>read("!!document.querySelector('.layout-phone .session-row .session-meta')"));
+  await check(`(()=>{const row=document.querySelector('.session-row[data-session-key]');
+    return row.offsetHeight===40 && row.querySelector('.session-meta').offsetWidth>0 && row.scrollWidth<=row.clientWidth})()`,"compact untied sessions retain machine names without overflow");
+  console.log("PASS: Android custom corners, auto reset, density, Tied actions and HD persistence.");
+  await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
   await cdp('Page.navigate',{url:warmUrl+'&overview&pairedOverview&layout=phone&studio&meters&language=zh'});
   await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length>0"));
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='todos_phone_watch')"));

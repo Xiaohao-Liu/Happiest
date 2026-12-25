@@ -4221,7 +4221,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             <button type="button" aria-pressed={settingsTab === "about"} onClick={() => setSettingsTab("about")}>{uiText("关于", "About")}</button>
           </nav>
           {settingsTab === "general"
-            ? <WorkbenchSettings appearance={mobileClient ? undefined : appearance} theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
+            ? <WorkbenchSettings appearance={appearance} theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
                 minFont={minTerminalFont} maxFont={maxTerminalFont} defaultFont={defaultTerminalFont}
                 layout={mobileClient ? mobileLayout : undefined} setLayout={changeMobileLayout}
                 interfaceScale={hdAndroid ? hdInterfaceScale : undefined} setInterfaceScale={setHdInterfaceScale}

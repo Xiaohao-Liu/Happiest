@@ -1,5 +1,13 @@
 # Happiest 软件开发文档
 
+## 0.3.21 Android 会话密度与终端圆角
+
+`WorkbenchSettings` 在桌面和 Android 复用外观偏好中的 `density`。Android 通过 `phone-workbench.css` 控制单行会话、Tied 成员和更多按钮的高度。组成员网格按内容排布，激活组的状态行独立占位。
+
+`AndroidCorners` 单独保存本机的 `happiest.android.terminalCorners`。初始化时校验整数半径，失效的偏好回退到自动模式。自定义时用 `--custom-terminal-radius` 覆盖外框半径，按 HD 缩放换算为布局像素。自动模式移除覆盖，沿用窗口插件上报的圆角和安全区。
+
+`scripts/test-space-workspaces.mjs` 使用 Android 视口覆盖舒适和紧凑行高、操作菜单、激活组摘要、普通会话的机器名、直角、自定义值记忆、恢复自动、跨布局重载、HD 缩放和文件覆盖层。
+
 ## 0.3.20 Android 后台同步和终端内缩
 
 `android_system_bars` 返回设备圆角及原生容器已经扣除的左、上、右、下间距，单位为 dp。各角先减去相邻两边的平均间距，再换算界面缩放并扣除 CSS 外边距均值。终端与 HD 文件覆盖层共用同一组变量。无设备读数或下角被输入法遮挡时使用面板默认值。
