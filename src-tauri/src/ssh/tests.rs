@@ -133,6 +133,17 @@ int main(int argc, char **argv) {
         let expected = if ready { tied_paste(draft).unwrap() } else { Vec::new() };
         tokio::time::sleep(Duration::from_millis(70)).await;
         assert_eq!(std::fs::read(&log).unwrap(), expected);
+        let stale = ComposerIntent { submit: true, created_at: Some(1) };
+        assert!(!machine.stage_composer(&id, "stale", Some(stale)).await.unwrap());
+        let intent = ComposerIntent { submit: true, created_at: None };
+        assert_eq!(machine.stage_composer(&id, "提交", Some(intent)).await.unwrap(), ready);
+        let mut submitted = expected;
+        if ready {
+            submitted.extend(tied_paste("提交").unwrap());
+            submitted.push(b'\r');
+        }
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        assert_eq!(std::fs::read(&log).unwrap(), submitted);
         machine.end_session(&id).await.unwrap();
         assert!(!machine.stage_ready_tied(&id, draft).await.unwrap());
     }

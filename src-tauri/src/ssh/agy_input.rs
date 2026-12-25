@@ -4,7 +4,7 @@ use super::{
 use std::time::Duration;
 use uuid::Uuid;
 
-const PANE: &str = "#{pane_id}|#{cursor_x}|#{cursor_y}|#{pane_dead}|#{pane_in_mode}|#{cursor_flag}|#{bracket_paste_flag}|#{pane_current_command}|#{==:#{@happiest-agent-activity},waiting}|#{==:#{@happiest-agent-activity},running}";
+const PANE: &str = "#{pane_id}|#{cursor_x}|#{cursor_y}|#{pane_dead}|#{pane_in_mode}|#{cursor_flag}|#{bracket_paste_flag}|#{pane_current_command}|#{==:#{@happiest-agent-activity},waiting}|#{==:#{@happiest-agent-activity},running}|#{session_created}";
 
 fn can_paste(flag: &str, text: &str) -> bool {
     // Older tmux versions return an empty value for this format. A printable
@@ -45,6 +45,10 @@ impl Machine {
     }
 
     pub(crate) async fn stage_ready_tied(&self, id: &str, text: &str) -> Result<bool, SshError> {
+        self.stage_composer(id, text, None).await
+    }
+
+    pub(crate) async fn stage_composer(&self, id: &str, text: &str, intent: Option<super::ComposerIntent>) -> Result<bool, SshError> {
         self.require_agent_machine()?;
         let agent = Agent::from_session(id).ok_or("无效的 Tied 会话。")?;
         validate_tied_text(text)?;
@@ -78,9 +82,12 @@ impl Machine {
             return Ok(false);
         };
         let fields: Vec<_> = metadata.split('|').collect();
-        let [pane, "2", row, "0", "0", cursor, bracket, command, "0", running] = fields.as_slice() else {
+        let [pane, "2", row, "0", "0", cursor, bracket, command, "0", running, created] = fields.as_slice() else {
             return Ok(false);
         };
+        if intent.and_then(|i| i.created_at).is_some_and(|expected| created.parse::<u64>().ok() != Some(expected)) {
+            return Ok(false);
+        }
         // Antigravity reports running even at rest. Its own footer distinguishes a busy pane.
         if agent != Agent::Antigravity && *running != "0" {
             return Ok(false);
@@ -129,6 +136,9 @@ impl Machine {
         }
 
         let buffer = format!("happiest-tied-{}", Uuid::new_v4().simple());
+        // Only an explicit user submit may include Enter, in the same guarded
+        // tmux command and on the same pane. Never send a later detached key.
+        let enter = if intent.is_some_and(|i| i.submit) { format!(" ; send-keys -t {pane} Enter") } else { String::new() };
         let expected = shell_quote(fingerprint);
         // The screen stays on the machine. Compare its checksum just before
         // staging, and recheck the selected pane and terminal modes in tmux.
@@ -136,7 +146,7 @@ impl Machine {
             "snapshot=$({screen} 2>/dev/null) && [ \"$(printf '%s\\n' \"$snapshot\" | cksum)\" = {expected} ] \
              || {{ printf 'not-ready\\n'; exit 0; }}; \
              {TMUX} load-buffer -b {buffer} - \\; if-shell -F -t {target} '#{{==:{PANE},{metadata}}}' \
-             'paste-buffer -dpr -b {buffer} -t {pane} ; display-message -p staged' \
+             'paste-buffer -dpr -b {buffer} -t {pane}{enter} ; display-message -p staged' \
              'delete-buffer -b {buffer} ; display-message -p not-ready'"
         );
         let output = match &ssh {

@@ -300,7 +300,7 @@ pub enum MacTerminalAction {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MacTerminalCommand {
     Input { data: String },
-    StageTied { id: Uuid, text: String },
+    StageTied { id: Uuid, text: String, #[serde(default, skip_serializing_if = "Option::is_none")] composer: Option<crate::ssh::ComposerIntent> },
     Resize { cols: u32, rows: u32 },
     Scroll { lines: i32 },
     Ping,

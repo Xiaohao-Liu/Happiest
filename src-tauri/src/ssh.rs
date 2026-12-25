@@ -16,6 +16,13 @@ pub mod config;
 pub mod provision;
 pub use agent_activity::CodexModel;
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposerIntent {
+    pub submit: bool,
+    pub created_at: Option<u64>,
+}
+
 use std::collections::HashMap;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
 use std::time::Duration;
@@ -355,6 +362,7 @@ pub struct SessionTerminalState {
 #[serde(rename_all = "camelCase")]
 pub struct SessionListing {
     pub guarded_tied_paste: bool,
+    pub composer_submit: bool,
     pub agents: provision::AgentAvailability,
     pub sessions: Vec<Session>,
     pub tmux_install: Option<TmuxInstall>,
@@ -969,7 +977,7 @@ impl Machine {
         if self.is_group_member() {
             self.execution().await?;
             return Ok(SessionListing {
-                guarded_tied_paste: false, agents: Default::default(), sessions: Vec::new(), tmux_install: None,
+                guarded_tied_paste: false, composer_submit: false, agents: Default::default(), sessions: Vec::new(), tmux_install: None,
             });
         }
         let ssh = if self.0.is_some() {
@@ -1253,7 +1261,7 @@ impl Machine {
             };
         }
         Ok(SessionListing {
-            guarded_tied_paste: true,
+            guarded_tied_paste: true, composer_submit: true,
             agents: provision::AgentAvailability::from_probe(&output),
             sessions,
             tmux_install: tmux_install(&output),
@@ -1316,6 +1324,17 @@ impl Machine {
                 let seed = payload["seed"].as_str().filter(|member| members.contains_key(*member));
                 serde_json::json!({"members": members, "source": SOURCE, "context": CONTEXT,
                     "board": BOARD, "hooks": hooks(), "routes": routes, "monitor": monitor, "seed": seed, "briefings": true})
+            }
+            "compose" => {
+                let sender = payload["sender"].as_str().filter(|id| valid_session(id)).ok_or("无效的发送人。")?;
+                let target = payload["target"].as_str().filter(|id| valid_session(id) || id.starts_with('@'))
+                    .ok_or("无效的接收人。")?;
+                let text = payload["text"].as_str().ok_or("缺少任务内容。")?;
+                validate_tied_text(text)?;
+                if payload.to_string().len() > 16 * 1024 || sender == target {
+                    return Err("请检查任务内容和接收人。".into());
+                }
+                payload
             }
             "bridge_sync" => {
                 if !payload["targets"].is_object() || payload.to_string().len() > 32 * 1024 {
@@ -2058,9 +2077,10 @@ impl Terminal {
         }
     }
 
-    pub(crate) async fn stage_tied(&mut self, text: String) -> Result<bool, SshError> {
+    pub(crate) async fn stage_tied(&mut self, text: String, composer: Option<ComposerIntent>) -> Result<bool, SshError> {
         match &mut self.0 {
-            TerminalTransport::Paired(terminal) => terminal.stage_tied(text).await,
+            TerminalTransport::Paired(terminal) => terminal.stage_tied(text, composer).await,
+            _ if composer.is_some() => Ok(false),
             _ => self.input(tied_paste(&text)?).await.map(|()| true),
         }
     }

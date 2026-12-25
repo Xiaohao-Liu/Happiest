@@ -57,6 +57,29 @@ class BridgeTest(unittest.TestCase):
         member = self.groups[name][index]
         return self.call(name, [self.folder(name) / "exchange.approval.py", "--as", member, "--json", *args], succeeds=succeeds)
 
+    def test_composer_rechecks_routes_and_liaison(self):
+        _, source, sender, other = self.groups["A"]
+        _, group, liaison, _ = self.groups["B"]
+        task = {"sender": sender, "target": other, "text": "请检查布局"}
+        self.app("A", "compose", task, False)
+        self.app("A", "setup", {**SOURCE, "members": {sender: "Lead", other: "Peer"},
+                                 "routes": [{"from": sender, "to": other}]})
+        self.app("A", "compose", {**task, "sender": other, "target": sender}, False)
+        self.app("A", "compose", {**task, "text": "invalid\x1b"}, False)
+        result = self.app("A", "compose", task)
+        self.assertEqual(result["status"], "pending")
+        self.assertEqual([msg["id"] for msg in self.app("A", "read", {})["messages"]], [result["id"]])
+        grant = json.dumps([source, group, json.dumps(["local", liaison]), "b"])
+        self.app("A", "bridge_sync", {"name": "A", "liaison": sender, "targets": {"b":
+            {"name": "B", "description": "", "role": "Lead", "activity": "idle", "grant": grant}}})
+        cross = {**task, "target": "@B", "group": group, "liaison": liaison}
+        for invalid in ({"liaison": other}, {"group": source}, {"text": "x" * 1201}):
+            self.app("A", "compose", {**cross, **invalid}, False)
+        self.assertEqual(self.app("A", "compose", cross)["status"], "pending")
+        self.assertEqual(len(list((self.folder("A") / "bridge-pending").glob("*.json"))), 1)
+        self.sync("A")
+        self.app("A", "compose", cross, False)
+
     def test_workflow_revision_membership_and_gate(self):
         _, _, member, other = self.groups["A"]
         def edit(kind, revision=0, succeeds=True, **fields):

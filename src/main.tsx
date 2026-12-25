@@ -25,7 +25,10 @@ import { MachineConnectionForm, type HostKey, type MachineAuth } from "./machine
 import { useMachineConnectionOptions, type SshChallenge } from "./machine-connection-options";
 import type { SessionFileBrowsing } from "./remote-details";
 import { machineStateLabels } from "./machine-state";
-import { AddContextFile, clipboardImageName, ContextFileList, ContextFilePicker, fileData, fileReference, type ContextFiles } from "./terminal-tools";
+import { uploadFiles, type Upload } from "./session-upload";
+import { Composer } from "./composer";
+import { attachPaths, composeDesign, draftKey, focusComposer } from "./composer-model";
+import { AddContextFile, ContextFileList, ContextFilePicker, fileReference, type ContextFiles } from "./terminal-tools";
 import { TerminalContextMenu } from "./terminal-clipboard";
 import { RetainedSpaceViews, useRetainedSpaceFocus, useRetainedSpaceScroll, useSpaceState } from "./retained-space";
 import { useRestoreSpaceTerminals } from "./space-terminal-restore";
@@ -51,7 +54,7 @@ import { SessionSearch } from "./session-search";
 import { EphemeralSessionHint, MachineRenameDialog, SessionEditDialog, SessionExitDialog } from "./session-dialogs";
 import { removeWorktree, useWorktreeDraft, WorktreeStatus, WorktreeTag, type WorktreeRemovalChoice } from "./worktree-ui";
 import { forgetReviews, InspectorTabs, ReviewButton, ReviewHost } from "./review-panel";
-import { stageAttachedDraft, stageApproval, readyRecipient, guardedAgyPaste } from "./tied-delivery";
+import { stageComposer, stageAttachedDraft, stageApproval, readyRecipient, guardedAgyPaste } from "./tied-delivery";
 import { autoCandidates, useTiedAuto } from "./tied-auto";
 import { otherTiedQueues, tiedApprovalQueue } from "./tied-queue";
 import { useTiedMemberRequests } from "./tied-spawn";
@@ -2016,58 +2019,33 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }));
   }
 
-  async function addSessionFile(session: WorkspaceSession, source: "local" | { dropId: string } | { files: File[]; clipboard: boolean; dropped?: boolean }) {
+  async function addSessionFile(session: WorkspaceSession, source: Upload, composer = false) {
     const key = sessionKey(session);
     if (fileTransfers.current.has(key)) return;
     const sourcePane = focusedPaneRef.current;
     const attachmentId = sourcePane.active.current?.id;
     fileTransfers.current.add(key);
     updateContextFiles(key, (current) => ({ ...current, uploading: true, error: "" }));
-    const paths: string[] = [];
-    const errors: string[] = [];
+    const { paths, errors } = await uploadFiles(session, source, describe);
     try {
-      const target = { machineId: session.machineId, sessionId: session.id };
-      if (source === "local") {
-        const path = await invoke<string | null>("add_session_file", target);
-        if (path) paths.push(path);
-      } else if ("dropId" in source) {
-        const result = await invoke<{ paths: string[]; errors: string[] }>("drop_session_files", { ...target, dropId: source.dropId });
-        paths.push(...result.paths);
-        errors.push(...result.errors);
-      } else {
-        if (source.files.length > 64) {
-          throw new Error(uiText("每次最多可添加 64 个文件。", "Add up to 64 files at a time."));
-        }
-        for (const file of source.files) {
-          const name = source.clipboard ? clipboardImageName(file) : file.name;
-          try {
-            if (file.size > 24 * 1024 * 1024) {
-              throw new Error(uiText("每个文件不能超过 24 MiB。", "Files must be 24 MiB or smaller."));
-            }
-            const path = await invoke<string | null>("upload_session_file", { ...target, name, data: await fileData(file) });
-            if (path) paths.push(path);
-          } catch (error) {
-            errors.push(name + " · " + describe(error));
-          }
-        }
-      }
-    } catch (error) {
-      errors.push(describe(error));
-    } finally {
-      recordSessionFiles(key, paths);
+      if (composer) attachPaths(session, paths);
+      else recordSessionFiles(key, paths);
       const dropped = source !== "local" && ("dropId" in source || source.dropped);
       const attachment = sourcePane.active.current;
-      if (focusedPaneRef.current === sourcePane && paths.length && dropped && defaults.insertDroppedPaths && attachment?.id === attachmentId && attachment?.sessionKey === key) {
+      if (!composer && focusedPaneRef.current === sourcePane && paths.length && dropped && defaults.insertDroppedPaths && attachment?.id === attachmentId && attachment?.sessionKey === key) {
         insertTerminalText(" " + paths.map(formatDroppedPath).join(" ") + " ",
           uiText("文件路径已填入，可继续编辑。", "File paths inserted. You can continue editing."));
       }
       if (paths.length && !errors.length) setFilePickerKey((current) => current === key ? null : current);
+    } catch (error) { errors.push(describe(error)); } finally {
       fileTransfers.current.delete(key);
       updateContextFiles(key, (current) => ({ ...current, uploading: false, error: errors.join("\n") }));
     }
   }
 
-  function chooseContextFile(session: WorkspaceSession) {
+  const choosingFor = useRef("");
+  function chooseContextFile(session: WorkspaceSession, composer = false) {
+    choosingFor.current = composer ? draftKey(session) : "";
     setFilePickerKey(null);
     openSessionInspector(session);
     const request = ++fileLinkRequest.current;
@@ -2076,7 +2054,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
   function referenceSessionFile(session: WorkspaceSession, path: string) {
     if (fileReference(path) === null) return false;
-    recordSessionFiles(sessionKey(session), [path]);
+    if (inspector?.chooseFile && choosingFor.current === draftKey(session)) {
+      try { attachPaths(session, [path]); } catch { return false; }
+    } else recordSessionFiles(sessionKey(session), [path]);
     if (inspector?.chooseFile) {
       if (!docked) closeInspector();
       else setInspector((current) => current ? { ...current, chooseFile: undefined } : current);
@@ -2342,6 +2322,12 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
   };
   useDiaDesign({ enabled: nativeChrome, stage: stageIntoSession, report: setError, machineOf: (key) => sessions.find((item) => sessionKey(item) === key && !item.exited)?.machineId,
+    compose: (key, text, page, notes) => run(async () => {
+      const target = sessions.find(s => sessionKey(s) === key && !s.exited);
+      if (!target) throw Error(uiText("目标会话已变化。", "Target session changed."));
+      await selectSession(target);
+      composeDesign(target, text, page, notes);
+    }, true),
     targets: sidebarDesignTargets(displaySpaces, (id) => groupsForSpace(id, { ...(spaces.views[id] ?? defaultSpaceView), tag: "" }), (item, tied) => item.exited ? null : { key: sessionKey(item), title: tied ? memberDisplayName(item) : titleOf(item), detail: machineName(item.machine), focused: sessionKey(item) === viewedKey }) });
 
   const memberRequests = useTiedMemberRequests({ inbox: (group) => tiedInboxes[group.id], stage: stageIntoSession, endMember: confirmEndSession,
@@ -2902,7 +2888,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             }
           };
         } else if (!automatic) {
-          const tmuxChecksPaste = nativeChrome || guardedAgyPaste(target, paired, listing);
+          const tmuxChecksPaste = listing.composerSubmit || nativeChrome || guardedAgyPaste(target, paired, listing);
           const { targetPane, attachment } = await openTarget();
           const { active, terminal, inputWait: terminalInputWait } = targetPane;
           typeInTerminal(targetPane);
@@ -2920,7 +2906,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             await terminalInputWait.current;
             if (!sameTerminal()) return false;
             if (!canPaste()) return false;
-            return invoke<boolean>("terminal_stage_tied", { attachmentId: attachment.id, sessionId: targetId, text: delivery });
+            return invoke<boolean>("terminal_stage_tied", { attachmentId: attachment.id, sessionId: targetId, text: delivery,
+              ...(listing.composerSubmit ? { composer: { submit: false, createdAt: latest.createdAt } } : {}) });
           };
           showTip = () => reveal({targetPane, attachment});
         }
@@ -3268,7 +3255,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   });
   useSidebarMaterial(sidebarPanel, nativeChrome, appearance.look.glass && wideLayout && !sidebarHidden && !desktop.focused);
   const [shortcuts, setShortcuts] = useShortcuts({ ...navigationShortcuts,
-    commands: desktop.commands, focusMode: desktop.toggleFocus, appearance: desktop.preferences,
+    composer: focusComposer, commands: desktop.commands, focusMode: desktop.toggleFocus, appearance: desktop.preferences,
     sessionSearch: () => { if (controlBusy.current) return false; setSearchingSessions(true); },
     layout: toggleTerminalLayout, pane: () => { if (!splitTerminals || controlBusy.current) return false; focusTerminalPane(focusedSlot === 0 ? 1 : 0, true); },
     new: () => { if (controlBusy.current || !readyMachines.length) return false; openSessionForm(); },
@@ -4199,6 +4186,17 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               <Folder aria-hidden="true" />{uiText("松开以上传到会话目录", "Drop to upload to the session directory")}
             </div>}
           </TerminalPaneView>} />}
+        {currentSession && !temporary && !overleafMode && !currentSession.exited && <Composer key={draftKey(currentSession)}
+          session={currentSession} sessions={sessions} groups={ties} group={tiedByKey.get(sessionKey(currentSession))} title={memberDisplayName}
+          files={currentFiles} split={visibleSplit} enabled={canCompose && !terminalBrowsing} upload={source => void addSessionFile(currentSession, source, true)}
+          pairedReady={!currentSession.machine.syncMac || !!listings[currentSession.machineId]?.composerSubmit}
+          browse={() => chooseContextFile(currentSession, true)} selection={() => terminal.current?.getSelection() ?? ""} back={() => typeInTerminal()}
+          experiments={experiments.enabled ? experiments.entries : []} macId={experiments.macId} handoff={rotateAction(currentSession)}
+          monitor={() => openTiedSettings(tiedByKey.get(sessionKey(currentSession))!.id)}
+          workflow={() => { overview.openWorkflow(tiedByKey.get(sessionKey(currentSession))!.id); focusSpace(overviewId); }}
+          inbox={() => openTiedSettings(tiedByKey.get(sessionKey(currentSession))!.id, "inbox")} refresh={() => void refreshInboxes()}
+          stage={(text, submit) => stageComposer(focusedPane, currentSession, text, submit,
+            () => focusedPaneRef.current === focusedPane && !controlBusy.current, () => typeInTerminal(focusedPane))} />}
         {overleaf.active && <OverleafEditor model={overleafWorkspace} dark={effectiveTheme === "dark"} name={overleaf.active.name} />}
         {panes.map((pane) => <TerminalContextMenu key={pane.slot} surface={pane.area} terminal={pane.terminal}
           enabled={Boolean(pane.state.current.selected || pane.state.current.temporary)}

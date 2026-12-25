@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { createRequire } from "node:module";
 
 const { outputFiles } = await build({
-  stdin: { contents: 'export * from "./src/check-history"; export * from "./src/work-log"; export * from "./src/coordination"; export * from "./src/tied-auto"; export * from "./src/tied-delivery";', resolveDir: process.cwd() },
+  stdin: { contents: 'export * from "./src/check-history"; export * from "./src/work-log"; export * from "./src/coordination"; export * from "./src/tied-auto"; export * from "./src/tied-delivery"; export * from "./src/composer-model";', resolveDir: process.cwd() },
   platform: "node", bundle: true, packages: "external", format: "cjs", write: false,
 });
 const local = {};
@@ -155,4 +155,75 @@ test("an attached draft never follows a replacement terminal or replays an unkno
     await assert.rejects(stageAttachedDraft(() => current, "session-a", "draft"));
     assert.equal(attempts, 1, outcome);
   }
+});
+
+test("composer guards the active pane, session creation time and writable attachment", async () => {
+  const { stageComposer } = mod.exports;
+  const current = { ...target };
+  const key = JSON.stringify(["local", "a"]);
+  let focused = 0;
+  const pane = {
+    state: { current: { selected: current } },
+    active: { current: { id: "one", sessionKey: key, ready: true, readOnly: false } },
+    browsing: { current: false }, inputWait: { current: null },
+  };
+  const calls = [];
+  const send = (submit = false) => stageComposer(pane, target, "任务", submit, () => true, () => focused++);
+  paste = async (command, args) => { calls.push({command, args}); return true; };
+  await send();
+  await send(true);
+  assert.equal(focused, 1);
+  assert.deepEqual(calls, [false, true].map(submit => ({ command: "terminal_stage_tied",
+    args: { attachmentId: "one", sessionId: "a", text: "任务", composer: { submit, createdAt: 1 } } })));
+  current.createdAt++;
+  await assert.rejects(send());
+  current.createdAt--;
+  pane.active.current.readOnly = true;
+  await assert.rejects(send());
+  pane.active.current.readOnly = false;
+  pane.browsing.current = true;
+  await assert.rejects(send());
+  pane.browsing.current = false;
+  pane.inputWait.current = Promise.resolve().then(() => { pane.active.current.id = "two"; });
+  await assert.rejects(send(true));
+  assert.equal(calls.length, 2);
+  assert.equal(focused, 1);
+});
+
+test("drafts and history cannot cross session incarnations or silently replace a new edit", () => {
+  const { draftKey, update, attachPaths, read, complete, body } = mod.exports;
+  const key = draftKey(target);
+  update(key, { text: "first" });
+  attachPaths(target, ["/tmp/one two", "/tmp/one two"]);
+  const first = read(key).draft;
+  assert.equal(body(first), 'first\n"/tmp/one two"');
+  update(key, { text: "new" });
+  complete(key, first, "ok");
+  assert.equal(read(key).draft.text, "new");
+  assert.equal(read(key).history.length, 1);
+  for (const change of [{machineId:"other"}, {createdAt:2}, {id:"b"}]) {
+    const other = read(draftKey({...target,...change}));
+    assert.equal(body(other.draft), "");
+    assert.deepEqual(other.history, []);
+  }
+});
+
+test("composer exposes only allowed recipients, never guesses a replacement liaison", () => {
+  const { destinations, trigger } = mod.exports;
+  const sessions = [target, {...target,id:"b"}, {...target,id:"c",machineId:"remote"}];
+  const [a,b,c] = sessions.map(s => JSON.stringify([s.machineId,s.id]));
+  const group = { id:"g", members:[{key:a},{key:b}], external:{ name:"team",targets:["h"],liaison:a }, routes:[] };
+  const other = { id:"h", members:[{key:c}], external:{name:"review",liaison:c,targets:[]} };
+  const choices = () => destinations(target,group,[group,other],sessions,x=>x);
+  const [external] = choices();
+  assert.deepEqual(choices().map(r=>r.target), ["@review"]);
+  sessions[2].createdAt++;
+  assert.notEqual(choices()[0].id,external.id);
+  other.external.liaison = b;
+  assert.deepEqual(choices(),[]);
+  group.routes.push({from:a,to:b});
+  assert.deepEqual(choices().map(r=>r.target),["b"]);
+  assert.equal(trigger("mail@host",9),undefined);
+  assert.equal(trigger("read /tmp",9),undefined);
+  assert.equal(trigger("hi @成员",6).query,"成员");
 });

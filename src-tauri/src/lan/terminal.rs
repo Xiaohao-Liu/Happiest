@@ -96,11 +96,11 @@ impl PairedTerminal {
         }
     }
 
-    pub(crate) async fn stage_tied(&mut self, text: String) -> Result<bool, SshError> {
+    pub(crate) async fn stage_tied(&mut self, text: String, composer: Option<crate::ssh::ComposerIntent>) -> Result<bool, SshError> {
         let id = uuid::Uuid::new_v4();
         let expected = tied_ack(id, true);
         let not_ready = tied_ack(id, false);
-        self.send(MacTerminalCommand::StageTied { id, text }).await?;
+        self.send(MacTerminalCommand::StageTied { id, text, composer }).await?;
         let deadline = Instant::now() + IO_TIMEOUT;
         let mut bytes = 0;
         loop {
@@ -246,11 +246,13 @@ pub async fn serve(
                             _ => break,
                         }
                     }
-                    MacTerminalCommand::StageTied { id: request_id, text } if !read_only => {
-                        let result = if crate::ssh::Agent::from_session(id) == Some(crate::ssh::Agent::Antigravity) {
+                    MacTerminalCommand::StageTied { id: request_id, text, composer } if !read_only => {
+                        let result = if composer.is_some() {
+                            Machine::local().stage_composer(id, &text, composer).await
+                        } else if crate::ssh::Agent::from_session(id) == Some(crate::ssh::Agent::Antigravity) {
                             Machine::local().stage_antigravity_tied(id, &text).await
                         } else {
-                            terminal.stage_tied(text).await
+                            terminal.stage_tied(text, None).await
                         };
                         match result {
                             Ok(staged) => {

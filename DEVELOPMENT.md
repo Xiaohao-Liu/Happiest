@@ -1,5 +1,13 @@
 # Happiest 软件开发文档
 
+## 0.4.6 会话输入框与终端投递
+
+- src/composer-model.ts 用机器、会话和创建时间标识草稿。窗口内使用 sessionStorage 保存草稿及最近 12 条输入，模板和折叠偏好单独存储。重新加载时将未结束的投递标为待核对。附件引用只用于原会话。@ 仅按需读取目录并在本地过滤，记忆只读取当前范围内已生效的本机副本。手机配对 Mac 的文件接口仍为只读。
+- src/tied-delivery.ts 在等待输入和每次明确拒绝后复核连接、当前会话、只读和滚动状态。ComposerIntent 携带创建时间及本次用户是否明确提交。tmux 再校验创建时间、进程、模式、光标和空输入框，在同一条件命令中粘贴和按需发送 Enter。配对 Mac 通过 composerSubmit 声明支持，旧版 Mac 需先升级。终端回执只确认 tmux 写入，不能证明模型已运行。
+- 新的 Tied compose 操作复用现有 Python 入口、成员锁、访问路线和跨组授权。消息先写入待审批队列，沿用收件箱的审核、工作流和自动审批。设计预览 compose 操作复用工作台持有的 request.md 和批注编号，独立窗口没有额外终端权限。只有成功填入后才登记逐条验收。
+- 2026-12-26 在 macOS arm64、tmux 3.8a 的独立 PTY 实测 codex-cli 0.180.0。使用临时 HOME、CODEX_HOME 和工作目录，以 `codex --no-daemon -s read-only` 连接仅监听回环地址的模拟 Responses 端点。仅粘贴中文没有触发请求，明确提交时收到完整的两行中英文输入。新会话另有一次 Codex 标题请求。模拟端点收到请求即返回 400，未调用真实模型。
+- scripts/test-composer-flows.mjs 由 scripts/test-space-workspaces.mjs 调用。另运行 scripts/coordination.test.mjs、scripts/test-preview-design-ui.mjs 和 scripts/test-tied-bridge.py。为两个 Rust 隔离测试分别设置全新 TMUX_TMPDIR 并取消 TMUX 环境变量，运行 agent_stages_to_the_pane_without_a_terminal_client 和 paired_phone_drives_a_mac_session_without_ssh。
+
 ## 0.4.5 独立预览与 CLI 填入
 
 - macOS 上 Tauri 的 webview_windows() 会排除包含子 WebView 的窗口。预览使用 windows() 查找工作台。独立窗口按会话键合并目标，优先使用拥有该终端的工作台，其次选择最近聚焦且列出该会话的工作台。工作台关闭时取消等待中的回执。预览的 draftKey 在移出、移回和恢复时保持不变，网页子视图不接收批注或终端权限。

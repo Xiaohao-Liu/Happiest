@@ -256,7 +256,7 @@ struct TerminalSession {
 enum TerminalCommand {
     Park(bool),
     Input(Vec<u8>),
-    StageTied(String, Option<(Machine, String)>, oneshot::Sender<Result<bool, SshError>>),
+    StageTied(String, Option<ssh::ComposerIntent>, Option<(Machine, String)>, oneshot::Sender<Result<bool, SshError>>),
     Resize(u32, u32),
     Scroll(String, i32, oneshot::Sender<Result<(), SshError>>),
     ApplySetting(
@@ -999,15 +999,15 @@ async fn start_terminal(
                             Ok(())
                         }
                         Some(TerminalCommand::Input(bytes)) => terminal.input(bytes).await,
-                        Some(TerminalCommand::StageTied(text, target, reply)) => {
+                        Some(TerminalCommand::StageTied(text, composer, target, reply)) => {
                             let result = if let Some((machine, session_id)) = target {
                                 tokio::select! {
                                     biased;
                                     _ = &mut stopped => break,
-                                    result = machine.stage_ready_tied(&session_id, &text) => result,
+                                    result = machine.stage_composer(&session_id, &text, composer) => result,
                                 }
                             } else {
-                                terminal.stage_tied(text).await
+                                terminal.stage_tied(text, composer).await
                             };
                             let _ = reply.send(result);
                             Ok(())
@@ -1137,6 +1137,7 @@ async fn terminal_stage_tied(
     attachment_id: String,
     session_id: String,
     text: String,
+    composer: Option<ssh::ComposerIntent>,
 ) -> Result<bool, SshError> {
     let (reply, result) = oneshot::channel();
     {
@@ -1145,10 +1146,10 @@ async fn terminal_stage_tied(
             && item.session.as_ref().is_some_and(|session| session.id == session_id))
             else { return Ok(false); };
         let target = attachment.session.as_ref().and_then(|session| {
-            (cfg!(target_os = "macos") || Agent::from_session(&session.id) == Some(Agent::Antigravity))
+            (composer.is_some() || cfg!(target_os = "macos") || Agent::from_session(&session.id) == Some(Agent::Antigravity))
                 .then(|| session.settings_machine.clone()).flatten().map(|machine| (machine, session_id))
         });
-        attachment.sender.try_send(TerminalCommand::StageTied(text, target, reply))
+        attachment.sender.try_send(TerminalCommand::StageTied(text, composer, target, reply))
             .map_err(|_| "终端暂时无法接收输入。")?;
     }
     result.await.map_err(|_| "终端连接已关闭。")?

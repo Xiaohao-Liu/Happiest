@@ -963,6 +963,41 @@ def bridge_agent(root, members, args, target):
     return {"id": task, "status": "pending", "next": "Wait for user approval. No reply is required."}, [task + " · pending"]
 
 
+def queue_member(root, members, args, target):
+    if not valid_text(args.text) or not args.text.strip() or not valid_text(delivery(members, args.sender, args.text)):
+        raise AgentError("invalid_task", "The task and sender line must fit in 2400 characters.",
+                         "Shorten the task and remove control characters, then resend.")
+    message_id = str(uuid.uuid4())
+    atomic_json(root / "messages" / (message_id + ".json"), {
+        "id": message_id, "sender": args.sender, "target": target, "text": args.text,
+        "createdAt": int(time.time()),
+    })
+    monitor(root, "request_changed", members)
+    return {"id": message_id, "status": "pending", "next": "Waiting for user approval. Continue your work without waiting for a reply."}, [message_id + " · pending"]
+
+
+def compose(root, members, routes, payload):
+    # Called with the membership lock held. Recheck the path selected in the UI
+    # against live grants, including a renamed/replaced external liaison.
+    sender, target = payload["sender"], payload["target"]
+    if (root / "disabled").exists() or sender not in members or sender == target:
+        raise ValueError("The sender or group changed.")
+    args = argparse.Namespace(sender=sender, action="send", text=payload["text"], forward=None)
+    if target.startswith("@"):
+        key = target[1:].lower()
+        grant = bridge_file(root / "bridge-authority.json", {}).get("routes", {}).get(key)
+        if not grant:
+            raise ValueError("The bridge is no longer available.")
+        source, group, liaison, name = json.loads(grant)
+        if (source != root.name or group != payload["group"] or key != name
+                or json.loads(liaison)[1] != payload["liaison"]):
+            raise ValueError("The destination changed.")
+        return bridge_agent(root, members, args, target)[0]
+    if target not in members or not permits(members, routes, sender, target):
+        raise ValueError("The member route is no longer available.")
+    return queue_member(root, members, args, target)[0]
+
+
 def app(action, group_id, payload):
     base = Path.home() / ".local/share/happiest/tied"
     group_id = str(uuid.UUID(group_id))
@@ -1071,6 +1106,12 @@ def app(action, group_id, payload):
             return
         members = read_json(manifest)
         routes = read_routes(root)
+        if action == "compose":
+            try:
+                print(json.dumps(compose(root, members, routes, payload)))
+            except AgentError as error:
+                raise ValueError(error.message) from error
+            return
         if action.startswith("bridge_"):
             print(json.dumps(bridge_app(root, action, payload, members), ensure_ascii=False))
             return
@@ -1318,16 +1359,7 @@ def agent_action(root, args):
         if target not in members or target == args.sender or not permits(members, routes, args.sender, target):
             raise AgentError("invalid_recipient", "This recipient is unavailable from your session.", "Run team and select an allowed recipient ID.")
         if args.action == "send":
-            if not valid_text(args.text) or not args.text.strip() or not valid_text(delivery(members, args.sender, args.text)):
-                raise AgentError("invalid_task", "The task and sender line must fit in 2400 characters.",
-                                 "Shorten the task and remove control characters, then resend.")
-            message_id = str(uuid.uuid4())
-            atomic_json(root / "messages" / (message_id + ".json"), {
-                "id": message_id, "sender": args.sender, "target": target, "text": args.text,
-                "createdAt": int(time.time()),
-            })
-            monitor(root, "request_changed", members)
-            return {"id": message_id, "status": "pending", "next": "Waiting for user approval. Continue your work without waiting for a reply."}, [message_id + " · pending"]
+            return queue_member(root, members, args, target)
     state = member_status(target)
     guidance = "Inspect the shared files or artifacts." if state["activity"] in ("idle", "background") else "Continue your work and check again if needed."
     return {**state, "id": target, "next": guidance}, [target + " · " + state["activity"]]

@@ -1,7 +1,7 @@
 import "../extensions/dia-browser/design-capture.js";
 import { NoteAcceptance, type ReviewRef } from "./note-acceptance";
 import { useDesignFloat } from "./preview-design-float";
-import { Copy, Crosshair, MousePointer2, Send, X } from "lucide-react";
+import { Copy, Crosshair, PenLine, MousePointer2, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AnnotationNumber, type AnnotationAnchor } from "./preview-annotation-notes";
 import { designErrorMessage, localPreviewDelivery, limitDesignScreenshots, type DesignDelivery, type DesignItem } from "./dia-design";
@@ -328,7 +328,7 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
     if (ready) void startPicking();
   }
 
-  async function deliver(action: "send" | "copy") {
+  async function deliver(action: "send" | "copy" | "compose") {
     // A final edit and a send can arrive together before React commits the new draft.
     const pageItems = forPage(queued.current);
     if (busy || sending.current || capturing || !pageItems.length || !target ||
@@ -344,10 +344,10 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
     const same = cached?.target === target && cached.address === address && cached.items.length === pageItems.length &&
       cached.items.every((item, index) => item === pageItems[index]);
     const submit = (batch: unknown) => localPreviewDelivery
-      ? localPreviewDelivery({ batch, copyOnly: action === "copy" })
+      ? localPreviewDelivery({ batch, copyOnly: action !== "send", compose: action === "compose" })
       : call<DesignDelivery | { expired: true }>(action, { batch });
     setStatus(action === "send" ? uiText("正在发送批注…", "Sending notes…")
-      : same ? uiText("正在复制指令…", "Copying instruction…") : uiText("正在保存批注…", "Saving notes…"));
+      : same && action === "copy" ? uiText("正在复制指令…", "Copying instruction…") : uiText("正在保存批注…", "Saving notes…"));
     try {
       let delivery: DesignDelivery | undefined;
       if (same && action === "copy") delivery = cached.delivery;
@@ -366,7 +366,9 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
       const warning = delivery.omittedShots
         ? uiText(` 有 ${delivery.omittedShots} 张截图超过大小限制，文字批注已保留。`, ` ${delivery.omittedShots} screenshots exceeded the size limit. Their notes were saved.`)
         : "";
-      if (action === "copy") {
+      if (action === "compose") {
+        setStatus(uiText("已添加到目标输入框，可补充要求。批注已保留。", "Added to the target composer. Notes retained.") + warning);
+      } else if (action === "copy") {
         try {
           await invoke("terminal_clipboard_write", { text: delivery.instruction });
           setDelivered(false);
@@ -551,6 +553,10 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
       </div>}
       <footer>
         <DesignTargetPicker targets={targets} value={target} onChange={changeTarget} disabled={busy} />
+        <button type="button" className="icon-button preview-design-edit" disabled={busy || capturing > 0 || pendingNotes || !count || !target}
+          title={uiText("在输入框中编辑", "Edit in composer")} aria-label={uiText("在输入框中编辑", "Edit in composer")} onClick={() => void deliver("compose")}>
+          <PenLine aria-hidden="true" />
+        </button>
         <button type="button" className="icon-button preview-design-copy" disabled={busy || capturing > 0 || pendingNotes || !count || !target}
           title={uiText("复制指令", "Copy instruction")} aria-label={uiText("复制指令", "Copy instruction")} onClick={() => void deliver("copy")}>
           <Copy aria-hidden="true" />

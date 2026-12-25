@@ -249,7 +249,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       f.staged = args;
       return true;
     }
+    if (cmd === 'upload_session_file' && query.has('composer')) {
+      await new Promise(resolve => { f.finishUpload = resolve; });
+      return '/fixture/attached.png';
+    }
     if (cmd === 'terminal_stage_tied') {
+      if (f.lostComposer) throw 'Uncertain';
       if (f.rejectNextStage) { f.rejectNextStage=false; return false; }
       if (f.rejectStage) return false;
       f.staged=args;return true;
@@ -347,6 +352,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'todos_models') return {codex: 'missing', claude: 'missing'};
     if (cmd === 'autopilot_check') return {status:'ok', summary:'Checked fixture group'};
     if (cmd === 'tied_exchange') {
+      if (args.operation === 'compose') return { id: 'outgoing', status: 'pending' };
       if (args.operation === 'coordinate' && overviewData[args.group]) {
         const g = overviewData[args.group];
         const data = g.coordination ?? {revision:0, marks:{}, proposal:{}, history:[], memory:{}, workflow:{mode:'free',steps:[],index:0}};

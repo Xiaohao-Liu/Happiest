@@ -1,0 +1,68 @@
+// Runs in the real workbench bundle with the headless transport fixture.
+export async function composerFlows({ cdp, read, check, wait, click, screenshot, warmUrl }) {
+  const input = "document.querySelector('.composer-input')";
+  const send = "document.querySelector('.composer-send')";
+  const edit = async text => read(`(()=>{const e=${input};e.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,${JSON.stringify(text)});e.dispatchEvent(new InputEvent('input',{bubbles:true}))})()`);
+  const row = async index => {
+    await read(`[...document.querySelectorAll('.session-row')].find(row=>row.dataset.sessionKey===spaceFixture.keys[${index}]).click()`);
+    await wait(()=>read("!!document.querySelector('.composer-input') && Object.values(spaceFixture.attachments).some(a=>!a.parked && a.sessionId===spaceFixture.ids["+index+"])"));
+  };
+  await cdp('Page.navigate',{url:warmUrl+'&composer&overview'});
+  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+  await row(1);
+  await edit('请看 @');
+  await wait(()=>read("!!document.querySelector('.composer-editor .composer-menu button')"));
+  await screenshot('composer-mentions');
+  await click('.composer-editor .composer-menu button');
+  await check(input+".value.includes('交互设计') && !spaceFixture.staged && !spaceFixture.calls.some(c=>c.args.operation==='compose')",'mention inserts a reference without sending');
+  await edit('@smpy');
+  await wait(()=>read("document.querySelector('.composer-menu button')?.textContent.includes('sample.py')"));
+  await click('.composer-editor .composer-menu button');
+  await check("document.querySelector('.composer-refs')?.textContent.includes('sample.py') && !spaceFixture.staged", 'fuzzy file selection stays local');
+  await click('.composer-refs button');
+  await edit('/plan');
+  await read(input+".dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}))");
+  await check(input+".value.startsWith('Outline requirements') && !spaceFixture.staged", 'templates edit the draft only');
+  await edit('first draft');
+  await read(`(()=>{const data=new DataTransfer();data.items.add(new File(['png'],'a.png',{type:'image/png'}));${input}.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true}))})()`);
+  await wait(()=>read("!!spaceFixture.finishUpload"));
+  await check(send+".disabled",'pending upload blocks submission');
+  await row(0);
+  await edit('second draft');
+  await read("spaceFixture.finishUpload()");
+  await check(input+".value==='second draft' && !document.querySelector('.composer-refs')",'late attachment never appears on another session');
+  await row(1);
+  await wait(()=>read("document.querySelector('.composer-refs')?.textContent.includes('attached.png')"));
+  await check(input+".value==='first draft'",'draft and attachment survive switch');
+  await read(input+".dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,isComposing:true}))");
+  await check("!spaceFixture.staged",'IME confirmation did not send');
+  await read("spaceFixture.rejectNextStage=true;"+send+".click();"+send+".click()");
+  await wait(()=>read("!!spaceFixture.staged"));
+  await check("spaceFixture.staged.sessionId===spaceFixture.ids[1] && spaceFixture.staged.composer.submit===true && spaceFixture.staged.composer.createdAt===1 && spaceFixture.staged.text==='first draft\\n\"/fixture/attached.png\"' && spaceFixture.calls.filter(c=>c.cmd==='terminal_stage_tied').length===2 && !spaceFixture.writes.length",'one guarded submit after explicit refusal');
+  await wait(()=>read(input+".value==='' && !document.querySelector('.composer-refs')"));
+  await edit('edit again');
+  await read("spaceFixture.lostComposer=true;"+send+".click()");
+  await wait(()=>read("document.querySelector('.composer-status')?.textContent.includes('Checked')"));
+  await check(input+".value==='edit again' && "+send+".disabled && spaceFixture.calls.filter(c=>c.cmd==='terminal_stage_tied').length===3",'lost reply locks retry and keeps text');
+  await click('.composer-status button');
+  await read("spaceFixture.lostComposer=false;spaceFixture.staged=null");
+  await click('.composer-target');
+  await click('.session-composer > .composer-menu button:nth-child(2)');
+  await click('.composer-send');
+  await wait(()=>read("spaceFixture.calls.some(c=>c.args.operation==='compose')"));
+  await check("!spaceFixture.staged && spaceFixture.calls.find(c=>c.args.operation==='compose').args.payload.target===spaceFixture.ids[0]",'member request goes through inbox');
+  await edit('keep this');
+  await read(`spaceFixture.emit('web-preview-design',{request:'preview-compose',compose:true,copyOnly:true,batch:{target:spaceFixture.keys[1],page:{url:'http://localhost:5173/',title:'Fixture app'},
+    items:[{selector:'#hero h1',html:'<h1>Hi</h1>',styles:{color:'red'},rect:{x:1,y:2,width:30,height:20},note:'Make the heading larger',shot:null}]}})`);
+  await wait(()=>read("document.querySelector('.composer-refs')?.textContent.includes('Fixture app')"));
+  await check(input+".value==='keep this' && !spaceFixture.staged",'prepared design preserves existing text and waits for user');
+  await screenshot('composer-design');
+  await click('.composer-send');
+  await wait(()=>read("spaceFixture.staged?.text.includes('request.md')"));
+  await check("spaceFixture.staged.composer.submit===false && spaceFixture.staged.text.startsWith('keep this') && !spaceFixture.writes.length",'design instruction fills only');
+  await click('.composer-row button:last-child');
+  await check("!document.querySelector('.composer-input')",'collapsed composer leaves terminal available');
+  await click('.composer-expand');
+  await read('sessionStorage.clear()');
+  console.log('PASS: composer mentions, late uploads, IME, duplicate clicks, missing replies, routing and fill-only design.');
+}

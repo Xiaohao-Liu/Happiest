@@ -144,7 +144,10 @@ export function useOverview(options: Options) {
     const tab = layout.current?.parentElement?.querySelector<HTMLElement>(".ov-tab-scroll [aria-pressed=true]");
     if (tab) tab.parentElement!.scrollLeft = tab.offsetLeft - (tab.parentElement!.clientWidth - tab.offsetWidth) / 2;
   }, [view, scope, query, options.visible]);
-  if (!options.visible) return {};
+  function openWorkflow(id: string) {
+    setScope(""); setQuery(""); setProjectId(id); setView("board"); setExpanded(undefined);
+  }
+  if (!options.visible) return { openWorkflow };
   const { spaces, todo, group, open, compact, rail, back } = options;
   const { groups, members } = collectOverview(options, now, ignored);
   function workflow(id: string) { setProjectId(id); choose("board"); }
@@ -337,5 +340,5 @@ export function useOverview(options: Options) {
       </Agenda>
     </div>
   </div>;
-  return { index, content };
+  return { index, content, openWorkflow };
 }

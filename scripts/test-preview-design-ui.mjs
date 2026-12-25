@@ -104,7 +104,7 @@ const fixture = `
           if (native.holdShot) await new Promise((resolve) => { native.releaseShot = resolve; });
           return shot();
         }
-        if (args.action === 'send' || args.action === 'copy') {
+        if (['send','copy','compose'].includes(args.action)) {
           if (native.bridgeError) throw {kind:'message',message:native.bridgeError};
           if (args.batch.preparedId) {
             if (args.batch.preparedId !== 'fixture-id' || args.batch.items) throw 'Unexpected upload';
@@ -231,6 +231,10 @@ try {
     await wait("document.querySelectorAll('.design-target-option').length === 1", 'one reviewer');
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     if (language === 'en' && theme === 'dark') {
+      await click('.preview-design-edit');
+      await wait("document.querySelector('.preview-design-status')?.textContent.includes('Added to the target composer')", 'docked composer keeps notes');
+      assert.equal(await read("native.sent.length"), 0);
+      assert.equal(await read("native.saved.target"), 'k-review');
       await read('native.fillFailure = true');
       await click('.preview-design footer .primary');
       await wait("document.querySelector('.preview-design-status')?.textContent.includes('Notes saved')", 'fill failure keeps a saved request');
@@ -305,6 +309,9 @@ try {
       assert.ok(await read("document.querySelector('.web-preview-surface').getBoundingClientRect().width > 150"));
       assert.ok(await read("document.querySelector('.preview-design footer .primary').getBoundingClientRect().right <= document.querySelector('.preview-design').getBoundingClientRect().right"));
       await shoot('preview-design-narrow');
+      await click('.preview-design-edit');
+      await wait("document.querySelector('.preview-design-status')?.textContent.includes('Added to the target composer')", 'standalone composer keeps notes');
+      assert.equal(await read("native.calls.filter(c=>c.args.action==='compose').at(-1).args.batch.preparedId"), 'fixture-id');
       await click('.preview-brief img');
       await wait("!!document.querySelector('.design-check.images img')", 'reference zoom');
       await click('.design-check.images button');

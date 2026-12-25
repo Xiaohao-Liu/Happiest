@@ -25,6 +25,7 @@ export const shortcutEntries: Entry[] = [
   { id: "sessionPrevious", zh: "上一个会话", en: "Previous session", default: primary + "+Alt+ArrowUp", group: "sessions" },
   { id: "sessionNext", zh: "下一个会话", en: "Next session", default: primary + "+Alt+ArrowDown", group: "sessions" },
   { id: "sessionRecent", zh: "最近查看的会话", en: "Last viewed session", default: "Control+Tab", group: "sessions" },
+  { id: "composer", zh: "聚焦会话输入框", en: "Focus composer", default: primary + "+KeyL", group: "terminal" },
   { id: "sessionSearch", zh: "一键跳转", en: "Jump anywhere", default: "Meta+KeyT", group: "sessions", macOnly: true },
   { id: "layout", zh: "切换终端排布", en: "Toggle terminal layout", default: primary + "+Shift+KeyD", group: "terminal", splitOnly: true },
   { id: "pane", zh: "切换终端格子", en: "Focus other terminal pane", default: primary + "+Shift+KeyE", group: "terminal", splitOnly: true },

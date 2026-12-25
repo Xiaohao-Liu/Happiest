@@ -9,7 +9,7 @@ export type TailscaleIdentity = { nodeId: string; dnsName: string };
 export type Endpoint = { veryHappy?: string; host: string; port: string; username: string; local?: boolean; sshAlias?: string; proxyJump?: string; gatewayId?: string; name?: string; tailscale?: TailscaleIdentity };
 export type Profile = Endpoint & { remembered: boolean; updatedAt?: number; syncMac?: boolean; machineGroup?: string };
 export type TmuxInstall = { command: string | null };
-export type SessionListing = { sessions: Session[]; tmuxInstall: TmuxInstall | null; agents?: AgentAvailability; guardedTiedPaste?: boolean };
+export type SessionListing = { sessions: Session[]; tmuxInstall: TmuxInstall | null; agents?: AgentAvailability; guardedTiedPaste?: boolean; composerSubmit?: boolean };
 
 export function sessionKey(session: { machineId: string; id: string }) {
   return JSON.stringify([session.machineId, session.id]);

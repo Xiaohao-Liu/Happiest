@@ -1,3 +1,4 @@
+import { ComposerEditor } from "./composer-editor";
 import { Copy, Link2, Pencil, Plus, Unlink } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { initialMonitor, MonitorFields, ProjectMemoryEditor, type MonitorConfig, type ProjectMemory } from "./tied-monitor";
@@ -216,8 +217,9 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
             return <article className="tied-inbox-row" key={message.id}>
               {routeLabel(message)}
               {editing
-                ? <textarea className="tied-message-draft" rows={3} autoFocus aria-label={uiText("批准前编辑任务", "Edit the task before approving")} maxLength={message.bridge ? 1200 : undefined}
-                    value={text} onChange={(event) => updateDraft(event.target.value, true)} />
+                ? <ComposerEditor approval text={text} change={value => updateDraft(value, true)} locked={busy}
+                    mentions={() => message.bridge ? [] : members.map(member => ({ label: "@" + member.title,
+                      insert: "@" + member.title, detail: member.sessionId }))} />
                 : !message.bridge && <p className="tied-message-preview">{text}</p>}
               {message.bridge && <BridgeRisk text={text} editing={editing} />}
               {message.bridge?.blocked && <p className="settings-note">{message.bridge.macOffline ? uiText("Mac 离线，任务仍留在发送组。", "The Mac is offline. The task stays with its sending group.")
@@ -226,9 +228,9 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
                 {editing ? <>
                   <button type="button" className="compact" onClick={() => updateDraft(message.text, false)}>{uiText("取消编辑", "Cancel edit")}</button>
                   <button type="button" className="compact" onClick={() => updateDraft(text, false)}>{uiText("完成编辑", "Done editing")}</button>
-                </> : <button type="button" className="compact" onClick={() => updateDraft(text, true)}><Pencil aria-hidden="true" />{uiText("编辑", "Edit")}</button>}
+                </> : <button type="button" className="compact" title={uiText("在输入框中编辑", "Edit in composer")} onClick={() => updateDraft(text, true)}><Pencil aria-hidden="true" />{uiText("编辑", "Edit")}</button>}
                 <button type="button" className="compact" onClick={() => onResolve(message, "reject")}>{uiText("拒绝", "Reject")}</button>
-                <button type="button" className="primary compact" disabled={!text.trim() || message.bridge?.blocked}
+                <button type="button" className="primary compact" disabled={busy || !text.trim() || [...text].length > (message.bridge ? 1200 : 2400) || message.bridge?.blocked}
                   onClick={() => onResolve(message, "approve", text === message.text ? undefined : text)}>{uiText("批准并填入终端", "Approve and fill terminal")}</button>
               </div>
             </article>;

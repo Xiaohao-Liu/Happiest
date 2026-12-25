@@ -26,7 +26,7 @@ export type TiedRegistration = { members: Record<string, string>; routes: { from
 type TiedPage = TiedInbox & { initialized?: boolean; version?: number; cursor?: string };
 export type MemoryOperation = "memory_refresh" | "memory_save" | "memory_undo";
 export type TiedBridgeOperation = `bridge_${"sync" | "ack" | "release" | "reject" | "finish" | "receive" | "progress"}`;
-type TiedOperation = "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation;
+type TiedOperation = "compose" | "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation;
 export type TiedObservation = ["running" | "waiting" | "idle" | "background" | "offline", string?];
 
 export function tiedExchange<T = Record<string, unknown>>(machine: Profile, machineId: string, group: string,

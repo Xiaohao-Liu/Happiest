@@ -1,3 +1,5 @@
+import type { TerminalPane } from "./terminal-deck";
+import { sessionKey } from "./machines";
 import { invoke } from "./native";
 import type { Session, SessionListing } from "./machines";
 import { uiText as t } from "./ui-language";
@@ -58,9 +60,11 @@ export function stageApproval({ automatic, expected, paired, refresh, current, p
   }, paste);
 }
 
+export class UncertainDelivery extends Error {}
+
 type Attachment = { id: string; ready: boolean; readOnly: boolean };
 
-export async function stageAttachedDraft(find: () => Attachment | null | undefined, sessionId: string, text: string) {
+export async function stageAttachedDraft(find: () => Attachment | null | undefined, sessionId: string, text: string, composer?: {submit: boolean; createdAt: number | null}) {
   const deadline = performance.now() + 3500;
   const initial = find()?.id;
   while (!find()?.ready && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
@@ -73,9 +77,9 @@ export async function stageAttachedDraft(find: () => Attachment | null | undefin
     }
     if (current.readOnly) throw new Error(t("目标终端为只读。", "The target terminal is read-only."));
     return current;
-  }, () => invoke<boolean>("terminal_stage_tied", { attachmentId, sessionId, text }), deadline);
+  }, () => invoke<boolean>("terminal_stage_tied", { attachmentId, sessionId, text, ...(composer == null ? {} : { composer }) }), deadline);
   if (result.status === "uncertain") {
-    throw new Error(t("未收到明确的填入回执，请先检查目标 CLI，避免重复提交。",
+    throw new UncertainDelivery(t("未收到明确的填入回执，请先检查目标 CLI，避免重复提交。",
       "Delivery is uncertain. Check the target CLI before retrying to avoid duplicates."));
   }
   if (result.status === "blocked") {
@@ -83,4 +87,22 @@ export async function stageAttachedDraft(find: () => Attachment | null | undefin
       "Exit scrollback or confirmation menus, save any draft and retry at an empty CLI prompt."));
   }
   return attachmentId;
+}
+
+export async function stageComposer<S extends Session & { machineId: string }, M>(
+  pane: TerminalPane<S, M>, session: S, text: string, submit: boolean,
+  current: () => boolean, focus: () => void,
+) {
+  const id = pane.active.current?.id;
+  const find = () => {
+    const active = pane.active.current;
+    const selected = pane.state.current.selected;
+    return current() && !pane.browsing.current && active?.id === id && active?.sessionKey === sessionKey(session)
+      && selected && sessionKey(selected) === sessionKey(session) && selected.createdAt === session.createdAt ? active : null;
+  };
+  if (!find()?.ready) throw Error(t("终端尚未就绪。", "Terminal not ready."));
+  await pane.inputWait.current;
+  if (!find()) throw Error(t("目标终端已变化。", "Target terminal changed."));
+  await stageAttachedDraft(find, session.id, text, { submit, createdAt: session.createdAt });
+  if (!submit && find()) focus();
 }

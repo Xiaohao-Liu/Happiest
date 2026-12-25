@@ -278,7 +278,7 @@ pub async fn web_preview_design(
             let preferred = crate::web_preview::focused_workbench(&app);
             Ok(combined_targets(&state.targets.lock().unwrap(), preferred.as_ref().map_or("", |window| window.label())))
         }
-        "send" | "copy" => {
+        "send" | "copy" | "compose" => {
             let batch = batch.ok_or("没有要发送的设计要求。")?;
             if serde_json::to_vec(&batch).map_or(true, |data| data.len() > MAX_BATCH_BYTES) { return Err("设计要求太大。".into()); }
             let owner = if is_workbench_window(webview.label()) {
@@ -301,7 +301,7 @@ pub async fn web_preview_design(
             let sent = app.emit_to(
                 EventTarget::webview(&owner),
                 "web-preview-design",
-                serde_json::json!({ "request": request, "batch": batch, "copyOnly": action == "copy" }),
+                serde_json::json!({ "request": request, "batch": batch, "copyOnly": action != "send", "compose": action == "compose" }),
             );
             let reply = match sent {
                 Ok(()) => timeout(Duration::from_secs(120), recv).await.ok().and_then(Result::ok),

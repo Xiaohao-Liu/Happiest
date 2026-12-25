@@ -141,19 +141,20 @@ async function fillDesign(target: string, delivery: DesignDelivery, stage?: (key
   }
 }
 
-type PreviewRequest = { batch: unknown; copyOnly?: boolean };
+type PreviewRequest = { batch: unknown; compose?: boolean; copyOnly?: boolean };
 type PreviewReply = DesignDelivery | { expired: true };
 // Docked previews share the workbench JS context. Only floating windows need the native event bridge.
 export let localPreviewDelivery: ((request: PreviewRequest) => Promise<PreviewReply>) | undefined;
 
 /** Publishes the open sessions for the design-mode target lists (Dia and the web preview) and delivers queued batches.
  * Batches from the web preview arrive as an event and are answered, so the preview can show whether delivery worked. Mac desktop only. */
-export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
+export function useDiaDesign({ enabled, targets, machineOf, stage, compose, report }: {
   enabled: boolean; targets: DesignTarget[]; machineOf: (key: string) => string | undefined;
+  compose?: (key: string, instruction: string, page: string, notes: {label: string; note: string}[]) => Promise<void>;
   stage: (key: string, text: string) => Promise<void>; report: (message: string) => void;
 }) {
-  const latest = useRef({ machineOf, stage, report, targets });
-  latest.current = { machineOf, stage, report, targets };
+  const latest = useRef({ machineOf, stage, compose, report, targets });
+  latest.current = { machineOf, stage, compose, report, targets };
   const listing = JSON.stringify(targets);
   useEffect(() => {
     if (!enabled) return;
@@ -166,7 +167,7 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
     if (!enabled) return;
     // Retain only short instructions issued by this workbench, never caller-supplied terminal text.
     const saved = new Map<string, { source: DesignSource; machineId: string; target: string; delivery: DesignDelivery; batch: DesignBatch }>();
-    async function deliver({ batch: raw, copyOnly }: PreviewRequest, source: DesignSource = "preview"): Promise<PreviewReply> {
+    async function deliver({ batch: raw, copyOnly, compose }: PreviewRequest, source: DesignSource = "preview"): Promise<PreviewReply> {
       const input = raw as { target?: string; preparedId?: string } | null;
       const target = input?.target;
       const machineId = typeof target === "string" && latest.current.machineOf(target);
@@ -179,6 +180,12 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
         });
       };
       async function submit(batch: DesignBatch, delivery: DesignDelivery) {
+        if (compose) {
+          if (!latest.current.compose) throw Error(uiText("输入框不可用。", "Composer unavailable."));
+          await latest.current.compose(batch.target, delivery.instruction, batch.page.title || batch.page.path || "",
+            batch.items.map(i => ({ label: i.selector || i.tag || "", note: i.note })));
+          return delivery;
+        }
         const result = await fillDesign(batch.target, delivery, fill);
         if (result.filled) result.reviewId = reviewBatch(batch.target, source === "dia" ? "Dia" : "Web",
           batch.page.title || batch.page.path || batch.page.url?.split("?")[0] || "", delivery.instruction,

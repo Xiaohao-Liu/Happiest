@@ -2,6 +2,14 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.4.6 — 2026-12-26
+
+- Added a collapsible session composer on Mac, Android phones and HD. Session drafts, file uploads, terminal selections, Git diffs, approved memory, experiment reports and design notes are available alongside xterm. Mentions and delivery targets are separate.
+- Recheck session identity, writable attachment and the tmux prompt before delivery. Ordinary messages support explicit submit or fill only. Tied requests follow the existing inbox rules. Approvals and design notes leave Enter to the user. Uncertain replies keep the draft for inspection.
+- Project rules, TypeScript, 81 Node tests, 19 Python tests, 130 default Rust tests and two additional isolated tmux tests passed. Headless workbench and preview tests covered desktop, Android phone and HD, docked and standalone previews. An isolated Codex CLI 0.180.0 sent a multiline test to a loopback stub. No live user sessions or physical phones were used.
+- Verified the ad-hoc Mac debug app and its extracted ZIP with SDK 27.3. Verified the ARM64 debug APK, package dev.happiest.prototype, code 4006 and v2 signer matching 0.4.5.
+- Local artifacts are `dist-mobile/releases/0.4.6/Happiest.app`, `dist-mobile/releases/0.4.6/Happiest-macOS.zip`, `dist-mobile/releases/0.4.6/Happiest-Android-arm64.apk` and `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.4.5 — 2026-12-26 (synced)
 
 - Fixed standalone browser design delivery when a workbench contains child WebViews. Merge session choices across workbenches and route to the selected CLI owner. Keep annotation drafts when moving between windows and show native errors on failure.

@@ -1,3 +1,4 @@
+import { composerFlows } from './test-composer-flows.mjs';
 import { build } from 'esbuild';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -90,6 +91,7 @@ try {
   await cdp('Network.setUserAgentOverride',{platform:'MacIntel',userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   const warmUrl = 'http://127.0.0.1:'+server.address().port+'/index.html?warm';
+  await composerFlows({ cdp, read, check, wait, click, screenshot, warmUrl });
   const approvalPage = async () => {
     await cdp('Page.navigate',{url:warmUrl+'&overview&approval'});
     await wait(()=>read("!!document.querySelector('.tied-approval-entry')"));
@@ -1836,6 +1838,11 @@ try {
   await open();
   await wait(()=>read("!!document.querySelector('.show-terminal .terminal-key-list button:nth-child(3):enabled')"));
   await screenshot('android-rounded');
+  await read("document.querySelector('.composer-input').focus()");
+  await cdp('Input.insertText',{text:'Android draft'});
+  await click('.composer-row [aria-label="Fill CLI only"]');
+  await wait(()=>read("spaceFixture.staged?.text==='Android draft' && spaceFixture.staged.composer?.submit===false"));
+  await check("!spaceFixture.writes.length", 'Android fill-only never sends a detached Enter');
   await read("spaceFixture.corners=[];window.dispatchEvent(new Event('resize'))");
   await wait(()=>read("getComputedStyle(document.querySelector('.workspace')).borderRadius==='12px'"));
   await read("spaceFixture.corners=[32,36,0,0];window.dispatchEvent(new Event('resize'))");

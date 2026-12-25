@@ -1371,6 +1371,7 @@ mod tests {
         )).await.unwrap();
         for (background_activity, expected) in [(false, "unknown"), (true, "background")] {
             let (_, listing) = open(phone, MacTerminalAction::List { background_activity }).await.unwrap();
+            assert_eq!(listing["composerSubmit"], true);
             let session = listing["sessions"].as_array().unwrap().iter().find(|session| session["id"] == background).unwrap();
             assert_eq!(session["activity"], expected);
         }
@@ -1479,7 +1480,10 @@ mod tests {
         std::fs::write(&copy_script, "sleep 0.3\nprintf '\\033]52;c;cmVsYXktb3NjNTI=\\007'\nsleep 0.2\n").unwrap();
         machine.capture(format!("{TMUX} new-window -t '{id}:' /bin/sh '{}'", copy_script.display())).await.unwrap();
         read_until(&mut terminal, "cmVsYXktb3NjNTI=").await;
-        terminal.stage_tied("[Tied from Audit test]\nrelay-staged".to_owned()).await.unwrap();
+        // The paired transport must never downgrade an explicit guarded submit to raw input.
+        let intent = crate::ssh::ComposerIntent { submit: true, created_at: None };
+        assert!(!terminal.stage_tied("blocked".into(), Some(intent)).await.unwrap());
+        terminal.stage_tied("[Tied from Audit test]\nrelay-staged".to_owned(), None).await.unwrap();
         read_until(&mut terminal, "relay-staged").await;
         terminal.resize(100, 30).await.unwrap();
         timeout(Duration::from_secs(4), async {
