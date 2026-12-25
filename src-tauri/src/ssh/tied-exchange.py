@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 16
+# Happiest Tied helper version: 17
 import argparse
 import concurrent.futures
 import fcntl
@@ -19,8 +19,8 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 16
-BOARD_REVISION = 16
+VERSION = 17
+BOARD_REVISION = 17
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
@@ -628,7 +628,7 @@ def monitor(root, action, *args):
     try:
         return monitor_module(script)[action](root, *args)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        if action in ("configure", "clear", "memory_action"):
+        if action in ("configure", "clear", "memory_action", "coordinate"):
             raise
         return None
 
@@ -724,6 +724,7 @@ def view(root, base, group_id, members, routes, after, briefings=False):
         result["spawnPolicy"] = read_policy(root)
         result["spawned"] = read_spawned(root)
         result["hosts"] = public_hosts(root)
+        result["coordination"] = monitor(root, "coordination")
         result["monitor"] = monitor(root, "settings")
         result["board"] = monitor(root, "public_board", members)
     if briefings:
@@ -1072,6 +1073,11 @@ def app(action, group_id, payload):
         routes = read_routes(root)
         if action.startswith("bridge_"):
             print(json.dumps(bridge_app(root, action, payload, members), ensure_ascii=False))
+            return
+        if action == "coordinate":
+            if needs_upgrade:
+                raise ValueError("Update the Tied helper first")
+            print(json.dumps(monitor(root, "coordinate", members, payload), ensure_ascii=False))
             return
         if action in ("memory_refresh", "memory_save", "memory_undo"):
             if needs_upgrade:

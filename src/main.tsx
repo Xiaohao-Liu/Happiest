@@ -63,7 +63,7 @@ import { interfaceScaleOptions } from "./workbench-scale";
 import { archiveSpace, defaultSpace, defaultSpaceView, mergeWorkspaceTies, pruneRemovedSessions, noteTieEdits, readSpaces, sessionSpace, spacesKey, type Spaces } from "./spaces";
 import { mergeTiedTags, readTiedGroups, type TiedGroup } from "./tied-sessions";
 import { TiedBranches, TiedMemberStrip, TiedMonitorSummary, TiedMonitorTime, useTiedBoardClock, type TiedBoardSession } from "./tied-board";
-import { initialMonitor, type MonitorConfig, type ProjectMemory, type ProjectMemoryState } from "./tied-monitor";
+import { initialMonitor, type MonitorConfig, type ProjectMemoryState } from "./tied-monitor";
 import { SessionTiedFields } from "./session-tied-fields";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
@@ -82,6 +82,8 @@ import { SpaceQuotas, spaceQuotaTargets } from "./space-quotas";
 import { useSpaceActivity } from "./space-activity";
 import { SidebarActivity } from "./sidebar-activity";
 import { ExperimentBoard, ExperimentToolbar, experimentStagedMessage } from "./experiments";
+import { briefing, type Coordination } from "./coordination";
+import { useDeliveryQueue, track, record } from "./work-log";
 import { stageExperimentReport, useExperiments } from "./experiments-controller";
 import { useSidebarReveal } from "./sidebar-reveal";
 import { useSidebarMaterial } from "./sidebar-material";
@@ -2003,7 +2005,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       await selectSession(target, undefined, undefined, false, true);
       const pane = paneBank.get(sessionSpace(sharedSpacesRef.current, key)).panes.find((item) => item.active.current?.sessionKey === key);
       if (pane) { typeInTerminal(pane); await pane.inputWait.current; }
-      const attachmentId = await stageExperimentReport(() => pane?.active.current?.sessionKey === key ? pane.active.current : null, target.id, text);
+      const attachmentId = await track(key, text, "CLI", () => stageExperimentReport(() => pane?.active.current?.sessionKey === key ? pane.active.current : null, target.id, text));
       setTerminalTip({ attachmentId, text: tip });
     }, true);
   }
@@ -2367,7 +2369,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           routes: item.routes && routeFrom ? [...item.routes, { from: routeFrom, to: member.key }] : item.routes }) }));
     } });
   const tiedQueue = tiedApprovalQueue(ties, requestsFor, memberRequests.list);
-  useTiedAuto(nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor),
+  useTiedAuto(nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor, tiedInboxes),
     ({ group, message }) => resolveTiedRequest(group, message, "approve", undefined, true));
   const nextTiedRequest = tiedQueue[0];
   const otherTiedInboxes = otherTiedQueues(tiedQueue, tiedSettingsId).map(({ group, count }) => {
@@ -2755,7 +2757,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     } finally { setTiedBusy(false); }
   }
 
-  async function editTiedMemory(group: TiedGroup, action: MemoryOperation, payload?: { revision: number; memory?: ProjectMemory }) {
+  async function editTiedMemory(group: TiedGroup, action: MemoryOperation | "coordinate", payload?: object) {
     if (tiedBusy) return false;
     const anchor = spaces.assignments[group.members[0]!.key]?.session;
     const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
@@ -2766,11 +2768,12 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     setTiedBusy(true);
     setTiedError("");
     try {
-      const result = await tiedSettingsExchange<{ projectMemory: ProjectMemoryState }>(machine, anchor.machineId, group.id, action, payload ?? {}, relayTiedSettings(anchor.machineId));
-      if (!result.projectMemory) throw new Error(uiText("无法读取 Tied 职责。", "Tied duties are unavailable."));
+      const result = await tiedSettingsExchange<{ projectMemory: ProjectMemoryState } | Coordination>(machine, anchor.machineId, group.id, action, payload ?? {}, relayTiedSettings(anchor.machineId));
+      const patch = result && "workflow" in result ? { coordination: result } : result;
+      if (!patch || (action === "coordinate" ? !("coordination" in patch) : !("projectMemory" in patch))) throw new Error(uiText("无法读取 Tied 组信息。", "Tied data unavailable."));
       tiedInboxRevision.current += 1;
       setTiedInboxes((current) => current[group.id]
-        ? { ...current, [group.id]: { ...current[group.id], projectMemory: result.projectMemory } } : current);
+        ? { ...current, [group.id]: { ...current[group.id], ...patch } } : current);
       return true;
     } catch (error) {
       setTiedError(describe(error));
@@ -2954,6 +2957,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         try {
           staged = await paste(approved.delivery);
         } catch {
+          try { record(key, approved.delivery, "Tied", "uncertain"); } catch { /* Keep the authoritative inbox receipt. */ }
           if (automatic) setError(uiText("无法确认 Tied 投递，请检查目标终端和收件箱。", "Check the target terminal and Tied inbox. Delivery is uncertain."));
           throw new Error(uiText("无法确认任务已填入，请先检查目标终端。已批准的任务仍可从收件箱复制。",
             "Could not verify delivery. Check the target terminal first. You can copy the approved instruction from the inbox."));
@@ -2965,6 +2969,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           throw new Error(uiText("目标终端暂时无法粘贴。请回到输入框后重试，任务仍在收件箱。",
             "The target cannot accept a paste yet. Return to its input and try again. The task is still in the inbox."));
         }
+        try { record(key, approved.delivery, "Tied", "filled"); } catch { /* The Tied receipt is authoritative. */ }
         const senderKey = sessionKey({ machineId, id: sender });
         const senderSession = sessions.find((session) => sessionKey(session) === senderKey);
         const senderRole = group.members.find((member) => member.key === senderKey)?.role.trim();
@@ -3413,8 +3418,13 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const sideBySide = mobileLayout === "hd" && splitViewport;
   const inspectorOverlay = Boolean(hdAndroid && sideBySide && !overleafMode && !webPreview && inspectedMachine && agentMachine(inspectedMachine));
   const singleOverview = !desktop.focused && (mobileClient ? !sideBySide : !wideLayout);
-  const overview = useOverview({ visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue,
-    sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s),
+  useDeliveryQueue(key => {
+    const s = sessions.find(s => sessionKey(s) === key && !archivedKey(spaces, key));
+    return s && { ...s, paired: !!s.machine.syncMac, idle: !busy && !tiedBusy && !s.exited && !s.needsConnection && s.activitySource === "cli" && s.activity === "idle" };
+  });
+  const overview = useOverview({ controls: { stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
+    save: async (g, payload) => { if (!await editTiedMemory(g, "coordinate", payload)) throw Error(uiText("未保存，请检查连接或刷新后重试。", "Not saved. Check the connection or refresh.")); } }, visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue,
+    sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s), createdAt: s.createdAt, completionToken: s.completionToken, machineId: s.machineId, paired: !!s.machine.syncMac,
       space: sessionSpace(spaces, sessionKey(s)), machine: machineName(s.machine), agent: s.agent, waitingReason: s.waitingReason,
       approval: s.machineId === "local" && overleaf.bindings[s.id]?.pending ? overleaf.bindings[s.id]?.binding.name : undefined })),
     resources: { machines: fleet, fleet: openFleet, pairedReady: syncPaired && syncConnection === "online" && macTerminalAccess === true,
@@ -4427,7 +4437,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         </Dialog>
       )}
 
-      {rotation && <SessionRotation source={rotation} title={memberDisplayName(rotation)} group={tiedByKey.get(sessionKey(rotation))} availability={listings[rotation.machineId]?.agents}
+      {rotation && <SessionRotation memory={briefing(tiedInboxes[tiedByKey.get(sessionKey(rotation))?.id ?? ""]?.coordination?.memory)} source={rotation} title={memberDisplayName(rotation)} group={tiedByKey.get(sessionKey(rotation))} availability={listings[rotation.machineId]?.agents}
         list={listMachineSessions} run={run} describe={describe} close={() => setRotation(undefined)}
         register={(target, tie) => flushSync(() => {
           registerTiedSession(rotation, target, tie, []);

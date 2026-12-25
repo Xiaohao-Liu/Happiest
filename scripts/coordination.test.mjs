@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { build } from "esbuild";
+import { createRequire } from "node:module";
+
+const { outputFiles } = await build({
+  stdin: { contents: 'export * from "./src/check-history"; export * from "./src/work-log"; export * from "./src/coordination"; export * from "./src/tied-auto";', resolveDir: process.cwd() },
+  platform: "node", bundle: true, packages: "external", format: "cjs", write: false,
+});
+const local = {};
+const storage = Object.assign(Object.create({
+  getItem(key) { return local[key] ?? null; },
+  setItem(key, value) { local[key] = value; this[key] = value; },
+  removeItem(key) { delete local[key]; delete this[key]; },
+}));
+const mod = { exports: {} };
+let paste;
+const require = createRequire(import.meta.url);
+new Function("module", "exports", "require", "localStorage", "document", "window", outputFiles[0].text)(
+  mod, mod.exports, name => name === "@tauri-apps/api/core" ? { invoke: (...args) => paste(...args) } : require(name),
+  storage, { documentElement: {} }, new EventTarget());
+const { deliveries, enqueue, drain, corrections, autoCandidates, snooze } = mod.exports;
+const target = { createdAt: 1, machineId: "local", id: "a", paired: false, idle: true };
+
+test("queue refuses duplicates, busy input and changed session identities", async () => {
+  const r = enqueue("a","hello",1);
+  assert.throws(() => enqueue("a","hello",1));
+  let calls = 0;
+  paste = async () => { calls++; return true; };
+  await drain(() => ({ ...target, idle: false }));
+  assert.equal(deliveries.read(r.id).state, "queued");
+  await drain(() => ({ ...target, createdAt: 2 }));
+  assert.equal(deliveries.read(r.id).state, "uncertain");
+  assert.equal(calls, 0);
+});
+
+test("a definite refusal can retry, lost acknowledgements never replay", async () => {
+  let calls = 0;
+  const r = enqueue("b","paste",1);
+  paste = async cmd => {
+    assert.equal(cmd, "terminal_auto_tied");
+    assert.equal(deliveries.read(r.id).state, "uncertain");
+    if (++calls === 1) return false;
+    throw Error("lost acknowledgement");
+  };
+  await drain(() => target);
+  assert.equal(deliveries.read(r.id).state, "queued");
+  await drain(() => target);
+  await drain(() => target);
+  assert.equal(deliveries.read(r.id).state, "uncertain");
+  assert.equal(calls, 2);
+});
+
+test("receipt means filled, never submitted", async () => {
+  const r = enqueue("c","draft",1);
+  paste = async () => true;
+  await drain(() => target);
+  assert.equal(deliveries.read(r.id).state, "filled");
+});
+
+test("manual gates and off-step recipients pause auto fill", () => {
+  const group = { id: "g" };
+  const messages = () => [{ id: "x", target: "a" }, { id: "y", target: "b" }];
+  const workflow = { mode: "sequence", steps: [{member: "b"}, {member: "a", gate: true}], index: 0 };
+  const candidates = () => autoCandidates([group], messages, { g: { coordination: { workflow } } });
+  assert.deepEqual(candidates().map(row => row.message.id), ["y"]);
+  workflow.index++;
+  assert.deepEqual(candidates(), []);
+});
+
+test("only returned annotations and the original reference are resent", () => {
+  const text = corrections({ page: "page", instruction: "Read /tmp/ref/request.md and apply", items: [
+    { result: "accept", label: "one", note: "done" }, { label: "two", note: "pending" },
+    { result: "return", label: "three", note: "align", reason: "baseline" },
+  ] });
+  assert.match(text, /#3 three · align\nbaseline/);
+  assert.match(text, /\/tmp\/ref\/request.md/);
+  assert.doesNotMatch(text, /done|pending/);
+});
+
+test("snooze uses local wall time and never targets a past evening", () => {
+  const now = new Date(2026, 11, 25, 20).getTime() / 1000;
+  assert.equal(snooze("hour", now), now + 3600);
+  assert.equal(snooze("evening", now), new Date(2026, 11, 26, 19).getTime() / 1000);
+  assert.equal(snooze("tomorrow", now), new Date(2026, 11, 26, 9).getTime() / 1000);
+});
+
+test("check history pauses only on consecutive failures and keeps twenty runs", () => {
+  const step = (c, status) => mod.exports.afterCheck(c, {at:1000, status, summary:status});
+  let check = {failures:0, interval:5, history:[]};
+  for (let i=0; i<21; i++) check = step(check, "ok");
+  check = step(step(step(check, "fail"), "fail"), "warn");
+  assert.equal(check.failures, 0);
+  assert.equal(check.interval, 5);
+  assert.equal(check.next, 301000);
+  check = step(step(step(check, "fail"), "fail"), "fail");
+  assert.equal(check.interval, 0);
+  assert.equal(check.history.length, 20);
+});

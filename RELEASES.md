@@ -2,6 +2,15 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.4.0 — 2026-12-25
+
+- Added a Tied group board and list, decision actions, reminders and shared project notes. Request an editable workflow from Monitor, choose a lead or sequence, then advance, verify or return a step. Guided groups limit automatic fills to the current assignee and pause at review gates.
+- Added quota and load suggestions, a local delivery log and an idle queue with guarded terminal input. Added item-level design review for web, Dia and Overleaf with selective rework.
+- Added Mac Autopilot with user-reviewed Python snapshots, manual or conditional scheduled checks, result history and automatic pause after repeated failures. Scripts run as the local user and require explicit approval.
+- Passed rules, TypeScript, 62 Node tests, 123 Rust tests (28 ignored), 12 Python integration tests, shortcut and headless Mac, Android phone and HD workspace flows. Used simulated model output and browser fixtures. No live model or physical phone was used.
+- Verified the macOS debug app and extracted ZIP with ad-hoc signatures. Verified the ARM64 APK (dev.happiest.prototype, code 4000), archive integrity and matching v2 signer from 0.3.21.
+- Files are `dist-mobile/releases/0.4.0/Happiest.app`, `dist-mobile/releases/0.4.0/Happiest-macOS.zip`, `dist-mobile/releases/0.4.0/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.3.21 — 2026-12-25
 
 - Android now offers automatic terminal corners and a custom 0–36 dp slider with live preview. Manual corners also apply to HD file overlays and retain their physical size across HD zoom levels.

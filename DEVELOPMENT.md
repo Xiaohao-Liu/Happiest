@@ -1,5 +1,29 @@
 # Happiest 软件开发文档
 
+## 0.4.0 Tied 协作与监督脚本
+
+**数据与冲突处理**
+
+Tied helper 和 board 的版本均为 17。读取旧组会升级两个脚本。组所在机器的 `coordination.json` 是工作流、用户记忆、处理标记与最近 24 次变更的来源。使用现有成员锁和原子替换。工作流和记忆写入必须匹配加载版本。逐项标记独立更新，最近 160 条保留在组内。没有组的提示、本机投递、设计验收与 Autopilot 配置使用设备存储。手机沿用直连或配对 Mac 的 Tied 通道。
+
+`coordinate(generate)` 仅由用户触发。队列把请求交给组内 Monitor 的现有只读模型。模型调用期间释放成员锁，写回前检查发起时间、配置和成员。单独的 `proposal.json` 不参与路由。有效步骤最多 12 个，只能指派本组成员。自动填入沿用 Tied 路由和风险检查，并在人工验收或流程完成时暂停。
+
+**投递语义**
+
+`src/work-log.ts` 按记录分别持久化。空闲队列由 Web Locks 串行排空，核对创建时间，24 小时后放弃自动尝试。写 PTY 前先标为待核实，明确拒绝填入可重试，异常和丢失回执需要人工核实。普通 CLI 不替用户回车。Todos 沿用已有发送确认。Tied 的跨设备去重依据仍是原收件箱凭据。验收引用独立于截图和批注编辑器，成功填入后才建立。
+
+**Autopilot v1**
+
+仅在 Mac 工作台运行。每 30 秒检查到期计划，同一组通过 Web Locks 排他执行。使用保存的源码副本，源文件后续改动不会进入计划。脚本进程具有当前用户的文件和网络权限。隔离 Python 搜索路径与清理环境变量不提供系统沙箱。不要授权不可信的脚本。
+
+- Python 3 从标准输入读取单个 JSON 对象，含 `version`、`group`、`pending`、`open`、`running` 和 `members`。成员字段为 `id`、`name`、`state`、`issue`、`agent`、`machine`。
+- 标准输出只写一个 JSON 对象。必填 `status` 取 `ok`、`warn` 或 `fail`，`summary` 为非空字符串，可附 `suggestion` 供人审阅。执行目录为临时目录。源码限 32 KiB，输入限 64 KiB，标准输出限 16 KiB，错误输出限 4 KiB。超时 15 秒。记录最近 20 次结果，连续 3 次失败暂停。
+- 2026-12-25 在 macOS 27.3.1 arm64 独立 PTY 检查系统 Python 3.9.6 的 `-I -c`。清空环境后通过 stdin 传入 pending 值 2，stdout 返回 warn、摘要 2 和隔离标志 1。Monitor 复用已有模型选项。
+
+**验证**
+
+运行 `node --test scripts/*.test.mjs`、`python3 scripts/test-tied-bridge.py`、`python3 scripts/test-tied-join.py`、`python3 scripts/test-tied-spawn.py`、`python3 scripts/test-session-archives.py`、`cargo test --manifest-path src-tauri/Cargo.toml --lib` 和两个无头脚本 `scripts/test-space-shortcuts.mjs`、`scripts/test-space-workspaces.mjs`。Monitor 测试使用隔离 HOME 和模拟 CLI 输出，实际运行升级、队列、工作进程和读取流程。
+
 ## 0.3.21 Android 会话密度与终端圆角
 
 `WorkbenchSettings` 在桌面和 Android 复用外观偏好中的 `density`。Android 通过 `phone-workbench.css` 控制单行会话、Tied 成员和更多按钮的高度。组成员网格按内容排布，激活组的状态行独立占位。

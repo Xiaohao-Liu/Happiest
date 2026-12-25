@@ -126,3 +126,7 @@
   .design-quick-row .design-target-button { order: -1; flex-basis: 100%; }
   .design-quick-row .quick-send { margin-left: auto; }
 }
+
+.preview-design li:has(select) { display: flex; gap: 4px; align-items: center; }
+.preview-design li:has(select) button { min-width: 0; }
+.preview-design li select, .pdf-design-list > select { font-size: 11px; padding: 3px; min-height: 24px; width: auto; }

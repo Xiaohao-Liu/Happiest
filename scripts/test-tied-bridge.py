@@ -4,6 +4,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -54,6 +55,57 @@ class BridgeTest(unittest.TestCase):
     def agent(self, name, *args, succeeds=True, index=2):
         member = self.groups[name][index]
         return self.call(name, [self.folder(name) / "exchange.approval.py", "--as", member, "--json", *args], succeeds=succeeds)
+
+    def test_workflow_revision_membership_and_gate(self):
+        _, _, member, other = self.groups["A"]
+        def edit(kind, revision=0, succeeds=True, **fields):
+            return self.app("A", "coordinate", {"kind": kind, "revision": revision, **fields}, succeeds)
+        self.assertEqual(self.app("A", "read", {})["coordination"]["revision"], 0)
+        edit("generate", succeeds=False)
+        edit("memory", memory={"tests": "npm test"})
+        edit("memory", succeeds=False, memory={"goal": "stale"})
+        flow = {"mode": "sequence", "steps": [{"member": member, "text": "Build"},
+                                              {"member": "unknown", "text": "Review", "gate": True}]}
+        edit("workflow", 1, False, workflow=flow)
+        flow["steps"][1]["member"] = other
+        edit("workflow", 1, workflow=flow)
+        self.assertEqual(edit("mark", key="todo-123", until=-2)["revision"], 2)
+        self.assertEqual(edit("advance", 2)["workflow"]["index"], 1)
+        edit("advance", 3, False)
+        edit("verify", 3, False)
+        self.assertEqual(edit("verify", 3, note="checked")["workflow"]["index"], 2)
+        self.assertEqual(edit("return", 4)["workflow"]["index"], 1)
+        state = self.app("A", "read", {})["coordination"]
+        self.assertEqual(state["memory"]["tests"], "npm test")
+        self.assertEqual(state["marks"], {"todo-123": -2})
+        self.assertEqual(state["history"][-2]["note"], "checked")
+
+    def test_upgrade_and_manual_monitor_proposal(self):
+        home, _, member, _ = self.groups["A"]
+        root = self.folder("A")
+        for path in (root / "exchange.approval.py", root / "board.py"):
+            path.write_text("# Happiest Tied helper version: 16\n")
+        self.assertEqual(self.app("A", "read", {})["version"], 16)
+        self.app("A", "upgrade", SOURCE)
+        self.assertIn("def coordinate(", (root / "board.py").read_text())
+        # Stub the model only. Real helper, worker, JSON parser, file locks and poll.
+        (root / "monitor.json").write_text(json.dumps({"enabled": True, "provider": "claude"}))
+        output = json.dumps({"steps": [{"text": "Review", "member": member, "gate": True}]})
+        cli = home / "claude"
+        cli.write_text("#!/bin/sh\necho " + shlex.quote(output) + "\n")
+        cli.chmod(0o700)
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"PATH": str(home) + os.pathsep + os.environ["PATH"]}):
+            self.assertTrue(self.app("A", "coordinate", {"kind": "generate"})["proposal"]["pending"])
+            for _ in range(30):
+                time.sleep(.1)
+                data = self.app("A", "read", {})["coordination"]
+                if not data["proposal"].get("pending"):
+                    break
+            self.assertEqual(data["proposal"]["draft"]["steps"][0]["member"], member)
+            self.assertEqual(data["workflow"]["mode"], "free")
+            self.assertEqual(data["revision"], 0)
+            time.sleep(.3)
 
     def sync(self, source, *destinations):
         return self.app(source, "bridge_sync", {"name": source, "liaison": self.groups[source][2], "targets": {
@@ -123,8 +175,8 @@ class BridgeTest(unittest.TestCase):
         old = self.folder("A") / "exchange.approval.py"
         old.write_text("# Happiest Tied helper version: 10\n")
         self.assertEqual(self.app("A", "read", {})["version"], 10)
-        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 16)
-        self.assertIn("helper version: 16", old.read_text())
+        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 17)
+        self.assertIn("helper version: 17", old.read_text())
 
 
 if __name__ == "__main__":

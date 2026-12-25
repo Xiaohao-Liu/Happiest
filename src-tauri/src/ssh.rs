@@ -1270,8 +1270,8 @@ impl Machine {
         const SOURCE: &str = include_str!("ssh/tied-exchange.py");
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
-        const VERSION: u64 = 16;
-        const BOARD_REVISION: u64 = 16;
+        const VERSION: u64 = 17;
+        const BOARD_REVISION: u64 = 17;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
@@ -1388,6 +1388,7 @@ impl Machine {
                     serde_json::json!({"after": cursor("after").ok_or("无效的 Tied 分页游标。")?})
                 }
             }
+            "coordinate" if payload.is_object() && payload.to_string().len() <= 24576 => payload.clone(),
             "disable" | "memory_refresh" => serde_json::json!({}),
             "memory_undo" | "memory_save" => {
                 let revision = payload["revision"].as_u64().ok_or("无效的 Tied 职责版本。")?;

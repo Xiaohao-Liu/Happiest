@@ -1,4 +1,5 @@
 import "../extensions/dia-browser/design-capture.js";
+import { NoteAcceptance, type ReviewRef } from "./note-acceptance";
 import { useDesignFloat } from "./preview-design-float";
 import { Copy, Crosshair, MousePointer2, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -14,7 +15,7 @@ import { getUiLanguage, uiText } from "./ui-language";
 import { shortcutAria, shortcutText, usePreviewBinding } from "./workbench-shortcuts";
 
 /** One element in the preview's design list. `uid` only identifies the row in Happiest. */
-export type PreviewDesignItem = DesignItem & { uid: string; page?: string; pickedId?: number };
+export type PreviewDesignItem = DesignItem & { uid: string; page?: string; pickedId?: number; receipt?: ReviewRef };
 const media = (globalThis as typeof globalThis & { happiestDesignCapture: {
   reference: (file: File) => Promise<string>;
   extra: (tag: string, note: string, shot?: string) => DesignItem;
@@ -37,7 +38,7 @@ export function readSavedDesign(storage: Pick<Storage, "getItem" | "removeItem" 
     const saved = JSON.parse(storage.getItem(storagePrefix + key) ?? "null");
     if (!Array.isArray(saved?.items)) return [];
     return saved.items.slice(0, maxItems).flatMap((item: Record<string, unknown>) => typeof item?.selector === "string" && typeof item.html === "string"
-      ? [{ uid: crypto.randomUUID(), selector: item.selector, html: item.html, truncated: item.truncated === true, tag: String(item.tag ?? ""),
+      ? [{ uid: crypto.randomUUID(), receipt: item.receipt as ReviewRef | undefined, selector: item.selector, html: item.html, truncated: item.truncated === true, tag: String(item.tag ?? ""),
         page: typeof item.page === "string" ? item.page : undefined, note: String(item.note ?? "").slice(0, 600), styles: item.styles && typeof item.styles === "object" ? item.styles as Record<string, string> : {},
         rect: item.rect && typeof item.rect === "object" ? item.rect as DesignItem["rect"] : { x: 0, y: 0, width: 0, height: 0 },
         shot: typeof item.shot === "string" && item.shot.startsWith("data:image/png;base64,") ? item.shot : null }]
@@ -372,8 +373,16 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
       } else if (delivery.filled) {
         if (!retain) setDrafts(queued.current.filter(item => !pageItems.includes(item)));
         else if (lastAddress.current === address) {
+          const batch = delivery.reviewId;
+          if (batch) {
+            const retained = queued.current.map(item => {
+              const index = pageItems.indexOf(item);
+              return index < 0 ? item : { ...item, receipt: { batch, index } };
+            });
+            setDrafts(retained);
+            setCopied(retained.filter(item => item.receipt?.batch === batch));
+          } else setCopied(pageItems.filter(item => queued.current.includes(item)));
           setDelivered(true);
-          setCopied(pageItems.filter(item => queued.current.includes(item)));
         }
         setStatus(uiText("已写入要求，并在目标会话终端填入说明；按回车提交。", "Request written and filled into the target terminal; press Enter there to submit.") + warning);
       } else {
@@ -507,6 +516,7 @@ export function usePreviewDesign({ id, sourceSession, ready, storageKey, address
             {item.shot && <img src={item.shot} alt="" />}
             <span>{item.note.trim() || item.selector}</span>
           </button>
+          {item.receipt && <NoteAcceptance reference={item.receipt} note={item.note} />}
         </li>)}
       </ol> : <p className="preview-design-empty">{uiText("点击或拖框添加批注，⌥ 滚轮切换层级。", "Click or drag a region · ⌥ scroll for parent/child.")}</p>}
       <div className="design-check">

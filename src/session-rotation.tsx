@@ -4,7 +4,8 @@ import { agentAvailable, agentNames, agents, type Agent, type AgentAvailability 
 import type { TiedGroup } from "./tied-sessions";
 import type { MonitorConfig } from "./tied-monitor";
 import { Dialog } from "./dialog";
-import { endpointId, machineName, type Profile, type Session, type SessionListing } from "./machines";
+import { track } from "./work-log";
+import { sessionKey, endpointId, machineName, type Profile, type Session, type SessionListing } from "./machines";
 import { invoke, macTerminal } from "./native";
 import { uiText as t } from "./ui-language";
 
@@ -66,8 +67,8 @@ async function fillDraft(target: Conversation, text: string, attached: (session:
   throw new Error(t("新会话已创建，输入框暂未就绪。可重试填入，或复制交接内容后打开终端。", "Session created. The prompt is not ready. Retry or copy the handoff and open the terminal."));
 }
 
-export function SessionRotation({ source, title, availability, group, list, run, register, open, attached, focus, close, describe }: {
-  source: Conversation; title: string; availability?: AgentAvailability;
+export function SessionRotation({ memory, source, title, availability, group, list, run, register, open, attached, focus, close, describe }: {
+  memory?: string; source: Conversation; title: string; availability?: AgentAvailability;
   list: (machineId: string) => Promise<SessionListing>;
   run: (operation: () => Promise<void>, propagate: boolean) => Promise<void>;
   group?: TiedGroup;
@@ -88,7 +89,7 @@ export function SessionRotation({ source, title, availability, group, list, run,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { reference, handoff } = sourceReference(source, nativeId);
-  const text = [handoff, note.trim()].filter(Boolean).join("\n\n");
+  const text = [handoff, note.trim(), memory?.slice(0, Math.max(0, 2396 - handoff.length - note.trim().length))].filter(Boolean).join("\n\n");
   useEffect(() => {
     if (source.agentSessionId) return;
     let live = true;
@@ -116,7 +117,7 @@ export function SessionRotation({ source, title, availability, group, list, run,
           register(destination, tied);
         }
         if (!attached(destination)) await open(destination);
-        await fillDraft(destination, text.trim(), attached);
+        await track(sessionKey(destination), text.trim(), "Rotation", () => fillDraft(destination!, text.trim(), attached));
         const session = destination;
         requestAnimationFrame(() => { if (attached(session)) focus(); });
       }, true);
