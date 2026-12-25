@@ -335,3 +335,54 @@ test("binary launch preserves a command below the daemon limit but above the dir
     await fixture.rm(directory, { recursive: true, force: true });
   }
 });
+
+test("an approved network session uses the native socket for both the initial handshake and reconnect", async () => {
+  const messages = [], channels = [];
+  const core = {
+    Channel: class { constructor() { channels.push(this); } },
+    invoke: async (cmd, args) => {
+      messages.push([cmd, args.id, args.data]);
+      if (cmd === "vh_socket_open") {
+        await Promise.resolve();
+        const { events } = args;
+        events.onmessage({ type: "open" });
+        events.onmessage({ type: "text", data: '0{"sid":"fixture","upgrades":[],"pingInterval":20000,"pingTimeout":20000,"maxPayload":1000000}' });
+      } else if (cmd === "vh_socket_write" && args.data?.startsWith("40")) {
+        channels.at(-1).onmessage({type:"text", data:'40{"sid":"socket"}'});
+      }
+    },
+  };
+  const mod = { exports: {} };
+  const require = createRequire(import.meta.url);
+  new Function("module", "exports", "require", outputFiles[0].text)(mod, mod.exports,
+    name => name === "@tauri-apps/api/core" ? core : require(name));
+  const app = new mod.exports.VeryHappy("fixture", async () => {}, true);
+  try {
+    assert.equal(app.socket.io.opts.transports[0].prototype.name, "websocket");
+    app.socket.io.reconnectionDelay(1).randomizationFactor(0);
+    await app.connect({secret, machines: []});
+    const connected = new Promise(resolve => app.socket.once("connect", resolve));
+    channels[0].onmessage({type:"close"});
+    await connected;
+    assert.equal(channels.length, 2);
+    assert.notEqual(messages.filter(([n])=>n==="vh_socket_open")[0][1], messages.filter(([n])=>n==="vh_socket_open")[1][1]);
+    assert.equal(messages.filter(([n,,data])=>n==="vh_socket_write" && data.startsWith("40")).length, 2);
+    assert.equal(JSON.stringify(messages).includes("vh_edge_pass"), false);
+  } finally { app.dispose(); }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(messages.some(([cmd]) => cmd === "vh_socket_close"));
+});
+
+test("the pairing link can be opened in a different browser profile without exposing the claim", async () => {
+  const controller = new AbortController();
+  let displayed, opened, request;
+  const pair = browserPairing(async (command, { pairing, url }) => {
+    if (command === "open_web_link") { opened = url; controller.abort(); return; }
+    request = pairing;
+    return requested;
+  });
+  await assert.rejects(pair(controller.signal, (_fingerprint, url) => displayed = url), {name:"AbortError"});
+  assert.equal(displayed, opened);
+  assert.equal(displayed, "https://veryhappy.dev/terminal/connect#key=" + Buffer.from(request.publicKey, "base64").toString("base64url"));
+  assert.ok(!displayed.includes(request.claimSecret));
+});

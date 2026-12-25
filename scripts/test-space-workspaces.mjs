@@ -17,6 +17,16 @@ await build({bundle:true, stdin:{contents:`import './src/main';import{EditorView
   import{Terminal}from'@xterm/xterm';import{bindTerminalLinks}from'./src/terminal-links';
   import { VeryHappy } from './src/very-happy-client';
   import { FitAddon } from '@xterm/addon-fit';
+  // On WebGL the xterm rows are painted on canvas, so textContent only holds CSS.
+  const opened = new WeakMap(), openTerminal = Terminal.prototype.open;
+  Terminal.prototype.open = function(...args) {
+    openTerminal.apply(this,args);
+    opened.set(this.element,this);
+  };
+  window.visibleTerminalText = element => {
+    const terminal = opened.get(element), buffer = terminal.buffer.active;
+    return Array.from({length:terminal.rows},(_,i)=>buffer.getLine(buffer.viewportY+i)?.translateToString(true)).join('\\n');
+  };
   const propose = FitAddon.prototype.proposeDimensions;
   window.fitChecks=0;
   FitAddon.prototype.proposeDimensions=function(){window.fitChecks++;return propose.call(this)};
@@ -859,6 +869,13 @@ try {
   };
   await clickDialogText('Plugins');
   await clickDialogText('Very Happy');
+  await read("spaceFixture.vhBlocked=true");
+  await clickDialogText('Reconnect and refresh machines');
+  await wait(()=>read("!!document.querySelector('.vh-access[open]')"));
+  await screenshot('vh-mac-network');
+  await read("document.querySelector('input[name=networkPass]').value='fixture-grant'");
+  await clickDialogText('Verify access');
+  await wait(()=>read("spaceFixture.calls.filter(c=>c.cmd==='vh_account'&&c.args.action==='restore').length>=3 && !document.querySelector('.vh-access')"));
   await clickDialogText('Remote Mac');
   await clickDialogText('Files');
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='remote_directory'&&c.args.machineId==='vh:remote')"));
@@ -1786,7 +1803,7 @@ try {
     if (width===640) await screenshot('hd-narrow-preview');
   }
   await read("spaceFixture.data(hdId,'behind-preview');spaceFixture.calls.find(c=>c.cmd==='plugin:app|register_listener' && c.args.event==='back-button').args.handler.onmessage({canGoBack:false})");
-  await wait(()=>read(hdRestored+" && hdScreen.textContent.includes('behind-preview')"));
+  await wait(()=>read(hdRestored+" && visibleTerminalText(hdScreen).includes('behind-preview')"));
   await check("spaceFixture.calls.filter(c=>c.cmd==='attach').length===1 && !spaceFixture.calls.some(c=>c.cmd==='detach'||(c.cmd==='android_back'&&c.args.background))",'Android Back restores the live terminal without reconnect or backgrounding');
   await screenshot('hd-terminal-restored');
   console.log('PASS: HD file overlay, portrait and narrow layouts, list, header and Android Back, and retained terminal output.');
@@ -1804,6 +1821,15 @@ try {
       await wait(()=>read("!!document.querySelector('.mobile-welcome .mobile-account')"));
       await click('.mobile-welcome .mobile-account');
       await wait(()=>read("!!document.querySelector('input[name=username]')"));
+      await read("spaceFixture.vhBlocked=true");
+      await clickDialogText('Continue with Google');
+      await wait(()=>read("!!document.querySelector('.vh-access[open]') && document.querySelector('.plugin-card .form-error')?.textContent.includes('403')"));
+      await check("!spaceFixture.calls.some(c=>c.cmd==='open_web_link')", "blocked pairing does not open an unusable approval tab");
+      await screenshot('vh-phone-network');
+      await read("document.querySelector('input[name=networkPass]').value='fixture-grant'");
+      await clickDialogText('Verify access');
+      await wait(()=>read("document.querySelector('.plugin-card')?.textContent.includes('Network access verified')"));
+      await check("!document.querySelector('input[name=networkPass]').value && !JSON.stringify(localStorage).includes('fixture-grant')","access pass not retained in the form or local storage");
       await read("document.querySelector('input[name=username]').value='fixture';document.querySelector('input[name=password]').value='fixture-pass'");
       await clickDialogText('Sign in');
       await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='vh_account'&&c.args.action==='login'&&c.args.username==='fixture'&&c.args.password==='fixture-pass')"));

@@ -1,5 +1,12 @@
 # Happiest 软件开发文档
 
+## 0.4.2 Very Happy 网络访问
+
+- 2026-12-25 在 macOS ARM64 上使用原生客户端只读请求 veryhappy.dev 首页，复现 CloudFront 返回的网络访问限制。0.4.1 每次新建的 HTTP 客户端丢弃 Set-Cookie，WebView 的 WebSocket 也无法复用原生 HTTP 的授权。不同浏览器个人资料之间的访问差异符合这个现象。未读取浏览器凭证值，也没有用真实账号做配对。
+- 网络授权与账号登录独立。very_happy/access.rs 只接受 veryhappy.dev 根路径的 Secure、HttpOnly vh_edge_pass，或用户在本设备明确提供的单个访问凭证。只发往固定 HTTPS/WSS 地址，禁用重定向。成功登录或恢复后将可持久化的授权随原凭证写入系统安全存储。遵守服务端过期和撤销，最长保留七天。未声明时限的服务端会话 Cookie 只保留在内存中。旧版仅含 token 和 secret 的记录仍可读取。退出登录时清除授权和原生连接。
+- 有网络授权时通过 Tauri Channel 和固定地址的原生 WebSocket 传输 Engine.IO 帧。Socket.IO 继续负责会话握手、心跳和重连。没有授权 Cookie 时保留原 WebView 通道。浏览器仅接收一次性配对公钥链接，用户自行核对指纹。
+- 用 `cargo test --manifest-path src-tauri/Cargo.toml --lib very_happy` 和 `node --test scripts/very-happy.test.mjs` 验证 HTTP 及 WebSocket 回环、授权轮换、重定向、过期、配对和重连。单独执行 `cargo test --manifest-path src-tauri/Cargo.toml --lib live_access_check_without_credentials -- --ignored --nocapture` 只检查当前网络。工作台无头测试使用合成凭证，HD 的终端断言从 xterm 可见缓冲区读取，兼容 WebGL 渲染。
+
 ## 0.4.1 长期记忆与 Hindsight
 
 **存储与信任范围**

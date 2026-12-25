@@ -1,3 +1,4 @@
+import { VeryHappySocket } from "./very-happy-socket";
 import nacl from "tweetnacl";
 import { io, type Socket } from "socket.io-client";
 
@@ -80,7 +81,7 @@ export async function agentSessions(index: SessionIndex, machine: string) {
 type Cipher = Awaited<ReturnType<typeof machineCipher>>;
 type Frame = { machineId: string; terminalId: string; data: string; seq: number; enc?: boolean };
 type Stream = { machine: string; cols: number; rows: number; binary: boolean; sequence: number; early: Frame[]; writes: Promise<void>; owned: boolean };
-export type Account = { token: string; secret: string; machines: {
+export type Account = { nativeSocket?: boolean; token: string; secret: string; machines: {
   id: string; metadata: string; active: boolean; dataEncryptionKey?: string;
 }[] };
 export type Request = { op: string; terminalId: string; command?: string; input?: string; timeout: number;
@@ -92,10 +93,10 @@ export class VeryHappy {
   private keys = new Map<string, Cipher>();
   private nextRpcAt = 0;
   private rateLimitUntil = 0;
-  constructor(token: string, private output: (id: string, data?: string) => Promise<void>) {
+  constructor(token: string, private output: (id: string, data?: string) => Promise<void>, nativeSocket = false) {
     this.socket = io("https://veryhappy.dev", {
-      path: "/v1/updates", forceNew: true, transports: ["websocket"], autoConnect: false,
-      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.4.1", appState: "active" },
+      path: "/v1/updates", forceNew: true, transports: nativeSocket ? [VeryHappySocket] : ["websocket"], autoConnect: false,
+      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.4.2", appState: "active" },
     });
     this.socket.on("terminal-output", (frame: Frame) => this.frame(frame));
     this.socket.on("terminal-exit", ({ machineId, terminalId }) => {
@@ -122,6 +123,13 @@ export class VeryHappy {
       this.socket.once("connect", ready).once("connect_error", failed).connect();
     });
     return machines;
+  }
+  onAccessDenied(notify: () => void) {
+    this.socket.on("connect_error", error => {
+      if (error.message !== "VH_NETWORK_RESTRICTED") return;
+      this.socket.disconnect();
+      notify();
+    });
   }
   dispose() { this.socket.disconnect(); this.keys.clear(); }
   private end(id: string) {

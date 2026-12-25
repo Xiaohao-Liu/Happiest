@@ -19,7 +19,7 @@ function delay(signal: AbortSignal) {
   });
 }
 
-export async function pairInBrowser(signal: AbortSignal, showFingerprint: (fingerprint: string) => void) {
+export async function pairInBrowser(signal: AbortSignal, showFingerprint: (fingerprint: string, url: string) => void) {
   const keys = nacl.box.keyPair();
   const publicKey = encode(keys.publicKey);
   const key = publicKey.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -35,8 +35,9 @@ export async function pairInBrowser(signal: AbortSignal, showFingerprint: (finge
   }
   try {
     if ((await request("create")).state !== "requested") throw invalid();
-    showFingerprint(key.slice(0, 12));
-    await invoke("open_web_link", { url: "https://veryhappy.dev/terminal/connect#key=" + key });
+    const url = "https://veryhappy.dev/terminal/connect#key=" + key;
+    showFingerprint(key.slice(0, 12), url);
+    await invoke("open_web_link", { url });
     while (Date.now() < expires) {
       signal.throwIfAborted();
       await delay(signal);

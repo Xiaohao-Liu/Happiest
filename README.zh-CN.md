@@ -93,6 +93,8 @@ Happiest 在 Mac 上负责跨组中转，跨机器时 Mac 需要保持在线。�
 | **Overleaf** | 手动为会话开启项目权限，上方 Agent、下方 TeX 文件编辑、右侧 PDF。查看并审批 Agent 的修改建议，在工作台编译并下载预览的 PDF。 |
 | **Todos** | 选择一个 Agent 会话维护计划，顶部浮岛显示当前或下一项，点击具体动作跳转到相关会话或 Tied 组。 |
 
+**Very Happy 提示网络访问受限时**，连接获准的网络或 VPN，在「网络访问」点「验证访问」。如已获发本设备的访问凭证，可在这里填写。使用 Google 登录时，可复制授权链接到已登录的浏览器个人资料，核对指纹后批准。
+
 ![Overleaf 工作流：Agent CLI、TeX 文件树与编辑器、PDF 同时可见](docs/images/readme-overleaf-zh.png)
 
 插件由同一套设置入口管理，各自提供所需的权限和交互。要接入自己的工作流，可以参考现有插件源码扩展 Happiest：[插件列表组件](src/plugin-settings.tsx)、[Dia 浏览器](extensions/dia-browser/README.md)、[Overleaf 工作区](src/overleaf-workspace.tsx)。

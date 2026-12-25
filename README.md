@@ -93,6 +93,8 @@ Enable and manage features in **Settings → Plugins**. Bring browsing, paper ed
 | **Overleaf** | Manually grant a session access to a project. Work with the agent above, TeX files below, and a PDF on the right. Review agent proposals, compile from the workspace, and save the previewed PDF locally. |
 | **Todos** | Choose an agent session to maintain your plans. A top island shows the current or next item; actions link to sessions or Tied groups. |
 
+**If Very Happy reports a network restriction**, connect to an authorized network or VPN and select **Network access → Verify access**. You can also enter a pass issued for this device. During Google sign-in, copy the approval link into the browser profile you use for Very Happy and verify the fingerprint before approving.
+
 ![Overleaf workspace with an agent CLI, TeX file tree and editor, and PDF preview](docs/images/readme-overleaf-en.png)
 
 Plugins share a settings entry point and provide the permissions and interactions their workflow needs. To add your own workflow, use the existing implementations as references: [plugin list components](src/plugin-settings.tsx), [Dia browser](extensions/dia-browser/README.md), and [Overleaf workspace](src/overleaf-workspace.tsx).
