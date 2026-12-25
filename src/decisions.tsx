@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { BridgeRisk } from "./tied-external";
 import { Composer } from "./dispatch";
 import { decisionKey, fingerprint, snooze, type Controls } from "./coordination";
@@ -22,10 +22,16 @@ export function markOf(item: Decision, source: OverviewSource, local: ReturnType
 }
 function Approval({ project, message, controls }: { project: OverviewGroup; message: TiedMessage; controls: Controls }) {
   const [text, set] = useState(message.text);
+  // Keep auto-fill from picking up the original while the user edits a draft.
+  const reviewing = controls.reviewing;
+  useLayoutEffect(() => {
+    reviewing.add(message.id);
+    return () => { reviewing.delete(message.id); };
+  }, [reviewing, message.id]);
   const name = (id: string) => project.members.find(m => m.session.id === id)?.role || id;
   return <article>
     <small>{name(message.sender)} → {name(message.target)}</small>
-    <textarea value={text} rows={3} aria-label={t("审批内容", "Review message")} maxLength={message.bridge ? 1200 : undefined} onChange={e => set(e.target.value)} />
+    <textarea disabled={controls.busy} value={text} rows={3} aria-label={t("审批内容", "Review message")} maxLength={message.bridge ? 1200 : undefined} onChange={e => set(e.target.value)} />
     {message.bridge && <BridgeRisk text={text} editing={true} />}
     <div className="co-row">
       <button disabled={controls.busy} onClick={() => void controls.resolve(project.group, message, "reject")}>{t("拒绝", "Reject")}</button>

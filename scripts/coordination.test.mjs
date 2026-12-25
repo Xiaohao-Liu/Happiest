@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { createRequire } from "node:module";
 
 const { outputFiles } = await build({
-  stdin: { contents: 'export * from "./src/check-history"; export * from "./src/work-log"; export * from "./src/coordination"; export * from "./src/tied-auto";', resolveDir: process.cwd() },
+  stdin: { contents: 'export * from "./src/check-history"; export * from "./src/work-log"; export * from "./src/coordination"; export * from "./src/tied-auto"; export * from "./src/tied-delivery";', resolveDir: process.cwd() },
   platform: "node", bundle: true, packages: "external", format: "cjs", write: false,
 });
 const local = {};
@@ -19,7 +19,7 @@ const require = createRequire(import.meta.url);
 new Function("module", "exports", "require", "localStorage", "document", "window", outputFiles[0].text)(
   mod, mod.exports, name => name === "@tauri-apps/api/core" ? { invoke: (...args) => paste(...args) } : require(name),
   storage, { documentElement: {} }, new EventTarget());
-const { deliveries, enqueue, drain, corrections, autoCandidates, snooze } = mod.exports;
+const { stageApproval, deliveries, enqueue, drain, corrections, autoCandidates, snooze } = mod.exports;
 const target = { createdAt: 1, machineId: "local", id: "a", paired: false, idle: true };
 
 test("queue refuses duplicates, busy input and changed session identities", async () => {
@@ -96,4 +96,37 @@ test("check history pauses only on consecutive failures and keeps twenty runs", 
   check = step(step(step(check, "fail"), "fail"), "fail");
   assert.equal(check.interval, 0);
   assert.equal(check.history.length, 20);
+});
+
+const recipient = { id: "b", createdAt: 2, activitySource: "cli", activity: "idle", agent: "codex" };
+const approval = {
+  automatic: false, expected: recipient, paired: false, current: () => true,
+  refresh: async () => ({ sessions: [recipient] }),
+};
+
+test("manual approval revalidates the recipient after an explicit refusal", async () => {
+  let attempts = 0;
+  await assert.rejects(stageApproval({ ...approval,
+    refresh: async () => ({ sessions: [{ ...recipient, createdAt: attempts ? 3 : 2 }] }),
+    paste: async () => { attempts++; return false; },
+  }));
+  assert.equal(attempts, 1);
+  for (const patch of [{exited:true},{activity:"waiting"},{activity:"running"},{activitySource:"terminal"}]) {
+    await assert.rejects(stageApproval({ ...approval,
+      refresh: async () => ({ sessions: [{ ...recipient, ...patch }] }),
+      paste: async () => { attempts++; return true; },
+    }));
+  }
+  assert.equal(attempts, 1);
+});
+
+test("automatic approval defers retry to its scheduler and unknown paste results never replay", async () => {
+  let attempts = 0;
+  const attempt = async (automatic, value) => (await stageApproval({ ...approval, automatic,
+    paste: async () => { attempts++; return value; },
+  })).status;
+  assert.equal(await attempt(true, false), "blocked");
+  assert.equal(await attempt(false, undefined), "uncertain");
+  assert.equal(await attempt(false, null), "uncertain");
+  assert.equal(attempts, 3);
 });

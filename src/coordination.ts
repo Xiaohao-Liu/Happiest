@@ -24,6 +24,7 @@ export type Coordination = {
 export const initial: Coordination = { revision: 0, workflow: { mode: "free", steps: [], index: 0 },
   memory: {}, marks: {}, proposal: {}, history: [] };
 export type Controls = {
+  reviewing: Set<string>;
   stage: (key: string, text: string) => Promise<void>;
   save: (group: TiedGroup, payload: object) => Promise<void>;
   requests: (group: TiedGroup) => TiedMessage[];

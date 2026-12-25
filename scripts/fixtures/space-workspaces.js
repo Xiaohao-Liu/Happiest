@@ -59,7 +59,8 @@ if (query.has('overview')) {
         {id:'done',member:ids[indexes[1]],text:done[i],col:'done',first:now-1500,last:now-870*(i+1)},
         ...(query.has('dashboard') ? [1,2,3,4,5,6,7,8].map(k => ({id:'prior'+k,member:ids[indexes[1]],
           text:'完成阶段校验 '+k,col:'done',first:now-86400,last:now-3600*(1+(k*(i+2)+i*i)%23)})) : [])] } };
-    return {id,tags:[name],members};
+    if (query.has('autoReview') && i === 1) sessions[3].activity = 'idle';
+    return {id,tags:[name],members,...(query.has('approval') && !query.has('autoReview') ? {autoMode:false} : {})};
   });
   sessions[8].title='日程助手';
   demo.assignments[keys[8]]={space:spaces[2],session:{...sessions[8],machineId:overviewMachine}};
@@ -221,6 +222,13 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       f.staged = args;
       return true;
     }
+    if (query.has('approval') && ['terminal_auto_tied','terminal_stage_tied'].includes(cmd)) {
+      f.attempts = (f.attempts || 0) + 1;
+      if (f.uncertain) throw 'Lost receipt';
+      if (f.blocked || f.attempts === 1) return false;
+      f.staged = args;
+      return true;
+    }
     if (cmd === 'terminal_stage_tied') { f.staged=args;return !f.rejectStage; }
     if (cmd === 'lan_phone_call' && args.request.op === 'read_experiments') return {enabled:query.has('experiments'),records:fixtureExperiments};
     if (query.has('studio')) {
@@ -250,6 +258,11 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         delete f.replay;
       }
       return true;
+    }
+    if (cmd === 'attach' && query.has('approval') && layout === 'phone') {
+      f.attachments[args.attachmentId] = args;
+      setTimeout(() => f.data(args.attachmentId, '\x1b[?2004hReady'), 10);
+      return;
     }
     if (cmd === 'attach') { f.attachments[args.attachmentId] = args; setTimeout(() => f.data(args.attachmentId, 'Retained pane '+args.slot+'\r\n'), 10); return; }
     if (cmd === 'detach') { delete f.attachments[args.attachmentId]; return; }
@@ -326,6 +339,22 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         }
         g.coordination=data;
         return structuredClone(data);
+      }
+      if (query.has('approval') && args.group === 'tied-1') {
+        const request = f.approval ??= {id:'manual-1',sender:ids[2],target:ids[3],text:'Review the figures',createdAt:1};
+        if (args.operation === 'ack') {
+          if (request.receipt) throw 'Already reserved';
+          request.receipt=args.payload.receipt;
+          request.delivery='[Tied from author]\n'+(args.payload.editedText ?? request.text);
+          return {delivery:request.delivery};
+        }
+        if (['release','finish'].includes(args.operation)) {
+          if (request.receipt !== args.payload.receipt) throw 'Wrong receipt';
+          if (args.operation === 'finish') f.finished=true;
+          else {delete request.receipt;delete request.delivery;}
+          return {};
+        }
+        return {initialized:true,version:18,path:'/fixture/exchange.py',...overviewData[args.group],messages:f.finished?[]:[{...request}]};
       }
       const state = f.tiedPolicy ??= {};
       if (args.operation === 'spawn_policy') {

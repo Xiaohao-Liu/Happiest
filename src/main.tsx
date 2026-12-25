@@ -51,6 +51,7 @@ import { SessionSearch } from "./session-search";
 import { EphemeralSessionHint, MachineRenameDialog, SessionEditDialog, SessionExitDialog } from "./session-dialogs";
 import { removeWorktree, useWorktreeDraft, WorktreeStatus, WorktreeTag, type WorktreeRemovalChoice } from "./worktree-ui";
 import { forgetReviews, InspectorTabs, ReviewButton, ReviewHost } from "./review-panel";
+import { stageApproval, readyRecipient, guardedAgyPaste } from "./tied-delivery";
 import { autoCandidates, useTiedAuto } from "./tied-auto";
 import { otherTiedQueues, tiedApprovalQueue } from "./tied-queue";
 import { useTiedMemberRequests } from "./tied-spawn";
@@ -2355,7 +2356,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           routes: item.routes && routeFrom ? [...item.routes, { from: routeFrom, to: member.key }] : item.routes }) }));
     } });
   const tiedQueue = tiedApprovalQueue(ties, requestsFor, memberRequests.list);
-  useTiedAuto(nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor, tiedInboxes),
+  const review = useTiedAuto(nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor, tiedInboxes),
     ({ group, message }) => resolveTiedRequest(group, message, "approve", undefined, true));
   const nextTiedRequest = tiedQueue[0];
   const otherTiedInboxes = otherTiedQueues(tiedQueue, tiedSettingsId).map(({ group, count }) => {
@@ -2808,7 +2809,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
   async function resolveTiedRequest(group: TiedGroup, request: TiedMessage, action: "approve" | "reject" | "copy", editedText?: string, automatic = false) {
-    if (controlBusy.current || tiedBusy || !requestsFor(group).some(({ id }) => id === request.id)) return;
+    if (controlBusy.current || tiedBusy || !requestsFor(group).some(({ id }) => id === request.id)) {
+      if (!automatic) setTiedError(uiText("会话正在切换或请求已更新，请稍后重试。", "Session busy or request changed. Please retry."));
+      return;
+    }
     const resolve = async () => {
       if (!automatic) { setTiedBusy(true); setTiedError(""); }
       try {
@@ -2846,23 +2850,14 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         }
         const target = sessions.find((session) => request.bridge ? sessionKey(session) === request.bridge.targetKey
           : session.machineId === machineId && session.id === targetId && tiedByKey.get(sessionKey(session))?.id === group.id);
-        if (!target || target.exited) {
+        if (!target || target.id !== targetId || target.exited) {
           throw new Error(uiText("请先打开或恢复目标会话。", "Open or resume the target session first."));
         }
         const key = sessionKey(target);
-        const guardedAgyPaste = (listing: SessionListing) => target.agent === "antigravity" &&
-          (!target.machine.syncMac || listing.guardedTiedPaste === true);
-        function requireReadyForInput(listing: SessionListing) {
-          const latest = listing.sessions.find(({ id }) => id === targetId);
-          const idle = latest?.activitySource === "cli" && (latest.activity === "idle" || latest.activity === "background");
-          if (!latest || latest.exited || latest.activity === "waiting" || (!idle && !guardedAgyPaste(listing))) {
-            throw new Error(uiText("目标 CLI 还不能接收新指令，任务仍在队列中。", "The target CLI cannot accept a new prompt yet. The task remains in the queue."));
-          }
-          return latest;
-        }
+        const paired = !!target.machine.syncMac;
         if (request.bridge?.blocked) throw new Error(uiText("目标离线，任务保留在收件箱。", "The target is offline. The task remains in the inbox."));
         const listing = await refreshMachine(target.machineId);
-        const latest = requireReadyForInput(listing);
+        const latest = readyRecipient(target, paired, listing);
         if (automatic && latest.activity !== "idle") return;
         const guardedPaste = (text: string) => invoke<boolean>("terminal_auto_tied",
           { machineId: target.machineId, sessionId: targetId, text });
@@ -2870,30 +2865,46 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         const stillEnabled = () => {
           const current = sharedSpacesRef.current.ties ?? [];
           const enabled = (id: string) => current.some((item) => item.id === id && item.autoMode !== false);
-          return enabled(group.id) && (!request.bridge || enabled(request.bridge.targetGroup));
+          return review.allowed(id) && enabled(group.id) && (!request.bridge || enabled(request.bridge.targetGroup));
         };
-        let recheck = stillEnabled;
-        let showTip = () => setAutoFilled((keys) => keys.includes(key) ? keys : [...keys, key]);
-        if (!automatic) {
-          const tmuxChecksPaste = nativeChrome || guardedAgyPaste(listing);
-          const destination = sessionSpace(spaces, key);
-          const existingPane = allPanes.find((pane) => pane.active.current?.sessionKey === key);
-          const targetSlot = existingPane ? existingPane.slot : (spaces.active !== destination ? deckLayout.read(destination).focus : focusedSlot);
-          await selectSession({ ...target, ...latest }, undefined, targetSlot, true, true);
-          const targetPane = paneBank.get(destination).panes.find((pane) => pane.active.current?.sessionKey === key) ?? paneBank.get(destination).panes[targetSlot];
-          const { active, terminal, inputWait: terminalInputWait } = targetPane;
-          const attachment = active.current;
-          if (attachment?.sessionKey === key) {
-            targetPane.set("space", destination);
-            deckLayout.remember(targetPane.slot, key, destination);
-            lastSpaceSession.current.set(destination, key);
-            if (spaces.active !== destination) {
-              focusSpace(destination);
-            }
-          }
-          if (attachment?.sessionKey !== key || !attachment.ready || attachment.readOnly) {
+        const existing = allPanes.find(pane => pane.active.current?.sessionKey === key);
+        // On Mac use the same guarded tmux path as automatic delivery. Opening a
+        // cold Space first can resize the composer while its snapshot is checked.
+        const direct = nativeChrome && !paired && !existing?.active.current?.readOnly && !existing?.browsing.current;
+        const available = () => !archivedKey(sharedSpacesRef.current, key) && !sharedSpacesRef.current.sessionRemovals?.includes(key)
+          && sharedSpacesRef.current.ties?.some(tie => tie.id === (request.bridge?.targetGroup ?? group.id) &&
+            tie.members.some(member => member.key === key)) === true;
+        let recheck = automatic ? stillEnabled : available;
+        const notify = () => setAutoFilled(keys => keys.includes(key) ? keys : [...keys, key]);
+        const openTarget = async () => {
+          await selectSession({ ...target, ...latest }, listing, undefined, false, true);
+          const targetPane = paneBank.get(sessionSpace(sharedSpacesRef.current, key)).panes.find(pane => pane.active.current?.sessionKey === key);
+          const attachment = targetPane?.active.current;
+          if (!targetPane || !attachment?.ready || attachment.readOnly) {
             throw new Error(uiText("请先取得目标终端的输入权限。", "Take control of the target terminal first."));
           }
+          return { targetPane, attachment };
+        };
+        const reveal = ({targetPane, attachment}: Awaited<ReturnType<typeof openTarget>>) => {
+          setTiedSettingsId(null);
+          setTerminalTip({ attachmentId: attachment.id, text: uiText("Tied 任务已填入，可编辑后按回车提交。", "Tied instruction entered. Edit it or press Enter to submit.") });
+          requestAnimationFrame(() => { if (targetPane.active.current?.id === attachment.id) typeInTerminal(targetPane); });
+        };
+        let showTip: () => void | Promise<void> = notify;
+        if (!automatic && direct) {
+          await existing?.inputWait.current;
+          showTip = async () => {
+            try { reveal(await openTarget()); }
+            catch (error) {
+              notify();
+              setTiedSettingsId(null);
+              setError(uiText("任务已填入，但未能打开目标终端。", "Draft filled, but the terminal could not open. ") + describe(error));
+            }
+          };
+        } else if (!automatic) {
+          const tmuxChecksPaste = nativeChrome || guardedAgyPaste(target, paired, listing);
+          const { targetPane, attachment } = await openTarget();
+          const { active, terminal, inputWait: terminalInputWait } = targetPane;
           typeInTerminal(targetPane);
           await terminalInputWait.current;
           const deadline = performance.now() + 3500;
@@ -2904,57 +2915,61 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           }
           if (!canPaste() && !nativeChrome) throw new Error(uiText("目标 CLI 未就绪，任务仍在队列中。", "The target CLI is not ready for paste. The task remains in the queue."));
           const sameTerminal = () => active.current?.id === attachment.id && attachment.ready && !attachment.readOnly;
-          recheck = sameTerminal;
+          recheck = () => available() && sameTerminal();
           paste = async (delivery) => {
             await terminalInputWait.current;
             if (!sameTerminal()) return false;
             if (!canPaste()) return false;
             return invoke<boolean>("terminal_stage_tied", { attachmentId: attachment.id, sessionId: targetId, text: delivery });
           };
-          showTip = () => {
-            setTiedSettingsId(null);
-            setTerminalTip({ attachmentId: attachment.id, text: uiText("Tied 任务已填入，可编辑后按回车提交。", "Tied instruction entered. Edit it or press Enter to submit.") });
-            requestAnimationFrame(() => { if (sameTerminal()) typeInTerminal(targetPane); });
-          };
+          showTip = () => reveal({targetPane, attachment});
         }
-        if (!recheck()) return;
+        if (!recheck()) {
+          if (!automatic) throw new Error(uiText("目标终端已切换。", "The target terminal changed."));
+          return;
+        }
         const approved = await sendDecision<{ delivery: string; header?: string }>("ack",
           { id, sender, target: targetId, text, receipt, editedText });
         if (typeof approved.delivery !== "string" || !approved.delivery) {
+          await sendDecision("release", { id, receipt });
           throw new Error(uiText("请更新负责此会话的 Happiest。", "Update the Happiest instance hosting this session."));
         }
         if (editedText !== undefined && (request.bridge ? !approved.delivery.endsWith("\n" + editedText) : approved.delivery.slice(approved.delivery.indexOf("\n") + 1) !== editedText)) {
           await sendDecision("release", { id, receipt });
           throw new Error(uiText("请更新负责此会话的 Happiest，以批准编辑后的任务。", "Update the Happiest instance hosting this session to approve an edited instruction."));
         }
-        change({ ...request, receipt, delivery: approved.delivery });
-        let stateBeforeDelivery: Session;
-        try {
-          stateBeforeDelivery = requireReadyForInput(await refreshMachine(target.machineId));
-          if (!recheck() || (automatic && stateBeforeDelivery.activity !== "idle")) {
-            throw new Error(uiText("目标终端已切换。", "The target terminal changed."));
-          }
-        } catch (error) {
-          await sendDecision("release", { id, receipt });
+        const keepReceipt = () => change({ ...request, receipt, delivery: approved.delivery });
+        const release = async () => {
+          try { await sendDecision("release", { id, receipt }); }
+          catch (error) { keepReceipt(); throw error; }
           change(request);
+        };
+        let outcome: Awaited<ReturnType<typeof stageApproval>>;
+        try {
+          outcome = await stageApproval({ automatic, expected: latest, current: recheck,
+            paired, refresh: () => refreshMachine(target.machineId),
+            paste: () => paste(approved.delivery) });
+        } catch (error) {
+          await release();
           throw error;
         }
-        let staged: boolean;
-        try {
-          staged = await paste(approved.delivery);
-        } catch {
+        if (outcome.status === "uncertain") {
+          keepReceipt();
           try { record(key, approved.delivery, "Tied", "uncertain"); } catch { /* Keep the authoritative inbox receipt. */ }
           if (automatic) setError(uiText("无法确认 Tied 投递，请检查目标终端和收件箱。", "Check the target terminal and Tied inbox. Delivery is uncertain."));
           throw new Error(uiText("无法确认任务已填入，请先检查目标终端。已批准的任务仍可从收件箱复制。",
             "Could not verify delivery. Check the target terminal first. You can copy the approved instruction from the inbox."));
         }
-        if (staged === false) {
-          if (!automatic && !nativeChrome && target.agent === "antigravity") throw new Error(uiText("已批准。请从收件箱复制任务，再粘贴到目标终端。", "Approved. Copy the task from the inbox and paste it into the target terminal."));
-          await sendDecision("release", { id, receipt });
-          change(request);
+        if (outcome.status === "blocked") {
+          if (!automatic && !nativeChrome && target.agent === "antigravity") {
+            keepReceipt();
+            throw new Error(uiText("已批准。请从收件箱复制任务，再粘贴到目标终端。", "Approved. Copy the task from the inbox and paste it into the target terminal."));
+          }
+          await release();
           throw new Error(uiText("目标终端暂时无法粘贴。请回到输入框后重试，任务仍在收件箱。",
             "The target cannot accept a paste yet. Return to its input and try again. The task is still in the inbox."));
         }
+        const stateBeforeDelivery = outcome.session;
         try { record(key, approved.delivery, "Tied", "filled"); } catch { /* The Tied receipt is authoritative. */ }
         const senderKey = sessionKey({ machineId, id: sender });
         const senderSession = sessions.find((session) => sessionKey(session) === senderKey);
@@ -2970,9 +2985,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             { id, liaison: targetId, chain: request.bridge.chain }).catch(() => {});
           change();
         } catch {
+          keepReceipt();
           setError(uiText("任务已填入，但未能清理收件箱。", "The instruction was entered, but the inbox could not be cleared."));
         }
-        showTip();
+        await showTip();
       } catch (error) {
         if (!automatic) setTiedError(describe(error));
       } finally {
@@ -3408,7 +3424,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const s = sessions.find(s => sessionKey(s) === key && !archivedKey(spaces, key));
     return s && { ...s, paired: !!s.machine.syncMac, idle: !busy && !tiedBusy && !s.exited && !s.needsConnection && s.activitySource === "cli" && s.activity === "idle" };
   });
-  const overview = useOverview({ controls: { stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
+  const overview = useOverview({ controls: { reviewing: review.messages, stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
     save: async (g, payload) => { if (!await editTiedMemory(g, "coordinate", payload)) throw Error(uiText("未保存，请检查连接或刷新后重试。", "Not saved. Check the connection or refresh.")); } }, visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue,
     sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s), directory: groupingDirectory(sessionKey(s),s.cwd), createdAt: s.createdAt, completionToken: s.completionToken, machineId: s.machineId, paired: !!s.machine.syncMac,
       space: sessionSpace(spaces, sessionKey(s)), machine: machineName(s.machine), agent: s.agent, waitingReason: s.waitingReason,

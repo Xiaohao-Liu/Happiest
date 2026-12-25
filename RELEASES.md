@@ -2,6 +2,14 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.4.3 — 2026-12-25
+
+- Fixed manual Tied approvals in the inbox and Overview. On Mac, fill the verified tmux prompt before opening the recipient Space when possible. Keep the attached path for phone, read-only takeover and history browsing. Pause automatic fills for the message being reviewed in this window.
+- Retry explicit paste refusals briefly under one approval, rechecking the live recipient and session creation time. Keep uncertain receipts for inspection and never replay an ambiguous write. CLI submission remains manual.
+- Passed project checks, TypeScript, 74 Node tests, 129 Rust tests (29 ignored by default), 13 Python tests, shortcuts and headless Mac, Android phone and HD flows. Also passed the isolated tmux PTY test with simulated agent prompts. No live agent session or physical phone was used.
+- Verified the ad-hoc signed Mac debug app and extracted ZIP. Verified Android ARM64 package dev.happiest.prototype, code 4003, archive integrity and v2 signer matching the previous local 0.4.1 APK.
+- Artifacts include `dist-mobile/releases/0.4.3/Happiest.app`, `dist-mobile/releases/0.4.3/Happiest-macOS.zip`, `dist-mobile/releases/0.4.3/Happiest-Android-arm64.apk` and `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.4.2 — 2026-12-25
 
 - Very Happy now distinguishes a network access restriction from an account sign-in error. Verify access under Settings → Plugins → Very Happy on an authorized network, or enter a pass issued for this device. The plugin keeps the network grant with local credentials and uses it for pairing, sign-in, machine and session lists, and terminal reconnects.

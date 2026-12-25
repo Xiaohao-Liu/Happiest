@@ -96,7 +96,7 @@ export class VeryHappy {
   constructor(token: string, private output: (id: string, data?: string) => Promise<void>, nativeSocket = false) {
     this.socket = io("https://veryhappy.dev", {
       path: "/v1/updates", forceNew: true, transports: nativeSocket ? [VeryHappySocket] : ["websocket"], autoConnect: false,
-      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.4.2", appState: "active" },
+      auth: { token, clientType: "user-scoped", happyClient: "desktop/0.4.3", appState: "active" },
     });
     this.socket.on("terminal-output", (frame: Frame) => this.frame(frame));
     this.socket.on("terminal-exit", ({ machineId, terminalId }) => {
