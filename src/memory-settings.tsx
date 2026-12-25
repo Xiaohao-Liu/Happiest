@@ -35,6 +35,7 @@ export function MemoryConfig() {
   }
   return <fieldset className="memory-config" disabled={busy}>
     <h3><Brain size={17} /> Hindsight</h3>
+    <small>{t("在记忆总览集中确认各项目的经验。确认后可在新会话和交接中引用。","Review suggestions from every project in Memory. Approved items can be recalled in new sessions and handoffs.")}</small>
     <label><input type="checkbox" checked={s.enabled} onChange={e=>change({enabled:e.target.checked})}/>{t("启用长期记忆","Enable long-term memory")}</label>
     <label><input type="checkbox" checked={s.capture} onChange={e=>change({capture:e.target.checked})}/>{t("整理 Monitor、工作流、检查和设计反馈","Collect Monitor, workflow, check and design feedback")}</label>
     <label><input type="checkbox" checked={s.inject} onChange={e=>change({inject:e.target.checked})}/>{t("新建会话、轮转与工作流自动检索","Recall for new sessions, rotations and workflows")}</label>

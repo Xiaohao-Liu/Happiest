@@ -7,6 +7,7 @@ const output = await build({stdin:{contents:`
   export * from "./src/experience";
   export * from "./src/hindsight";
   export * from "./src/memory-events";
+  export * from "./src/memory-overview";
   export {reviews} from "./src/work-log";`,resolveDir:process.cwd()},
   platform:"node", bundle:true, packages:"external", format:"cjs", write:false});
 const original = createRequire(import.meta.url);
@@ -163,4 +164,53 @@ test("local harvesting cannot overwrite another device's edit of the same event"
   await b.pull(b.s,ctx.project);
   assert.equal(b.add(ctx,learn),undefined);
   assert.equal(b.localRecall(b.s,ctx,"radii")[0].text,"Updated after review");
+});
+
+test("memory overview deduplicates linked projects and respects space, member and namespace boundaries",()=>{
+  const m=device();
+  const s={...m.s,bindings:{one:"app",two:"app",[m.folder("local","/notes")]:"notes"}};
+  m.configure(s);
+  const a={session:{id:"a",agent:"codex"},role:"Designer"};
+  const groups=[{id:"one",name:"UI",members:[a]},{id:"two",name:"Build",members:[]}];
+  const standalone=[{session:{id:"d",directory:"/notes",machineId:"local",title:"Docs"}}];
+  const add=(c,scope,text)=>m.add(c,{...input,scope,text,pending:true});
+  add(ctx,"user","preference");
+  add(ctx,"project","shared");
+  add(ctx,"group","one");
+  add({...ctx,group:"two"},"group","two");
+  add(ctx,"agent","agent");
+  add({project:"notes"},"project","folder");
+  add({project:"old"},"project","unlinked");
+  m.update(add(ctx,"agent","deleted"),{state:"deleted"});
+  m.add(ctx,{...input,pending:true},{...s,namespace:"other"});
+  const index=(g,ms,scoped)=>m.memoryIndex(s,m.library.all(),g,ms,scoped).map(m=>m.saved.row.text).sort();
+  assert.deepEqual(index(groups,standalone,false),["agent","folder","one","preference","shared","two","unlinked"]);
+  assert.deepEqual(index(groups.slice(0,1),[],true),["agent","one","preference","shared"]);
+  assert.deepEqual(index(groups.slice(1),[],true),["preference","shared","two"]);
+  assert.deepEqual(index([],standalone,true),["folder","preference"]);
+});
+
+test("batch review rechecks stale and conflicting selections before any write",()=>{
+  const m=device();
+  const pending=text=>m.add(ctx,{...input,text,topic:"build",pending:true});
+  const first=pending("npm"), second=pending("pnpm");
+  const other=m.add({project:"other"},{...input,text:"yarn",topic:"build",pending:true});
+  assert.throws(()=>m.reviewMemories([first,second],true));
+  assert.equal(m.library.read(first.id).row.state,"pending");
+  m.reviewMemories([first,other],true);
+  assert.equal(m.library.read(other.id).dirty,"retain");
+  assert.throws(()=>m.reviewMemories([second],true,[]));
+  const active=m.library.read(first.id);
+  const latest=m.update(active,{text:"npm ci"});
+  assert.throws(()=>m.reviewMemories([second],true,[active]));
+  assert.equal(m.library.read(first.id).row.state,"active");
+  m.reviewMemories([second],true,[latest]);
+  assert.equal(m.library.read(first.id).row.state,"retired");
+  assert.equal(m.library.read(second.id).row.state,"active");
+  const expired=m.add(ctx,{...input,pending:true,expires:Date.now()-1});
+  assert.throws(()=>m.reviewMemories([expired],true));
+  assert.throws(()=>m.reviewMemories([expired,second],false));
+  assert.equal(m.library.read(expired.id).row.state,"pending");
+  m.reviewMemories([expired],false);
+  assert.equal(m.library.read(expired.id).row.state,"rejected");
 });

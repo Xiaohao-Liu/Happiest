@@ -62,6 +62,26 @@ if (query.has('overview')) {
     if (query.has('autoReview') && i === 1) sessions[3].activity = 'idle';
     return {id,tags:[name],members,...(query.has('approval') && !query.has('autoReview') ? {autoMode:false} : {})};
   });
+  if (query.has('memoryHub')) {
+    localStorage.setItem("happiest.memory.settings.v1",JSON.stringify({enabled:true,capture:false,namespace:"demo"}));
+    const area=JSON.stringify(["local","demo"]);
+    [
+      [0,"design","地图交互","拖动地图后保留当前缩放级别，点击「搜索此区域」才刷新结果。"],
+      [1,"monitor","图表排版","双栏论文的图注与正文间距统一为 6 pt。"],
+      [2,"check","弱网恢复","设备重新联网后先同步工作区，再恢复终端连接。"],
+      [3,"agent","数据校验","导出前先按记录 ID 去重，保留更新时间最近的一条。"],
+      [1,"design","参考文献","在文末按首次引用顺序排列参考文献。"],
+      [1,"manual","图表排版","图注与正文间距为 12 pt。","active"],
+      [0,"decision","地点搜索","按距离排序，优先展示本地结果。","active"],
+      [2,"decision","状态栏","使用当前工作区的背景色。","active"],
+      [1,"manual","版式","默认使用单栏模板。","retired"]
+    ].forEach(([group,origin,topic,text,state="pending"],i)=>{
+      const project="tied-"+group, doc="hm-demo-"+i, id=JSON.stringify([area,project,doc]), at=Date.now()-i*3600000;
+      const scope=origin==="agent"?"agent":"project";
+      const row={id:doc,at,origin,topic,text,state,scope,owner:scope==="agent"?ids[2*group+1]:project,source:names[group]+" · "+origin,pinned:i===6};
+      localStorage.setItem("happiest.work.experience."+id,JSON.stringify({id,at,area,project,row,events:[],used:[]}));
+    });
+  }
   sessions[8].title='日程助手';
   demo.assignments[keys[8]]={space:spaces[2],session:{...sessions[8],machineId:overviewMachine}};
   localStorage.setItem('happiest.spaces',JSON.stringify(demo));

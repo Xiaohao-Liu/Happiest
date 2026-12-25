@@ -2,6 +2,14 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.4.4 — 2026-12-25
+
+- Added a cross-project memory review in Overview. The sidebar count and the pending list use the same records. Confirm, edit or reject a suggestion on the dashboard and see the next one in place. Filter by space, project, source or text.
+- Added batch review for selected memories, with an option to exclude conflicts and expired items. Check versions before writing and compare old and new rules before replacement. Updated the library controls, settings and phone layout.
+- Passed project rules, TypeScript, 76 Node tests, 129 Rust tests (29 ignored), 13 Python tests, shortcuts and headless desktop, Android phone and HD workspace flows. Used local fixtures and a loopback HTTP test. No external Hindsight instance or physical phone was used.
+- Verified the ad-hoc Mac debug app and extracted ZIP. Verified Android ARM64 package dev.happiest.prototype, code 4004, archive integrity and v2 signer matching 0.4.3.
+- Files in `dist-mobile/releases/0.4.4/` include `Happiest.app`, `Happiest-macOS.zip`, `Happiest-Android-arm64.apk` and `preview.html`. The matching APK is also at `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.4.3 — 2026-12-25
 
 - Fixed manual Tied approvals in the inbox and Overview. On Mac, fill the verified tmux prompt before opening the recipient Space when possible. Keep the attached path for phone, read-only takeover and history browsing. Pause automatic fills for the message being reviewed in this window.

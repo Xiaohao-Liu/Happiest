@@ -187,6 +187,8 @@ try {
   await check("!spaceFixture.calls.some(c=>c.cmd==='hindsight')","disabled does not connect");
   await click('.memory-config input[type=checkbox]');
   await click('.memory-config button');
+  await wait(()=>read("!!document.querySelector('.mem-manage-open')"));
+  await click('.mem-manage-open');
   await wait(()=>read("!!document.querySelector('.memory-add')"));
   await click('.memory-add summary');
   const addMemory = async (topic,text) => {
@@ -220,6 +222,8 @@ try {
   await click('.ov-index [data-view=knowledge]');
   await click('.memory-config input[type=checkbox]');
   await click('.memory-config button');
+  await wait(()=>read("!!document.querySelector('.mem-manage-open')"));
+  await click('.mem-manage-open');
   await wait(()=>read("!!document.querySelector('.memory-add')"));
   await memType('.memory-panel > select','user');
   await click('.memory-add summary');
@@ -244,6 +248,41 @@ try {
   await wait(()=>read("!!spaceFixture.staged?.text.includes('Prefer native controls')"));
   await check("!spaceFixture.staged.text.includes('session ID')","new agent receives just the memory draft");
   if(errors.length)throw Error(errors.join('\n'));
+  await cdp('Page.navigate',{url:warmUrl+'&overview&memoryHub&language=zh&theme=light'});
+  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+  await click('.overview-button');
+  await wait(()=>read("document.querySelectorAll('.mem-summary .mem-row').length===1"));
+  await screenshot('memory-home');
+  await click('.mem-summary h3 button');
+  await check("document.querySelectorAll('.mem-hub .mem-row').length===5 && document.querySelector('.ov-index [data-view=knowledge] small')?.textContent==='5'","all pending items match the overview badge");
+  await screenshot('memory-hub');
+  await memType('.mem-tools select','tied-1');
+  await check("document.querySelectorAll('.mem-hub .mem-row').length===2","filter by project");
+  await memType('.mem-tools select:last-child','monitor');
+  await check("document.querySelectorAll('.mem-hub .mem-row').length===1 && document.querySelector('.mem-hub .mem-row').textContent.includes('6 pt')","filter by project and origin");
+  await click('.mem-list-head button');
+  await memType('.mem-tools input','地图');
+  await check("document.querySelectorAll('.mem-hub .mem-row').length===1","search suggestion text");
+  await click('.mem-list-head button');
+  await click('.mem-batch');
+  await click('.mem-bulk input');
+  await check("document.querySelector('.mem-bulk .mem-confirm').disabled","bulk approval refuses a conflict");
+  await click('.mem-skip');
+  await screenshot('memory-batch');
+  await click('.mem-bulk .mem-confirm');
+  await check("document.querySelectorAll('.mem-hub .mem-row').length===1 && document.querySelector('.mem-conflict').textContent.includes('12 pt')","bulk approval leaves the conflicting decision visible");
+  await click('.mem-row .mem-confirm');
+  await check("!document.querySelector('.ov-index [data-view=knowledge] small') && !!document.querySelector('.mem-empty')","all pending suggestions resolved");
+  await click('.mem-metrics [data-tab=active]');
+  await check("document.querySelectorAll('.mem-hub .mem-row').length===7","remaining active entries across projects");
+  await click('.mem-options');
+  await screenshot('memory-settings');
+  await click('.mem-back');
+  await click('.ov-index [data-filter=default]');
+  await check("[...document.querySelectorAll('.mem-row')].every(row=>!row.textContent.includes('论文修订'))","space filter hides other projects");
+  await click('.ov-index [data-filter=default]');
+  if(errors.length)throw Error(errors.join('\n'));
+  console.log('PASS: all-project memory search, filters, safe batch and individual conflict resolution.');
   // Cross-space overview and explicit plan delivery.
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?overview&dashboard&resources&meters&language=zh&theme=light'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
@@ -1616,6 +1655,19 @@ try {
   await wait(()=>read("spaceFixture.finished"));
   await check("spaceFixture.attempts===2 && spaceFixture.calls.filter(c=>c.cmd==='terminal_stage_tied').length===2 && !spaceFixture.calls.some(c=>c.cmd==='terminal_auto_tied')","phone uses its own attached terminal and retries refusal");
   console.log("PASS: phone Tied approval retries on the original attachment.");
+  await cdp('Page.navigate',{url:warmUrl+'&overview&memoryHub&layout=phone&studio&language=zh'});
+  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+  await click('.overview-button');
+  await click('.ov-tabs [data-view=knowledge]');
+  await wait(()=>read("document.querySelectorAll('.mem-hub .mem-row').length===5"));
+  await screenshot('memory-hub-phone');
+  await click('.mem-batch');
+  await click('.mem-bulk input');
+  await screenshot('memory-batch-phone');
+  await check("document.querySelector('.mem-hub').scrollWidth<=document.querySelector('.mem-hub').clientWidth+1","mobile memory hub fits");
+  await click('.mem-batch');
+  await click('.mem-row .mem-confirm');
+  await check("document.querySelectorAll('.mem-hub .mem-row').length===4","phone can confirm a suggestion inline");
   // Android appearance is local to this device. Exercise settings and persistence across layouts.
   const tiedPhone=warmUrl+'&overview&pairedOverview&layout=phone&studio&meters&language=zh&rounded';
   await cdp('Page.navigate',{url:tiedPhone});
@@ -1695,6 +1747,8 @@ try {
   await screenshot("memory-phone-settings");
   await click('.memory-config label:nth-of-type(4) input');
   await click('.memory-config button');
+  await wait(()=>read("!!document.querySelector('.mem-manage-open')"));
+  await click('.mem-manage-open');
   await wait(()=>read("!!document.querySelector('.memory-add')"));
   await click('.memory-add summary');
   await addMemory("Android","终端圆角需要按设备边缘距离计算。");

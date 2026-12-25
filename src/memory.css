@@ -30,3 +30,140 @@
 }
 .ov-body .memory-library > details, .ov-body .co details.memory-recall { padding: 9px 12px; border: 0; }
 .memory-panel .memory-library > .mem-row p { font-size: 14px; line-height: 1.6; }
+
+/* Memory review shares the Overview reading column on desktop and phone. */
+.mem-top, .mem-tools, .mem-list-head, .mem-bulk, .mem-bulk label, .mem-meta, .mem-metrics span,
+.mem-row summary { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ov-body .mem-top { margin-bottom: 17px; }
+.mem-top > strong { font-size: 16px; letter-spacing: -.03em; font-weight: 610; }
+.mem-top > small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.mem-top > svg { color: var(--accent); }
+.ov-body .co .mem-manage-open, .ov-body .co .mem-options { flex: none; }
+.ov-body .co .mem-manage-open { margin-left: auto; }
+.ov-body .co .mem-options { padding-inline: 8px; }
+.ov-body .mem-manage > h3 { justify-content: space-between; }
+.ov-body .co.mem-manage > h3 > button.mem-back:first-of-type { margin: 0; }
+.mem-metrics {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 3px;
+  border-radius: 14px; padding: 4px; background: var(--ov-panel); border: 1px solid var(--hairline);
+}
+.ov-body .co .mem-metrics button {
+  display: grid; justify-items: start; justify-content: start; gap: 7px; padding: 12px clamp(8px,2.6cqw,21px);
+  border-radius: 10px; background: transparent; color: var(--muted);
+}
+.mem-metrics strong { font-size: 26px; line-height: 1.06; font-weight: 600; letter-spacing: -.035em; color: var(--fg); }
+.ov-body .co .mem-metrics button[aria-pressed=true] { color: var(--accent); background: var(--selected-bg); }
+.mem-metrics button[aria-pressed=true] strong { color: inherit; }
+.mem-tools { display: grid; grid-template-columns: minmax(120px,1fr) minmax(100px,24%) minmax(94px,22%); margin: 16px 0 10px; }
+.ov-body .co .mem-tools select, .ov-body .co .memory-search input { font-size: 12.5px; height: 34px; text-overflow: ellipsis; }
+.co .memory-search { position: relative; display: flex; align-items: center; min-width: 0; }
+.co .memory-search svg { position: absolute; left: 10px; pointer-events: none; }
+.ov-body .co .memory-search input[type=search] { padding-left: 31px; }
+.mem-list-head { margin: 14px 0 6px; min-height: 30px; color: var(--muted); font-size: 12px; }
+.mem-list-head > span { font-weight: 580; margin-right: auto; }
+.ov-body .co .mem-list-head button { background: transparent; color: var(--accent); padding-inline: 6px; }
+.mem-bulk { padding: 8px 9px; border-radius: 10px; flex-wrap: wrap; background: var(--wash); font-size: 12px; margin-bottom: 9px; }
+.mem-bulk label { margin-right: auto; }
+.mem-bulk small { flex-basis: 100%; }
+.ov-body .co :is(.mem-meta,.mem-bulk,.memory-config) input[type=checkbox] {
+  margin: 0; flex: none; width: 15px; height: 15px; min-height: 0; accent-color: var(--accent);
+}
+.ov-body .co article.mem-row { padding: 15px 0; gap: 8px; margin: 0; min-width: 0; }
+.ov-body .mem-row .mem-meta { gap: 7px; flex-wrap: wrap; }
+.mem-meta b { font-size: 12px; font-weight: 570; }
+.mem-meta time { margin-left: auto; }
+.ov-body .mem-meta .mem-project {
+  font-size: 12.5px; font-weight: 610; min-height: 20px; padding: 0; background: transparent;
+  border-radius: 4px; gap: 3px; min-width: 0; max-width: 62%; justify-content: flex-start;
+}
+.ov-body .mem-meta .mem-project svg { width: 12px; height: 12px; color: var(--muted); }
+.ov-body .mem-row[data-pending=true] .mem-status { color: var(--accent); }
+.mem-row .mem-text { display: grid; gap: 3px; }
+.ov-body .mem-text strong { color: var(--fg); font-size: 13px; font-weight: 610; }
+.ov-body .mem-row .mem-text p { font-size: 14px; line-height: 1.55; color: var(--fg); }
+.ov-body .co .mem-row details { border: none; padding: 0; margin: 0; font-size: 12px; }
+.ov-body .mem-row details[open] { flex-basis: 100%; gap: 4px; padding-bottom: 5px; }
+.mem-row details small { display: block; }
+.ov-body .co .mem-row summary { color: var(--muted); font-weight: 470; gap: 3px; line-height: 28px; cursor: pointer; list-style: none; }
+.mem-row summary::-webkit-details-marker { display:none; }
+.ov-body .mem-row summary svg { width: 12px; height: 12px; }
+.mem-row details[open] > summary svg { transform: rotate(180deg); }
+.mem-row .mem-actions .mem-more { margin-right: 4px; }
+.ov-body .mem-actions > button:first-of-type { margin-left: auto; }
+.ov-body .mem-actions > button { background: transparent; padding: 4px 8px; gap: 4px; }
+.ov-body .co button.mem-confirm { color: var(--accent); background: var(--selected-bg); font-weight: 580; padding-inline: 11px; }
+.ov-body .co button.mem-confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, var(--canvas)); }
+.ov-body .co .mem-actions > button svg { width: 13px; height: 13px; }
+.mem-conflict { background: color-mix(in srgb, var(--warning) 7%, transparent); padding: 9px 12px; border-left: 2px solid var(--warning); border-radius: 0 8px 8px 0; }
+.mem-conflict strong { font-size: 12px; }
+.ov-body .mem-conflict p { color: var(--fg); margin-top: 3px; }
+.mem-empty { display: grid; justify-items: center; gap: 12px; padding: 42px 10px; color: var(--muted); }
+.ov-body .mem-empty svg { height: 29px; width: 29px; stroke-width: 1.4; }
+.mem-empty strong { font-weight: 510; }
+.ov-body .mem-summary .mem-row { padding: 11px 0; gap: 5px; }
+.mem-summary > p { padding-block: 5px; }
+.mem-summary > h3 > button { margin-left: auto; }
+.ov-body .co .mem-count small { overflow-wrap: anywhere; }
+.mem-count button { margin-left:auto; }
+.mem-tabs { margin-block: 4px; }
+.memory-config label:has(input[type=checkbox]) {
+  flex-direction: row-reverse; justify-content: space-between; font-weight: 490; line-height: 1.5;
+  border-top: 1px solid var(--hairline); padding-top: 12px; cursor: pointer;
+}
+.memory-config > .co-row button:first-child { background: var(--selected-bg); color: var(--accent); }
+.ov-body .memory-config { max-width: 590px; }
+@container (max-width: 455px) {
+  .mem-tools { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin-top: 12px; }
+  .mem-tools .memory-search { grid-column: 1/-1; }
+  .mem-metrics span svg, .mem-top small { display:none; }
+  .ov-body .co .mem-metrics button { padding: 10px 3px; gap: 6px; justify-items: center; justify-content: center; }
+  .mem-metrics strong { font-size: 22px; }
+  .ov-body .co .mem-row .mem-actions { gap: 4px; }
+  .ov-body .co .mem-actions > button { padding-inline: 7px; }
+  .mem-actions > button:not(.mem-confirm) svg { display: none; }
+  .ov-body .mem-row .mem-more:not([open]) { margin: 0; }
+  .ov-body .co .mem-tools select, .ov-body .co .memory-search input { height: 36px; }
+}
+.mem-hub[data-current=pending] .mem-meta .mem-status { display: none; }
+.ov-body .co .mem-row .mem-more summary svg { width: 16px; height: 16px; }
+.ov-body .co .mem-row .mem-more summary { min-height: 29px; padding-inline: 6px; }
+.ov-body .co .mem-row .mem-more summary:hover { background: var(--wash); border-radius: 7px; }
+.ov-body .co .mem-actions > button:not(.mem-confirm) { background: transparent; }
+.ov-body .mem-hub .mem-bulk { position: sticky; top: 0; z-index: 1; background: var(--ov-panel); border: 1px solid var(--hairline); }
+.mem-bulk small[role=alert] { color: var(--warning); }
+.ov-body .co .mem-bulk button.mem-skip { color: var(--accent); padding: 0 4px; min-height: 24px; background: transparent; }
+.ov-body .co .mem-bulk button.mem-skip:hover { text-decoration: underline; }
+.ov-body .mem-hub[data-selecting=true] article.mem-row { padding: 11px 0; gap: 5px; }
+.mem-hub[data-selecting=true] .mem-row:has(.mem-meta input:checked) { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.ov-body .co article.mem-row:has(.mem-meta input) { padding-inline: 9px; }
+.ov-body .co.mem-summary .mem-row { padding: 9px 0 0; gap: 5px; }
+.ov-body .co.mem-summary > h3 { margin-bottom: 4px; }
+.ov-body .co.mem-summary .mem-text p { max-height: 7em; }
+.ov-body .co .memory-config label input[type=checkbox], .dialog .memory-config label input[type=checkbox] {
+  appearance: none; flex-shrink: 0; border: 0; width: 32px; height: 19px; border-radius: 14px;
+  background: color-mix(in srgb, var(--muted) 42%, var(--canvas)); position: relative; cursor: pointer; padding: 0;
+}
+.ov-body .memory-config label input[type=checkbox]:checked, .dialog .memory-config label input[type=checkbox]:checked { background: var(--accent); }
+.memory-config label input[type=checkbox]::after {
+  content: ""; position: absolute; width: 15px; height: 15px; top: 2px; left: 2px;
+  border-radius: 50%; background: var(--canvas);
+}
+.memory-config label input[type=checkbox]:checked::after { transform: translateX(13px); }
+@media (prefers-reduced-motion: no-preference) {
+  .memory-config label input[type=checkbox]::after { transition: transform .14s ease; }
+  .mem-metrics button { transition: background-color .14s ease; }
+}
+.mem-library-filters, .mem-library-actions { display: flex; gap: 8px; min-width: 0; }
+.mem-library-filters label { flex: 1; }
+.ov-body .co .mem-library-filters select { flex: 0 1 35%; height: 34px; font-size: 12px; }
+.mem-library-actions { flex-wrap: wrap; }
+.ov-body .co .mem-library-actions details {
+  flex: 1 1 40%; min-width: 0; border: none; border-radius: 9px; background: var(--wash); padding: 8px 10px;
+}
+.mem-library-actions details[open] { flex-basis: 100%; }
+.ov-body .co .mem-library-actions summary { font-size: 12px; font-weight: 530; }
+.ov-body .co .mem-tabs button:not([aria-pressed=true]) { background: transparent; color: var(--muted); }
+@container (max-width: 370px) {
+  .ov-body .co .mem-tabs { gap: 2px; }
+  .ov-body .co .mem-tabs button { padding-inline: 7px; }
+}
