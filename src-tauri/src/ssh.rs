@@ -1270,8 +1270,8 @@ impl Machine {
         const SOURCE: &str = include_str!("ssh/tied-exchange.py");
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
-        const VERSION: u64 = 17;
-        const BOARD_REVISION: u64 = 17;
+        const VERSION: u64 = 18;
+        const BOARD_REVISION: u64 = 18;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),

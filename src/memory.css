@@ -1,0 +1,32 @@
+.memory-config {
+  margin: 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr);
+  gap: 13px; font-size: 13px; color: var(--fg);
+}
+.memory-config label, .memory-config h3, .memory-recall label, .memory-search { display: flex; align-items: center; gap: 8px; margin: 0; }
+.memory-config label:has(input:not([type=checkbox])) { align-items: stretch; flex-direction: column; }
+.memory-config .co-row { display: flex; flex-wrap: wrap; gap: 7px; }
+.memory-config input:not([type=checkbox]) { width: 100%; min-width: 0; }
+.memory-config small, .memory-recall small { font-size: 12px; line-height: 1.5; color: var(--muted); display: block; overflow-wrap: anywhere; }
+.memory-panel .memory-library, .memory-panel { min-width: 0; }
+.ov-body .memory-library > details, .ov-body .co .memory-recall, .memory-recall { background: var(--wash); border: 0; border-radius: 10px; padding: 10px 12px; }
+.memory-recall { font-size: 12px; overflow-wrap: anywhere; line-height: 1.55; }
+.memory-recall summary, .memory-panel summary { cursor: pointer; color: var(--accent); }
+.memory-recall label { align-items: start; padding: 6px 0; }
+.memory-recall input[type=checkbox] { width: auto; min-height: 0; flex: none; }
+.memory-library .mem-row { margin: 0; gap: 7px; }
+.memory-library .mem-row details { font-size: 12px; padding: 2px 0; border: 0; }
+.memory-library .mem-row summary { font-weight: 450; color: var(--muted); }
+.memory-library strong { font-size: 13px; }
+.memory-search svg { color: var(--muted); }
+.memory-panel .memory-config input[type=checkbox] { width: auto; flex: none; }
+.ov-body .memory-panel .co-row > button { white-space: normal; }
+.memory-panel .co-row { overflow-wrap: anywhere; }
+.memory-panel select { text-overflow: ellipsis; }
+
+
+.dialog .memory-recall label, .dialog .memory-config label { display: flex; flex-direction: row; align-items: flex-start; }
+.dialog .memory-recall label input[type=checkbox], .dialog .memory-config label input[type=checkbox] {
+  width: auto; min-width: 0; min-height: 0; margin-top: 3px; height: auto;
+}
+.ov-body .memory-library > details, .ov-body .co details.memory-recall { padding: 9px 12px; border: 0; }
+.memory-panel .memory-library > .mem-row p { font-size: 14px; line-height: 1.6; }

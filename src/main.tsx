@@ -1,3 +1,4 @@
+import { cleanSyncedSessions, withoutRemovedKeys, withoutRemovedSessions, type SyncedSessionData } from "./sync-cleanup";
 import { readPinRecords, pinRecordsKey, newerPin, type SessionRecord, type RecentSession, type PinRecord } from "./session-pins";
 import { useOverview, overviewId, overviewSpace, OverviewButton } from "./overview";
 import { AnnotationEditor } from "./preview-annotation-notes";
@@ -68,7 +69,8 @@ import { SessionTiedFields } from "./session-tied-fields";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
-import { createAgentSession, SessionRotation, type SessionTie } from "./session-rotation";
+import { useStartupMemory } from "./recall";
+import { createAgentSession, fillStartup, SessionRotation, type SessionTie } from "./session-rotation";
 import { SessionAgentChoices } from "./session-agent-choices";
 import { VeryHappyProbe, useVeryHappy } from "./very-happy";
 import { PluginsSettings, TodosIsland } from "./todos";
@@ -158,7 +160,6 @@ type WorkspaceSync = WorkspaceMetadata & {
   sessionCatalog?: Record<string, SessionRecord[]>;
   mac?: { name: string; username: string; address?: string; terminalAccess?: boolean; sessions: RecentSession[] };
 };
-type SyncedSessionData = Partial<Pick<WorkspaceSync, "details" | "sessionCatalog">> & { pendingLegacyRemovalKeys?: string[] };
 type MobileLayout = "phone" | "hd";
 const mobileLayoutKey = "happiest.mobileLayout";
 const interfaceScaleKey = "happiest.hdInterfaceScale";
@@ -189,25 +190,6 @@ const sharedMacSessionsKey = "happiest.syncMacSessions";
 const syncedSessionDataKey = "happiest.syncedSessionData";
 const emptyContextFiles: ContextFiles = { paths: [], uploading: false, error: "" };
 const tiedCollapseKey = (id: string) => "tied:" + id;
-
-function withoutRemovedKeys<T>(values: Record<string, T>, removed: ReadonlySet<string>) {
-  return Object.keys(values).some((key) => removed.has(key))
-    ? Object.fromEntries(Object.entries(values).filter(([key]) => !removed.has(key)))
-    : values;
-}
-
-function withoutRemovedSessions<T extends { machineId: string; id: string }>(values: T[], removed: ReadonlySet<string>) {
-  return values.some((item) => removed.has(sessionKey(item))) ? values.filter((item) => !removed.has(sessionKey(item))) : values;
-}
-
-function cleanSyncedSessions(data: SyncedSessionData, removed: ReadonlySet<string>): SyncedSessionData {
-  return {
-    pendingLegacyRemovalKeys: data.pendingLegacyRemovalKeys,
-    details: data.details && withoutRemovedKeys(data.details, removed),
-    sessionCatalog: data.sessionCatalog && Object.fromEntries(Object.entries(data.sessionCatalog)
-      .map(([machine, sessions]) => [machine, withoutRemovedSessions(sessions, removed)])),
-  };
-}
 
 function describe(error: unknown): string {
   if (typeof error === "string") return error;
@@ -1891,7 +1873,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       addCreatedSession(machineId, session);
       setSessionForm(null);
       setConnectedMachine(machine);
-      await openTerminal({ ...session, machine, machineId });
+      const created = { ...session, machine, machineId };
+      await openTerminal(created);
+      if (startup.text) void fillStartup(created, startup, s => focusedPaneRef.current.active.current?.sessionKey === sessionKey(s))
+        .catch(reason => setError(describe(reason)));
     });
   }
 
@@ -2339,6 +2324,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const contextAnchor = contextGroup && contextGroup.members.length < 24 ? activeSessions.find((session) =>
     sessionKey(session) === tieContext && session.machineId === sessionTarget && !session.needsConnection && !unreachable.has(session.machineId)) : undefined;
   const joiningTie = contextAnchor && tieTarget === tieContext ? contextGroup : undefined;
+  const startup = useStartupMemory(sessionForm === "agent" && sessionMode === "new", sessionTarget, cwd, joiningTie?.id, newTieRole, agent);
   const tieAnchor = tieContext !== null && tieTarget === tieContext ? contextAnchor : tieCandidates.find((session) => sessionKey(session) === tieTarget);
   const editedTie = ties.find((group) => group.id === tiedSettingsId);
   const tiedAnchor = editedTie && spaces.assignments[editedTie.members[0]!.key];
@@ -3424,7 +3410,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   });
   const overview = useOverview({ controls: { stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
     save: async (g, payload) => { if (!await editTiedMemory(g, "coordinate", payload)) throw Error(uiText("未保存，请检查连接或刷新后重试。", "Not saved. Check the connection or refresh.")); } }, visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue,
-    sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s), createdAt: s.createdAt, completionToken: s.completionToken, machineId: s.machineId, paired: !!s.machine.syncMac,
+    sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s), directory: groupingDirectory(sessionKey(s),s.cwd), createdAt: s.createdAt, completionToken: s.completionToken, machineId: s.machineId, paired: !!s.machine.syncMac,
       space: sessionSpace(spaces, sessionKey(s)), machine: machineName(s.machine), agent: s.agent, waitingReason: s.waitingReason,
       approval: s.machineId === "local" && overleaf.bindings[s.id]?.pending ? overleaf.bindings[s.id]?.binding.name : undefined })),
     resources: { machines: fleet, fleet: openFleet, pairedReady: syncPaired && syncConnection === "online" && macTerminalAccess === true,
@@ -4373,6 +4359,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                         onChange={(event) => sessionMode === "ephemeral" ? setEphemeralCwd(event.target.value) : setCwd(event.target.value)} /></span>
                     </label>
                     {sessionMode === "new" && worktreeDraft.fields}
+                    {sessionMode === "new" && startup.panel}
                     {sessionMode !== "ephemeral" && <label>{uiText("标签", "Tags")}
                       <span className="path-field"><Tag aria-hidden="true" /><input
                         maxLength={500} placeholder={uiText("可选，用逗号分隔多个标签", "Optional, separate tags with commas")}

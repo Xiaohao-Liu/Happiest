@@ -2,6 +2,15 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.4.1 — 2026-12-25
+
+- Added optional local memory and Hindsight v1 sync on Mac and Android. Personal preferences, project decisions, Tied group rules and Agent experience have separate scopes. Link projects and directories explicitly to share across machines.
+- Added recent decisions, memory search, source and usage history, review, pinning, expiry, conflict replacement, cross-project recommendations and member transfers. Monitor evidence, design verdicts and Autopilot findings can be reviewed before use.
+- Added selectable reference material for new sessions, rotations, Monitor proposals, workflow steps and script authoring. Local results are available while remote retrieval runs. Pending writes survive disconnection.
+- Passed rules, TypeScript, 70 Node tests, 125 Rust tests (28 ignored), 13 Python integration tests, shortcuts and headless desktop, phone and HD flows. Checked HTTP on loopback, simulated two clients and used fixture model output. No live Hindsight service, external model or physical phone was used.
+- Verified ad-hoc signatures for the Mac debug app and extracted ZIP. Verified Android ARM64 package dev.happiest.prototype, version code 4001, archive integrity and matching v2 signer from 0.4.0.
+- Files are `dist-mobile/releases/0.4.1/Happiest.app`, `dist-mobile/releases/0.4.1/Happiest-macOS.zip`, `dist-mobile/releases/0.4.1/preview.html` and `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.4.0 — 2026-12-25
 
 - Added a Tied group board and list, decision actions, reminders and shared project notes. Request an editable workflow from Monitor, choose a lead or sequence, then advance, verify or return a step. Guided groups limit automatic fills to the current assignee and pause at review gates.

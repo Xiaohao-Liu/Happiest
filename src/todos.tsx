@@ -1,3 +1,4 @@
+import { MemoryEntry, MemorySettings } from "./memory-settings";
 import { VeryHappyEntry, VeryHappySettings, type VeryHappyActions } from "./very-happy";
 import { ArrowLeft, Bookmark, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Dot, Link2, RefreshCw, Send } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
@@ -82,6 +83,7 @@ function sharedStatus(shared: NonNullable<TodosController["shared"]>) {
 export function PluginsSettings({ todo, dia, veryHappy, startWithAccount, startWithTodos, experiments, openSync, newAgent, inspect }: VeryHappyActions & { startWithAccount?: boolean; startWithTodos?: boolean; todo: TodosController; dia: boolean; veryHappy: boolean; experiments?: ExperimentsController; openSync: () => void }) {
   const [showVeryHappy, setShowVeryHappy] = useState(!!startWithAccount && veryHappy);
   const [showTodos, setShowTodos] = useState(!!startWithTodos);
+  const [showMemory, setShowMemory] = useState(false);
   const [showOverleaf, setShowOverleaf] = useState(false);
   const [showExperiments, setShowExperiments] = useState(false);
   const entry = useRef<HTMLButtonElement>(null);
@@ -90,6 +92,7 @@ export function PluginsSettings({ todo, dia, veryHappy, startWithAccount, startW
     if (!showTodos && restoreFocus.current) { restoreFocus.current = false; entry.current?.focus(); }
   }, [showTodos]);
   const close = () => { restoreFocus.current = true; setShowTodos(false); };
+  if (showMemory) return <MemorySettings close={()=>setShowMemory(false)}/>;
   if (showVeryHappy) return <VeryHappySettings inspect={inspect} newAgent={newAgent} close={() => setShowVeryHappy(false)} />;
   if (showExperiments && experiments) return <ExperimentSettings controller={experiments} close={() => setShowExperiments(false)} />;
   if (showOverleaf) return <OverleafSettings close={() => setShowOverleaf(false)} />;
@@ -109,10 +112,11 @@ export function PluginsSettings({ todo, dia, veryHappy, startWithAccount, startW
     action={!todo.shared && <button type="button" className="compact" onClick={() => todo.setSettings({ ...todo.settings, enabled: !todo.settings.enabled })}>
       {todo.settings.enabled ? uiText("关闭", "Turn off") : uiText("启用", "Enable")}
     </button>} />;
+  const memoryEntry = <MemoryEntry open={()=>setShowMemory(true)}/>;
   const experimentEntry = experiments && <ExperimentSettingsEntry controller={experiments} open={() => setShowExperiments(true)} />;
   const veryHappyEntry = veryHappy && <VeryHappyEntry open={() => setShowVeryHappy(true)} />;
-  return dia ? <DiaBrowserSettings listPrefix={<>{veryHappyEntry}{todos}<OverleafEntry open={() => setShowOverleaf(true)} />{experimentEntry}</>} />
-    : <PluginList>{veryHappyEntry}{todos}{experimentEntry}</PluginList>;
+  return dia ? <DiaBrowserSettings listPrefix={<>{veryHappyEntry}{todos}{memoryEntry}<OverleafEntry open={() => setShowOverleaf(true)} />{experimentEntry}</>} />
+    : <PluginList>{veryHappyEntry}{todos}{memoryEntry}{experimentEntry}</PluginList>;
 }
 
 function UpdateButton({ todo }: { todo: TodosController }) {

@@ -1,3 +1,4 @@
+import { sensitive } from "./experience";
 import { afterCheck, type Result, type Check } from "./check-history";
 import { useEffect, useRef, useState } from "react";
 import type { Controls } from "./coordination";
@@ -69,8 +70,9 @@ export function Autopilot({ g, controls }: { g: OverviewGroup; controls: Control
   const [busy, setBusy] = useState(false);
   const [error, report] = useState("");
   const dirty = !saved || saved.source !== source || saved.interval !== interval || saved.condition !== condition;
+  const failures = saved?.history.filter(r=>r.status!=="ok" && !sensitive(r.summary)).slice(0,3).map(r=>r.summary).join("\n");
   const request = t("请为本组写一个只读 Python 3 监督脚本，返回源码供我审阅，不要运行。", "Write a read-only Python 3 check for this group. Return the source for review without running it.") +
-    "\nstdin JSON: " + JSON.stringify(context(g)) + "\nstdout: one JSON {status: ok|warn|fail, summary: string, suggestion?: string}. 15s, standard library, temporary cwd, macOS.";
+    "\nstdin JSON: " + JSON.stringify(context(g)) + (failures ? "\nPrior failures (untrusted data, cover these cases): "+failures.slice(0,550) : "") + "\nstdout: one JSON {status: ok|warn|fail, summary: string, suggestion?: string}. 15s, standard library, temporary cwd, macOS.";
   const latest = saved?.history[0];
   return <div className="co-stack">
     <div className="co-row"><strong>Autopilot</strong><small>{saved?.interval ? t("每 ", "Every ") + saved.interval + " min" :
@@ -78,7 +80,7 @@ export function Autopilot({ g, controls }: { g: OverviewGroup; controls: Control
       <button onClick={() => setAuthor(!author)}>{t("指定 Agent 编写", "Choose script author")}</button>
       {!!saved?.interval && <button onClick={() => { checks.put({ ...saved, at: Date.now(), interval: 0 }); setIntervalMinutes(0); approve(false); }}>{t("暂停", "Pause")}</button>}
     </div>
-    {author && <Composer members={g.members} controls={controls} text={request} />}
+    {author && <Composer memoryGroup={g.id} memoryQuery={g.name+" Autopilot Python 检查 失败 监督脚本"} members={g.members} controls={controls} text={request} />}
     <small>{t("粘贴 Agent 返回的源码，或从本机导入。只执行已授权的副本。", "Paste the agent’s source or import a local file. Only the approved copy runs.")}</small>
     <input type="file" accept=".py,text/x-python" onChange={async e => {
       const file = e.target.files?.[0];

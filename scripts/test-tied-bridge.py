@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import shlex
 import subprocess
 import sys
@@ -79,6 +80,13 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(state["memory"]["tests"], "npm test")
         self.assertEqual(state["marks"], {"todo-123": -2})
         self.assertEqual(state["history"][-2]["note"], "checked")
+
+    def test_monitor_lesson_evidence(self):
+        validate = runpy.run_path(str(FILES / "tied-monitor.py"))["validate"]
+        lines = ["Avoid reopening every terminal on swipe.", "```", "bad", "```", "password: hidden"]
+        for invalid in (3, 5, 8):
+            data = validate({"lessons": [{"kind": "solution", "line": 1}, {"kind": "decision", "line": invalid}]}, lines)
+            self.assertEqual(data["lessons"], [{"kind": "solution", "line": 1, "text": lines[0]}])
 
     def test_upgrade_and_manual_monitor_proposal(self):
         home, _, member, _ = self.groups["A"]
@@ -175,8 +183,8 @@ class BridgeTest(unittest.TestCase):
         old = self.folder("A") / "exchange.approval.py"
         old.write_text("# Happiest Tied helper version: 10\n")
         self.assertEqual(self.app("A", "read", {})["version"], 10)
-        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 17)
-        self.assertIn("helper version: 17", old.read_text())
+        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 18)
+        self.assertIn("helper version: 18", old.read_text())
 
 
 if __name__ == "__main__":
