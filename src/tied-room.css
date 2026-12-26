@@ -121,7 +121,7 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 
 /* Panel beside the terminal: header, summary, org chart, a scrolling body and a composer pinned to the bottom. */
 .app.with-inspector:has(> .room-panel) { --inspector-default: clamp(340px, 34vw, 460px); }
-.room-panel { --room-bg: var(--sidebar); display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 0; gap: 0; font-size: 12.5px; }
+.room-panel { --room-bg: var(--canvas); display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 0; gap: 0; font-size: 12.5px; }
 .room-sheet { --room-bg: var(--dialog); height: auto; flex: 1; min-height: 0; }
 .app:not(.mobile-workbench) .room-panel { display: flex; }
 .room-panel :is(p, h3, h4) { margin: 0; }

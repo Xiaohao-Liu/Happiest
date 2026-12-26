@@ -553,7 +553,7 @@ button.font-value { background: transparent; border-color: transparent; color: v
   padding: 20px;
   border: 1px solid var(--edge);
   border-radius: var(--dialog-radius);
-  background: var(--sidebar);
+  background: var(--dialog);
 }
 .setup-panel p, .workspace-alert span, .form-error { overflow-wrap: anywhere; }
 .setup-actions { display: flex; align-items: center; gap: 9px; font-size: 12px; }

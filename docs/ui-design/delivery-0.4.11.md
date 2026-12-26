@@ -27,4 +27,4 @@ Mac ad-hoc app 和解压 ZIP 验证通过，个人签名副本独立保留。And
 
 ![回执不明时保留原稿并提示核对](../../dist-mobile/reviews/ui-audit-2026-12-26/investigation-tied-create-delivery/ui-recovery/spawn-lost.png)
 
-0.4.10 已获 A-7 批准并创建 PR #34。本批 0.4.11 开发与本地打包已完成；追加到该 PR 的实际推送需单独的房间决策授权。
+0.4.10 已获 A-7 批准并创建 PR #34；0.4.11 经 A-9 授权，由 Git Sync 追加提交 `7020c6d94441adf366a5718a996a0ef4af91a0f5` 并更新 PR。PR 保持待合并，详见 [推送核对记录](pr-result-0.4.11.md)。

@@ -56,6 +56,12 @@ const fixture = `
 
 async function compile() {
   await copyFile('scripts/fixtures/space-workspaces.js', join(root,'seed.js'));
+  if (process.argv.includes('--surfaces')) {
+    const { seedSurfaces } = await import('./fixtures/audit-panel-surfaces.mjs');
+    const seed = join(root,'seed.js');
+    await writeFile(seed, await readFile(seed,'utf8') + '\n;(' + seedSurfaces + ')();');
+    await copyFile('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', join(root,'pdf.worker.min.mjs'));
+  }
   if (process.argv.includes('--spawn')) {
     const { seedSpawn } = await import('./fixtures/audit-spawn.mjs');
     const seed = join(root,'seed.js');
@@ -73,7 +79,8 @@ async function compile() {
       loader:{'.woff2':'empty','.woff':'empty','.ttf':'empty','.svg':'dataurl','.png':'dataurl'},
       plugins:[{name:'no-pdf-worker',setup(b) {
         b.onResolve({filter:/\?url$/},()=>({path:'empty',namespace:'worker'}));
-        b.onLoad({filter:/.*/,namespace:'worker'},()=>({contents:"export default ''"}));
+        b.onLoad({filter:/.*/,namespace:'worker'},()=>({contents:process.argv.includes('--surfaces')
+          ? "export default './pdf.worker.min.mjs'" : "export default ''"}));
       }}],
     });
     // file:// has no server root. Resolve production image URLs inside this isolated fixture.
@@ -224,6 +231,10 @@ try {
   if (process.argv.includes('--spawn')) {
     const { auditSpawn } = await import('./fixtures/audit-spawn.mjs');
     await auditSpawn({page, click, read, record, visible, waitFor});
+  }
+  if (process.argv.includes('--surfaces')) {
+    const { auditSurfaces } = await import('./fixtures/audit-panel-surfaces.mjs');
+    await auditSurfaces({page, click, read, record, visible, waitFor, cdp});
   }
   if (results.some(r=>!r.pass)) process.exitCode=1;
 } catch (error) {
