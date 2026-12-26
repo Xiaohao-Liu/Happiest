@@ -6,13 +6,14 @@ export type TiedQueueItem = { group: TiedGroup; id: string; createdAt: number; s
 
 /**
  * Every pending Tied approval across groups, unstaged first, then oldest first.
- * Messages already staged into a terminal (they carry a receipt) sort last; member requests are never staged.
+ * Keep unconfirmed deliveries with a receipt after tasks needing a decision.
  */
 export function tiedApprovalQueue(groups: TiedGroup[], messages: (group: TiedGroup) => TiedMessage[],
   memberRequests: (group: TiedGroup) => TiedMemberRequest[]): TiedQueueItem[] {
   return groups.flatMap((group) => [
     ...messages(group).map((message) => ({ group, id: message.id, createdAt: message.createdAt, staged: Boolean(message.receipt) })),
-    ...memberRequests(group).map((request) => ({ group, id: request.id, createdAt: request.createdAt, staged: false })),
+    ...memberRequests(group).map((request) => ({ group, id: request.id, createdAt: request.createdAt,
+      staged: request.kind === "spawn" && Boolean(request.receipt) })),
   ]).sort((left, right) => Number(left.staged) - Number(right.staged) || left.createdAt - right.createdAt || left.id.localeCompare(right.id));
 }
 

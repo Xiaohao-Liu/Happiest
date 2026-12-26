@@ -3,26 +3,19 @@ import { GitBranch, UserMinus, UserPlus } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "./agent-logo";
 import { agentNames, agents as agentChoices, type Agent } from "./agents";
-import type { Profile, Session } from "./machines";
+import type { SessionListing } from "./machines";
 import { tiedExchange, type TiedInbox, type TiedMemberRequest } from "./tied-exchange";
 import type { TiedGroup } from "./tied-sessions";
 import { uiText } from "./ui-language";
 import "./tied-spawn.css";
-import { gitTools, rememberSessionGit, sessionGit, slugName, type WorktreeRecord } from "./worktrees";
+import { slugName } from "./worktrees";
+import { deliverSpawn, type Member, type SpawnEdits } from "./tied-spawn-delivery";
 
 /** Members a group may have when an agent asks for more; the Tied board shows up to eight. */
 export const spawnMemberLimit = 8;
-type Member = Session & { machine: Profile; machineId: string };
-type SpawnEdits = { role: string; agent: Agent; worktree: "new" | "current"; name: string; text: string };
 const agentOf = (value: "claude" | "codex" | "agy"): Agent => value === "agy" ? "antigravity" : value;
 const describe = (error: unknown) => error instanceof Error ? error.message : String(error);
 const key = (machineId: string, id: string) => JSON.stringify([machineId, id]);
-
-/** Same header as other approved Tied tasks, so the new member treats it as a task without replying. */
-export function spawnDelivery(role: string, sender: string, text: string) {
-  const author = [role.split(/\s+/).filter(Boolean).join(" "), sender].filter(Boolean).join(" ");
-  return `[Tied from ${author} · 任务，无需回复]\n${text}`;
-}
 
 /** Why an approval cannot go ahead; undefined when it can. */
 export function spawnBlocker(group: TiedGroup, edits: SpawnEdits, available: Partial<Record<Agent, boolean>> | undefined) {
@@ -33,20 +26,24 @@ export function spawnBlocker(group: TiedGroup, edits: SpawnEdits, available: Par
   if (edits.worktree === "new" && edits.name && !slugName(edits.name)) return uiText("worktree 名称无效。", "Invalid worktree name.");
 }
 
-export function useTiedMemberRequests({ member, inbox, adopt, stage, endMember, refresh, agents, onPolicySaved }: {
+export function useTiedMemberRequests({ member, inbox, adopt, stage, allowed, endMember, refresh, reload, reveal, agents, onPolicySaved }: {
   /** Sessions of the group by session ID. */
   member: (group: TiedGroup, id: string) => Member | undefined;
   inbox: (group: TiedGroup) => TiedInbox | undefined;
   onPolicySaved: (groupId: string, spawners: string[]) => void;
   adopt: (group: TiedGroup, created: Member, role: string, routeFrom?: string) => void;
-  stage: (key: string, text: string) => Promise<void>;
+  stage: (key: string, text: string, verify: () => Promise<void>) => Promise<void>;
+  allowed: (group: string, sender: string, recipient: string) => boolean;
+  reload: () => Promise<number>;
+  reveal: (group: string) => void;
   endMember: (session: Member) => void;
-  refresh: (session: Member) => Promise<{ sessions: Session[] }>;
+  refresh: (session: Member) => Promise<SessionListing>;
   agents: (machineId: string) => Partial<Record<Agent, boolean>> | undefined;
 }) {
   // Approvals outlive the render that started them; later steps use the latest callbacks, which know the new session.
-  const latest = useRef({ stage, refresh, onPolicySaved });
-  latest.current = { stage, refresh, onPolicySaved };
+  const latest = useRef({ stage, refresh, adopt, allowed, reload, reveal, onPolicySaved });
+  latest.current = { stage, refresh, adopt, allowed, reload, reveal, onPolicySaved };
+  const locking = useRef(false);
   const [handled, setHandled] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string>();
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -60,7 +57,8 @@ export function useTiedMemberRequests({ member, inbox, adopt, stage, endMember, 
 
   async function run(group: TiedGroup, request: TiedMemberRequest, work: (sender: Member) => Promise<void>) {
     const sender = anchor(group, request);
-    if (!sender || busy) return;
+    if (!sender || locking.current) return;
+    locking.current = true;
     setBusy(request.id);
     setErrors((current) => ({ ...current, [request.id]: "" }));
     try {
@@ -68,46 +66,23 @@ export function useTiedMemberRequests({ member, inbox, adopt, stage, endMember, 
       setHandled((current) => new Set(current).add(request.id));
     } catch (error) {
       setErrors((current) => ({ ...current, [request.id]: describe(error) }));
-    } finally { setBusy(undefined); setStageText((current) => ({ ...current, [request.id]: "" })); }
+    } finally {
+      if (request.kind === "spawn") await latest.current.reload().catch(() => {});
+      locking.current = false;
+      setBusy(undefined);
+      setStageText((current) => ({ ...current, [request.id]: "" }));
+    }
   }
-
-  const finish = (sender: Member, group: TiedGroup, id: string, created?: string) =>
-    tiedExchange(sender.machine, sender.machineId, group.id, "request_finish", created ? { id, member: created } : { id });
 
   async function approveSpawn(group: TiedGroup, request: TiedMemberRequest & { kind: "spawn" }, edits: SpawnEdits) {
     await run(group, request, async (sender) => {
-      const blocked = spawnBlocker(group, edits, agents(sender.machineId));
-      if (blocked) throw new Error(blocked);
+      if (!request.createdMember || request.memberMissing) {
+        const blocked = spawnBlocker(group, edits, agents(sender.machineId));
+        if (blocked) throw new Error(blocked);
+      }
       const progress = (text: string) => setStageText((current) => ({ ...current, [request.id]: text }));
-      const senderGit = sessionGit(key(sender.machineId, sender.id));
-      let cwd = senderGit?.worktree?.path ?? sender.cwd;
-      let worktree: WorktreeRecord | undefined;
-      if (edits.worktree === "new") {
-        progress(uiText("正在创建 worktree…", "Creating worktree…"));
-        const name = slugName(edits.name) || slugName(edits.role) || "member";
-        const created = await gitTools<WorktreeRecord>(sender.machineId, "create", { cwd: cwd || "~", name, start: "HEAD" });
-        worktree = { repo: created.repo, path: created.path, branch: created.branch, startRef: created.startRef, startCommit: created.startCommit };
-        cwd = created.path;
-      }
-      progress(uiText("正在启动会话…", "Starting session…"));
-      const directed = group.routes !== undefined;
-      const id = await invoke<string>("create_session", { machineId: sender.machineId, agent: edits.agent, cwd, tied: {
-        group: group.id, peerId: sender.id, role: edits.role.trim(), joinExisting: true, routeFrom: directed ? sender.id : undefined } });
-      const created: Member = { id, title: null, createdAt: null, agent: edits.agent, cwd, attached: false, exited: false,
-        machine: sender.machine, machineId: sender.machineId };
-      rememberSessionGit(key(sender.machineId, id), worktree ? { worktree, startHead: worktree.startCommit, repo: worktree.repo } : undefined);
-      adopt(group, created, edits.role.trim(), directed ? key(sender.machineId, sender.id) : undefined);
-      await finish(sender, group, request.id, id);
-      progress(uiText("等待 CLI 就绪…", "Waiting for the CLI…"));
-      const deadline = performance.now() + 60_000;
-      while (performance.now() < deadline) {
-        const live = (await latest.current.refresh(sender).catch(() => null))?.sessions.find((item) => item.id === id);
-        if (live?.exited) throw new Error(uiText("新成员的 CLI 已退出。", "The new member's CLI exited."));
-        if (live?.activity === "idle" || live?.activity === "waiting") break;
-        await new Promise((resolve) => window.setTimeout(resolve, 1500));
-      }
-      await new Promise((resolve) => window.setTimeout(resolve, 300));
-      await latest.current.stage(key(sender.machineId, id), spawnDelivery(group.members.find((item) => item.key === key(sender.machineId, sender.id))?.role ?? "", sender.id, edits.text));
+      await deliverSpawn(group, sender, request, edits, () => latest.current, progress);
+      latest.current.reveal(group.id);
     });
   }
 
@@ -115,13 +90,15 @@ export function useTiedMemberRequests({ member, inbox, adopt, stage, endMember, 
     await run(group, request, async (sender) => {
       const target = member(group, request.member);
       if (!target) throw new Error(uiText("该成员已不在组内。", "The member is no longer in the group."));
-      await finish(sender, group, request.id);
+      await tiedExchange(sender.machine, sender.machineId, group.id, "request_finish", { id: request.id });
       endMember(target);
     });
   }
 
   async function reject(group: TiedGroup, request: TiedMemberRequest) {
-    await run(group, request, (sender) => tiedExchange(sender.machine, sender.machineId, group.id, "request_reject", { id: request.id }).then(() => undefined));
+    await run(group, request, (sender) => tiedExchange(sender.machine, sender.machineId, group.id, "request_reject", {
+      id: request.id, ...(request.kind === "spawn" && { member: request.createdMember, receipt: request.receipt }),
+    }).then(() => undefined));
   }
 
   async function setPolicy(group: TiedGroup, session: Member, enabled: boolean) {
@@ -160,7 +137,7 @@ export function useTiedMemberRequests({ member, inbox, adopt, stage, endMember, 
     const inboxSection: ReactNode = list.length > 0 && <section aria-label={uiText("成员请求", "Member requests")}>
       <h3>{uiText("成员请求", "Member requests")}</h3>
       {list.map((request) => request.kind === "spawn"
-        ? <SpawnCard key={request.id} request={request} from={title(request.sender)} busy={busy === request.id} disabled={Boolean(busy)}
+        ? <SpawnCard key={request.id + (request.createdMember ?? "")} request={request} from={title(request.sender)} busy={busy === request.id} disabled={Boolean(busy)}
           error={errors[request.id]} progress={stageText[request.id]} full={group.members.length >= spawnMemberLimit} directed={group.routes !== undefined}
           approve={(edits) => void approveSpawn(group, request, edits)} reject={() => void reject(group, request)} />
         : <article className="tied-inbox-row tied-member-request" key={request.id}>
@@ -203,9 +180,23 @@ function SpawnCard({ request, from, busy, disabled, error, progress, full, direc
   const [edits, setEdits] = useState<SpawnEdits>({ role: request.role, agent: agentOf(request.agent), worktree: request.worktree,
     name: request.name ?? "", text: request.text });
   const update = (change: Partial<SpawnEdits>) => setEdits((current) => ({ ...current, ...change }));
+  const [copyResult, setCopyResult] = useState("");
+  const pending = (request.claimUntil ?? 0) > Date.now() / 1000;
+  const checkWorktree = request.worktree === "new" && !!request.claimUntil && !request.prepared;
+  const bound = Boolean(request.createdMember);
+  const uncertain = Boolean(request.receipt);
+  const locked = disabled || pending;
   return <article className="tied-inbox-row tied-member-request">
     <p className="tied-route-label"><UserPlus aria-hidden="true" />{uiText("新成员请求", "New member request")} · {from}</p>
-    <div className="tied-spawn-fields">
+    {bound ? <>
+      <strong>{request.role} · {agentNames[agentOf(request.agent)]}</strong>
+      {!busy && !error && <p className="form-hint">{uncertain
+        ? uiText("填入结果待核对。请先检查目标终端，避免重复提交。", "Delivery unconfirmed. Check the target terminal before pasting.")
+        : request.memberMissing ? uiText("原成员已不在组内。请核对会话后再重新创建。", "The member left the group. Check the original session before recreating.")
+        : uiText("成员已创建，重试只会填入原会话。", "Member created. Retry fills the same session.")}</p>}
+      <textarea aria-label={uiText("初始任务", "Initial task")} className="tied-message-draft" rows={4} readOnly value={request.delivery ?? request.text} />
+    </> : <>
+    <fieldset className="tied-spawn-fields" disabled={locked || checkWorktree}>
       <label>{uiText("角色", "Role")}<input value={edits.role} maxLength={80} onChange={(event) => update({ role: event.target.value })} /></label>
       <div className="agent-choices tied-spawn-agents" role="group" aria-label={uiText("Agent", "Agent")}>
         {agentChoices.map((agent) => <button key={agent} type="button" className={"agent-choice " + agent}
@@ -213,28 +204,41 @@ function SpawnCard({ request, from, busy, disabled, error, progress, full, direc
           <AgentLogo agent={agent} tooltip={false} /><span>{agentNames[agent]}</span>
         </button>)}
       </div>
-      <div className="session-mode-switch" role="radiogroup" aria-label={uiText("工作目录", "Working directory")}>
+      {!request.prepared && <div className="session-mode-switch" role="radiogroup" aria-label={uiText("工作目录", "Working directory")}>
         <button type="button" role="radio" aria-checked={edits.worktree === "current"} onClick={() => update({ worktree: "current" })}>
           {uiText("发起人的目录", "Requester's directory")}</button>
         <button type="button" role="radio" aria-checked={edits.worktree === "new"} onClick={() => update({ worktree: "new" })}>
           <GitBranch aria-hidden="true" />{uiText("新 worktree", "New worktree")}</button>
-      </div>
-      {edits.worktree === "new" && <label>{uiText("Worktree 名称", "Worktree name")}
+      </div>}
+      {!request.prepared && edits.worktree === "new" && <label>{uiText("Worktree 名称", "Worktree name")}
         <input value={edits.name} maxLength={64} spellCheck={false} placeholder={slugName(edits.role) || "member"} onChange={(event) => update({ name: event.target.value })} /></label>}
       <label>{uiText("初始任务", "Initial task")}
-        <textarea className="tied-message-draft" rows={4} maxLength={2200} value={edits.text} onChange={(event) => update({ text: event.target.value })} /></label>
-    </div>
+        <textarea className="tied-message-draft" rows={4} maxLength={2400} value={edits.text} onChange={(event) => update({ text: event.target.value })} /></label>
+    </fieldset>
     <p className="settings-note tied-spawn-mode">
       {directed ? uiText("定向协作", "Directed collaboration") + " · " + from + " → " + (edits.role.trim() || uiText("新成员", "New member"))
         : uiText("自由协作 · 新成员与全组互通", "Open collaboration · The new member can communicate with the entire group")}
     </p>
     {full && <p className="settings-note">{uiText(`组内已有 ${spawnMemberLimit} 个成员，无法再添加。`, `The group already has ${spawnMemberLimit} members.`)}</p>}
+    {(pending || checkWorktree) && !busy && <p className="form-hint">{checkWorktree
+      ? uiText("worktree 创建结果待核对，已暂停重新创建。请检查原目录。", "Check the worktree in the original repository. Creation is paused.")
+      : uiText("创建结果待确认，请检查会话和工作目录。", "Creation pending. Check the sessions and working directory.")}</p>}
+    </>}
+    {request.prepared && <p className="settings-note">{request.prepared.path}</p>}
     {progress && busy && <p className="form-hint" role="status">{progress}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
+    {copyResult && !busy && <p className="form-hint" role="status">{copyResult}</p>}
     <div className="tied-message-actions">
-      <button type="button" className="compact" disabled={disabled} onClick={reject}>{uiText("拒绝", "Reject")}</button>
-      <button type="button" className="primary compact" disabled={disabled || full} onClick={() => approve(edits)}>
-        {busy ? uiText("正在创建", "Creating") : uiText("批准并开会话", "Approve and start")}</button>
+      <button type="button" className="compact" disabled={locked} onClick={reject}>
+        {bound ? uiText("移除请求", "Dismiss request") : uiText("拒绝", "Reject")}</button>
+      {(bound || checkWorktree) && <button type="button" className="compact" disabled={disabled} onClick={() => {
+        const text = request.delivery ?? request.text;
+        void invoke("terminal_clipboard_write", {text}).catch(() => navigator.clipboard.writeText(text))
+          .then(() => setCopyResult(uiText("已复制", "Copied")), error => setCopyResult(describe(error)));
+      }}>{uiText("复制任务", "Copy task")}</button>}
+      {!uncertain && !checkWorktree && <button type="button" className="primary compact" disabled={locked || ((!bound || request.memberMissing) && full)} onClick={() => approve(edits)}>
+        {busy ? uiText("处理中…", "Working…") : request.memberMissing ? uiText("核对后重新创建", "Recreate after checking")
+          : bound ? uiText("重试填入", "Retry handoff") : uiText("批准并开会话", "Approve and start")}</button>}
     </div>
   </article>;
 }

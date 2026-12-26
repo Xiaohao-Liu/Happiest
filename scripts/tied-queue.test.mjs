@@ -39,3 +39,12 @@ test("other inboxes leave out the open group and staged messages", () => {
   messages[withMessages.id] = messages[withMessages.id].filter(({ id }) => id === "staged");
   assert.deepEqual(queue().others.map(({ group }) => group.id), ["members-only"]);
 });
+
+test("uncertain initial tasks stay accessible after new approvals without counting as fresh approvals", () => {
+  const items = tiedApprovalQueue([onlyMembers], () => [], () => [
+    {kind:"spawn", id:"created", createdAt:1, createdMember:"codex-child", receipt:"reserved"},
+    {kind:"spawn", id:"new", createdAt:2},
+  ]);
+  assert.deepEqual(items.map(item => [item.id, item.staged]), [["new", false], ["created", true]]);
+  assert.equal(otherTiedQueues(items, null)[0].count, 1);
+});

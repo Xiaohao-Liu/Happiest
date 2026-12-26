@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 1
+# Happiest Tied helper version: 2
 """Tied Room: members of a Tied group work through shared tasks without per-message approval.
 
 Runs on the group's machine next to exchange.py and is called under the exchange's membership lock.
@@ -24,7 +24,7 @@ import time
 import unicodedata
 import uuid
 
-REVISION = 1
+REVISION = 2
 SESSION = re.compile(r"(?:claude|codex|agy)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TASK_ID = re.compile(r"T-[1-9][0-9]{0,3}")
 ASK_ID = re.compile(r"A-[1-9][0-9]{0,3}")

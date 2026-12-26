@@ -56,6 +56,11 @@ const fixture = `
 
 async function compile() {
   await copyFile('scripts/fixtures/space-workspaces.js', join(root,'seed.js'));
+  if (process.argv.includes('--spawn')) {
+    const { seedSpawn } = await import('./fixtures/audit-spawn.mjs');
+    const seed = join(root,'seed.js');
+    await writeFile(seed, await readFile(seed,'utf8') + '\n;(' + seedSpawn + ')();');
+  }
   await copyFile('scripts/fixtures/ui-coverage-overlay.js', join(root,'overlay.js'));
   await copyFile('public/happiest.svg', join(root,'happiest.svg'));
   await cp('public/agents', join(root,'agents'), {recursive:true});
@@ -215,6 +220,10 @@ try {
   if (process.argv.includes('--rotation')) {
     const { auditRotationFocus } = await import('./fixtures/audit-rotation-focus.mjs');
     await auditRotationFocus({page, click, read, record, visible, waitFor, cdp});
+  }
+  if (process.argv.includes('--spawn')) {
+    const { auditSpawn } = await import('./fixtures/audit-spawn.mjs');
+    await auditSpawn({page, click, read, record, visible, waitFor});
   }
   if (results.some(r=>!r.pass)) process.exitCode=1;
 } catch (error) {

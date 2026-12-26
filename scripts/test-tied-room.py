@@ -567,6 +567,27 @@ class Room(unittest.TestCase):
         self.assertEqual(full["card"]["items"][0], "项" * 390)
         self.assertNotIn("short", full["card"])
 
+    def test_room_revision_upgrade_preserves_pending_state(self):
+        room_id = self.open()["id"]
+        work = self.new_task(self.lead, self.dev, "保留升级中的任务")
+        ask = self.ok(self.dev, "ask", "--task", work, "--kind", "confirm", "--title", "保留待审决定")["id"]
+        task_path = self.root / "room/tasks" / f"{work}.json"
+        ask_path = self.root / "room/asks" / f"{ask}.json"
+        task_before, ask_before = task_path.read_bytes(), ask_path.read_bytes()
+        events = self.queue(self.dev)
+        # An existing revision-1 installation must be replaced, not just a missing helper.
+        legacy = self.helpers["room"].replace("# Happiest Tied helper version: 2", "# Happiest Tied helper version: 1", 1)
+        legacy = legacy.replace("REVISION = 2", "REVISION = 1", 1) + "\nLEGACY_ROOM_SENTINEL = True\n"
+        (self.root / "room.py").write_text(legacy)
+        self.app("upgrade", {})
+        installed = (self.root / "room.py").read_text()
+        self.assertTrue(installed.startswith("# Happiest Tied helper version: 2"), "revision-1 Room was not upgraded")
+        self.assertNotIn("LEGACY_ROOM_SENTINEL", installed)
+        self.assertEqual(task_path.read_bytes(), task_before)
+        self.assertEqual(ask_path.read_bytes(), ask_before)
+        self.assertEqual(self.queue(self.dev), events)
+        self.assertEqual(self.room()["id"], room_id)
+
     def test_helpers_upgrade_installs_the_room(self):
         (self.root / "room.py").unlink()
         self.assertEqual(self.app("read", {})["roomRevision"], 0)

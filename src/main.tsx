@@ -1984,14 +1984,19 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
   /** Fills text into a session's terminal without submitting it; the user presses Enter. */
-  async function stageIntoSession(key: string, text: string, tip = uiText("已填入终端，检查后按回车提交。", "Filled into the terminal. Review it, then press Enter.")) {
+  async function stageIntoSession(key: string, text: string, tip = uiText("已填入终端，检查后按回车提交。", "Filled into the terminal. Review it, then press Enter."),
+    verify?: () => Promise<void>) {
     await run(async () => {
       const target = sessions.find((item) => sessionKey(item) === key);
       if (!target || target.exited) throw new Error(uiText("请先恢复目标会话。", "Resume the target session first."));
-      await selectSession(target, undefined, undefined, false, true);
+      await selectSession(target, undefined, undefined, false, !verify, !verify);
       const pane = paneBank.get(sessionSpace(sharedSpacesRef.current, key)).panes.find((item) => item.active.current?.sessionKey === key);
-      if (pane) { typeInTerminal(pane); await pane.inputWait.current; }
-      const attachmentId = await track(key, text, "CLI", () => stageAttachedDraft(() => pane?.active.current?.sessionKey === key && !pane.browsing.current ? pane.active.current : null, target.id, text));
+      const original = pane?.active.current;
+      if (pane) { if (!verify) typeInTerminal(pane); await pane.inputWait.current; }
+      const attachmentId = await track(key, text, "CLI", () => stageAttachedDraft(() =>
+        pane?.active.current?.sessionKey === key && !pane.browsing.current &&
+          (!verify || (pane === focusedPaneRef.current && pane.active.current === original))
+          ? pane.active.current : null, target.id, text, verify));
       setTerminalTip({ attachmentId, text: tip });
     }, true);
   }
@@ -2347,16 +2352,32 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   useDiaDesign({ enabled: nativeChrome, stage: stageIntoSession, report: setError, machineOf: (key) => sessions.find((item) => sessionKey(item) === key && !item.exited)?.machineId,
     targets: sidebarDesignTargets(displaySpaces, (id) => groupsForSpace(id, { ...(spaces.views[id] ?? defaultSpaceView), tag: "" }), (item, tied) => item.exited ? null : { key: sessionKey(item), title: tied ? memberDisplayName(item) : titleOf(item), detail: machineName(item.machine), focused: sessionKey(item) === viewedKey }) });
 
-  const memberRequests = useTiedMemberRequests({ inbox: (group) => tiedInboxes[group.id], stage: stageIntoSession, endMember: confirmEndSession,
+  const memberRequests = useTiedMemberRequests({ inbox: (group) => tiedInboxes[group.id], endMember: confirmEndSession,
+    stage: (key, text, verify) => stageIntoSession(key, text, undefined, verify), reload: refreshInboxes,
+    reveal: id => setTiedSettingsId(current => current === id ? null : current),
+    allowed: (id, from, to) => {
+      const spaces = sharedSpacesRef.current;
+      const group = spaces.ties?.find(tie => tie.id === id);
+      return !!group && [from, to].every(key => group.members.some(member => member.key === key) &&
+        !archivedKey(spaces, key) && !spaces.sessionRemovals?.includes(key)) &&
+        (!group.routes || group.routes.some(route => route.from === from && route.to === to));
+    },
     onPolicySaved: (id, spawnPolicy) => { tiedInboxRevision.current++; setTiedInboxes((current) => current[id] ? { ...current, [id]: { ...current[id], spawnPolicy } } : current); },
     member: (group, id) => sessions.find((item) => item.id === id && group.members.some(({ key }) => key === sessionKey(item))),
     refresh: (session) => refreshMachine(session.machineId), agents: (machineId) => listings[machineId]?.agents,
     adopt: (group, created, role, routeFrom) => {
       const member = { key: sessionKey(created), role };
-      setListings((previous) => ({ ...previous, [created.machineId]: { ...previous[created.machineId], sessions: [created, ...(previous[created.machineId]?.sessions ?? [])] } }));
-      updateSpaces((current) => ({ ...current, assignments: placeSessions(current, [created], sessionSpace(current, group.members[0]!.key)),
-        ties: (current.ties ?? []).map((item) => item.id !== group.id ? item : { ...item, members: [...item.members, member],
-          routes: item.routes && routeFrom ? [...item.routes, { from: routeFrom, to: member.key }] : item.routes }) }));
+      const current = sharedSpacesRef.current;
+      if (current.sessionRemovals?.includes(member.key) || archivedKey(current, member.key) ||
+        current.ties?.some(tie => tie.members.some(item => item.key === member.key)) ||
+        !current.ties?.some(tie => tie.id === group.id)) return;
+      flushSync(() => {
+        addCreatedSession(created.machineId, created);
+        updateSpaces(state => ({ ...state, assignments: placeSessions(state, [created], sessionSpace(state, group.members[0]!.key)),
+          ties: (state.ties ?? []).map((item) => item.id !== group.id || item.members.some(m => m.key === member.key) ? item :
+            { ...item, members: [...item.members, member], routes: item.routes && routeFrom ?
+              [...item.routes, { from: routeFrom, to: member.key }] : item.routes }) }));
+      });
     } });
   const tiedQueue = tiedApprovalQueue(ties, requestsFor, memberRequests.list);
   const review = useTiedAuto(nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor, tiedInboxes),

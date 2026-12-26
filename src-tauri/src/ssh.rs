@@ -216,6 +216,14 @@ pub struct TiedLaunch {
     /// A member who requested this session; in directed mode it gets a route to the new member.
     #[serde(default)]
     pub route_from: Option<String>,
+    #[serde(default)]
+    pub spawn: Option<SpawnClaim>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct SpawnClaim {
+    id: Uuid,
+    receipt: Uuid,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1272,9 +1280,9 @@ impl Machine {
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
         const ROOM: &str = include_str!("ssh/tied-room.py");
-        const VERSION: u64 = 19;
+        const VERSION: u64 = 20;
         const BOARD_REVISION: u64 = 20;
-        const ROOM_REVISION: u64 = 1;
+        const ROOM_REVISION: u64 = 2;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
@@ -1343,13 +1351,46 @@ impl Machine {
                 if !payload["routeFrom"].is_null() {
                     args["routeFrom"] = session("routeFrom")?.into();
                 }
+                if !payload["spawn"].is_null() {
+                    let claim: SpawnClaim = serde_json::from_value(payload["spawn"].clone()).map_err(|_| "无效的成员请求。")?;
+                    args["spawn"] = serde_json::json!(claim);
+                }
                 args
             }
-            "request_reject" | "request_finish" => {
+            "request_claim" | "request_worktree" | "request_stage" | "request_release" | "request_reject" | "request_finish" => {
                 let id = cursor("id").ok_or("无效的成员请求。")?;
                 let mut args = serde_json::json!({"id": id});
-                if operation == "request_finish" && !payload["member"].is_null() {
-                    args["member"] = payload["member"].as_str().filter(|id| valid_session(id)).ok_or("无效的 Tied 成员。")?.into();
+                if !payload["member"].is_null() {
+                    let member = payload["member"].as_str().filter(|id| valid_session(id)).ok_or("无效的 Tied 成员。")?;
+                    if operation == "request_claim" && self.session_terminal_state(member).await?.is_some() {
+                        return Err("原成员的会话仍在运行，请检查后再操作。".into());
+                    }
+                    args["member"] = member.into();
+                }
+                if !payload["receipt"].is_null() || matches!(operation, "request_claim" | "request_stage" | "request_release") {
+                    args["receipt"] = serde_json::json!(cursor("receipt").ok_or("无效的回执。")?);
+                }
+                if matches!(operation, "request_claim" | "request_stage") {
+                    let text = payload["text"].as_str().ok_or("缺少初始任务。")?;
+                    validate_tied_text(text)?;
+                    args["text"] = text.into();
+                }
+                if operation == "request_claim" {
+                    args["sender"] = payload["sender"].as_str().filter(|id| valid_session(id)).ok_or("无效的 Tied 成员。")?.into();
+                    for field in ["agent", "role", "worktree", "name"] {
+                        if !(field == "name" && payload[field].is_null()) && !payload[field].as_str().is_some_and(|v|
+                            v.chars().count() <= 80 && !v.chars().any(char::is_control)) {
+                            return Err("无效的成员请求。".into());
+                        }
+                        args[field] = payload[field].clone();
+                    }
+                }
+                if operation == "request_worktree" {
+                    let prepared = &payload["prepared"];
+                    if !prepared.is_object() || prepared.to_string().len() > 16 * 1024 {
+                        return Err("无效的 worktree 信息。".into());
+                    }
+                    args["prepared"] = prepared.clone();
                 }
                 args
             }
@@ -1610,7 +1651,7 @@ impl Machine {
         if let Some(tie) = &tied {
             if tie.join_existing {
                 self.tied_exchange(&tie.group, "join", serde_json::json!({
-                    "peer": tie.peer_id, "member": id, "role": tie.role, "routeFrom": tie.route_from
+                    "peer": tie.peer_id, "member": id, "role": tie.role, "routeFrom": tie.route_from, "spawn": tie.spawn
                 })).await?;
             } else {
                 self.session_terminal_state(&tie.peer_id)
@@ -1623,6 +1664,14 @@ impl Machine {
         }
         if let Err(error) = self.start_agent(agent, &cwd, &id, None, false).await {
             if let Some(tie) = &tied {
+                if tie.spawn.is_some() {
+                    // A lost launch reply may still have left a live CLI. Never unlink it speculatively.
+                    match self.session_terminal_state(&id).await {
+                        Ok(Some(_)) => return Ok(id),
+                        Err(_) => return Err(error),
+                        Ok(None) => {}
+                    }
+                }
                 let _ = self.tied_exchange(&tie.group, "remove_session", serde_json::json!({"session": id})).await;
             }
             return Err(error);

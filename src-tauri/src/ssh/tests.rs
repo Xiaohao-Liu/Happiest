@@ -1298,3 +1298,6 @@ async fn skills_archives_round_trip_over_ssh() {
         "archive":pull["archive"],"overwrite":true})).await.unwrap();
     assert_eq!(local.skills_helper(read("library")).await.unwrap()["hash"], pull["hash"]);
 }
+
+#[path = "spawn_guard_tests.rs"]
+mod spawn_guard_tests;

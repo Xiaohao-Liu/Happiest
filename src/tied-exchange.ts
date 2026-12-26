@@ -20,14 +20,15 @@ export type TiedHostCandidate = { name: string; destination: string; resolved: s
 export type HostOperation = "hosts_save" | "hosts_probe" | "hosts_discover" | "hosts_registered" | "hosts_trust" | "hosts_password";
 /** An agent's request to start a member (spawn) or end one it started (retire); the user approves each one. */
 export type TiedMemberRequest = { id: string; sender: string; createdAt: number; text: string } & (
-  | { kind: "spawn"; role: string; agent: "claude" | "codex" | "agy"; worktree: "new" | "current"; name: string | null }
+  | { kind: "spawn"; role: string; agent: "claude" | "codex" | "agy"; worktree: "new" | "current"; name: string | null;
+      claimUntil?: number; prepared?: import("./worktrees").WorktreeRecord; createdMember?: string; memberMissing?: boolean; receipt?: string; delivery?: string }
   | { kind: "retire"; member: string });
 export type TiedInbox = { coordination?: import("./coordination").Coordination; memberRequests?: TiedMemberRequest[]; spawnPolicy?: string[]; spawned?: Record<string, string>; path: string; messages: TiedMessage[]; discoveryEnabled?: boolean; briefings?: Record<string, TiedBriefingState>; monitor?: MonitorConfig; board?: TiedBoard; projectMemory?: ProjectMemoryState; hosts?: TiedHost[]; room?: import("./tied-room").RoomSummary };
 export type TiedRegistration = { members: Record<string, string>; routes: { from: string; to: string }[] | null; monitor?: MonitorConfig };
 type TiedPage = TiedInbox & { initialized?: boolean; version?: number; cursor?: string };
 export type MemoryOperation = "memory_refresh" | "memory_save" | "memory_undo";
 export type TiedBridgeOperation = `bridge_${"sync" | "relay" | "ack" | "release" | "reject" | "finish" | "receive" | "progress"}`;
-type TiedOperation = "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation | import("./tied-room").RoomOperation;
+type TiedOperation = "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "request_claim" | "request_worktree" | "request_stage" | "request_release" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation | import("./tied-room").RoomOperation;
 export type TiedObservation = ["running" | "waiting" | "idle" | "background" | "offline", string?];
 
 export function tiedExchange<T = Record<string, unknown>>(machine: Profile, machineId: string, group: string,
