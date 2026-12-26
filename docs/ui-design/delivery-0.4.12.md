@@ -37,4 +37,4 @@ Mac ad-hoc app 与解压 ZIP 验证通过，个人签名副本独立保存在仓
 
 原生窗口合成、真实 Android 键盘和系统输入法仍保留设备实测边界，所有界面验证均在隔离后台环境进行。
 
-本批本地构建完成后，再通过房间决策卡确认是否由 Git Sync 追加到 [PR #34](https://github.com/Xiaohao-Liu/Happiest/pull/34)。现有 A-9 授权只覆盖 0.4.11。
+房间决策卡 A-10 已授权 Git Sync 将本批追加到 [PR #34](https://github.com/Xiaohao-Liu/Happiest/pull/34)，仍待用户审阅合并；具体提交与远端结果见 [pr-result-0.4.12.md](pr-result-0.4.12.md)。
