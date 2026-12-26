@@ -4,7 +4,7 @@
 // Screenshots in Chinese and English, light and dark, go to HAPPIEST_TEST_ARTIFACTS.
 import { build } from 'esbuild';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,9 +13,14 @@ import assert from 'node:assert/strict';
 const root = await mkdtemp(join(tmpdir(), 'happiest-room-ui-'));
 const artifacts = resolve(process.env.HAPPIEST_TEST_ARTIFACTS || root);
 await mkdir(artifacts, { recursive: true });
+await cp('node_modules/pdfjs-dist/build/pdf.worker.min.mjs',root+'/pdf.worker.min.mjs');
 await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'automatic', logLevel: 'silent',
   loader: { '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.VITE_HAPPIEST_MOBILE_LAYOUT': '"phone"' },
+  plugins: [{name:'worker',setup(builder){
+    builder.onResolve({filter:/\?url$/},()=>({path:'worker',namespace:'worker'}));
+    builder.onLoad({filter:/.*/,namespace:'worker'},()=>({contents:"export default new URL('pdf.worker.min.mjs',location.href).href;"}));
+  }}],
   stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
     import './src/style.css';
     import './src/desktop.css';
@@ -68,7 +73,7 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
       const ref = useRef(null);
       const call = async (group, operation, payload) => {
         window.calls.push({ group, operation, payload });
-        if (operation === 'room_view' && payload.task) return { thread: [{ t: now - 900, by: ids.lead, kind: 'system', text: 'Lead 创建任务，负责人 Experiments' }, { t: now - 300, by: ids.dev, kind: 'comment', text: '小规模实验已跑通' }] };
+        if (operation === 'room_view' && payload.task) return { thread: [{ t: now - 900, by: ids.lead, kind: 'system', text: window.longRoomText || 'Lead 创建任务，负责人 Experiments' }, { t: now - 300, by: ids.dev, kind: 'comment', text: '小规模实验已跑通' }] };
         if (operation === 'room_answer') {
           const room = structuredClone(inboxes[group].room);
           const item = room.asks.find(card => card.id === payload.ask);
@@ -125,6 +130,42 @@ try {
   const clickText = (selector, text) => read(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.includes(${JSON.stringify(text)})).click()`);
   const shoot = async (name, width, height) => writeFile(join(artifacts, name + '.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } })).data, 'base64'));
   await cdp('Runtime.enable');
+  if (process.argv.includes('--width') || process.argv.includes('--width-only')) {
+    for (const [language, theme] of [['zh','dark'],['zh','light'],['en','dark'],['en','light']]) {
+      for (const [layout,width,height] of [['desktop',1280,900],['hd',760,900],['phone',390,844],['short',360,480]]) {
+        const phone = layout==='phone' || layout==='short';
+        await cdp('Network.setUserAgentOverride',{platform:phone?'Linux armv8l':'MacIntel',userAgent:phone?'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
+        await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:phone});
+        await cdp('Page.navigate',{url:'file://'+root+'/index.html?'+new URLSearchParams({language,theme})});
+        await wait('typeof mount === "function"','width fixture');
+        await read(`(()=>{const original=window.seed;window.seed=()=>{const room=original();const task=room.tasks.find(t=>t.id==='T-2');
+          task.status='done';task.title='交付物 / Deliverables';
+          task.artifacts=['/Users/fixture/Projects/paper_handoffs/'+('PNAS_Writing_Plan_Long_Name_'.repeat(20))+'.md'];
+          task.accept='Review_'+('acceptance_'.repeat(65));
+          room.goal='完成论文并检查每个交付物。'+task.artifacts[0];room.asks=[];room.needs=[];return room;};
+          window.longRoomText='Writer · 进行中 → 完成：已交付原生带批注 PDF，完整保留审阅内容。'+('本次原稿和交付物路径都可核对/Review notes retained. '.repeat(12));})()`);
+        await read("mount('g1')");
+        await wait("document.querySelectorAll('.room-task-row').length===5",'long task rows');
+        await clickText('.room-task-row','T-2');
+        await wait("!!document.querySelector('.room-msg-system span')",'long task thread');
+        await read("document.querySelector('.room-thread').scrollIntoView({block:'start'})");
+        const measured=await read(`(()=>{const selectors=['.room-panel-scroll','.room-thread','.room-thread > header','.room-callout','.room-files','.room-messages','.room-msg-system','.room-msg-system span','.room-compose-shell'];
+          const scroll=document.querySelector('.room-panel-scroll'),bound=scroll.getBoundingClientRect();
+          return {overflow:scroll.scrollWidth-scroll.clientWidth,rows:selectors.flatMap(sel=>[...document.querySelectorAll(sel)].filter(e=>e.getClientRects().length).map(e=>{const r=e.getBoundingClientRect();return {sel,width:r.width,right:r.right,max:bound.right,overflow:e.scrollWidth-e.clientWidth}}))};})()`);
+        await shoot(`room-long-thread-${layout}-${language}-${theme}`,width,height);
+        await read("document.querySelector('.room-files')?.scrollIntoView({block:'center'})");
+        await shoot(`room-long-path-${layout}-${language}-${theme}`,width,height);
+        await read("document.querySelector('.room-msg-system')?.scrollIntoView({block:'center'})");
+        await shoot(`room-long-message-${layout}-${language}-${theme}`,width,height);
+        await writeFile(join(artifacts,`room-long-thread-${layout}-${language}-${theme}.json`),JSON.stringify(measured,null,2));
+        assert.ok(measured.overflow<=1,layout+' horizontal scroll: '+JSON.stringify(measured));
+        assert.deepEqual(measured.rows.filter(r=>r.right>r.max+1 || r.overflow>1),[],layout+' long content stays in the task width');
+      }
+    }
+    console.log('PASS: long artifact path, acceptance, system message and task reply fit desktop/HD/phone/short panels in both languages and themes.');
+  }
+  if (!process.argv.includes('--width-only')) {
+  await cdp('Network.setUserAgentOverride',{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36',platform:'MacIntel'});
   for (const [language, theme] of [['zh', 'dark'], ['en', 'light']]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: 'file://' + root + '/index.html?' + new URLSearchParams({ language, theme }) });
@@ -307,6 +348,7 @@ try {
   await wait("retention.width('g1')===undefined && retention.width('g2')===520",'reset one width leaves other intact');
   console.log('PASS: per-group Room opening intent, draft DOM, tab, widths, overlapping members and new-round isolation survive switching.');
 
+  }
   console.log('Screenshots: ' + artifacts);
 } finally {
   ws?.close(); chrome.kill(); await sleep(200); await rm(root, { recursive: true, force: true });

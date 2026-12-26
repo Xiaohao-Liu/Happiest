@@ -16,10 +16,11 @@ type Options = {
 
 /** The machine that holds a Tied group's exchange: the first member's machine, directly or through the paired Mac. */
 export function tiedEndpoint(group: TiedGroup, assignments: Assignments, profiles: Profile[], connected: Profile[], useMacRelay: boolean) {
-  const anchor = assignments[group.members[0]!.key]?.session;
+  const first = group.members[0];
+  const anchor = first && assignments[first.key]?.session;
   const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
   if (!anchor || (!machine && !useMacRelay)) return;
-  return { machine, machineId: anchor.machineId, throughMac: useMacRelay && !connected.some((item) => endpointId(item) === anchor.machineId) };
+  return { machine, machineId: anchor.machineId, anchor: anchor.id, throughMac: useMacRelay && !connected.some((item) => endpointId(item) === anchor.machineId) };
 }
 
 const quotaAgent = (agent?: string): QuotaAgent | undefined => agent === "agy" ? "antigravity" : agent === "claude" || agent === "codex" ? agent : undefined;

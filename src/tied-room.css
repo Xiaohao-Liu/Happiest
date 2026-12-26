@@ -148,7 +148,7 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 .room-panel .icon-button:hover:not(:disabled) { background: var(--wash); color: var(--fg); }
 .room-panel .icon-button svg { width: 14px; height: 14px; }
 .room-panel-summary { flex: none; display: grid; gap: 8px; padding: 0 12px 10px; }
-.room-goal { display: -webkit-box; overflow: hidden; font-size: 13px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.room-goal { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; overflow: hidden; font-size: 13px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .room-stats { display: flex; flex-wrap: wrap; gap: 6px; }
 .room-stat {
   position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; overflow: hidden;
@@ -261,7 +261,7 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 .room-avatar.room-mark[data-who=watchdog] { background: var(--warning-bg); color: var(--warning); }
 
 /* Scrolling body. */
-.room-panel-scroll { flex: 1; display: grid; align-content: start; gap: 16px; min-height: 0; overflow: auto; padding: 14px 12px 18px; }
+.room-panel-scroll { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; gap: 16px; min-height: 0; overflow: auto; padding: 14px 12px 18px; }
 .room-panel .room-need {
   display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border: 1px solid var(--warning-edge); border-radius: 10px;
   background: var(--warning-bg); color: var(--warning); font-size: 12px; line-height: 1.45;
@@ -415,9 +415,9 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 
 /* Task thread. */
 .room-thread {
-  display: grid; gap: 10px; padding: 12px; border: 1px solid var(--hairline); border-radius: 14px; background: var(--room-card);
+  display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; padding: 12px; border: 1px solid var(--hairline); border-radius: 14px; background: var(--room-card);
 }
-.room-thread > header { display: flex; align-items: center; gap: 6px; }
+.room-thread > header { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 6px; }
 .room-chip {
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 6px;
   background: var(--wash); color: var(--muted); font-size: 11px;
@@ -425,27 +425,28 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 .room-chip[data-tone=warning] { background: var(--warning-bg); color: var(--warning); }
 .room-thread-status { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; }
 .room-thread-status .room-task-mark svg { width: 13px; height: 13px; }
-.room-panel .room-thread-title { font-size: 14px; font-weight: 650; line-height: 1.4; }
+.room-panel .room-thread-title { overflow-wrap: anywhere; font-size: 14px; font-weight: 650; line-height: 1.4; }
 .room-thread-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .room-callout { display: flex; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--wash); }
+.room-callout > div { min-width: 0; }
 .room-callout > svg { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--accent); }
 .room-callout small { color: var(--muted); font-size: 10.5px; font-weight: 600; }
-.room-callout p { font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; }
-.room-files { display: flex; flex-wrap: wrap; gap: 5px; }
+.room-callout p { font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-files { min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; }
 .room-files code {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 7px; overflow: hidden; border-radius: 6px;
-  background: var(--wash); color: var(--muted); font: 11px/1.6 var(--mono); text-overflow: ellipsis; white-space: nowrap;
+  display: inline-flex; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; padding: 2px 7px; overflow: hidden; border-radius: 6px;
+  background: var(--wash); color: var(--muted); font: 11px/1.6 var(--mono); white-space: normal; overflow-wrap: anywhere;
 }
 .room-files svg { flex: none; width: 11px; height: 11px; }
-.room-messages { display: grid; gap: 8px; }
-.room-msg { display: flex; align-items: flex-end; gap: 7px; max-width: 92%; }
+.room-messages { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; }
+.room-msg { min-width: 0; display: flex; align-items: flex-end; gap: 7px; max-width: 92%; }
 .room-msg[data-own] { justify-self: end; flex-direction: row-reverse; }
 .room-bubble { display: grid; gap: 3px; min-width: 0; padding: 7px 10px; border-radius: 12px 12px 12px 4px; background: var(--wash); }
 .room-msg[data-own] .room-bubble { border-radius: 12px 12px 4px 12px; background: var(--room-tint); }
 .room-bubble small { color: var(--muted); font-size: 10.5px; }
 .room-bubble p { font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.room-msg-system { text-align: center; }
-.room-msg-system span { display: inline-block; padding: 2px 9px; border-radius: 999px; background: var(--wash); color: var(--muted); font-size: 10.5px; }
+.room-msg-system { min-width: 0; overflow-wrap: anywhere; text-align: center; }
+.room-msg-system span { display: inline-block; max-width: 100%; padding: 2px 9px; border-radius: 10px; background: var(--wash); color: var(--muted); font-size: 10.5px; }
 
 /* Composer, shared with the thread's reply box. */
 .room-panel .room-composer { flex: none; display: grid; gap: 7px; padding: 10px 12px 12px; border-top: 1px solid var(--hairline); }

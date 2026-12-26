@@ -23,7 +23,7 @@ import uuid
 
 VERSION = 20
 BOARD_REVISION = 20
-ROOM_REVISION = 2
+ROOM_REVISION = 3
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 

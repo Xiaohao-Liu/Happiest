@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 2
+# Happiest Tied helper version: 3
 """Tied Room: members of a Tied group work through shared tasks without per-message approval.
 
 Runs on the group's machine next to exchange.py and is called under the exchange's membership lock.
@@ -23,8 +23,9 @@ import tempfile
 import time
 import unicodedata
 import uuid
+from urllib.parse import urlsplit
 
-REVISION = 2
+REVISION = 3
 SESSION = re.compile(r"(?:claude|codex|agy)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TASK_ID = re.compile(r"T-[1-9][0-9]{0,3}")
 ASK_ID = re.compile(r"A-[1-9][0-9]{0,3}")
@@ -158,11 +159,16 @@ def digest_file(path):
 
 def checked_artifact(value):
     """Artifacts are absolute paths on this machine that exist, or http(s) links."""
+    if not isinstance(value, str) or any(unicodedata.category(ch) == "Cc" for ch in value):
+        raise ValueError("Invalid artifact address.")
     value = checked_text(value, 1024, "artifact")
-    if re.fullmatch(r"https?://\S+", value):
+    if re.fullmatch(r"https?://[^\s\\]+", value, re.I):
+        url = urlsplit(value)
+        if not url.hostname or url.username is not None or url.port == 0 or re.search(r"%(?:0[0-9a-f]|1[0-9a-f]|7f)", value, re.I):
+            raise ValueError("Invalid artifact URL.")
         return value
     path = os.path.expanduser(value)
-    if not os.path.isabs(path):
+    if not os.path.isabs(path) or path.startswith("//") or ".." in Path(path).parts:
         raise RoomError("invalid_artifact", f"Artifact {value} must be an absolute path or an http(s) link.",
                         "Pass the absolute path of the file or folder you produced.")
     if not os.path.exists(path):
@@ -328,6 +334,9 @@ class Room:
         identifier = task["id"]
         note = checked_text(note, 2400, "note", required=False)
         artifacts = [checked_artifact(item) for item in artifacts]
+        if len(set(task["artifacts"] + artifacts)) > 20:
+            raise RoomError("artifact_limit", "A task can retain up to 20 distinct artifacts.",
+                            "Keep the existing entries and provide a single index file for related results.")
         for blocker in blocked_by:
             other = self.task(blocker)
             if not other or blocker == identifier or other["status"] in FINISHED or self.depends_on(blocker, identifier):
@@ -352,7 +361,6 @@ class Room:
         for artifact in artifacts:
             if artifact not in task["artifacts"]:
                 task["artifacts"].append(artifact)
-        del task["artifacts"][:-20]
         if status in FINISHED:
             task["checkout"] = None
         self.save_task(task)
@@ -1187,7 +1195,8 @@ def app(root, members, routes, action, payload):
         room.commit()
     if result is None:
         result = {}
-    result.setdefault("room", summary(root, members, routes))
+    if "room" not in result:
+        result["room"] = summary(root, members, routes)
     return result
 
 
@@ -1318,13 +1327,69 @@ def app_action(room, action, payload):
     raise ValueError("Invalid room operation.")
 
 
+def note_page(path, before=None, count=20):
+    """Byte cursors keep older pages stable when the board receives new notes."""
+    if not path.exists():
+        return [], 0
+    with path.open("rb") as stream:
+        end = stream.seek(0, os.SEEK_END)
+        if before is not None:
+            if type(before) is not int or not 0 < before <= end:
+                raise ValueError("Invalid whiteboard position.")
+            stream.seek(before - 1)
+            if stream.read(1) != b"\n":
+                raise ValueError("Invalid whiteboard position.")
+            end = before
+        start = max(0, end - 128 * 1024)
+        stream.seek(start)
+        rows = stream.read(end - start).splitlines(keepends=True)
+        if start:
+            rows = rows[1:]
+        rows = rows[-count:] if count else []
+        if count and not rows and end:
+            raise ValueError("Invalid whiteboard entry.")
+        return [json.loads(row) for row in reversed(rows)], end - sum(map(len, rows))
+
+
 def view(room, payload):
+    if any(key in payload for key in ("roomId", "task", "artifact", "taskIndex", "notes")) and payload.get("roomId") != room.meta["id"]:
+        raise ValueError("The Room has changed. Reopen its tasks.")
+    if "artifact" in payload:
+        path = payload["artifact"]
+        if payload.get("task") is not None:
+            task = room.task(payload["task"])
+            found = task and path in task["artifacts"]
+        else:
+            before = None
+            while True:
+                notes, before = note_page(room.dir / "notes.jsonl", before)
+                found = any(row.get("artifact") == path for row in notes)
+                if found or not before:
+                    break
+        if not found or checked_artifact(path) != path:
+            raise ValueError("This artifact is no longer registered in this Room.")
+        return {"registered": True, "room": None}
+    if payload.get("taskIndex"):
+        # At most 200 short headers. Details (including paths) are loaded on selection.
+        return {"room": None, "tasks": [{k: task.get(k) for k in ("id", "title", "assignee", "parent", "status", "updatedAt")}
+                                        for task in room.tasks()]}
+    if payload.get("notes"):
+        notes, before = note_page(room.dir / "notes.jsonl", payload.get("before"))
+        return {"room": None, "notes": notes, "before": before}
     if payload.get("task"):
         task = room.task(payload["task"])
         if not task:
             raise ValueError("Unknown task.")
-        return {"task": {**public_task(task), "body": task.get("body", "")},
-                "thread": read_lines(room.dir / "tasks" / (task["id"] + ".thread.jsonl"), 200), "room": None}
+        thread = read_lines(room.dir / "tasks" / (task["id"] + ".thread.jsonl"), 201)
+        detail = {"task": {**public_task(task), "body": task.get("body", "")}, "thread": thread, "room": None}
+        if len(thread) > 200:
+            del thread[0]
+            detail["olderComments"] = True
+        # Keep the full artifact list even when long comments exceed the 256 KiB transport.
+        while thread and len(json.dumps(detail, ensure_ascii=False).encode("utf8")) > 224 * 1024:
+            del thread[:max(1, len(thread) // 4)]
+            detail["olderComments"] = True
+        return detail
     if payload.get("discussion"):
         pair = payload["discussion"]
         if not isinstance(pair, str) or pair not in room.pairs:
@@ -1771,12 +1836,16 @@ def summary(root, members, routes):
     usage["ratio"] = round(ratio, 3)
     result = {key: room.meta.get(key) for key in ("id", "state", "goal", "deliverables", "charter", "budget", "lead", "pingPong",
                                                   "template", "pauseReason", "openedAt", "closedAt")}
-    result.update(version=1, usage=usage, warn=warn, tasks=[public_task(task) for task in tasks],
+    notes = read_lines(room.dir / "notes.jsonl", 31)
+    result.update(version=1, usage=usage, warn=warn, tasks=[public_task(task) for task in tasks], taskCount=len(tasks),
                   asks=pending + resolved, activity=read_lines(room.dir / "activity.jsonl", 80),
-                  notes=read_lines(room.dir / "notes.jsonl", 30), members=people,
+                  notes=notes[-30:], members=people,
                   pairs=[{"key": key, **value} for key, value in room.pairs.items() if value.get("count") or value.get("paused")],
                   watchdog={key: watchdog.get(key) for key in ("status", "at", "actions", "error")}, needs=needs)
-    return bounded(result)
+    result = bounded(result)
+    if len(notes) > len(result["notes"]):
+        _, result["notesBefore"] = note_page(room.dir / "notes.jsonl", count=len(result["notes"]))
+    return result
 
 
 SUMMARY_LIMIT = 96 * 1024
@@ -1812,6 +1881,9 @@ def bounded(result):
         hidden += 1
     if hidden:
         result["hiddenAsks"] = hidden
+    # Even 200 active tasks with long paths can exceed the transport. Keep the full index reachable.
+    while size() > SUMMARY_LIMIT and len(result["tasks"]) > 1:
+        del result["tasks"][max(1, len(result["tasks"]) * 3 // 4):]
     return result
 
 
@@ -1829,6 +1901,7 @@ def context_lines(folder, session, command):
         "Tasks: " + command + " task new --title T --to MEMBER --accept CRITERIA [--parent T-1] [--blocks T-n] (only along your routes); "
         "task take T-n (never retry a conflict); task say T-n --text …; task show T-n; "
         "task set T-n --status in_progress|in_review|blocked|done [--note EVIDENCE] [--artifact /abs/path] [--blocked-by T-n] [--review-by T-n].",
+        "Register each output with a separate --artifact on completion so the user can view it in Room. Use an existing absolute file path on this group's machine or an HTTPS URL. For the whiteboard use note --text ... --artifact /abs/path.",
         "Discussion: " + command + " send --to MEMBER --text … (free, along routes, limited back-and-forth). Whiteboard: note --text … (wakes nobody).",
         "Decisions for the user only through cards: " + command + " ask --task T-n --kind confirm|choose|questions|checklist|verdicts|compare "
         "--title … [--option …] [--question …] [--item …] [--recommend N] [--why …] [--file PATH] [--left P --right P] [--then wake|wake-on-accept|none]. "

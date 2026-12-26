@@ -608,3 +608,9 @@ On macOS ARM64, ran the installed `agy --version` in an isolated PTY: 1.6.4. A r
 The real `submit_ready_tied` entry point passed an isolated tmux/C-PTY fixture for notice dismissal then a separate revalidated wake. Disabling only the dismissal branch made the test fail on expected Escape bytes (`[]` versus `[27]`); restoring it passed. The fixture uses a stand-in executable named agy, not a live model. Existing Room wake, recent-key guard and end-to-end fake-member PTY checks passed too. A native wake is bounded at 30 seconds; the frontend waits 45 seconds for its acknowledgement and quarantines ambiguous events instead of replaying them. An unresolved invocation also prevents another wake to that member. Expired server leases are preserved as uncertain history after 120 seconds.
 
 Persistent-notice follow-up: the pane records the last dismissed announcement fingerprint in a pane-local tmux option before Escape. A persistent notice is left for the user after the first attempt. The isolated real-entry regression reproduced three Escape bytes before the guard, then expects exactly one across three scheduling attempts (`/tmp/happiest-room-notice-once-red.log`, `/tmp/happiest-room-notice-once-green.log`). No retry is inferred as successful delivery.
+
+### Room 交付物 · 2026-12-27 · 0.4.13
+
+macOS ARM64、Python 3.12.1，隔离 HOME 与 TMUX_TMPDIR，在 PTY 中实测 exchange.approval.py 20 / room.py 3。新组的 Agent 领取 T-2 后，用 `task set T-2 --status done --artifact /绝对路径 --artifact https://example.invalid/review --note 说明` 和 `note --text 记录 --artifact /绝对路径` 登记产物。关闭 Room 后，经 app 的 `room_view` 核对任务两个地址顺序和白板一个地址，均保留。命令行选项沿用原版。任务详情现在带 `roomId`，Mac 和手机宜一起升级。只读文件须在点击时核对同一轮次的登记并通过原有预览限制。
+
+复现运行 `python3 -B scripts/test-tied-room.py`、`node scripts/audit-ui-interactions.mjs --artifacts`，以及 [T-27 回归记录](docs/ui-design/room-artifacts-0.4.13.md) 中的隔离配对测试。

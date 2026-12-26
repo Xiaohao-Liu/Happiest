@@ -281,6 +281,7 @@ pub async fn serve_files(
     stream: &mut super::host::HostStream,
     session_id: &str,
     action: protocol::MacFileAction,
+    room_machine: Option<crate::ssh::Machine>,
 ) -> std::io::Result<()> {
     use protocol::{MacFileAction, Reply};
     use crate::{remote_files, ssh::Machine};
@@ -290,9 +291,19 @@ pub async fn serve_files(
         return protocol::send(stream, &Reply::Err("Mac 正在读取其他文件，请稍后重试。".into())).await;
     };
     let read = async {
-        let machine = Machine::local();
-        let (cwd, since) = machine.session_file_context(session_id).await?;
+        // A closed Room is readable even after its terminal has exited.
+        let (machine, cwd, since) = if matches!(action, MacFileAction::RoomPreview { .. }) {
+            (room_machine.ok_or("未找到交付物所在的机器。")?, String::new(), 0)
+        } else {
+            let machine = Machine::local();
+            let (cwd, since) = machine.session_file_context(session_id).await?;
+            (machine, cwd, since)
+        };
         let result = match action {
+            MacFileAction::RoomPreview { request } => {
+                let bytes = request.read(&machine).await?;
+                return Ok((serde_json::json!(bytes.len()), Some(bytes)));
+            }
             MacFileAction::List { path } => serde_json::to_value(remote_files::list(
                 &machine, if path.is_empty() { &cwd } else { &path }, None,
             ).await?),

@@ -567,6 +567,69 @@ class Room(unittest.TestCase):
         self.assertEqual(full["card"]["items"][0], "项" * 390)
         self.assertNotIn("short", full["card"])
 
+    def test_artifacts_survive_bounded_summary_close_and_upgrade(self):
+        rid = self.open()["id"]
+        work = self.new_task(self.lead, self.dev)
+        paths = [str(self.artifact)] + [f"https://example.test/{n}" for n in range(5)]
+        self.ok(self.dev, "task", "take", work)
+        self.ok(self.dev, "task", "set", work, "--status", "done", "--note", "ready",
+                *(arg for p in paths for arg in ("--artifact", p)))
+        self.ok(self.dev, "note", "--text", "board", "--artifact", str(self.artifact))
+        root = self.root / "room"
+        for n in range(36):
+            load_room().append_line(root / "notes.jsonl", {"t": n, "by": self.dev, "text": str(n), "artifact": None})
+        original = (root / "tasks" / f"{work}.json").read_bytes()
+        # Enough large finished tasks to remove even the task headers from the poll.
+        for n in range(3, 45):
+            task = dict(json.loads(original), id=f"T-{n}", artifacts=["https://example.test/" + "中"*930]*4)
+            (root / "tasks" / f"T-{n}.json").write_text(json.dumps(task))
+        self.app("room_state", {"state": "closed"})
+        legacy = self.helpers["room"].replace("version: 3", "version: 2", 1).replace("REVISION = 3", "REVISION = 2", 1)
+        (self.root / "room.py").write_text(legacy + "\nLEGACY_SENTINEL = True\n")
+        self.app("upgrade")
+        self.assertNotIn("LEGACY_SENTINEL", (self.root / "room.py").read_text()[-64:])
+        self.assertEqual((root / "tasks" / f"{work}.json").read_bytes(), original)
+        room = self.room()
+        self.assertEqual(room["state"], "closed")
+        self.assertLess(len(room["tasks"]), room["taskCount"])
+        self.assertGreater(room["notesBefore"], 0)
+        def view(**payload):
+            return self.app("room_view", {"roomId": rid, **payload})
+        self.assertIn(work, [t["id"] for t in view(taskIndex=True)["tasks"]])
+        self.assertEqual(view(task=work)["task"]["artifacts"], paths)
+        self.assertNotEqual(self.app("room_view", {"task": work}, check=False).returncode, 0)
+        module = load_room()
+        for n in range(120):
+            module.append_line(root / "tasks" / f"{work}.thread.jsonl",
+                               {"t": n, "by": self.dev, "kind": "comment", "text": "文" * 1200})
+        detail = view(task=work)
+        self.assertTrue(detail["olderComments"])
+        self.assertEqual(detail["task"]["artifacts"], paths)
+        self.assertEqual(detail["thread"][-1]["t"], 119)
+        self.assertLess(len(json.dumps(detail, ensure_ascii=False).encode()), 262144)
+        page = view(notes=True, before=room["notesBefore"])
+        notes = [*reversed(room["notes"]), *page["notes"]]
+        while page["before"]:
+            page = view(notes=True, before=page["before"])
+            notes += page["notes"]
+        self.assertEqual(len(notes), 37)
+        self.assertIn(str(self.artifact), [n["artifact"] for n in notes])
+        for task in (work, None):
+            self.assertTrue(view(task=task, artifact=str(self.artifact))["registered"])
+        for extra in [dict(roomId="stale"), dict(task="T-1"), dict(artifact="/unregistered")]:
+            args = {"roomId": rid, "artifact": str(self.artifact), "task": work, **extra}
+            self.assertNotEqual(self.app("room_view", args, check=False).returncode, 0)
+
+    def test_artifact_rejects_invalid_addresses_and_silent_eviction(self):
+        self.open()
+        work = self.new_task(self.lead, self.dev)
+        self.ok(self.dev, "task", "take", work)
+        args = ("task", "set", work, "--status", "done", "--note", "ready")
+        for bad in ("file:///tmp/local", "https://user:pass@example.test/", "https://?a", str(self.artifact)+"\n"):
+            self.assertFalse(self.agent(self.dev, *args, "--artifact", bad)["ok"])
+        self.assertFalse(self.agent(self.dev, *args, *(arg for n in range(21) for arg in ("--artifact", f"https://example.test/{n}")))["ok"])
+        self.assertEqual(self.task(work)["artifacts"], [])
+
     def test_room_revision_upgrade_preserves_pending_state(self):
         room_id = self.open()["id"]
         work = self.new_task(self.lead, self.dev, "保留升级中的任务")
@@ -576,12 +639,12 @@ class Room(unittest.TestCase):
         task_before, ask_before = task_path.read_bytes(), ask_path.read_bytes()
         events = self.queue(self.dev)
         # An existing revision-1 installation must be replaced, not just a missing helper.
-        legacy = self.helpers["room"].replace("# Happiest Tied helper version: 2", "# Happiest Tied helper version: 1", 1)
-        legacy = legacy.replace("REVISION = 2", "REVISION = 1", 1) + "\nLEGACY_ROOM_SENTINEL = True\n"
+        legacy = self.helpers["room"].replace("# Happiest Tied helper version: 3", "# Happiest Tied helper version: 1", 1)
+        legacy = legacy.replace("REVISION = 3", "REVISION = 1", 1) + "\nLEGACY_ROOM_SENTINEL = True\n"
         (self.root / "room.py").write_text(legacy)
         self.app("upgrade", {})
         installed = (self.root / "room.py").read_text()
-        self.assertTrue(installed.startswith("# Happiest Tied helper version: 2"), "revision-1 Room was not upgraded")
+        self.assertTrue(installed.startswith("# Happiest Tied helper version: 3"), "revision-1 Room was not upgraded")
         self.assertNotIn("LEGACY_ROOM_SENTINEL", installed)
         self.assertEqual(task_path.read_bytes(), task_before)
         self.assertEqual(ask_path.read_bytes(), ask_before)

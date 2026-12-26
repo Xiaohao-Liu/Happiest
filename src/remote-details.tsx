@@ -5,8 +5,8 @@ import { androidClient, invoke, macTerminal } from "./native";
 import { isTauri } from "@tauri-apps/api/core";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Download, ExternalLink, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
-import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ImagePreview, MarkdownPreview, imageMime, readPreviewBytes } from "./markdown-preview";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { readPreviewBytes } from "./markdown-preview";
 import { PortForwards } from "./port-forwards";
 import type { Forward } from "./port-links";
 import { shortcutAria, shortcutText, usePreviewBinding } from "./workbench-shortcuts";
@@ -16,11 +16,9 @@ import { machineStateLabels } from "./machine-state";
 import { agentAvailable, agentNames, agents, type AgentAvailability } from "./agents";
 import { SessionOutputsPanel, type OutputContext } from "./session-outputs-panel";
 import { rememberOutput, type SessionOutput } from "./session-outputs";
-import { codeFileLanguage } from "./code-file-language";
+import { fileFormat, PreviewContent } from "./preview-content";
 import { isHtmlFile } from "./html-page";
 
-const PdfPreview = lazy(() => import("./pdf-preview"));
-const CodeFilePreview = lazy(() => import("./code-file-preview"));
 
 type RemoteEntry = {
   name: string;
@@ -387,19 +385,6 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
   );
 }
 
-function fileFormat(name: string) {
-  const extension = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "";
-  const imageType = imageMime(name);
-  if (imageType) return { kind: "image", imageType } as const;
-  if (["md", "markdown", "mdx"].includes(extension)) return { kind: "markdown" } as const;
-  if (isHtmlFile(name)) return { kind: "html" } as const;
-  if (extension === "pdf") return { kind: "pdf" } as const;
-  const language = codeFileLanguage(name);
-  if (language || ["txt", "csv", "tsv", "log"].includes(extension)
-    || ["readme", "license", "makefile"].includes(name.toLowerCase())) return { kind: "text", language } as const;
-  return { kind: "unsupported" } as const;
-}
-
 function StaticHtmlPreview({ bytes }: { bytes: Uint8Array }) {
   const document = useMemo(() => {
     const sanitized = DOMPurify.sanitize(new TextDecoder().decode(bytes), {
@@ -438,19 +423,8 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
   if (!supported) return <p className="detail-empty">{uiText("此格式可下载后查看。", "Download this file to view it.")}</p>;
   if (tooLarge) return <p className="detail-empty">{uiText("文本文件超过 2 MiB，可下载查看。", "This text file is larger than 2 MiB. Download it to view it.")}</p>;
   if (!bytes) return <p className="detail-empty">{uiText("正在读取预览…", "Loading preview…")}</p>;
-  switch (format.kind) {
-    case "image": return <ImagePreview bytes={bytes} mime={format.imageType} name={entry.name} />;
-    case "html": return <StaticHtmlPreview bytes={bytes} />;
-    case "pdf": return <Suspense fallback={<p className="detail-empty">{uiText("正在加载 PDF…", "Loading PDF…")}</p>}><PdfPreview bytes={bytes} /></Suspense>;
-    case "markdown": return <MarkdownPreview text={new TextDecoder().decode(bytes)} path={entry.path} source={{ machineId, root, macSessionId }} />;
-    case "text": {
-      const text = new TextDecoder().decode(bytes);
-      const plain = <pre className="preview-text">{text}</pre>;
-      return format.language && bytes.byteLength <= 128 * 1024
-        ? <Suspense fallback={plain}><CodeFilePreview text={text} language={format.language} /></Suspense>
-        : plain;
-    }
-  }
+  if (format.kind === "html") return <StaticHtmlPreview bytes={bytes} />;
+  return <PreviewContent bytes={bytes} format={format} name={entry.name} path={entry.path} source={{ machineId, root, macSessionId }} />;
 }
 
 type TextEditTarget = { machineId: string; root: string | null };

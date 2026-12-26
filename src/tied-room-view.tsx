@@ -1,6 +1,8 @@
 import { useSpaceVisibility } from "./retained-space";
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowUp, Check, ClipboardCheck, FileText, ListTodo, MessageSquare, RotateCcw, StickyNote, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Check, ClipboardCheck, ListTodo, MessageSquare, RotateCcw, StickyNote, X } from "lucide-react";
+import { RoomArtifacts } from "./room-artifacts";
+import type { TaskHeader } from "./room-history";
 import { roomStatusName, type RoomActivity, type RoomCall, type RoomGroup, type RoomSummary, type RoomTask } from "./tied-room";
 import { relative } from "./tied-board";
 import { memberOptions, Pick, Segmented, Stepper, TaskMark, taskOptions } from "./tied-room-controls";
@@ -21,19 +23,31 @@ const sendKey = (event: KeyboardEvent, send: () => void) => {
 };
 const rowsFor = (text: string, max: number) => Math.min(max, Math.max(1, text.split("\n").length));
 
-export function Thread({ g, room, task, call, close, name, who }: { g: RoomGroup; room: RoomSummary; task: RoomTask; call: RoomCall; close: () => void; name: (id: string) => string; who: Who }) {
+export function Thread({ g, room, task: header, call, close, name, who }: { g: RoomGroup; room: RoomSummary; task: TaskHeader; call: RoomCall; close: () => void; name: (id: string) => string; who: Who }) {
   const visible = useSpaceVisibility();
   const [rows, setRows] = useState<{ t: number; by: string; kind: string; text: string }[]>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const revision = task.updatedAt + ":" + room.activity.length;
+  const [detail, setDetail] = useState<RoomTask>();
+  const [olderComments, setOlderComments] = useState(false);
+  const [readError, setReadError] = useState("");
+  const [attempt, retry] = useState(0);
+  const task = detail && detail.updatedAt >= header.updatedAt ? detail : header;
+  const revision = header.updatedAt + ":" + room.activity.length + ":" + room.activity.at(-1)?.t;
   useEffect(() => {
+    if (!visible) return;
     let live = true;
-    call<{ thread?: typeof rows }>(g.id, "room_view", { task: task.id }).then(result => { if (live) setRows(result.thread ?? []); })
-      .catch(reason => { if (live) setError(String(reason)); });
+    setReadError("");
+    call<{ task?: RoomTask; thread?: typeof rows; olderComments?: boolean }>(g.id, "room_view", { roomId: room.id, task: header.id }).then(result => {
+      if (!live) return;
+      if (result.task && result.task.id !== header.id) throw Error(t("任务已变更。", "Task changed."));
+      setDetail(result.task);
+      setOlderComments(!!result.olderComments);
+      setRows(result.thread ?? []);
+    }).catch(reason => { if (live) setReadError(String(reason)); });
     return () => { live = false; };
-  }, [g.id, task.id, revision, call]);
+  }, [g.id, room.id, header.id, revision, call, visible, attempt]);
   const say = async () => {
     if (!text.trim() || busy || !visible) return;
     setBusy(true);
@@ -59,11 +73,15 @@ export function Thread({ g, room, task, call, close, name, who }: { g: RoomGroup
     <h3 className="room-thread-title">{task.title}</h3>
     <div className="room-thread-meta">
       {task.assignee ? <>{who(task.assignee)}<span>{name(task.assignee)}</span></> : <span>{t("未指派", "Unassigned")}</span>}
-      {task.blockedBy.length > 0 && <span className="room-chip" data-tone="warning">{t("等待 ", "Waits on ") + task.blockedBy.join(", ")}</span>}
+      {!!task.blockedBy?.length && <span className="room-chip" data-tone="warning">{t("等待 ", "Waits on ") + task.blockedBy.join(", ")}</span>}
     </div>
     {task.accept && <div className="room-callout"><ClipboardCheck aria-hidden="true" /><div><small>{t("验收标准", "Acceptance")}</small><p>{task.accept}</p></div></div>}
-    {task.artifacts.length > 0 && <div className="room-files">{task.artifacts.map(path => <code key={path} title={path}><FileText aria-hidden="true" />{path}</code>)}</div>}
-    <div className="room-messages">{rows === undefined ? <small className="room-quiet">{t("正在读取…", "Loading…")}</small> : rows.map((row, index) =>
+    {readError && <div role="alert" className="room-read-error">{t("未能读取完整任务。", "Could not load the full task.")} {readError}
+      <button type="button" className="room-secondary" onClick={() => retry(attempt + 1)}>{t("重试", "Retry")}</button></div>}
+    {task.artifacts?.length ? <RoomArtifacts group={g.id} roomId={room.id} task={task.id} paths={task.artifacts} />
+      : finished && rows && !readError && <small className="room-quiet">{t("未登记交付物。", "No registered deliverables.")}</small>}
+    {olderComments && <small className="room-quiet">{t("仅显示最近的留言。", "Only recent comments are shown.")}</small>}
+    <div className="room-messages">{rows === undefined ? !readError && <small className="room-quiet">{t("正在读取…", "Loading…")}</small> : rows.map((row, index) =>
       row.kind === "status" || row.kind === "system"
         ? <p key={index} className="room-msg-system"><span>{name(row.by)} · {row.text}</span></p>
         : <div key={index} className="room-msg" data-kind={row.kind} data-own={row.by === "user" || undefined}>

@@ -488,6 +488,21 @@ async fn serve(
 }
 
 impl HostShared {
+    fn artifact_machine(&self, session: &str, file: &super::RoomArtifact) -> Result<crate::ssh::Machine, SshError> {
+        let machine_id = {
+            let published = self.published.lock().unwrap();
+            let spaces = published.metadata.spaces.as_ref().ok_or("Mac 尚未载入 Tied 组。")?;
+            let anchor = spaces.ties.iter().find(|group| group.id == file.group)
+                .and_then(|group| group.members.first()).and_then(|member| spaces.assignments.get(&member.key))
+                .ok_or("未找到 Tied 组所在的机器。")?;
+            if anchor.session.id != session || session != file.anchor || anchor.session.machine_id != file.machine_id {
+                return Err("Tied 组已变更，请同步后重试。".into());
+            }
+            anchor.session.machine_id.clone()
+        };
+        crate::machine_for(&self.machines, &machine_id)
+    }
+
     async fn tied_settings(&self, group: &str, operation: &str, mut payload: serde_json::Value) -> Reply {
         if !matches!(operation, "read" | "ensure" | "setup" | "disable" | "hosts_save" | "hosts_probe" |
             "hosts_discover" | "hosts_registered" | "hosts_trust" | "memory_refresh" | "memory_save" | "memory_undo" | "coordinate")
@@ -754,7 +769,14 @@ async fn handle(
         }
         Request::MacFiles { session_id, action } => {
             stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
-            super::terminal::serve_files(&mut stream, &session_id, action).await
+            let machine = match &action {
+                protocol::MacFileAction::RoomPreview { request } => match shared.artifact_machine(&session_id, request) {
+                    Ok(machine) => Some(machine),
+                    Err(error) => return protocol::send(&mut stream, &Reply::Err(error)).await,
+                },
+                _ => None,
+            };
+            super::terminal::serve_files(&mut stream, &session_id, action, machine).await
         }
         Request::ReadExperiments => {
             stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
@@ -824,6 +846,10 @@ pub(crate) type HostStream = tokio_util::codec::Framed<
     tokio_rustls::server::TlsStream<TcpStream>,
     tokio_util::codec::LengthDelimitedCodec,
 >;
+
+#[cfg(test)]
+#[path = "room_preview_tests.rs"]
+mod room_preview_tests;
 
 #[cfg(test)]
 mod tests {

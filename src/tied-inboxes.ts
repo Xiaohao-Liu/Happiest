@@ -20,7 +20,8 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
   useMacRelay: boolean; currentListings: RefObject<Record<string, SessionListing>>; setTiedInboxes: Dispatch<SetStateAction<Record<string, TiedInbox>>>;
 }) {
   const exchangeTargets = JSON.stringify(ties.flatMap((group) => {
-    const machineId = assignments[group.members[0]!.key]?.session.machineId;
+    const first = group.members[0];
+    const machineId = first && assignments[first.key]?.session.machineId;
     const machine = connectedProfiles.find((profile) => endpointId(profile) === machineId);
     const registration = tiedRegistration(group, assignments);
     const throughMac = !machine && useMacRelay;

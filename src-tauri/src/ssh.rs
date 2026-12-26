@@ -1282,7 +1282,7 @@ impl Machine {
         const ROOM: &str = include_str!("ssh/tied-room.py");
         const VERSION: u64 = 20;
         const BOARD_REVISION: u64 = 20;
-        const ROOM_REVISION: u64 = 2;
+        const ROOM_REVISION: u64 = 3;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),

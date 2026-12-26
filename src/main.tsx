@@ -2318,9 +2318,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const inspectedSession = requestedSession && (sessions.find((session) => sessionKey(session) === sessionKey(requestedSession)) ?? requestedSession);
   const canDockInspector = !nativeChrome && !androidClient && wideLayout && (!mobileClient || mobileLayout === "hd");
   const docked = Boolean(inspector && (nativeChrome || (inspectedSession && inspectorDocked && canDockInspector)));
-  const roomLookup = { sessions, keyOf: sessionKey, titleOf }, roomPanel = useRoomPanel(ties, tiedInboxes, roomLookup, openSidebarActivity);
+  const roomLookup = { sessions, keyOf: sessionKey, titleOf };
+  const roomPanel = useRoomPanel(ties, tiedInboxes, roomLookup, openSidebarActivity, JSON.stringify([spaces.active, highlightedKey]));
   const currentTie = currentSession ? tiedByKey.get(sessionKey(currentSession)) : undefined;
-  const roomTie = roomPanel.visible(currentSession && sessionKey(currentSession), !onOverview && !overleafMode && !webPreview && !docked);
+  const roomTie = roomPanel.visible(highlightedKey, !onOverview && !overleafMode && !webPreview && !docked);
   const withRightPanel = Boolean(webPreview || docked || overleafMode || (roomTie && !mobileClient));
   const nearbyCandidates = nearby.filter((mac) => !profiles.some((machine) => machine.host === mac.host));
   const machineInView = selected?.machine ?? temporary ?? connectedMachine;
@@ -2366,6 +2367,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     member: (group, id) => sessions.find((item) => item.id === id && group.members.some(({ key }) => key === sessionKey(item))),
     refresh: (session) => refreshMachine(session.machineId), agents: (machineId) => listings[machineId]?.agents,
     adopt: (group, created, role, routeFrom) => {
+      const first = group.members[0];
+      if (!first) return;
       const member = { key: sessionKey(created), role };
       const current = sharedSpacesRef.current;
       if (current.sessionRemovals?.includes(member.key) || archivedKey(current, member.key) ||
@@ -2373,7 +2376,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         !current.ties?.some(tie => tie.id === group.id)) return;
       flushSync(() => {
         addCreatedSession(created.machineId, created);
-        updateSpaces(state => ({ ...state, assignments: placeSessions(state, [created], sessionSpace(state, group.members[0]!.key)),
+        updateSpaces(state => ({ ...state, assignments: placeSessions(state, [created], sessionSpace(state, first.key)),
           ties: (state.ties ?? []).map((item) => item.id !== group.id || item.members.some(m => m.key === member.key) ? item :
             { ...item, members: [...item.members, member], routes: item.routes && routeFrom ?
               [...item.routes, { from: routeFrom, to: member.key }] : item.routes }) }));
@@ -2835,7 +2838,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const resolve = async () => {
       if (!automatic) { setTiedBusy(true); setTiedError(""); }
       try {
-        const anchor = spaces.assignments[group.members[0]!.key]?.session;
+        const first = group.members[0];
+        const anchor = first && spaces.assignments[first.key]?.session;
         const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
         if (!anchor || (!machine && !request.bridge)) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
         const { machineId } = anchor;
@@ -3130,7 +3134,14 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
   function showRoom(id: string, toggle = true) {
     if (toggle && roomTie?.id === id) { roomPanel.close(id); return; }
-    if (docked) closeInspector(); previews.setActiveKey(null); roomPanel.show(id, currentSession && sessionKey(currentSession));
+    if (docked) closeInspector();
+    previews.setActiveKey(null);
+    const group = ties.find(item => item.id === id);
+    const endpoint = group && endpointOf(group);
+    const room = tiedInboxes[id]?.room;
+    const detached = toggle && room && group && activeTieId !== id && (room.state === "closed" || endpoint?.throughMac ||
+      !group.members.some(member => sessions.some(s => sessionKey(s) === member.key && !s.needsConnection && !s.exited)));
+    roomPanel.show(id, highlightedKey, detached);
   }
   function closeInspector() {
     const pane = inspector?.session && sessionInspectors.current.get(sessionKey(inspector.session));
@@ -3850,7 +3861,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                   <ChevronDown className="tied-fold-chevron" aria-hidden="true" />
                                 </>}
                                 </button>
-                                {!folded && (activeTie || tiedInboxes[tied.id]?.room?.state === "open") && <RoomButton room={tiedInboxes[tied.id]?.room} active={roomTie?.id === tied.id} toggle={() => showRoom(tied.id)} />}
+                                {!folded && (activeTie || tiedInboxes[tied.id]?.room) && <RoomButton room={tiedInboxes[tied.id]?.room} active={roomTie?.id === tied.id} toggle={() => showRoom(tied.id)} />}
                                 {(!activeTie || folded) && summaryProps && <TiedMonitorSummary {...summaryProps} />}
                               </div>}
                               {summaryProps && mainline && <div className="tied-mainline-track" aria-hidden={!activeTie || folded || undefined} inert={!activeTie || folded || undefined}>
@@ -4430,6 +4441,13 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       {overleaf.chooser && <OverleafChooser key={overleaf.chooser} controller={overleaf} openSettings={() => { overleaf.close(); setSettingsTab("plugins"); }} />}
       <RetainedSpaceViews space={spaces.active} spaces={spaceIds}>{overleafMode && <OverleafPdf model={overleafWorkspace} />}</RetainedSpaceViews>
       <RoomPanels groups={ties} active={roomTie?.id} lookup={roomLookup} inboxes={tiedInboxes} call={roomCall} current={currentSession && sessionKey(currentSession)}
+        artifactSource={group => {
+          const endpoint = endpointOf(group);
+          if (!endpoint) return;
+          return { anchor: endpoint.anchor, machineId: endpoint.machine?.syncMac ? "local" : endpoint.machineId,
+            relay: endpoint.throughMac || !!endpoint.machine?.syncMac,
+            label: endpoint.machine ? machineName(endpoint.machine) : endpoint.machineId };
+        }}
         open={openSidebarActivity} close={roomPanel.close} panelRef={roomPanel.ref} />
       {previews.docked.filter(({ dormant }) => !dormant).map((preview) => {
         const { url, key, source } = preview;

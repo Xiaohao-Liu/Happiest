@@ -112,24 +112,24 @@ function embeddedImages() {
   return transform;
 }
 
-export function MarkdownPreview({ text, path, source }: { text: string; path: string; source: PreviewSource }) {
-  const { machineId, root, macSessionId } = source;
+export function MarkdownPreview({ text, path, source }: { text: string; path: string; source?: PreviewSource }) {
+  const { machineId, root, macSessionId } = source ?? {};
   const components = useMemo<Components>(() => ({
     a: ({ children }) => <span>{children}</span>,
     pre: ({ node, children }) => {
       const code = node?.children[0];
-      if (code?.type === "element" && code.tagName === "code" &&
+      if (machineId && code?.type === "element" && code.tagName === "code" &&
         Array.isArray(code.properties.className) && code.properties.className.includes("language-mermaid")) {
         const diagram = code.children.map((child) => child.type === "text" ? child.value : "").join("").trim();
         return <Suspense fallback={<pre><code>{diagram}</code></pre>}><MermaidPreview key={diagram} code={diagram} /></Suspense>;
       }
       return <pre>{children}</pre>;
     },
-    img: ({ src, alt, title }) => <MarkdownImage src={String(src ?? "")} alt={alt ?? ""} title={title}
-      documentPath={path} source={{ machineId, root, macSessionId }} />,
+    img: ({ src, alt, title }) => machineId ? <MarkdownImage src={String(src ?? "")} alt={alt ?? ""} title={title}
+      documentPath={path} source={{ machineId, root: root ?? null, macSessionId }} /> : <span>{alt}</span>,
   }), [path, machineId, root, macSessionId]);
   return <article className="preview-markdown">
-    <Markdown skipHtml remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[embeddedImages, [rehypeKatex, { trust: false, maxExpand: 500, maxSize: 50 }]]}
+    <Markdown skipHtml remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[...source ? [embeddedImages] : [], [rehypeKatex, { trust: false, maxExpand: 500, maxSize: 50 }]]}
       urlTransform={(url, key, node) => key === "src" && node.tagName === "img" ? url : defaultUrlTransform(url)}
       components={components}>{text}</Markdown>
   </article>;

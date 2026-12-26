@@ -30,6 +30,8 @@ export type RoomSummary = {
   watchdog: { status?: string; at?: number; actions?: { task?: string; verdict: string; comment?: string }[]; error?: string }; needs: RoomNeed[];
   /** Pending cards held back to keep the summary small; they appear as earlier ones are settled. */
   hiddenAsks?: number;
+  taskCount?: number;
+  notesBefore?: number;
 };
 /** A Tied group as the Room panel sees it: members with their sessions, and routes keyed by session key. */
 export type RoomGroup = {
@@ -87,10 +89,10 @@ export function workflowTasks(steps: { member: string; text: string; gate?: bool
 }
 
 /** The task tree from the goal down, depth-first, for the board's tree view. */
-export function taskTree(tasks: RoomTask[]) {
-  const children = new Map<string | null, RoomTask[]>();
+export function taskTree<T extends Pick<RoomTask, "id" | "parent">>(tasks: T[]) {
+  const children = new Map<string | null, T[]>();
   for (const task of tasks) children.set(task.parent, [...children.get(task.parent) ?? [], task]);
-  const rows: { task: RoomTask; depth: number }[] = [];
+  const rows: { task: T; depth: number }[] = [];
   const seen = new Set<string>();
   const walk = (parent: string | null, depth: number) => {
     for (const task of children.get(parent) ?? []) {

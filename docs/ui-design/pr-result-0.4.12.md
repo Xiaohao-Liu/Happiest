@@ -18,3 +18,8 @@
   - `RELEASES.md` has the 0.4.12 entry
 - **Checks in the worktree:** `npm run build` ✓, `node --test scripts/*.test.mjs` 86/86. Reused: surfaces audit (Dev 50/50, my re-run 74/74), my pixel matrix (T-24), and full workspaces. The first full run timed out on the read-only mirror-size predicate (`mirrorFits`); a complete rerun of the unchanged suite on unchanged source passed 22 groups and 106 screenshots. The PR text states this without claiming device testing.
 - **Not done (by design):** no push to main, no merge, no tag or release, no site, no personally signed copy, no `.claude/`, temporary images or `.pyc`. The user's main working tree was not checked out, reset or stashed. The worktree was removed afterwards.
+
+## Follow-up: docs-only tense fix (2026-12-27)
+- **Commit:** `601486285c45a75f3ee42695ccf96e92ff7f4631` on the same branch, parent `89d99d7`. `git ls-remote` shows the branch at `6014862…`; main is still `0ca8dbd`. PR #34 is open with 4 commits.
+- **Change:** the last paragraph of `docs/ui-design/delivery-0.4.12.md` and the last sentence of the 0.4.12 `RELEASES.md` entry now say A-10 authorised adding the batch to PR #34 (still awaiting merge) instead of a pending decision. `pr-result-0.4.12.md` is added so the link resolves. The main tree has the same text.
+- **Unchanged:** application source (hash still `07eb696f…`), versions, packages and archives.

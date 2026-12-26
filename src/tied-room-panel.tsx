@@ -6,6 +6,7 @@ import { mobileClient } from "./native";
 import type { TiedInbox } from "./tied-exchange";
 import type { TiedGroup } from "./tied-sessions";
 import { pendingCards, taskTree, type RoomCall, type RoomGroup, type RoomSummary } from "./tied-room";
+import { RoomNotes, useRoomIndex } from "./room-history";
 import { RoomCanvas } from "./tied-room-canvas";
 import { RoomCardView } from "./tied-room-cards";
 import { Avatar, TaskMark } from "./tied-room-controls";
@@ -121,13 +122,14 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
   };
   const closed = room?.state === "closed";
   const pending = pendingCards(room);
-  const task = room?.tasks.find((item) => item.id === selected);
+  const { tasks, notice } = useRoomIndex(g.id, room, call, visible && !reopen);
+  const task = tasks.find((item) => item.id === selected);
   const hours = room ? Math.round(room.usage.openSeconds / 360) / 10 : 0;
   const share = (used: number, limit: number | null) => limit ? Math.min(1, used / limit) * 100 : 0;
   const stateLabel = !room ? t("未开启", "Not open") : { open: t("自主协作中", "Running on its own"),
     paused: room.pauseReason === "budget" ? t("预算用完，已暂停", "Paused: budget used") : t("已暂停", "Paused"), closed: t("已关闭 · 只读档案", "Closed · read-only") }[room.state];
   const canOpen = !mobileClient && g.members.length >= 2;
-  const open_ = room?.tasks.filter((item) => item.status !== "done" && item.status !== "cancelled").length ?? 0;
+  const open_ = tasks.filter((item) => item.status !== "done" && item.status !== "cancelled").length ?? 0;
   const header = (dismiss: boolean) => <header className="room-panel-head">
     <span className="room-panel-mark" data-state={room?.state}><DoorOpen aria-hidden="true" /></span>
     <div>{dismiss && <strong>Room · {g.name}</strong>}<span className="room-state" data-state={room?.state ?? "none"}><i aria-hidden="true" />{stateLabel}</span></div>
@@ -169,7 +171,7 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
           {!!room.hiddenAsks && <small className="room-quiet">{t(`还有 ${room.hiddenAsks} 张卡片，处理上面的之后显示。`, `${room.hiddenAsks} more cards appear after these are settled.`)}</small>}
           {!pending.length && <p className="room-calm"><CircleCheck aria-hidden="true" />{closed ? t("房间已关闭。", "The room is closed.") : t("没有要你决定的事，成员在内部协作。", "Nothing for you to decide; members are working it out.")}</p>}
         </section>
-        {task ? <Thread g={g} room={room} task={task} call={call} close={() => select(undefined)} name={name} who={who} /> : <>
+        {task ? <Thread key={task.id} g={g} room={room} task={task} call={call} close={() => select(undefined)} name={name} who={who} /> : <>
           <nav className="room-tabs" aria-label={t("Room 内容", "Room content")}>
             {(["tasks", "feed", "notes", "settings"] as const).map((key) => {
               const Icon = tabIcon[key];
@@ -179,7 +181,7 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
               </button>;
             })}
           </nav>
-          {tab === "tasks" && <div className="room-task-list">{taskTree(room.tasks).map(({ task: item, depth }) =>
+          {tab === "tasks" && <div className="room-task-list">{notice}{taskTree(tasks).map(({ task: item, depth }) =>
             <button key={item.id} type="button" className="room-task-row" data-depth={depth || undefined} data-status={item.status}
               style={{ "--depth": depth } as CSSProperties} onClick={() => select(item.id)}>
               <TaskMark status={item.status} name={statusName(item.status)} />
@@ -187,10 +189,7 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
               {item.assignee && <span className="room-task-who">{who(item.assignee)}<small>{name(item.assignee)}</small></span>}
             </button>)}</div>}
           {tab === "feed" && <Feed rows={room.activity} name={name} who={who} openTask={select} now={now} />}
-          {tab === "notes" && <div className="room-notes">{room.notes.length ? [...room.notes].reverse().map((note, index) =>
-            <article key={index} className="room-note"><p>{note.text}</p>{note.artifact && <code className="room-file">{note.artifact}</code>}
-              <footer>{who(note.by)}<small>{name(note.by)} · {relative(now, note.t)}</small></footer></article>)
-            : <p className="room-calm"><StickyNote aria-hidden="true" />{t("白板还是空的。笔记不会唤醒任何人。", "The whiteboard is empty. Notes wake nobody.")}</p>}</div>}
+          {tab === "notes" && <RoomNotes key={room.notesBefore} group={g.id} room={room} call={call} name={name} who={who} now={now} />}
           {tab === "settings" && <div className="room-settings">
             {!!room.deliverables.length && <section className="room-group-box"><h4><FileText aria-hidden="true" />{t("交付物", "Deliverables")}</h4>
               <ul>{room.deliverables.map((item) => <li key={item}>{item}</li>)}</ul></section>}

@@ -1455,6 +1455,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             skills::skills_action,
             lan::lan_mac_file_preview,
+            lan::room_artifact_preview,
             lan::terminal::lan_mac_attach,
             #[cfg(target_os = "android")]
             lan::discovery::discover_macs,

@@ -56,10 +56,12 @@ const fixture = `
 
 async function compile() {
   await copyFile('scripts/fixtures/space-workspaces.js', join(root,'seed.js'));
-  if (process.argv.includes('--surfaces')) {
+  if (process.argv.includes('--surfaces') || process.argv.includes('--artifacts')) {
     const { seedSurfaces } = await import('./fixtures/audit-panel-surfaces.mjs');
+    const { seedArtifacts } = await import('./fixtures/audit-room-artifacts.mjs');
     const seed = join(root,'seed.js');
     await writeFile(seed, await readFile(seed,'utf8') + '\n;(' + seedSurfaces + ')();');
+    if (process.argv.includes('--artifacts')) await writeFile(seed, await readFile(seed,'utf8') + '\n;(' + seedArtifacts + ')();');
     await copyFile('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', join(root,'pdf.worker.min.mjs'));
   }
   if (process.argv.includes('--spawn')) {
@@ -79,7 +81,7 @@ async function compile() {
       loader:{'.woff2':'empty','.woff':'empty','.ttf':'empty','.svg':'dataurl','.png':'dataurl'},
       plugins:[{name:'no-pdf-worker',setup(b) {
         b.onResolve({filter:/\?url$/},()=>({path:'empty',namespace:'worker'}));
-        b.onLoad({filter:/.*/,namespace:'worker'},()=>({contents:process.argv.includes('--surfaces')
+        b.onLoad({filter:/.*/,namespace:'worker'},()=>({contents:process.argv.includes('--surfaces') || process.argv.includes('--artifacts')
           ? "export default './pdf.worker.min.mjs'" : "export default ''"}));
       }}],
     });
@@ -235,6 +237,10 @@ try {
   if (process.argv.includes('--surfaces')) {
     const { auditSurfaces } = await import('./fixtures/audit-panel-surfaces.mjs');
     await auditSurfaces({page, click, read, record, visible, waitFor, cdp});
+  }
+  if (process.argv.includes('--artifacts')) {
+    const { auditArtifacts } = await import('./fixtures/audit-room-artifacts.mjs');
+    await auditArtifacts({page, click, read, record, visible, waitFor, cdp});
   }
   if (results.some(r=>!r.pass)) process.exitCode=1;
 } catch (error) {
