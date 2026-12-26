@@ -15,7 +15,7 @@ const keys = ids.map(id => JSON.stringify([overviewMachine, id]));
 const sessions = ids.map((id, i) => ({ id, title: query.has('warm') ? 'Session '+i : ['Alpha CLI', 'Paper CLI', 'Gamma CLI'][i], agent: 'codex', cwd: '/fixture',
   instruction: i === 2 ? 'Check the PDF toolbar and 中文回归' : undefined,
   agentSessionId: query.has('rotate') ? '20000000-0000-4000-8000-00000000000'+(i+1) : undefined,
-  createdAt: 1, attached: false, exited: false, activity: query.has('running') ? 'running' : 'idle', activitySource: 'cli' }));
+  createdAt: 1, attached: query.has('mirror'), windowCols: query.has('mirror') ? 132 : undefined, exited: false, activity: query.has('running') ? 'running' : 'idle', activitySource: 'cli' }));
 if (query.has('meters')) {
   sessions[1].agent = 'claude';
   sessions[2].agent = 'antigravity';
@@ -62,25 +62,9 @@ if (query.has('overview')) {
     if (query.has('autoReview') && i === 1) sessions[3].activity = 'idle';
     return {id,tags:[name],members,...(query.has('approval') && !query.has('autoReview') ? {autoMode:false} : {})};
   });
-  if (query.has('memoryHub')) {
-    localStorage.setItem("happiest.memory.settings.v1",JSON.stringify({enabled:true,capture:false,namespace:"demo"}));
-    const area=JSON.stringify(["local","demo"]);
-    [
-      [0,"design","地图交互","拖动地图后保留当前缩放级别，点击「搜索此区域」才刷新结果。"],
-      [1,"monitor","图表排版","双栏论文的图注与正文间距统一为 6 pt。"],
-      [2,"check","弱网恢复","设备重新联网后先同步工作区，再恢复终端连接。"],
-      [3,"agent","数据校验","导出前先按记录 ID 去重，保留更新时间最近的一条。"],
-      [1,"design","参考文献","在文末按首次引用顺序排列参考文献。"],
-      [1,"manual","图表排版","图注与正文间距为 12 pt。","active"],
-      [0,"decision","地点搜索","按距离排序，优先展示本地结果。","active"],
-      [2,"decision","状态栏","使用当前工作区的背景色。","active"],
-      [1,"manual","版式","默认使用单栏模板。","retired"]
-    ].forEach(([group,origin,topic,text,state="pending"],i)=>{
-      const project="tied-"+group, doc="hm-demo-"+i, id=JSON.stringify([area,project,doc]), at=Date.now()-i*3600000;
-      const scope=origin==="agent"?"agent":"project";
-      const row={id:doc,at,origin,topic,text,state,scope,owner:scope==="agent"?ids[2*group+1]:project,source:names[group]+" · "+origin,pinned:i===6};
-      localStorage.setItem("happiest.work.experience."+id,JSON.stringify({id,at,area,project,row,events:[],used:[]}));
-    });
+  if (query.has('relay')) {
+    demo.ties[0].external = {name:'Origin', description:'', liaison:keys[0], targets:['tied-1']};
+    demo.ties[1].external = {name:'Recipient', description:'', liaison:keys[3], targets:[]};
   }
   sessions[8].title='日程助手';
   demo.assignments[keys[8]]={space:spaces[2],session:{...sessions[8],machineId:overviewMachine}};
@@ -153,7 +137,6 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       else return f.background ?? null;
     }
     if (cmd === 'android_system_bars') return {radii:f.corners ?? (query.has('rounded') ? [32,36,40,30] : []),insets:f.insets ?? [2,20,4,10]};
-    if (cmd === 'mac_sidebar_material') return args.width > 0;
     if (cmd === 'mac_form') return f.formResult ?? null;
     if (query.has('vh')) {
       if (cmd === 'vh_account' && f.vhBlocked) {
@@ -272,7 +255,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'ownership_snapshot') return f.owners;
     if (cmd === 'claim_session') { const owner = f.owners[args.sessionKey]; if (owner && !args.force) return owner; return f.owners[args.sessionKey] = {window: 'main', slot: args.slot}; }
     if (cmd === 'release_session') { const owner = f.owners[args.sessionKey]; if (owner?.window === 'main' && owner.slot === args.slot) delete f.owners[args.sessionKey]; return; }
-    if (cmd === 'session_terminal_state') return {attached: false, windowCols: 90};
+    if (cmd === 'session_terminal_state') return {attached: query.has('mirror'), windowCols: query.has('mirror') ? 132 : 90};
     if (cmd === 'set_terminal_parked') {
       const item = f.attachments[args.attachmentId];
       if (!item || item.slot !== args.slot || item.sessionId !== args.sessionId || item.machineId !== args.machineId) return false;
@@ -346,6 +329,30 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     }
     if (cmd === 'todos_models') return {codex: 'missing', claude: 'missing'};
     if (cmd === 'autopilot_check') return {status:'ok', summary:'Checked fixture group'};
+    if (query.has('relay')) {
+      const request = f.approval ??= {id:'relay-1',sender:ids[0],target:ids[3],text:'Review ./demo.png',createdAt:1,
+        bridge:{sourceGroup:'tied-0',targetGroup:'tied-1',targetKey:keys[3],relayKey:keys[3],chain:['Origin','Recipient']}};
+      if (cmd === 'tied_claim_bridge_relay') return false;
+      if (cmd === 'tied_read_bridges') return {pending:{'tied-0':f.finished?[]:[{...request}]},counts:{}};
+      if (cmd === 'tied_exchange' && args.operation.startsWith('bridge_')) {
+        const p = args.payload;
+        if (args.operation === 'bridge_ack') {
+          request.receipt=p.receipt;
+          request.delivery='[Tied]\\nOrigin → Recipient\\n'+request.text;
+          return {delivery:request.delivery};
+        }
+        if (args.operation === 'bridge_receive') return {};
+        if (!request.receipt || p.receipt!==request.receipt) throw 'Wrong receipt';
+        if (args.operation === 'bridge_relay') {
+          if (f.failRelay || p.paths.join()!=='./demo.png' || p.targetKey!==keys[3]) throw 'Relay failed';
+          request.delivery=request.delivery.replace('./demo.png','/tmp/happiest-tied-test/1-demo.png');
+          return {delivery:request.delivery};
+        }
+        if (args.operation === 'bridge_finish') f.finished=true;
+        if (args.operation === 'bridge_release') {delete request.receipt;delete request.delivery;}
+        return {};
+      }
+    }
     if (cmd === 'tied_exchange') {
       if (args.operation === 'coordinate' && overviewData[args.group]) {
         const g = overviewData[args.group];
@@ -358,13 +365,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
           if (data.revision !== p.revision) throw Error('Conflict');
           data.revision++;
           if (p.workflow) data.workflow=p.workflow;
-          if (p.memory) data.memory=p.memory;
           if (p.kind==='advance') data.workflow.index++;
         }
         g.coordination=data;
         return structuredClone(data);
       }
-      if (query.has('approval') && args.group === 'tied-1') {
+      if (query.has('approval') && !query.has('relay') && args.group === 'tied-1') {
         const request = f.approval ??= {id:'manual-1',sender:ids[2],target:ids[3],text:'Review the figures',createdAt:1};
         if (args.operation === 'ack') {
           if (request.receipt) throw 'Already reserved';

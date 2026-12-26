@@ -10,11 +10,11 @@
   const send = (message) => chrome.runtime.sendMessage(message);
 
   const host = document.createElement('happiest-design');
-  host.style.cssText = 'all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;';
+  host.style.cssText = 'all: initial; color-scheme: light dark; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;';
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `<style>
     :host { color-scheme: light dark; }
-    * { box-sizing: border-box; font: 13px/1.4 system-ui, sans-serif; }
+    * { box-sizing: border-box; font: 12px/1.4 -apple-system, system-ui, sans-serif; }
     .outline, .mark { position: fixed; pointer-events: none; border: 1px dashed light-dark(#5941aa, #c7b6ff);
       background: light-dark(#5941aa40, #c7b6ff40); border-radius: 7px; display: none; }
     .mark[data-active] { border-width: 2px; }
@@ -22,8 +22,8 @@
     .pin { position: fixed; z-index: 1; display: none; pointer-events: auto; min-width: 22px; height: 22px; padding: 0 4px; box-shadow: 0 2px 7px #0004; }
     .number { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 2px; font-size: 10px; }
     .tray, .editor { position: fixed; display: flex; flex-direction: column; pointer-events: auto; z-index: 2;
-      border: 1px solid light-dark(#e1dee9, #36344a); border-radius: 9px; background: light-dark(#fff, #22212c);
-      color: light-dark(#1d1b26, #ece9f6); box-shadow: 0 8px 24px #0003; }
+      border: 1px solid light-dark(#e1dee9, #343441); border-radius: 9px; background: light-dark(#fff, #1c1c24);
+      color: light-dark(#1d1b26, #efedf6); box-shadow: 0 8px 24px #0003; }
     .tray { top: 12px; left: 50%; translate: -50% 0; width: min(450px, calc(100vw - 24px)); max-height: min(48vh, 320px); overflow: auto; }
     .editor { padding: 6px; gap: 5px; z-index: 3; }
     .editor[hidden] { display: none; }
@@ -31,11 +31,11 @@
     .editor code { flex: 1; min-width: 0; }
     .editor header button { padding: 0 5px; }
     header, footer { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }
-    header { border-bottom: 1px solid light-dark(#e1dee9, #36344a); }
+    header { border-bottom: 1px solid light-dark(#e1dee9, #343441); }
     header strong { flex: 1; font-weight: 650; }
-    footer { border-top: 1px solid light-dark(#e1dee9, #36344a); flex-wrap: wrap; }
+    footer { border-top: 1px solid light-dark(#e1dee9, #343441); flex-wrap: wrap; }
     button, select, textarea { color: inherit; font: inherit; }
-    button { padding: 4px 9px; border: 1px solid light-dark(#e1dee9, #36344a); border-radius: 7px; background: light-dark(#f8f7fb, #18171f); cursor: pointer; }
+    button { padding: 4px 9px; border: 1px solid light-dark(#e1dee9, #343441); border-radius: 7px; background: light-dark(#f8f7fb, #18171f); cursor: pointer; }
     button[aria-pressed=true], .primary { border-color: transparent; background: light-dark(#ece7ff, #322a4f); color: light-dark(#5b3fc4, #c4b2ff); font-weight: 650; }
     button:disabled { opacity: .5; cursor: default; }
     ol { list-style: none; margin: 0; padding: 3px 8px 7px; display: flex; gap: 5px; overflow-x: auto; flex: 0 0 auto; }
@@ -44,33 +44,33 @@
     li button[aria-current=true] { background: light-dark(#ece7ff, #322a4f); }
     li button > span:last-child { max-width: 19ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     img { width: 28px; height: 20px; object-fit: contain; border-radius: 3px; background: light-dark(#f0eff6, #18171f); }
-    code { display: block; color: light-dark(#5d5970, #a9a4bd); font: 11px/1.3 ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    textarea { flex: 1; width: 100%; min-height: 0; resize: none; padding: 5px; border: 1px solid light-dark(#e1dee9, #36344a); border-radius: 5px; background: transparent; }
+    code { display: block; color: light-dark(#5d5970, #b0adbf); font: 11px/1.3 ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    textarea { flex: 1; width: 100%; min-height: 0; resize: none; padding: 5px; border: 1px solid light-dark(#e1dee9, #343441); border-radius: 5px; background: transparent; }
     .targets { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
     .target { display: flex; gap: 6px; align-items: baseline; min-width: 0; text-align: start; }
     .target span, .option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .context { color: light-dark(#5d5970, #a9a4bd); font-size: 11px; min-width: 0; }
-    .menu { border: 1px solid light-dark(#e1dee9, #36344a); border-radius: 8px; overflow: hidden; }
+    .context { color: light-dark(#5d5970, #b0adbf); font-size: 11px; min-width: 0; }
+    .menu { border: 1px solid light-dark(#e1dee9, #343441); border-radius: 8px; overflow: hidden; }
     .menu[hidden] { display: none; }
-    .search { width: 100%; padding: 5px 8px; border: 0; border-bottom: 1px solid light-dark(#e1dee9, #36344a); background: transparent; color: inherit; outline: none; }
+    .search { width: 100%; padding: 5px 8px; border: 0; border-bottom: 1px solid light-dark(#e1dee9, #343441); background: transparent; color: inherit; outline: none; }
     .options { max-height: 200px; overflow: auto; padding: 3px; }
     .heading { padding: 5px 6px 1px; font-size: 11px; font-weight: 650; }
-    .heading.group, .heading.tie { color: light-dark(#5d5970, #a9a4bd); font-weight: 600; }
+    .heading.group, .heading.tie { color: light-dark(#5d5970, #b0adbf); font-weight: 600; }
     .heading.tie { padding-left: 14px; }
     .option { display: flex; gap: 6px; align-items: baseline; padding: 4px 6px; border-radius: 5px; cursor: default; }
     .option.tied { padding-left: 18px; }
     .option[data-active] { background: light-dark(#f0eff6, #2d2b3a); }
     .option[aria-selected=true] { color: light-dark(#5b3fc4, #c4b2ff); font-weight: 650; }
-    .empty, .status { margin: 0; padding: 8px 10px; color: light-dark(#5d5970, #a9a4bd); font-size: 12px; }
+    .empty, .status { margin: 0; padding: 8px 10px; color: light-dark(#5d5970, #b0adbf); font-size: 12px; }
     .choice { display: flex; gap: 6px; padding: 0 10px 8px; }
     .manual { margin: 0 10px 8px; padding: 4px; min-width: 0; }
     .comparison[hidden], .compare[hidden], .choice[hidden], .status:empty { display: none; }
-    .tray.folded { flex-flow:row wrap; align-items:center; width:min(450px, calc(100vw - 16px)); gap:4px; padding:6px; }
+    .tray.folded { flex-flow:row wrap; align-items:center; width:min(382px, calc(100vw - 16px)); gap:3px; padding:6px; }
     .tray.folded > :is(.brief,ol,.empty,.checks,.comparison) { display:none; }
     .tray.folded header, .tray.folded footer, .tray.folded .targets { display:contents; }
     .tray.folded header strong { flex:none; font-size:0; padding:3px 1px; }
     .tray.folded header strong::after { content:"⠿"; font-size:16px; }
-    .tray.folded button, .editor .quick button { padding:4px 7px; min-height:28px; white-space:nowrap; font-size:12px; }
+    .tray.folded button, .editor .quick button { padding:0 7px; min-height:28px; white-space:nowrap; font-size:12px; }
     .tray.folded button:hover:not(:disabled), .editor button:hover:not(:disabled) { border-color:currentColor; }
     .tray.folded .target { min-width:0; flex:1 1 76px; align-items:center; }
     .tray.folded .target .context { display:none; }
@@ -80,19 +80,32 @@
     .tray.folded .missing { order:3; flex:1 0 100%; border:0; text-align:left; background:transparent; }
     .tray:not(.folded) .missing { display:none; }
     .tray:not(.folded) .quick-retain { display:none; }
-    .editor { height:146px; width:min(302px, calc(100vw - 12px)); }
+    .editor { height:144px; width:min(302px, calc(100vw - 12px)); }
     .quick { display:flex; gap:4px; align-items:center; }
     .quick .note-target { min-width:0; flex:1; text-overflow:ellipsis; overflow:hidden; text-align:left; }
     .quick .note-send, .tray.folded .send { background:light-dark(#5941aa,#c7b6ff); color:light-dark(#fff,#20173a); }
-    @media (max-width:410px) { .tray.folded .target { order:-1; flex-basis:100%; } .tray.folded .send { margin-left:auto; } }
+    @media (max-width:336px) { .tray.folded .target { order:-1; flex-basis:100%; } .tray.folded .send { margin-left:auto; } }
     @media (max-width:250px) { .editor .quick { flex-wrap:wrap; } .quick .note-target { flex-basis:100%; } .editor { height:178px; } }
     .tray header { cursor:default }
     .brief { display:flex; padding:4px 8px; gap:4px; align-items:center }
     .brief textarea { min-height:36px; font-size:12px }
     .comparison, .checks { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:4px 8px; }
     .comparison span { flex:1; min-width:0; text-align:center; }
-    .comparison img { display:block; width:100%; height:auto; max-height:24vh; }
-    .checks input { width:auto; vertical-align:middle; }
+    .comparison img { display:block; width:100%; height:auto; max-height:min(16vh,112px); object-fit:contain; border-radius:6px; }
+    .checks { flex-wrap:wrap; flex:none; }
+    .checks label { display:flex; align-items:center; gap:4px; white-space:nowrap; }
+    .checks input { width:14px; height:14px; margin:0; accent-color:light-dark(#5941aa,#c7b6ff); }
+    .checks button { min-height:24px; padding:2px 7px; }
+    button.icon { display:inline-grid; place-items:center; flex:none; width:26px; height:28px; padding:0; border-color:transparent; background:transparent; }
+    button.icon[aria-pressed=true] { background:light-dark(#ece7ff,#322a4f); }
+    button.icon svg { pointer-events:none; }
+    .quick-retain[aria-pressed=true] svg { fill:currentColor; }
+    .tray.folded .pick { order:-2; }
+    .tray.folded .fold { order:-1; }
+    .tray.folded header strong { order:-3; cursor:grab; }
+    .tray.folded .target { flex-basis:62px; }
+    .quick .note-send, .tray .send { background:light-dark(#5941aa,#c7b6ff); color:light-dark(#fff,#20173a); }
+    .tray.folded .icon, .editor .quick .icon { padding:0; }
     .brief button { padding:2px }
     .status { overflow-wrap:anywhere }
   </style>
@@ -124,9 +137,27 @@
   $('.tray').setAttribute('aria-label', t('设计模式', 'Design mode'));
   $('.close').textContent = t('关闭', 'Close');
   $('.copy').title = $('.note-copy').title = t('复制指令', 'Copy instruction');
-  $('.note-copy').textContent = t('复制', 'Copy');
-  $('.quick-retain').textContent = t('保留', 'Keep');
+  // Mirror the compact Happiest note toolbar inside the isolated shadow root.
+  const glyphs = {
+    pick: '<circle cx="12" cy="12" r="9"/><path d="M2 12h5m10 0h5M12 2v5m0 10v5"/>',
+    overview: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/>',
+    retain: '<path d="M5 21V4q0-1 1-1h12q1 0 1 1v17l-7-4z"/>',
+    copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4q0-2-2-2H4Q2 2 2 4v9q0 2 2 2h1"/>',
+    close: '<path d="M6 6l12 12M6 18L18 6"/>',
+    up: '<path d="M6 15l6-6 6 6"/>',
+  };
+  function icon(button, name, label) {
+    button.classList.add('icon');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    if (button.dataset.glyph === name) return;
+    button.dataset.glyph = name;
+    button.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + glyphs[name] + '</svg>';
+  }
+  icon($('.copy'), 'copy', $('.copy').title);
+  icon($('.note-copy'), 'copy', $('.note-copy').title);
   $('.quick-retain').title = t('发送后保留以对比', 'Keep after sending');
+  icon($('.quick-retain'), 'retain', $('.quick-retain').title);
   $('.quick-retain').onclick = () => { $('.retain').click(); };
   $('.retain').onchange = () => $('.quick-retain').setAttribute('aria-pressed', String($('.retain').checked));
   $('.keep').textContent = t('保留批注', 'Keep notes');
@@ -269,15 +300,13 @@
     const folded = tray.classList.contains('folded');
     $('.quick-retain').setAttribute('aria-pressed', String($('.retain').checked));
     $('.quick-retain').disabled = $('.retain').disabled = busy;
-    $('.copy').textContent = folded ? t('复制', 'Copy') : $('.copy').title;
-    $('.fold').textContent = folded ? t('总览', 'Notes') : '⌃';
-    $('.close').textContent = folded ? '×' : t('关闭', 'Close');
-    $('.close').setAttribute('aria-label', t('关闭设计模式', 'Close design mode'));
+    icon($('.fold'), folded ? 'overview' : 'up', folded ? t('批注总览', 'Overview') : t('收起', 'Collapse'));
+    icon($('.close'), 'close', t('关闭设计模式', 'Close design mode'));
     $('.compare').hidden = !(selected ?? items[0])?.shot;
     brief.disabled = busy || (!brief.value && items.length + references.length >= 20);
     renderReferences();
     pickButton.disabled = note.disabled = $('.note-delete').disabled = $('.close').disabled = busy;
-    pickButton.textContent = picking ? t('选择中', 'Picking') : folded ? t('选择', 'Pick') : t('选择元素', 'Pick element');
+    icon(pickButton, 'pick', picking ? t('选择中', 'Picking') : t('选择元素', 'Pick element'));
     pickButton.setAttribute('aria-pressed', String(picking));
     $('header strong').textContent = t('批注', 'Annotations') + (items.length ? ' ' + items.length : '');
     empty.textContent = items.length ? '' : hint;

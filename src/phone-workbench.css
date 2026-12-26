@@ -124,16 +124,18 @@
   --bottom-gap: calc((var(--frame-side) + var(--frame-bottom)) / 2);
   --top-default: calc((var(--panel-radius) + var(--top-gap)) * var(--interface-scale, 1));
   --bottom-default: calc((var(--panel-radius) + var(--bottom-gap)) * var(--interface-scale, 1));
-  --corner-tl: clamp(6px, var(--device-tl, var(--top-default)) / var(--interface-scale, 1) - var(--top-gap), 34px);
-  --corner-tr: clamp(6px, var(--device-tr, var(--top-default)) / var(--interface-scale, 1) - var(--top-gap), 34px);
+  --corner-tr: var(--panel-radius);
   --corner-br: clamp(6px, var(--device-br, var(--bottom-default)) / var(--interface-scale, 1) - var(--bottom-gap), 34px);
   --corner-bl: clamp(6px, var(--device-bl, var(--bottom-default)) / var(--interface-scale, 1) - var(--bottom-gap), 34px);
 }
 .android-client :is(.workspace, .detail-dialog.detail-terminal-overlay) {
-  border-radius: var(--custom-terminal-radius, var(--corner-tl) var(--corner-tr) var(--corner-br) var(--corner-bl));
+  border-radius: var(--custom-terminal-radius, var(--panel-radius) var(--corner-tr) var(--corner-br) var(--corner-bl));
 }
-@media (min-width: 601px) {
-  .android-client.layout-hd { --corner-tl: var(--panel-radius); --corner-bl: var(--panel-radius); }
+@media (orientation: landscape) {
+  .android-client {
+    --corner-tr: clamp(6px, var(--device-tr, var(--top-default)) / var(--interface-scale, 1) - var(--top-gap), 34px);
+    --corner-bl: var(--panel-radius);
+  }
 }
 .mobile-workbench .detail-dialog.detail-terminal-overlay {
   justify-self: stretch;

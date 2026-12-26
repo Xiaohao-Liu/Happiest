@@ -61,10 +61,13 @@ class BridgeTest(unittest.TestCase):
         _, _, member, other = self.groups["A"]
         def edit(kind, revision=0, succeeds=True, **fields):
             return self.app("A", "coordinate", {"kind": kind, "revision": revision, **fields}, succeeds)
+        saved = self.folder("A") / "coordination.json"
+        saved.write_text(json.dumps({"memory": {"tests": "archived"}}))
         self.assertEqual(self.app("A", "read", {})["coordination"]["revision"], 0)
         edit("generate", succeeds=False)
-        edit("memory", memory={"tests": "npm test"})
-        edit("memory", succeeds=False, memory={"goal": "stale"})
+        edit("memory", succeeds=False, memory={"goal": "removed"})
+        edit("workflow", workflow={"mode": "free", "steps": []})
+        edit("workflow", succeeds=False, workflow={"mode": "free", "steps": []})
         flow = {"mode": "sequence", "steps": [{"member": member, "text": "Build"},
                                               {"member": "unknown", "text": "Review", "gate": True}]}
         edit("workflow", 1, False, workflow=flow)
@@ -77,16 +80,14 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(edit("verify", 3, note="checked")["workflow"]["index"], 2)
         self.assertEqual(edit("return", 4)["workflow"]["index"], 1)
         state = self.app("A", "read", {})["coordination"]
-        self.assertEqual(state["memory"]["tests"], "npm test")
+        self.assertNotIn("memory", state)
+        self.assertEqual(json.loads(saved.read_text())["memory"], {"tests": "archived"})
         self.assertEqual(state["marks"], {"todo-123": -2})
         self.assertEqual(state["history"][-2]["note"], "checked")
 
     def test_monitor_lesson_evidence(self):
         validate = runpy.run_path(str(FILES / "tied-monitor.py"))["validate"]
-        lines = ["Avoid reopening every terminal on swipe.", "```", "bad", "```", "password: hidden"]
-        for invalid in (3, 5, 8):
-            data = validate({"lessons": [{"kind": "solution", "line": 1}, {"kind": "decision", "line": invalid}]}, lines)
-            self.assertEqual(data["lessons"], [{"kind": "solution", "line": 1, "text": lines[0]}])
+        self.assertNotIn("lessons", validate({"lessons": [{"kind": "solution", "line": 1}]}, ["A note."]))
 
     def test_upgrade_and_manual_monitor_proposal(self):
         home, _, member, _ = self.groups["A"]
@@ -120,6 +121,51 @@ class BridgeTest(unittest.TestCase):
             name.lower(): {"name": name, "description": f"Public {name}", "role": f"Liaison{name}", "activity": "idle", "grant": source + name}
             for name in destinations
         }})
+
+    def test_approved_cross_machine_files(self):
+        home, group, sender, _ = self.groups["A"]
+        _, target_group, liaison, _ = self.groups["B"]
+        key = json.dumps(["other-machine", liaison])
+        self.sync("B", "A")
+        route = {"name": "A", "liaison": sender, "targets": {"b": {"name": "B", "description": "peer",
+                 "role": "recipient", "activity": "idle", "grant": json.dumps([group, target_group, key, "b"])}}}
+        self.app("A", "bridge_sync", route)
+        cwd = home / "project"
+        cwd.mkdir()
+        (cwd / "demo 图.png").write_bytes(b"\\x00PNG")
+        (cwd / "report.md").write_text("review")
+        (cwd / "bad").symlink_to(home / "project" / "report.md")
+        (cwd / ".env").write_text("private")
+        (cwd / "big").write_bytes(b"x" * (4 * 1024 * 1024 + 1))
+        text = 'Review ./report.md and "demo 图.png". Skip ./bad ./.env ./big ../test'
+        task = self.agent("A", "send", "--to", "@B", "--text", text)["result"]["id"]
+        approved, receipt = self.stage("A", task, text)
+        args = dict(id=task, sender=sender, targetGroup=target_group, targetKey=key, delivery=approved["delivery"],
+                    receipt=receipt, paths=["./report.md", "demo 图.png"], cwd=str(cwd))
+        for invalid in [dict(paths=[p]) for p in ("./bad", "./.env", "../test", "./big", "other.md", "report.md")] + [
+                dict(receipt=str(uuid.uuid4())), dict(targetKey="different"), dict(delivery="changed")]:
+            self.app("A", "bridge_export", {**args, **invalid}, succeeds=False)
+        files = self.app("A", "bridge_export", args)
+        transfer = dict(id=task, files=files, paths=args["paths"], liaison=liaison)
+        self.app("B", "bridge_import", {**transfer, "liaison": sender}, succeeds=False)
+        copies = self.app("B", "bridge_import", transfer)
+        directory = Path(copies[0]).parent
+        self.assertEqual(directory.parent, Path("/tmp"))
+        self.assertTrue(directory.name.startswith("happiest-tied-"))
+        self.addCleanup(directory.rmdir)
+        for copy, path in zip(copies, args["paths"]):
+            self.addCleanup(Path(copy).unlink)
+            self.assertEqual(Path(copy).read_bytes(), (cwd / path).read_bytes())
+            self.assertEqual(Path(copy).stat().st_mode & 0o777, 0o600)
+        self.app("A", "bridge_attach", {**args, "copies": ["bad", "bad"]}, succeeds=False)
+        updated = self.app("A", "bridge_attach", {**args, "copies": copies})
+        self.assertIn(copies[0], updated["delivery"])
+        self.assertIn(copies[1], updated["delivery"])
+        self.assertNotIn("./report.md", updated["delivery"])
+        self.assertEqual(self.app("A", "bridge_sync", route)["pending"][0]["delivery"], updated["delivery"])
+        self.app("A", "bridge_release", dict(id=task, receipt=receipt))
+        self.app("A", "bridge_export", args, succeeds=False)
+        self.assertEqual(self.app("A", "bridge_sync", route)["pending"][0]["text"], text)
 
     def stage(self, name, task, text):
         receipt = str(uuid.uuid4())

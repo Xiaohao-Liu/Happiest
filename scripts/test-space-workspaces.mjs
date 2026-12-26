@@ -39,12 +39,12 @@ await build({bundle:true, stdin:{contents:`import './src/main';import{EditorView
   window.testLinks=async()=>{
     const host=document.createElement('div');host.style='position:fixed;top:0;left:400px;background:black;z-index:99';document.body.append(host);
     const term=new Terminal({cols:70,rows:5});term.open(host);
-    const links=[],keys=[];const binding=bindTerminalLinks(term,v=>links.push(v),true);term.onData(v=>keys.push(v));
+    const links=[],keys=[];const binding=bindTerminalLinks(term,v=>links.push(v),true,()=>true);term.onData(v=>keys.push(v));
     const e=String.fromCharCode(27),cr=String.fromCharCode(13,10);
-    const st=e+String.fromCharCode(92);await new Promise(r=>term.write(e+'[?1000h'+e+'[?1006hhttps://example.test/a'+cr+e+']8;;https://example.test/osc'+st+'open documentation'+e+']8;;'+st+cr+'/tmp/paper.md',r));
+    const st=e+String.fromCharCode(92);await new Promise(r=>term.write(e+'[?1000h'+e+'[?1006hhttps://example.test/a'+cr+e+']8;;https://example.test/osc'+st+'open documentation'+e+']8;;'+st+cr+'/tmp/paper.md'+cr+e+']8;;file:///tmp/example.ts'+st+'example'+e+']8;;'+st,r));
     const screen=host.querySelector('.xterm-screen'),rect=screen.getBoundingClientRect();
     const click=(col,row,metaKey=false)=>{for(const type of ['mousedown','mouseup'])screen.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,clientX:rect.left+(col+.5)*rect.width/70,clientY:rect.top+(row+.5)*rect.height/5,metaKey,button:0,buttons:type==='mousedown'?1:0}));};
-    click(10,0);click(3,1);click(4,2,true);const swallowed=keys.length===0;click(2,4);
+    click(10,0);click(3,1);click(4,2);click(4,2,true);click(1,3);click(1,3,true);const swallowed=keys.length===0;click(2,4);
     binding.dispose();term.dispose();host.remove();return{links,swallowed,ordinaryMouse:keys.length>0};
   };
   window.testEditor=(space)=>EditorView.findFromDOM(document.querySelector('[data-retained-space="'+space+'"] .overleaf-tex .cm-editor'));
@@ -90,12 +90,24 @@ try {
   await cdp('Network.setUserAgentOverride',{platform:'MacIntel',userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   const warmUrl = 'http://127.0.0.1:'+server.address().port+'/index.html?warm';
-  const approvalPage = async () => {
-    await cdp('Page.navigate',{url:warmUrl+'&overview&approval'});
+  const approvalPage = async (extra='') => {
+    await cdp('Page.navigate',{url:warmUrl+'&overview&approval'+extra});
     await wait(()=>read("!!document.querySelector('.tied-approval-entry')"));
     await click('.tied-approval-entry');
     await wait(()=>read("!!document.querySelector('.tied-inbox-row .primary')"));
   };
+  await approvalPage('&relay');
+  await check("document.querySelector('.tied-relay input')?.checked===false", "cross-machine copies need opt-in");
+  await click('.tied-relay input');
+  await screenshot('tied-relay');
+  await read("spaceFixture.failRelay=true");
+  await click('.tied-inbox-row .primary');
+  await wait(()=>read("spaceFixture.calls.some(c=>c.args.operation==='bridge_release')"));
+  await check("!spaceFixture.attempts && !spaceFixture.approval.receipt && !!document.querySelector('.tied-relay input')","relay failure leaves the request and CLI untouched");
+  await read("spaceFixture.failRelay=false");
+  await click('.tied-inbox-row .primary');
+  await wait(()=>read("spaceFixture.finished"));
+  await check("spaceFixture.attempts===2 && spaceFixture.staged.text.endsWith('/tmp/happiest-tied-test/1-demo.png') && spaceFixture.calls.filter(c=>c.args.operation==='bridge_relay').length===2","retry only the guarded paste after a successful relay");
   await approvalPage();
   await click('.tied-inbox-row .tied-message-actions button');
   await read("(()=>{const e=document.querySelector('.tied-message-draft');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'Review edits 中文');e.dispatchEvent(new Event('input',{bubbles:true}))})()");
@@ -129,7 +141,6 @@ try {
   await wait(()=>read("spaceFixture.finished && !document.querySelector('.overview-workspace:not([inert])') && Object.values(spaceFixture.attachments).some(a=>a.sessionId===spaceFixture.ids[3])"));
   await check("spaceFixture.attempts===2 && spaceFixture.calls.filter(c=>c.args.operation==='finish').length===1","overview approval fills once and reveals the recipient");
   console.log('PASS: manual overview review takes precedence over automatic delivery.');
-  const materialWidth = "spaceFixture.calls.filter(c=>c.cmd==='mac_sidebar_material').at(-1)?.args.width";
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?overview&dashboard&resources&meters&language=zh&theme=light'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
   await click('.overview-button');
@@ -179,110 +190,6 @@ try {
   await screenshot('acceptance');
   if(errors.length)throw Error(errors.join('\n'));
   console.log('PASS: decision archiving, editable Monitor draft, verification, script consent, queue and selective design rework.');
-  const memType = async (selector,value) => {
-    await read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{bubbles:true}));})()`);
-    await sleep(60);
-  };
-  await click('.ov-index [data-view=knowledge]');
-  await check("!spaceFixture.calls.some(c=>c.cmd==='hindsight')","disabled does not connect");
-  await click('.memory-config input[type=checkbox]');
-  await click('.memory-config button');
-  await wait(()=>read("!!document.querySelector('.mem-manage-open')"));
-  await click('.mem-manage-open');
-  await wait(()=>read("!!document.querySelector('.memory-add')"));
-  await click('.memory-add summary');
-  const addMemory = async (topic,text) => {
-    await memType('.memory-add input',topic);
-    await memType('.memory-add textarea',text);
-    await click('.memory-add button');
-  };
-  await addMemory("地图范围","默认搜索当前地图区域，保留用户的缩放级别。");
-  await click('.memory-add summary');
-  await check("document.querySelector('.memory-library').textContent.includes('默认搜索当前地图区域')","memory persisted");
-  await screenshot('memory');
-  await click('.memory-add summary');
-  await addMemory("地图范围","只查当前城市。");
-  await click('.memory-add summary');
-  await check("document.querySelector('.mem-row').textContent.includes('将替换')","competing decisions require review");
-  await screenshot('memory-conflict');
-  await coClick('替换并确认');
-  await coClick('全部');
-  await check("document.querySelector('.memory-library').textContent.includes('只查当前城市') && !document.querySelector('.memory-library').textContent.includes('保留用户的缩放级别')","conflict resolved");
-  await click('.ov-index [data-view=board]');
-  await click('.co-tile');
-  await check("document.querySelector('.memory-recall')?.textContent.includes('只查当前城市')","workflow receives recalled memory");
-  await coClick("让 Monitor 制定");
-  await check("spaceFixture.calls.filter(c=>c.args?.operation==='coordinate'&&c.args?.payload?.kind==='generate').at(-1).args.payload.experience.includes('只查当前城市')","new Monitor proposals include selected experiences");
-  await screenshot("memory-flow");
-  if(errors.length)throw Error(errors.join('\n'));
-  console.log("PASS: memory opt-in, collision review, approval and Monitor handoff.");
-  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?rotate'});
-  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
-  await click('.overview-button');
-  await click('.ov-index [data-view=knowledge]');
-  await click('.memory-config input[type=checkbox]');
-  await click('.memory-config button');
-  await wait(()=>read("!!document.querySelector('.mem-manage-open')"));
-  await click('.mem-manage-open');
-  await wait(()=>read("!!document.querySelector('.memory-add')"));
-  await memType('.memory-panel > select','user');
-  await click('.memory-add summary');
-  await addMemory('UI','Prefer native controls');
-  await click('.ov-return');
-  await space('Paper');
-  await click('.session-more');
-  await read("[...document.querySelectorAll('.session-action-menu:popover-open button')].find(e=>e.textContent==='Switch agent').click()");
-  await wait(()=>read("document.querySelector('.session-rotation .memory-recall')?.textContent.includes('Prefer native controls')"));
-  await click('.session-rotation .memory-recall summary');
-  await screenshot('recall-rotation');
-  await read("spaceFixture.readyToPaste=true");
-  await click('.session-rotation .primary');
-  await wait(()=>read("!!spaceFixture.staged && !document.querySelector('.session-rotation')"));
-  await check("spaceFixture.staged.text.includes('Prefer native controls')","rotation includes personal note");
-  await click('button[aria-label="New session"]');
-  await read("[...document.querySelectorAll('dialog[open] button, dialog[open] [role=radio], dialog[open] label')].find(e=>e.textContent.trim()==='New session')?.click()");
-  await wait(()=>read("!!document.querySelector('dialog[open] .memory-recall')"));
-  await screenshot('recall-session');
-  await read("spaceFixture.staged=null");
-  await click('dialog[open] .dialog-actions .primary');
-  await wait(()=>read("!!spaceFixture.staged?.text.includes('Prefer native controls')"));
-  await check("!spaceFixture.staged.text.includes('session ID')","new agent receives just the memory draft");
-  if(errors.length)throw Error(errors.join('\n'));
-  await cdp('Page.navigate',{url:warmUrl+'&overview&memoryHub&language=zh&theme=light'});
-  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
-  await click('.overview-button');
-  await wait(()=>read("document.querySelectorAll('.mem-summary .mem-row').length===1"));
-  await screenshot('memory-home');
-  await click('.mem-summary h3 button');
-  await check("document.querySelectorAll('.mem-hub .mem-row').length===5 && document.querySelector('.ov-index [data-view=knowledge] small')?.textContent==='5'","all pending items match the overview badge");
-  await screenshot('memory-hub');
-  await memType('.mem-tools select','tied-1');
-  await check("document.querySelectorAll('.mem-hub .mem-row').length===2","filter by project");
-  await memType('.mem-tools select:last-child','monitor');
-  await check("document.querySelectorAll('.mem-hub .mem-row').length===1 && document.querySelector('.mem-hub .mem-row').textContent.includes('6 pt')","filter by project and origin");
-  await click('.mem-list-head button');
-  await memType('.mem-tools input','地图');
-  await check("document.querySelectorAll('.mem-hub .mem-row').length===1","search suggestion text");
-  await click('.mem-list-head button');
-  await click('.mem-batch');
-  await click('.mem-bulk input');
-  await check("document.querySelector('.mem-bulk .mem-confirm').disabled","bulk approval refuses a conflict");
-  await click('.mem-skip');
-  await screenshot('memory-batch');
-  await click('.mem-bulk .mem-confirm');
-  await check("document.querySelectorAll('.mem-hub .mem-row').length===1 && document.querySelector('.mem-conflict').textContent.includes('12 pt')","bulk approval leaves the conflicting decision visible");
-  await click('.mem-row .mem-confirm');
-  await check("!document.querySelector('.ov-index [data-view=knowledge] small') && !!document.querySelector('.mem-empty')","all pending suggestions resolved");
-  await click('.mem-metrics [data-tab=active]');
-  await check("document.querySelectorAll('.mem-hub .mem-row').length===7","remaining active entries across projects");
-  await click('.mem-options');
-  await screenshot('memory-settings');
-  await click('.mem-back');
-  await click('.ov-index [data-filter=default]');
-  await check("[...document.querySelectorAll('.mem-row')].every(row=>!row.textContent.includes('论文修订'))","space filter hides other projects");
-  await click('.ov-index [data-filter=default]');
-  if(errors.length)throw Error(errors.join('\n'));
-  console.log('PASS: all-project memory search, filters, safe batch and individual conflict resolution.');
   // Cross-space overview and explicit plan delivery.
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?overview&dashboard&resources&meters&language=zh&theme=light'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
@@ -531,20 +438,17 @@ try {
   await read("document.querySelector('.sidebar-scroll').style.removeProperty('max-height')");
   await check("document.querySelector('.session-cloud-background') && !document.querySelector('.session-cloud-background canvas')", 'empty workspace defaults to a static background');
   await cdp('Emulation.setDeviceMetricsOverride',{width:680,height:900,deviceScaleFactor:1,mobile:false});
-  await wait(()=>read(materialWidth+"===0 && !document.documentElement.hasAttribute('data-vibrant')"));
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
-  await wait(()=>read(materialWidth+"===252 && document.documentElement.hasAttribute('data-vibrant')"));
   await open();
   await wait(()=>read("!!document.querySelector('.terminal-pane[data-link=live]')"));
-  await wait(()=>read(materialWidth+"===252 && document.documentElement.hasAttribute('data-vibrant')"));
   await check(`document.querySelector('.sidebar').getAnimations({subtree:true}).every(a=>a.effect.getTiming().iterations!==Infinity)`,
     'six running sessions do not keep the compositor drawing indefinitely');
   await read("spaceFixture.emit('tauri://blur')");
-  await wait(()=>read(materialWidth+"===0 && !document.documentElement.hasAttribute('data-vibrant')"));
   await read("spaceFixture.emit('tauri://focus')");
-  await wait(()=>read(materialWidth+"===252 && document.documentElement.hasAttribute('data-vibrant')"));
   const materialCalls = "spaceFixture.calls.filter(c=>c.cmd==='mac_sidebar_material').length";
   const beforeOutput = await read(materialCalls);
+  await check("!document.documentElement.hasAttribute('data-vibrant') && !document.querySelector('.mem-hub,[data-view=knowledge]') && !spaceFixture.calls.some(c=>c.cmd==='hindsight')", "no blur or memory plugin");
+  if (beforeOutput) throw Error("Unexpected native sidebar material");
   await read(`(() => {
     const output = Object.values(spaceFixture.attachments)[0].events;
     const saved = Uint8Array.fromBase64;
@@ -784,7 +688,6 @@ try {
     }
   }
   await wait(()=>read("!!document.querySelector('.sidebar.is-rail')"));
-  await wait(()=>read(materialWidth+"===108"));
   await check("document.querySelector('.sidebar').offsetWidth===108 && document.querySelector('.brand .rail-toggle').getBoundingClientRect().top>=62 && document.querySelector('.space-picker').getBoundingClientRect().right<108", 'narrow sidebar reserves space for native window controls');
   await check("document.querySelector('.workspace .panel-resize-left').getAttribute('aria-valuemin')==='108'", 'rail minimum matches the native inset');
   await screenshot('native-rail');
@@ -839,19 +742,10 @@ try {
   await cdp('Input.insertText', {text:'Focus mode'});
   await command('Enter','Enter',0);
   await check("!!document.querySelector('.app.focus-mode') && document.querySelector('.sidebar').getClientRects().length===0", 'focus mode hides the sidebar');
-  await wait(()=>read(materialWidth+"===0"));
   await check("firstScreen.getBoundingClientRect().top >= 44", 'focused terminal leaves room below the native controls');
   await screenshot('desktop-focus');
   await command('Escape','Escape',0);
   await check("!document.querySelector('.app.focus-mode') && firstScreen.isConnected", 'exit focus without losing the terminal');
-  await wait(()=>read(materialWidth+"===252"));
-  for (const [label, width] of [['Solid', 0], ['Translucent', 252]]) {
-    await command('Comma',',');
-    await wait(()=>read("!!document.querySelector('.desktop-palette input')"));
-    await cdp('Input.insertText',{text:label});
-    await command('Enter','Enter',0);
-    await wait(()=>read(materialWidth+'==='+width+" && document.documentElement.hasAttribute('data-vibrant')==="+Boolean(width)));
-  }
   await command('Comma',',');
   await wait(()=>read("!!document.querySelector('.desktop-palette input')"));
   await cdp('Input.insertText',{text:'Compact'});
@@ -1055,7 +949,6 @@ try {
   const checkSidebarCollapse=async(label)=>{
     const width=await read("alphaDom.closest('.workspace').getBoundingClientRect().width");
     await click('button[aria-label="Hide sidebar"]');
-    await wait(()=>read(materialWidth+"===0"));
     await check(`document.querySelector('.app').classList.contains('sidebar-hidden')&&alphaDom.closest('.workspace').getBoundingClientRect().width>${width}&&alphaDom.querySelector('.xterm-screen').getBoundingClientRect().width>100`,label+': terminal expands into the freed column');
     await check("document.querySelector('[data-retained-space=default] .xterm')===alphaDom&&!!spaceFixture.attachments[alphaAttachment]",label+': terminal DOM and attachment are retained');
     const marker=label.startsWith('single')?'single pane resize output':'split pane resize output';
@@ -1076,6 +969,12 @@ try {
     const [left,terminal,right]=getComputedStyle(app).gridTemplateColumns.split(' ').map(parseFloat);
     const available=app.clientWidth-left;
     const grip=app.querySelector('.retained-space-view:not([hidden]) .panel-resize-right');
+    if (grip) {
+      const rect=grip.getBoundingClientRect();
+      const end=grip.parentElement.querySelector('.workspace').getBoundingClientRect().right;
+      const dock=[...app.querySelectorAll('.detail-docked')].find(e=>e.getClientRects().length);
+      if(dock && Math.abs(rect.left+rect.right-end-dock.getBoundingClientRect().left)>1) return false;
+    }
     return Math.abs(terminal+right-available)<1 && Math.abs(right-available*${fraction})<1 &&
       (!grip || (Math.abs(+grip.ariaValueMin-available/3)<1 && Math.abs(+grip.ariaValueMax-available*2/3)<1 &&
         Math.abs(+grip.ariaValueNow-right)<1));
@@ -1090,7 +989,7 @@ try {
     await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,x:end,button:'left',clickCount:1});
     await wait(()=>read(splitFits(fraction)));
   };
-  const rightKey = key => read(`alphaDom.closest('.workspace').querySelector('.panel-resize-right')
+  const rightKey = key => read(`alphaDom.closest('.retained-space-view').querySelector('.panel-resize-right')
     .dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',bubbles:true}))`);
   await splitAt('.panel-resize-right',12,2/3);
   await screenshot('right-two-thirds');
@@ -1104,13 +1003,12 @@ try {
   await wait(()=>read(splitFits(1/3)));
   await screenshot('right-one-third');
   await rightKey('ArrowLeft');
-  await wait(()=>read("(()=>{const grip=alphaDom.closest('.workspace').querySelector('.panel-resize-right');return grip.ariaValueNow-grip.ariaValueMin===16})()"));
+  await wait(()=>read("(()=>{const grip=alphaDom.closest('.retained-space-view').querySelector('.panel-resize-right');return grip.ariaValueNow-grip.ariaValueMin===16})()"));
   await rightKey('ArrowRight');
   await wait(()=>read(splitFits(1/3)));
   await rightKey('Home');
   await checkSidebarCollapse('split terminal with docked details');
   await click('button[aria-label="Hide sidebar"]');
-  await wait(()=>read(materialWidth+"===0"));
   await splitAt('.panel-resize-right',12,2/3);
   await splitAt('.panel-resize-right',1260,1/3);
   await rightKey('Home');
@@ -1458,7 +1356,7 @@ try {
   const linkResult=await cdp('Runtime.evaluate',{expression:'testLinks()',returnByValue:true,awaitPromise:true});
   if(linkResult.exceptionDetails)throw Error(linkResult.exceptionDetails.exception?.description);
   const linkCheck=linkResult.result.value;
-  if(!linkCheck.swallowed||!linkCheck.ordinaryMouse||linkCheck.links.join('|')!=='https://example.test/a|https://example.test/osc|/tmp/paper.md')throw Error('Terminal mouse routing: '+JSON.stringify(linkCheck));
+  if(!linkCheck.swallowed||!linkCheck.ordinaryMouse||linkCheck.links.join('|')!=='https://example.test/a|https://example.test/osc|/tmp/paper.md|file:///tmp/example.ts')throw Error('Terminal mouse routing: '+JSON.stringify(linkCheck));
   await read("[...document.querySelectorAll('.session-more')].find(e=>e.getClientRects().length&&e.getAttribute('aria-label').endsWith('Paper CLI')).click()");
   await read("[...document.querySelectorAll('.session-action-menu:popover-open button')].find(e=>e.textContent.trim()==='Archive session').click()");
   await click('dialog[open] button[type=submit]');
@@ -1648,6 +1546,28 @@ try {
   }
   await cdp('Network.setUserAgentOverride',{platform:'Linux armv8l',userAgent:'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
+  await cdp('Page.navigate',{url:warmUrl+'&layout=phone&studio&mirror&rounded'});
+  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+  await open();
+  const scaledMirror = "!!document.querySelector('.terminal-mirror .terminal[data-mirror-scale]')";
+  await wait(()=>read(scaledMirror));
+  // Wait for attachment and renderer initialization, then verify the whole
+  // 132-column mirror fits even at a fractional device scale.
+  const mirrorFits = `(() => {
+    const grid=[...document.querySelectorAll('.terminal-mirror .xterm-screen')].find(e=>e.clientWidth);
+    return grid && grid.getBoundingClientRect().right<=grid.closest('.terminal-area > .terminal').getBoundingClientRect().right
+      && Object.values(spaceFixture.attachments).some(a=>a.readOnly && a.cols===132);
+  })()`;
+  await wait(()=>read(mirrorFits));
+  await cdp('Emulation.setDeviceMetricsOverride',{width:357,height:780,deviceScaleFactor:2.625,mobile:true});
+  await wait(()=>read(mirrorFits));
+  await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
+  await wait(()=>read(mirrorFits));
+  await screenshot('android-mirror-fit');
+  await click('.terminal-readonly-notice button');
+  await check("!("+scaledMirror+")", "original-size mirror remains available");
+  await click('.terminal-readonly-notice button');
+  await wait(()=>read(scaledMirror));
   await cdp('Page.navigate',{url:warmUrl+'&overview&approval&layout=phone&studio'});
   await wait(()=>read("!!document.querySelector('.tied-approval-entry')"));
   await click('.tied-approval-entry');
@@ -1656,19 +1576,6 @@ try {
   await wait(()=>read("spaceFixture.finished"));
   await check("spaceFixture.attempts===2 && spaceFixture.calls.filter(c=>c.cmd==='terminal_stage_tied').length===2 && !spaceFixture.calls.some(c=>c.cmd==='terminal_auto_tied')","phone uses its own attached terminal and retries refusal");
   console.log("PASS: phone Tied approval retries on the original attachment.");
-  await cdp('Page.navigate',{url:warmUrl+'&overview&memoryHub&layout=phone&studio&language=zh'});
-  await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
-  await click('.overview-button');
-  await click('.ov-tabs [data-view=knowledge]');
-  await wait(()=>read("document.querySelectorAll('.mem-hub .mem-row').length===5"));
-  await screenshot('memory-hub-phone');
-  await click('.mem-batch');
-  await click('.mem-bulk input');
-  await screenshot('memory-batch-phone');
-  await check("document.querySelector('.mem-hub').scrollWidth<=document.querySelector('.mem-hub').clientWidth+1","mobile memory hub fits");
-  await click('.mem-batch');
-  await click('.mem-row .mem-confirm');
-  await check("document.querySelectorAll('.mem-hub .mem-row').length===4","phone can confirm a suggestion inline");
   // Android appearance is local to this device. Exercise settings and persistence across layouts.
   const tiedPhone=warmUrl+'&overview&pairedOverview&layout=phone&studio&meters&language=zh&rounded';
   await cdp('Page.navigate',{url:tiedPhone});
@@ -1700,7 +1607,7 @@ try {
   await changeRadius(22);
   await screenshot('android-appearance');
   await appearanceChoice('自动');
-  await check(panelRadius+"==='16px 19px 27px 18px'","automatic mode restores physical insets");
+  await check(panelRadius+"==='12px 12px 27px 18px'","automatic mode restores physical insets");
   await appearanceChoice('自定义');
   await check(panelRadius+"==='22px'","manual mode remembers its last radius");
   await closeGeneral();
@@ -1742,20 +1649,6 @@ try {
   await click('.overview-button');
   await wait(()=>read("document.querySelectorAll('.ov-project').length===4 && !!document.querySelector('.ov-alert .ov-plan') && !!document.querySelector('.ov-finished')"));
   await screenshot('zh-phone');
-  await click('.ov-tabs [data-view=knowledge]');
-  await click('.memory-config input[type=checkbox]');
-  await click('.memory-config label:nth-of-type(4) input');
-  await screenshot("memory-phone-settings");
-  await click('.memory-config label:nth-of-type(4) input');
-  await click('.memory-config button');
-  await wait(()=>read("!!document.querySelector('.mem-manage-open')"));
-  await click('.mem-manage-open');
-  await wait(()=>read("!!document.querySelector('.memory-add')"));
-  await click('.memory-add summary');
-  await addMemory("Android","终端圆角需要按设备边缘距离计算。");
-  await click('.memory-add summary');
-  await check("document.querySelector('.memory-panel').scrollWidth<=document.querySelector('.memory-panel').clientWidth+1","mobile memory fits");
-  await screenshot("memory-phone");
   if(errors.length)throw Error(errors.join('\n'));
   await click('.ov-tabs [data-view=board]');
   await screenshot('workflow-phone');
@@ -1814,7 +1707,7 @@ try {
   await wait(()=>read("document.querySelectorAll('.space-strip .quota-bar:not([data-unknown])').length===6"));
   const barColor = "spaceFixture.calls.filter(c=>c.cmd==='android_system_bars').at(-1)?.args.background";
   await wait(()=>read(barColor+"===0x242425"));
-  await check("getComputedStyle(document.querySelector('.workspace')).borderRadius==='16px 19px 27px 18px'",'Android applies four independent corner radii');
+  await check("getComputedStyle(document.querySelector('.workspace')).borderRadius==='12px 12px 27px 18px'",'Android follows only the bottom corners in portrait');
   await click('.space-quota-button[data-agent=antigravity]');
   await check(`(() => {
     const button=document.querySelector('.space-quota-button[data-agent=antigravity]');
@@ -1835,11 +1728,22 @@ try {
   await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
   await open();
   await wait(()=>read("!!document.querySelector('.show-terminal .terminal-key-list button:nth-child(3):enabled')"));
+  const gridFits = `(() => {
+    const grid=[...document.querySelectorAll('.terminal-area.has-session:not(.terminal-mirror) .xterm-screen')].find(e=>e.clientWidth);
+    if (!grid) return false;
+    const r=grid.getBoundingClientRect(), host=grid.closest('.terminal-area > .terminal').getBoundingClientRect();
+    return r.width>100 && r.left>=host.left-0.5 && r.right<=host.right+0.5;
+  })()`;
+  await wait(()=>read(gridFits));
   await screenshot('android-rounded');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:353,height:775,deviceScaleFactor:2.625,mobile:true});
+  await wait(()=>read(gridFits));
+  await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
+  await wait(()=>read(gridFits));
   await read("spaceFixture.corners=[];window.dispatchEvent(new Event('resize'))");
   await wait(()=>read("getComputedStyle(document.querySelector('.workspace')).borderRadius==='12px'"));
   await read("spaceFixture.corners=[32,36,0,0];window.dispatchEvent(new Event('resize'))");
-  await wait(()=>read("getComputedStyle(document.querySelector('.workspace')).borderRadius==='16px 19px 12px 12px'"));
+  await wait(()=>read("getComputedStyle(document.querySelector('.workspace')).borderRadius==='12px'"));
   await click('.terminal-more');
   await check("document.querySelectorAll('.terminal-menu:popover-open button').length===3", 'terminal actions stay accessible in a single menu');
   await read("document.querySelector(':popover-open').hidePopover()");

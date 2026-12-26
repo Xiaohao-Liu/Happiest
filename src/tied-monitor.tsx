@@ -21,7 +21,6 @@ type Card = { id: string; member: string; text: string; title?: string; col: "to
 type Mainline = { line?: string; summary?: string };
 export type TiedBoard = {
   version: 1 | 2; updatedAt: number;
-  lessons?: { member: string; line: number; turn: string; kind: string; text: string }[];
   monitor: MonitorConfig & { lastRunAt: number; calls: number; errors: number; lastError: string };
   mainline: Mainline; members: Member[]; alerts: Alert[]; cards: Card[];
 };

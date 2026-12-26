@@ -2,26 +2,8 @@ use std::ffi::{c_char, c_void, CString};
 use tokio::sync::oneshot;
 
 extern "C" {
-    fn happiest_sidebar_material(window: *mut c_void, width: u32) -> bool;
     fn happiest_present(window: *mut c_void, json: *const c_char, token: *mut c_void,
         reply: extern "C" fn(*mut c_void, i32));
-}
-
-#[tauri::command]
-pub async fn mac_sidebar_material(webview: tauri::Webview, width: u32) -> Result<bool, String> {
-    if !crate::windows::is_workbench_window(webview.label()) {
-        return Err("Invalid sidebar owner".into());
-    }
-    let (tx, rx) = oneshot::channel();
-    let parent = webview.window();
-    webview.run_on_main_thread(move || {
-        let enabled = parent.ns_window().is_ok_and(|window| {
-            // AppKit accesses the borrowed window synchronously on its main thread.
-            unsafe { happiest_sidebar_material(window, width.min(430)) }
-        });
-        let _ = tx.send(enabled);
-    }).map_err(|e| e.to_string())?;
-    rx.await.map_err(|e| e.to_string())
 }
 
 extern "C" fn result(token: *mut c_void, selected: i32) {

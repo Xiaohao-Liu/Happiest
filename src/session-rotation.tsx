@@ -4,9 +4,6 @@ import { agentAvailable, agentNames, agents, type Agent, type AgentAvailability 
 import type { TiedGroup } from "./tied-sessions";
 import type { MonitorConfig } from "./tied-monitor";
 import { Dialog } from "./dialog";
-import { useExperience } from "./recall";
-import { folder } from "./hindsight";
-import { groupingDirectory } from "./worktrees";
 import { track } from "./work-log";
 import { sessionKey, endpointId, machineName, type Profile, type Session, type SessionListing } from "./machines";
 import { invoke, macTerminal } from "./native";
@@ -70,14 +67,8 @@ async function fillDraft(target: Conversation, text: string, attached: (session:
   throw new Error(t("新会话已创建，输入框暂未就绪。可重试填入，或复制交接内容后打开终端。", "Session created. The prompt is not ready. Retry or copy the handoff and open the terminal."));
 }
 
-export async function fillStartup(target: Conversation, memory: {text:string;record:(name:string)=>void}, attached:(s:Conversation)=>boolean) {
-  if (!memory.text) return;
-  await track(sessionKey(target),memory.text,"Memory",() => fillDraft(target,memory.text,attached));
-  memory.record(target.agent+" · "+target.id);
-}
-
-export function SessionRotation({ memory, source, title, availability, group, list, run, register, open, attached, focus, close, describe }: {
-  memory?: string; source: Conversation; title: string; availability?: AgentAvailability;
+export function SessionRotation({ source, title, availability, group, list, run, register, open, attached, focus, close, describe }: {
+  source: Conversation; title: string; availability?: AgentAvailability;
   list: (machineId: string) => Promise<SessionListing>;
   run: (operation: () => Promise<void>, propagate: boolean) => Promise<void>;
   group?: TiedGroup;
@@ -98,11 +89,7 @@ export function SessionRotation({ memory, source, title, availability, group, li
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { reference, handoff } = sourceReference(source, nativeId);
-  const base = [handoff, note.trim(), memory?.slice(0, Math.max(0, 2396 - handoff.length - note.trim().length))].filter(Boolean).join("\n\n");
-  const experience = useExperience({ group:group?.id, agent:source.id,
-    directory:folder(source.machineId,groupingDirectory(sessionKey(source),source.cwd)),
-    query:[source.agent,agent,title].join(" "), budget:Math.min(1550,2398-base.length) });
-  const text = [base,experience.text].filter(Boolean).join("\n\n");
+  const text = [handoff, note.trim()].filter(Boolean).join("\n\n");
   useEffect(() => {
     if (source.agentSessionId) return;
     let live = true;
@@ -131,7 +118,6 @@ export function SessionRotation({ memory, source, title, availability, group, li
         }
         if (!attached(destination)) await open(destination);
         await track(sessionKey(destination), text.trim(), "Rotation", () => fillDraft(destination!, text.trim(), attached));
-        experience.record(destination.agent+" · "+destination.id);
         const session = destination;
         requestAnimationFrame(() => { if (attached(session)) focus(); });
       }, true);
@@ -166,7 +152,6 @@ export function SessionRotation({ memory, source, title, availability, group, li
           <textarea rows={3} maxLength={Math.max(0, 2398 - handoff.length)} value={note} disabled={busy}
             onChange={event => setNote(event.target.value)} />
         </label>
-        {experience.panel}
         <p className="form-hint">{group ? t("加入原会话的 Tied 组。", "Join the source session’s Tied group.")
           : t("与原会话创建 Tied 组。", "Create a Tied group with the source session.")} {t("新 Agent 将按来源标识读取进度。", "The new agent will use the source reference to read its progress.")}</p>
         {full && <p role="alert" className="form-error">{t("当前 Tied 组已满（24 个成员）。", "This Tied group is full (24 members).")}</p>}

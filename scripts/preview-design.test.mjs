@@ -19,6 +19,33 @@ const script = async (path) => {
   vm.runInContext(await readFile(new URL("../" + path, import.meta.url), "utf8"), context);
   return context;
 };
+test("Dia local HTML design requires file access and leaves agent operations web-only", async () => {
+  let allowed = false;
+  const calls = [];
+  const listener = { addListener() {} };
+  const chrome = {
+    extension: { async isAllowedFileSchemeAccess() { return allowed; } },
+    runtime: { getManifest: () => ({}), onInstalled: listener, onStartup: listener, onMessage: listener,
+      connectNative: () => ({ onMessage: listener, onDisconnect: listener, postMessage() {} }) },
+    alarms: { onAlarm: listener, create() {} }, windows: { onRemoved: listener },
+    tabs: { onRemoved: listener, onUpdated: listener, get: async url => ({ id: 1, url }) },
+    scripting: { executeScript: async args => calls.push(args) },
+  };
+  const background = await readFile("extensions/dia-browser/background.js", "utf8");
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(background.replace(/^import .*;/, ""), context);
+  const file = "file:///Users/me/Demo%20site.html";
+  assert.equal((await context.toggleDesign(file)).error, "allow-file-access");
+  allowed = true;
+  for (const url of ["file://server/a.htm", "file:///app.json", "chrome://settings", "data:text/html,x"]) {
+    assert.equal((await context.toggleDesign(url)).ok, false);
+  }
+  assert.equal((await context.toggleDesign(file)).ok, true);
+  assert.equal((await context.toggleDesign("https://example.org")).ok, true);
+  assert.equal(calls.length, 2);
+  assert.throws(() => context.webUrl(file), /Only http/);
+});
+
 const capture = (await script("extensions/dia-browser/design-capture.js")).happiestDesignCapture;
 const diaTargets = (await script("extensions/dia-browser/design-targets.js")).happiestDesignTargets;
 const targets = await load("src/design-targets.ts");
@@ -121,6 +148,9 @@ test("a preview batch is delivered like a Dia batch and says where it came from"
   assert.equal("uid" in batch.items[0], false);
   const read = design.readDesignBatch({ ...batch, source: "preview" });
   assert.equal(read.source, "preview");
+  const local = url => design.readDesignBatch({ ...batch, page: { url } }).page;
+  assert.equal(local("file:///Users/me/%E8%AE%BE%E8%AE%A1%20demo.html?token=test#x").path, "/Users/me/设计 demo.html");
+  for (const url of ["file://server/private.htm", "file:///a.pdf", "file:///%0A.html"]) assert.equal(local(url).path, undefined);
   assert.equal(design.readDesignBatch(batch).source, "dia", "Dia mailbox batches keep their wording");
   const markdown = design.designMarkdown(read, ["/home/u/.local/share/happiest/design/1/element-1.png"]);
   assert.match(markdown, /网页预览设计模式/);

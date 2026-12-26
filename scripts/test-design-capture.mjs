@@ -32,7 +32,8 @@ try {
   ws.addEventListener('message', (event) => { const message = JSON.parse(event.data); waiting.get(message.id)?.(message); waiting.delete(message.id); });
   const cdp = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; waiting.set(id, (m) => m.error ? reject(Error(m.error.message)) : resolve(m.result)); ws.send(JSON.stringify({ id, method, params })); });
   const read = async (expression) => { const r = await cdp('Runtime.evaluate', { expression, returnByValue: true }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description); return r.result.value; };
-  await cdp('Page.navigate', { url: 'data:text/html;base64,' + Buffer.from(page.replace(/x{200}<\/p>/, 'x'.repeat(200) + '</p>'.repeat(1))).toString('base64') });
+  await writeFile(join(root, 'demo local.html'), page);
+  await cdp('Page.navigate', { url: new URL('file://' + join(root, 'demo local.html')).href });
   for (let i = 0; i < 100 && !(await read('!!document.querySelector("#big")').catch(() => false)); i++) await sleep(50);
   // The user typed into the fields after the page loaded: live values differ from the HTML attributes.
   await read(`document.querySelector('#u').value='typed-secret'; document.querySelector('[name=pw]').value='password-secret'; document.querySelector('textarea').value='typed-notes-secret'; document.querySelector('#big').innerHTML='<p class="row">'+'y'.repeat(300)+'</p>'.repeat(1)+Array.from({length:120},(_, i)=>'<p class="row">row '+i+' '+'z'.repeat(80)+'</p>').join('')`);
@@ -138,7 +139,9 @@ try {
     for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
     await sleep(250);
   };
+  await read("document.querySelector('form').onsubmit=e=>{e.preventDefault();window.submitted=true;}");
   await clickAt('button[type=submit]');
+  assert.equal(await read('!!window.submitted'), false, 'picking a submit button must not submit the local page');
   await clickAt('label');
   assert.equal(await read(`sent.filter((m) => m.type === 'design-save').at(-1)?.items.length`), 1, 'Dia ignores other elements as annotations until rearmed');
   assert.equal(await read(`sent.filter((m) => m.type === 'design-save').at(-1)?.items.every((item) => !item.note)`), true, 'picking adds an empty note');
@@ -192,6 +195,7 @@ try {
   await sleep(200);
   assert.equal(await read("globalThis.happiestDesignPending"), 0, 'confirmed delivery clears the notes');
   const delivered = await read(`sent.filter((m) => m.type === 'design-send').at(-1)`);
+  assert.match(delivered.page.url, /^file:.*demo%20local\.html$/);
   assert.equal(delivered.target, 'k3', 'searching by group and role picks the Tied reviewer');
   assert.equal(delivered.preparedId, 'saved');
   assert.equal(delivered.items, undefined, 'no screenshot reupload');

@@ -3,7 +3,12 @@ import test from "node:test";
 import { build } from "esbuild";
 
 const { outputFiles } = await build({ entryPoints: ["src/tied-bridge-risk.ts"], bundle: true, write: false, format: "esm" });
-const { bridgeRiskParts } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+const { bridgeRiskParts, relayPaths } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+
+test("relay lists distinct file references, including quoted paths, without treating URLs as files", () => {
+  assert.deepEqual(relayPaths('Read "./实验 图.png", src/app.ts:10 /data/paper.md and src/app.ts or https://example.org/a.ts ../other.md'),
+    ["./实验 图.png", "src/app.ts", "/data/paper.md"]);
+});
 
 test("cross-group approval highlights paths, machine addresses and credential-like values", () => {
   const text = "Review /Users/user/实验/result.txt at 192.0.2.10 or build.internal. token=example_secret_123";

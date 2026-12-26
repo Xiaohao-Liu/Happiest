@@ -32,7 +32,7 @@ import { useRestoreSpaceTerminals } from "./space-terminal-restore";
 import { runWorkspaceOperation } from "./workspace-operation";
 import { TerminalPool, terminalStream, type TerminalEvent } from "./terminal-pool";
 import { terminalBytes } from "./terminal-bytes";
-import { fitTerminalPane, sessionDragType, slots, TerminalDeck, TerminalPaneView, useTerminalLayout, useTerminalPanes, type Slot, type TerminalPane } from "./terminal-deck";
+import { fitTerminalPane, MirrorSize, sessionDragType, slots, TerminalDeck, TerminalPaneView, useTerminalLayout, useTerminalPanes, type Slot, type TerminalPane } from "./terminal-deck";
 import { broadcastSharedSync, currentWindowLabel, openNewWorkbenchWindow, PaneTakenOverlay, useMultiWindowBridge, windowStorageKey } from "./multi-window";
 import { createSharedSyncGuard, serializeSharedSpaces, stripActiveSpace, writePerWindowActiveSpace } from "./shared-sync";
 import { TmuxInstallPanel } from "./tmux-install-panel";
@@ -70,8 +70,7 @@ import { SessionTiedFields } from "./session-tied-fields";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
-import { useStartupMemory } from "./recall";
-import { createAgentSession, fillStartup, SessionRotation, type SessionTie } from "./session-rotation";
+import { createAgentSession, SessionRotation, type SessionTie } from "./session-rotation";
 import { SessionAgentChoices } from "./session-agent-choices";
 import { VeryHappyProbe, useVeryHappy } from "./very-happy";
 import { PluginsSettings, TodosIsland } from "./todos";
@@ -85,11 +84,10 @@ import { SpaceQuotas, spaceQuotaTargets } from "./space-quotas";
 import { useSpaceActivity } from "./space-activity";
 import { SidebarActivity } from "./sidebar-activity";
 import { ExperimentBoard, ExperimentToolbar, experimentStagedMessage } from "./experiments";
-import { briefing, type Coordination } from "./coordination";
+import { type Coordination } from "./coordination";
 import { useDeliveryQueue, track, record } from "./work-log";
 import { useExperiments } from "./experiments-controller";
 import { useSidebarReveal } from "./sidebar-reveal";
-import { useSidebarMaterial } from "./sidebar-material";
 import { RailActivityPopover, RailHoverCard, RailSessionTile, RailStatusIcon, type RailCardData, type RailCardState, type RailStatus, type RailTiedInfo } from "./sidebar-rail";
 import { AgentLogo } from "./agent-logo";
 import { agentAvailable, agentNames, agents, type Agent, type AgentAvailability } from "./agents";
@@ -1087,6 +1085,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     mac: nativeChrome, fontSize, theme: terminalThemes[terminalMode],
     clipboard: () => clipboardEnabled.current, webgl: androidClient && isTauri() && anyTerminal && showTerminal,
     dispose: (pane: WorkspacePane) => { terminals.prune((_, owner) => owner === pane); cacheTerminal(pane); saveTemporaryScreen(pane); const attachment = pane.active.current; pane.active.current = null; if (attachment && attachment.id !== liveTemporary.current?.id) void invoke("detach", { attachmentId: attachment.id }).catch(() => {}); const key = attachment?.sessionKey ?? (pane.state.current.selected ? sessionKey(pane.state.current.selected) : undefined); if (key) ownership.release(pane.address, key); },
+    codex: (pane: WorkspacePane) => (pane.state.current.selected?.agent ?? (pane.state.current.temporary && liveTemporary.current?.agent)) === "codex",
     onData: sendKey, browse: browseTerminal, type: typeInTerminal, link: terminalLink,
     bell: (pane: WorkspacePane) => {
       const attachment = pane.active.current;
@@ -1876,8 +1875,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       setConnectedMachine(machine);
       const created = { ...session, machine, machineId };
       await openTerminal(created);
-      if (startup.text) void fillStartup(created, startup, s => focusedPaneRef.current.active.current?.sessionKey === sessionKey(s))
-        .catch(reason => setError(describe(reason)));
     });
   }
 
@@ -2325,7 +2322,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const contextAnchor = contextGroup && contextGroup.members.length < 24 ? activeSessions.find((session) =>
     sessionKey(session) === tieContext && session.machineId === sessionTarget && !session.needsConnection && !unreachable.has(session.machineId)) : undefined;
   const joiningTie = contextAnchor && tieTarget === tieContext ? contextGroup : undefined;
-  const startup = useStartupMemory(sessionForm === "agent" && sessionMode === "new", sessionTarget, cwd, joiningTie?.id, newTieRole, agent);
   const tieAnchor = tieContext !== null && tieTarget === tieContext ? contextAnchor : tieCandidates.find((session) => sessionKey(session) === tieTarget);
   const editedTie = ties.find((group) => group.id === tiedSettingsId);
   const tiedAnchor = editedTie && spaces.assignments[editedTie.members[0]!.key];
@@ -2357,7 +2353,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     } });
   const tiedQueue = tiedApprovalQueue(ties, requestsFor, memberRequests.list);
   const review = useTiedAuto(nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor, tiedInboxes),
-    ({ group, message }) => resolveTiedRequest(group, message, "approve", undefined, true));
+    ({ group, message }) => resolveTiedRequest(group, message, "approve", undefined, [], true));
   const nextTiedRequest = tiedQueue[0];
   const otherTiedInboxes = otherTiedQueues(tiedQueue, tiedSettingsId).map(({ group, count }) => {
     const names = group.members.map(({ key }) => {
@@ -2808,7 +2804,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     setTiedSettingsId(id);
   }
 
-  async function resolveTiedRequest(group: TiedGroup, request: TiedMessage, action: "approve" | "reject" | "copy", editedText?: string, automatic = false) {
+  async function resolveTiedRequest(group: TiedGroup, request: TiedMessage, action: "approve" | "reject" | "copy", editedText?: string, files: string[] = [], automatic = false) {
     if (controlBusy.current || tiedBusy || !requestsFor(group).some(({ id }) => id === request.id)) {
       if (!automatic) setTiedError(uiText("会话正在切换或请求已更新，请稍后重试。", "Session busy or request changed. Please retry."));
       return;
@@ -2871,7 +2867,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         // On Mac use the same guarded tmux path as automatic delivery. Opening a
         // cold Space first can resize the composer while its snapshot is checked.
         const direct = nativeChrome && !paired && !existing?.active.current?.readOnly && !existing?.browsing.current;
-        const available = () => !archivedKey(sharedSpacesRef.current, key) && !sharedSpacesRef.current.sessionRemovals?.includes(key)
+        const available = () => bridge.sameRoute(group.id, request) && !archivedKey(sharedSpacesRef.current, key) && !sharedSpacesRef.current.sessionRemovals?.includes(key)
           && sharedSpacesRef.current.ties?.some(tie => tie.id === (request.bridge?.targetGroup ?? group.id) &&
             tie.members.some(member => member.key === key)) === true;
         let recheck = automatic ? stillEnabled : available;
@@ -2946,6 +2942,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         };
         let outcome: Awaited<ReturnType<typeof stageApproval>>;
         try {
+          if (files.length) {
+            if (automatic || !recheck()) throw new Error(uiText("中转目标已变更。", "Relay target changed."));
+            approved.delivery = await bridge.relayFiles(group.id, request, files, receipt, approved.delivery);
+          }
           outcome = await stageApproval({ automatic, expected: latest, current: recheck,
             paired, refresh: () => refreshMachine(target.machineId),
             paste: () => paste(approved.delivery) });
@@ -3266,7 +3266,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       else openSessionInspector(owner, { path: output.target, request: ++fileLinkRequest.current });
     }),
   });
-  useSidebarMaterial(sidebarPanel, nativeChrome, appearance.look.glass && wideLayout && !sidebarHidden && !desktop.focused);
   const [shortcuts, setShortcuts] = useShortcuts({ ...navigationShortcuts,
     commands: desktop.commands, focusMode: desktop.toggleFocus, appearance: desktop.preferences,
     sessionSearch: () => { if (controlBusy.current) return false; setSearchingSessions(true); },
@@ -4037,8 +4036,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           onCollapseChange={railAllowed ? setSidebarNarrow : undefined}
           onResize={(width) => resizeSidebar("left", width)} />}
         {overleafMode && <OverleafDivider model={overleafWorkspace} axis="pdf" />}
-        {!overleafMode && webPreview && <PanelResize side="right" panel={previewPanel} onResize={(width) => resizeSidebar("right", width)} />}
-        {!overleafMode && !webPreview && docked && <PanelResize key={inspectedSession ? sessionKey(inspectedSession) : undefined} side="right" panel={inspectorPanel} onResize={(width) => resizeSidebar("right", width)} />}
         <header className="terminal-header" data-tauri-drag-region={windowDrag}>
           <div className="terminal-title">
             <button className="icon-button mobile back" aria-label={uiText("返回会话列表", "Back to sessions")} title={uiText("返回", "Back")}
@@ -4147,7 +4144,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           onClearError={() => updateContextFiles(contextKey, (current) => ({ ...current, error: "" }))} />}
 
         {mobileClient && link === "live" && readOnly && currentSession?.windowCols && (
-          <div className="terminal-readonly-notice">{uiText("只读预览 · 横向滑动查看整行，接管后按手机宽度排版", "Read-only preview · Swipe sideways to see the full line. Take control to fit the terminal to your phone.")}</div>
+          <MirrorSize key={sessionKey(currentSession)} pane={focusedPane} />
         )}
         {spaces.active === archiveSpace ? archives.board : <TerminalDeck split={visibleSplit} focus={focusedSlot} ratio={deckLayout.value.ratio}
           onResize={(ratio) => deckLayout.update((layout) => ({ ...layout, ratio }))}
@@ -4206,6 +4203,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           machine={pane.active.current?.machine ? machineName(pane.active.current.machine) : ""} />)}
         {hasTerminal && <MobileKeys writable={canType} type={() => typeInTerminal()} bottom={scrollBottom} send={shortcutKey} />}
       </section>}
+        {!onOverview && !overleafMode && webPreview && <PanelResize side="right" panel={previewPanel} onResize={(width) => resizeSidebar("right", width)} />}
+        {!onOverview && !overleafMode && !webPreview && docked && <PanelResize key={inspectedSession ? sessionKey(inspectedSession) : undefined} side="right" panel={inspectorPanel} onResize={(width) => resizeSidebar("right", width)} />}
       </RetainedSpaceViews>
 
       {filePickerSession && (
@@ -4375,7 +4374,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                         onChange={(event) => sessionMode === "ephemeral" ? setEphemeralCwd(event.target.value) : setCwd(event.target.value)} /></span>
                     </label>
                     {sessionMode === "new" && worktreeDraft.fields}
-                    {sessionMode === "new" && startup.panel}
                     {sessionMode !== "ephemeral" && <label>{uiText("标签", "Tags")}
                       <span className="path-field"><Tag aria-hidden="true" /><input
                         maxLength={500} placeholder={uiText("可选，用逗号分隔多个标签", "Optional, separate tags with commas")}
@@ -4408,7 +4406,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             otherInboxes={otherTiedInboxes} openInbox={(id) => openTiedSettings(id, "inbox")}
             onMemory={(action, payload) => editTiedMemory(editedTie, action, payload)}
             onHosts={(operation, payload) => editTiedHosts(editedTie, operation, payload)}
-            onResolve={(request, action, text) => void resolveTiedRequest(editedTie, request, action, text)} memberRequests={memberRequests.sections(editedTie)}
+            onResolve={(request, action, text, files) => void resolveTiedRequest(editedTie, request, action, text, files)} memberRequests={memberRequests.sections(editedTie)}
             members={editedTie.members.map(({ key }) => {
               const session = sessions.find((item) => sessionKey(item) === key);
               return { key, title: session ? titleOf(session) : spaces.assignments[key]?.session.title || uiText("会话暂不可用", "Session unavailable"), agent: session?.agent ?? spaces.assignments[key]?.session.agent, sessionId: session?.id ?? spaces.assignments[key]?.session.id, tags: [] };
@@ -4440,7 +4438,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         </Dialog>
       )}
 
-      {rotation && <SessionRotation memory={briefing(tiedInboxes[tiedByKey.get(sessionKey(rotation))?.id ?? ""]?.coordination?.memory)} source={rotation} title={memberDisplayName(rotation)} group={tiedByKey.get(sessionKey(rotation))} availability={listings[rotation.machineId]?.agents}
+      {rotation && <SessionRotation source={rotation} title={memberDisplayName(rotation)} group={tiedByKey.get(sessionKey(rotation))} availability={listings[rotation.machineId]?.agents}
         list={listMachineSessions} run={run} describe={describe} close={() => setRotation(undefined)}
         register={(target, tie) => flushSync(() => {
           registerTiedSession(rotation, target, tie, []);

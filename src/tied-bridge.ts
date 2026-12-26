@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { tiedProgress } from "./agent-completions";
 import { endpointId, type Profile, type Session, type SessionListing } from "./machines";
+import { uiText } from "./ui-language";
 import { invoke } from "./native";
 import { tiedExchange, type TiedBridgeOperation, type TiedMessage } from "./tied-exchange";
 import { validBridgeName, type TiedGroup } from "./tied-sessions";
@@ -79,6 +80,30 @@ export function useTiedBridge({ groups, assignments, connected, profiles, listin
     if (!id || !machine) throw new Error("The source machine is offline.");
     return tiedExchange<T>(machine, id, group, operation, payload);
   }
+  function sameRoute(group: string, request: TiedMessage) {
+    const route = request.bridge;
+    if (!route) return true;
+    const { groups } = latest.current;
+    const source = groups.find(item => item.id === group);
+    const target = groups.find(item => item.id === route.targetGroup);
+    return !!source?.external?.targets.includes(route.targetGroup) &&
+      !!target && bridgePeer(target)?.liaison === route.targetKey;
+  }
+
+  async function relayFiles(group: string, request: TiedMessage, paths: string[], receipt: string, delivery: string) {
+    const route = request.bridge;
+    if (!route?.relayKey || lookupKey(route.relayKey) !== route.targetKey || !sameRoute(group, request)) {
+      throw new Error(uiText("中转目标已变更。", "Relay target changed."));
+    }
+    const result = await action<{ delivery: string }>(group, "bridge_relay", {
+      id: request.id, receipt, sender: request.sender, paths, delivery, targetKey: route.relayKey, targetGroup: route.targetGroup,
+    });
+    if (!result?.delivery || typeof result.delivery !== "string" || result.delivery === delivery) {
+      throw new Error(uiText("中转未确认。", "Relay unconfirmed."));
+    }
+    return result.delivery;
+  }
+
   const pending = (group: TiedGroup) => (snapshot.pending[group.id] ?? []).flatMap((request) => {
     const bridge = request.bridge;
     if (!bridge) return [];
@@ -87,7 +112,7 @@ export function useTiedBridge({ groups, assignments, connected, profiles, listin
     return destination && group.external?.targets.includes(destination.id) && bridgePeer(destination)?.liaison === targetKey
       ? [{ ...request, bridge: { ...bridge, targetKey, blocked: macOffline || bridge.blocked, macOffline } }] : [];
   });
-  return { pending, counts: snapshot.counts, replace, action };
+  return { pending, counts: snapshot.counts, replace, action, relayFiles, sameRoute };
 }
 
 async function reconcile({ groups, assignments, connected, listings, snapshot }: {
@@ -144,6 +169,7 @@ async function reconcile({ groups, assignments, connected, listings, snapshot }:
       const { id, sender, text, createdAt, receipt, delivery, chain } = request;
       return [{ id, sender, text, createdAt, receipt, delivery, target: target.id,
         bridge: { sourceGroup: group.id, targetGroup: link.peer.id, targetKey: link.peer.liaison, chain,
+          relayKey: source.machineId !== target.machineId ? link.peer.liaison : undefined,
           blocked: !link.online || !link.recipient || link.recipient.exited } }];
     });
     output.counts[group.id] = { sent: reply.history.length, completed: reply.history.filter(({ completed }) => completed).length, received: reply.received };

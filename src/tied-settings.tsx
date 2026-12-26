@@ -8,7 +8,7 @@ import { TiedGraph } from "./tied-graph";
 import { mergeTiedTags, validBridgeName, type TiedGroup, type TiedRoute } from "./tied-sessions";
 import { tiedBrief, type MemoryOperation, type TiedInbox, type TiedMessage } from "./tied-exchange";
 import { TiedHosts, tiedHostIssues, type HostAction } from "./tied-hosts";
-import { BridgeRisk, emptyExternal, TiedExternalSettings } from "./tied-external";
+import { RelayFiles, BridgeRisk, emptyExternal, TiedExternalSettings } from "./tied-external";
 import type { BridgePeer } from "./tied-bridge";
 import { uiText } from "./ui-language";
 
@@ -36,7 +36,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   pending: TiedMessage[];
   busy: boolean;
   error: string;
-  onResolve: (message: TiedMessage, action: "approve" | "reject" | "copy", editedText?: string) => void;
+  onResolve: (message: TiedMessage, action: "approve" | "reject" | "copy", editedText?: string, files?: string[]) => void;
   initialTab: TiedSettingsTab;
   otherInboxes: { id: string; label: string; title: string; count: number }[];
   openInbox: (id: string) => void;
@@ -47,6 +47,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   /** Spawn and retire requests for the inbox, and who may make them, for the collaboration tab. */
   memberRequests?: { inbox: ReactNode; collaboration: ReactNode; count: number };
 }) {
+  const [relays, selectFiles] = useState<Record<string, string[]>>({});
   const [monitor, setMonitor] = useState<MonitorConfig>();
   const monitorValue = monitor ?? inbox?.monitor ?? initialMonitor(agents, false);
   const memory = inbox?.projectMemory;
@@ -210,7 +211,9 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
             const draft = saved?.original === message.text ? saved : undefined;
             const text = draft?.text ?? message.text;
             const editing = Boolean(draft?.editing);
+            const files = relays[message.id] ?? [];
             function updateDraft(text: string, editing: boolean) {
+              selectFiles(current => ({ ...current, [message.id]: [] }));
               setMessageDrafts((current) => ({ ...current, [message.id]: { original: message.text, text, editing } }));
             }
             return <article className="tied-inbox-row" key={message.id}>
@@ -220,6 +223,8 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
                     value={text} onChange={(event) => updateDraft(event.target.value, true)} />
                 : !message.bridge && <p className="tied-message-preview">{text}</p>}
               {message.bridge && <BridgeRisk text={text} editing={editing} />}
+              {message.bridge?.relayKey && <RelayFiles text={text} selected={files} busy={busy}
+                change={next => selectFiles(current => ({ ...current, [message.id]: next }))} />}
               {message.bridge?.blocked && <p className="settings-note">{message.bridge.macOffline ? uiText("Mac 离线，任务仍留在发送组。", "The Mac is offline. The task stays with its sending group.")
                 : uiText("对接人的机器离线或会话已退出。", "The liaison’s machine is offline or their session has exited.")}</p>}
               <div className="tied-message-actions">
@@ -229,7 +234,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
                 </> : <button type="button" className="compact" onClick={() => updateDraft(text, true)}><Pencil aria-hidden="true" />{uiText("编辑", "Edit")}</button>}
                 <button type="button" className="compact" onClick={() => onResolve(message, "reject")}>{uiText("拒绝", "Reject")}</button>
                 <button type="button" className="primary compact" disabled={!text.trim() || message.bridge?.blocked}
-                  onClick={() => onResolve(message, "approve", text === message.text ? undefined : text)}>{uiText("批准并填入终端", "Approve and fill terminal")}</button>
+                  onClick={() => onResolve(message, "approve", text === message.text ? undefined : text, files)}>{uiText("批准并填入终端", "Approve and fill terminal")}</button>
               </div>
             </article>;
           })}

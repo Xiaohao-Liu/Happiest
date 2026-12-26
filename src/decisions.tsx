@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { BridgeRisk } from "./tied-external";
+import { BridgeRisk, RelayFiles } from "./tied-external";
 import { Composer } from "./dispatch";
 import { decisionKey, fingerprint, snooze, type Controls } from "./coordination";
 import type { OverviewGroup, OverviewMember, OverviewSource } from "./overview-data";
@@ -22,6 +22,7 @@ export function markOf(item: Decision, source: OverviewSource, local: ReturnType
 }
 function Approval({ project, message, controls }: { project: OverviewGroup; message: TiedMessage; controls: Controls }) {
   const [text, set] = useState(message.text);
+  const [files, select] = useState<string[]>([]);
   // Keep auto-fill from picking up the original while the user edits a draft.
   const reviewing = controls.reviewing;
   useLayoutEffect(() => {
@@ -31,11 +32,12 @@ function Approval({ project, message, controls }: { project: OverviewGroup; mess
   const name = (id: string) => project.members.find(m => m.session.id === id)?.role || id;
   return <article>
     <small>{name(message.sender)} → {name(message.target)}</small>
-    <textarea disabled={controls.busy} value={text} rows={3} aria-label={t("审批内容", "Review message")} maxLength={message.bridge ? 1200 : undefined} onChange={e => set(e.target.value)} />
+    <textarea disabled={controls.busy} value={text} rows={3} aria-label={t("审批内容", "Review message")} maxLength={message.bridge ? 1200 : undefined} onChange={e => { set(e.target.value); select([]); }} />
     {message.bridge && <BridgeRisk text={text} editing={true} />}
+    {message.bridge?.relayKey && <RelayFiles text={text} selected={files} change={select} busy={controls.busy} />}
     <div className="co-row">
       <button disabled={controls.busy} onClick={() => void controls.resolve(project.group, message, "reject")}>{t("拒绝", "Reject")}</button>
-      <button disabled={controls.busy || !text.trim() || message.bridge?.blocked} onClick={() => void controls.resolve(project.group, message, "approve", text === message.text ? undefined : text)}>
+      <button disabled={controls.busy || !text.trim() || message.bridge?.blocked} onClick={() => void controls.resolve(project.group, message, "approve", text === message.text ? undefined : text, files)}>
         {t("批准并填入终端", "Approve and fill terminal")}</button>
     </div>
   </article>;

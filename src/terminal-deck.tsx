@@ -85,12 +85,38 @@ export function fitTerminalPane<S, M>(pane: TerminalPane<S, M>) {
   if (!xterm || !fit || !pane.element.current?.clientWidth || !pane.element.current.clientHeight) return;
   const size = fit.proposeDimensions();
   if (!size) return;
-  const cols = Math.max(size.cols, pane.active.current?.sharedCols ?? 0);
-  if (Number.isFinite(cols) && Number.isFinite(size.rows) && (xterm.cols !== cols || xterm.rows !== size.rows))
-    xterm.resize(cols, size.rows);
+  // Android WebView may round fractional cell widths differently after zoom
+  // or a renderer switch. Use the rendered grid in the same coordinate space.
+  let fitted = size.cols;
+  const host = pane.element.current;
+  const shared = pane.active.current?.sharedCols ?? 0;
+  let rows = size.rows;
+  if (host.closest(".android-client")) {
+    const screen = host.querySelector(".xterm-screen")?.getBoundingClientRect();
+    if (screen?.width && xterm.cols > 0) {
+      const cellWidth = screen.width / xterm.cols / (Number(host.dataset.mirrorScale) || 1);
+      fitted = Math.min(fitted, Math.max(2, Math.floor((host.getBoundingClientRect().width - 1) / cellWidth)));
+    }
+    // Read-only tmux clients must retain the writer's columns. Scale only
+    // the local view, with an explicit original-size mode for reading details.
+    const scale = shared > fitted && !host.hasAttribute("data-actual-size") ? fitted / shared : 1;
+    if (!shared) delete host.dataset.actualSize;
+    if (scale < 1) {
+      host.dataset.mirrorScale = String(scale);
+      host.style.setProperty("--mirror-scale", String(scale));
+      rows = Math.min(300, Math.floor(rows / scale));
+    } else if (host.dataset.mirrorScale) {
+      delete host.dataset.mirrorScale;
+      host.style.removeProperty("--mirror-scale");
+    }
+  }
+  const cols = Math.max(fitted, shared);
+  if (Number.isFinite(cols) && Number.isFinite(rows) && (xterm.cols !== cols || xterm.rows !== rows))
+    xterm.resize(cols, rows);
 }
 
 export type SurfaceOptions<S, M> = {
+  codex: (pane: TerminalPane<S, M>) => boolean;
   mac: boolean; fontSize: number; theme: ITheme; clipboard: () => boolean;
   webgl: boolean; onData: (data: string, pane: TerminalPane<S, M>) => void;
   browse: (pane: TerminalPane<S, M>) => void; type: (pane: TerminalPane<S, M>) => boolean;
@@ -163,7 +189,7 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
       });
       const input = xterm.onData((data) => { if (visibility.current) latest.current.onData(data, pane); });
       const bell = xterm.onBell(() => latest.current.bell(pane));
-      const links = bindTerminalLinks(xterm, (text) => latest.current.link(text, pane), latest.current.mac);
+      const links = bindTerminalLinks(xterm, (text) => latest.current.link(text, pane), latest.current.mac, () => latest.current.codex(pane));
       return () => {
         observer.disconnect(); activity(); size.dispose(); input.dispose(); bell.dispose(); links.dispose();
         clipboard.dispose(); unbindBrowsing(); unbindIme?.(); pane.gestures.current?.dispose();
@@ -209,7 +235,7 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
       if (pane.terminal.current !== xterm) return;
       const renderer = new WebglAddon();
       renderer.onContextLoss(() => renderer.dispose());
-      try { xterm.loadAddon(renderer); } catch { renderer.dispose(); }
+      try { xterm.loadAddon(renderer); fitTerminalPane(pane); } catch { renderer.dispose(); }
     }).catch(() => {});
   }, [options.webgl, pane]);
   useEffect(() => {
@@ -327,5 +353,25 @@ export function TerminalPaneView<S, M>({ pane, visible, split, title, focus, onS
       {children}
       {surfaceOptions && <TerminalSurface pane={pane} options={surfaceOptions} shown={visible} />}
     </div>
+  </div>;
+}
+
+export function MirrorSize<S, M>({ pane }: { pane: TerminalPane<S, M> }) {
+  const [actual, setActual] = useState(false);
+  useLayoutEffect(() => {
+    const host = pane.element.current;
+    if (host?.hasAttribute("data-actual-size")) {
+      delete host.dataset.actualSize;
+      fitTerminalPane(pane);
+    }
+  }, [pane]);
+  return <div className="terminal-readonly-notice">{uiText("只读预览", "Read-only preview")}
+    <button className="compact" onClick={() => {
+      const host = pane.element.current;
+      if (!host) return;
+      host.toggleAttribute("data-actual-size", !actual);
+      setActual(!actual);
+      fitTerminalPane(pane);
+    }}>{actual ? uiText("适应宽度", "Fit width") : uiText("原始大小", "Actual size")}</button>
   </div>;
 }

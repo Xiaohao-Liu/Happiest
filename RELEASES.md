@@ -2,6 +2,15 @@
 
 Newest first. Dev agents add an entry for each packaged version; Git Sync publishes them to GitHub.
 
+## 0.4.6 — 2026-12-26
+
+- Built from 0.4.5 with its original CLI input. Removed sidebar blur and Hindsight, matched workbench surfaces, centered the dock divider and reserved file-link activation for Happiest preview. Existing memory data stays on disk.
+- Tied approvals can relay selected project files to another machine through Happiest. Dia 1.7.1 supports local HTML with file access enabled. Both design views use compact comparison controls.
+- Android fits the writable grid and scales read-only mirrors with an actual-size option. Automatic corners follow the bottom edge in portrait and the right edge in landscape.
+- Passed rules, TypeScript, 71 Node tests, 128 default Rust tests, two isolated tmux integrations, Python Tied and Dia tests, and headless desktop, phone, HD, local HTML and preview flows. One mixed-version tmux test was skipped because it requires two tmux installations. No physical Android or live cross-machine acceptance test.
+- Verified ad-hoc Mac app and extracted ZIP, ARM64 APK version 0.4.6 (4006), package dev.happiest.prototype and v2 signer matching 0.4.5. This build replaces the same-version input experiment and may require manual installation.
+- Artifacts are `dist-mobile/releases/0.4.6/Happiest.app`, `dist-mobile/releases/0.4.6/Happiest-macOS.zip`, `dist-mobile/releases/0.4.6/Happiest-Android-arm64.apk` and `dist-mobile/Happiest-Android-arm64.apk`.
+
 ## 0.4.5 — 2026-12-26 (synced)
 
 - Fixed standalone browser design delivery when a workbench contains child WebViews. Merge session choices across workbenches and route to the selected CLI owner. Keep annotation drafts when moving between windows and show native errors on failure.

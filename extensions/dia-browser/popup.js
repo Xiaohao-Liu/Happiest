@@ -152,7 +152,9 @@ const design = byId('design');
 design.textContent = t('设计模式：选中网页元素，交给会话（⌥⇧D）', 'Design mode: pick elements for a session (⌥⇧D)');
 design.addEventListener('click', () => handle(async () => {
   const reply = await chrome.runtime.sendMessage({ type: 'design-toggle' });
-  if (!reply?.ok) throw new Error(reply?.error === 'Design mode works on http and https pages.' ? t('设计模式只能用于 http 和 https 网页。', reply.error) : reply?.error || '');
+  if (reply?.error === 'allow-file-access') throw new Error(t('请在 Dia 扩展详情中开启「允许访问文件网址」，再打开本地 HTML。', 'Enable “Allow access to file URLs” in Dia extension details, then reopen the local HTML file.'));
+  if (reply?.error === 'unsupported-design-page') throw new Error(t('设计模式支持网页和本地 HTML 文件。', 'Design mode supports web pages and local HTML files.'));
+  if (!reply?.ok) throw new Error(reply?.error || '');
   window.close();
 }));
 search.placeholder = t('搜索标签页', 'Search tabs');
