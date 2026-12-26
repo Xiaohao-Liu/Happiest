@@ -122,7 +122,7 @@ if (!xml.includes("android:allowBackup")) {
 if (!xml.includes("android:roundIcon")) {
   xml = xml.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"');
 }
-for (const permission of ["ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED"]) {
+for (const permission of ["ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED", "POST_NOTIFICATIONS"]) {
   if (!xml.includes("android.permission." + permission)) {
     xml = xml.replace("<application", `<uses-permission android:name="android.permission.${permission}" />\n    <application`);
   }

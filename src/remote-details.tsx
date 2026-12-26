@@ -133,15 +133,15 @@ function formatSize(size: number) {
 }
 
 function formatDate(seconds: number) {
-  return new Date(seconds * 1000).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+  return new Date(seconds * 1000).toLocaleString(uiText("zh-CN", "en"), { dateStyle: "medium", timeStyle: "short" });
 }
 
 function formatUptime(seconds: number) {
   const hours = Math.floor(seconds / 3600);
   const days = Math.floor(hours / 24);
   const minutes = Math.floor(seconds / 60) % 60;
-  if (days) return days + " 天 " + (hours % 24) + " 小时";
-  return (hours ? hours + " 小时 " : "") + minutes + " 分钟";
+  if (days) return uiText(days + " 天 " + (hours % 24) + " 小时", days + "d " + (hours % 24) + "h");
+  return uiText((hours ? hours + " 小时 " : "") + minutes + " 分钟", (hours ? hours + "h " : "") + minutes + "m");
 }
 
 function formatCapacity(used: number | null, total: number | null) {
@@ -212,12 +212,12 @@ function FleetVitals({ machineId, pairedMac }: { machineId: string; pairedMac?: 
   return (
     <div className="fleet-vitals">
       {status.os && <span>{status.os}</span>}
-      {status.cores != null && <span>CPU {status.cores} 核</span>}
+      {status.cores != null && <span>CPU {status.cores}{uiText(" 核", status.cores === 1 ? " core" : " cores")}</span>}
       {status.memoryTotal != null && <span>{uiText("内存", "Memory")} {formatCapacity(status.memoryUsed, status.memoryTotal)}</span>}
-      {status.gpus.length > 0 && !hasNvidia && <span>{status.gpus.length} 块 GPU</span>}
+      {status.gpus.length > 0 && !hasNvidia && <span>{status.gpus.length}{uiText(" 块 GPU", status.gpus.length === 1 ? " GPU" : " GPUs")}</span>}
       {hasNvidia && (
         <span className={mineGpus > 0 ? "fleet-gpu-mine" : undefined}>
-          {uiText(`我占用 ${mineGpus}/${status.gpus.length} 块 GPU`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
+          {uiText(`我占用 ${mineGpus}/${status.gpus.length}{uiText(" 块 GPU", status.gpus.length === 1 ? " GPU" : " GPUs")}`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
         </span>
       )}
     </div>
@@ -303,7 +303,7 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
         <>
           <dl className="machine-metrics">
             <div><dt>{uiText("系统", "System")}</dt><dd>{[status.os, status.arch].filter(Boolean).join(" · ") || "—"}</dd></div>
-            <div><dt>CPU</dt><dd>{status.cores == null ? "—" : status.cores + " 核"}</dd></div>
+            <div><dt>CPU</dt><dd>{status.cores == null ? "—" : status.cores + uiText(" 核", status.cores === 1 ? " core" : " cores")}</dd></div>
             <div><dt>{uiText("1 分钟负载", "1-minute load")}</dt><dd>{status.load ?? "—"}</dd></div>
             <div><dt>{uiText("内存", "Memory")}</dt><dd>{formatCapacity(status.memoryUsed, status.memoryTotal)}</dd></div>
             <div><dt>{uiText("在线", "Online")}</dt><dd>{status.uptime == null ? "—" : formatUptime(status.uptime)}</dd></div>
@@ -311,7 +311,7 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
               <div>
                 <dt>{uiText("GPU 占用", "GPU usage")}</dt>
                 <dd className={mineGpus > 0 ? "gpu-mine-summary" : undefined}>
-                  {uiText(`我占用 ${mineGpus}/${status.gpus.length} 块 GPU`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
+                  {uiText(`我占用 ${mineGpus}/${status.gpus.length}{uiText(" 块 GPU", status.gpus.length === 1 ? " GPU" : " GPUs")}`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
                 </dd>
               </div>
             )}
@@ -332,7 +332,7 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
                     <span>{uiText("利用率", "Utilization")}</span><strong>{gpu.utilization === null ? "—" : gpu.utilization + "%"}</strong>
                   </div>
                   {gpu.utilization !== null
-                    ? <progress max={100} value={gpu.utilization} aria-label={gpu.name + " 利用率"} />
+                    ? <progress max={100} value={gpu.utilization} aria-label={gpu.name + uiText(" 利用率", " utilization")} />
                     : <div className="gpu-track" aria-hidden="true" />}
                   <dl className="gpu-metrics">
                     {gpu.memoryTotal !== null && <div><dt>{uiText("显存", "VRAM")}</dt><dd>{formatCapacity(
@@ -379,7 +379,7 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
             </div>
           )}
           {(status.gpuNote || !status.gpus.length) &&
-            <p className="file-origin">{status.gpuNote ?? "驱动未报告可用 GPU。"}</p>}
+            <p className="file-origin">{status.gpuNote ?? uiText("驱动未报告可用 GPU。", "The driver reported no available GPUs.")}</p>}
         </>
         );
       })()}
@@ -614,7 +614,7 @@ function useFileDownload(machineId: string, root: string | null) {
     setNotice("");
     try {
       const saved = await invoke<boolean>("remote_download", { machineId, path: file.path, root });
-      if (saved) setNotice("已下载 " + file.name);
+      if (saved) setNotice(uiText("已下载 ", "Downloaded ") + file.name);
     } catch (error) {
       setNotice(message(error));
     } finally {
@@ -626,7 +626,7 @@ function useFileDownload(machineId: string, root: string | null) {
     setNotice("");
     try {
       await invoke("remote_open_external", { machineId, path: file.path, root });
-      setNotice("已在外部应用中打开 " + file.name);
+      setNotice(uiText("已在外部应用中打开 ", "Opened externally ") + file.name);
     } catch (error) {
       setNotice(message(error));
     } finally {
@@ -1008,7 +1008,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
                       aria-label={"重命名 " + item.name} title={uiText("重命名", "Rename")} onClick={() => startEditing(item)}><Pencil /></button>
                     <button type="button" className="icon-button file-delete" disabled={changing || !!editor}
                       aria-label={"删除 " + item.name} title={uiText("删除", "Delete")}
-                      onClick={() => void changeFiles({ operation: "delete", path: item.path }, "已删除 " + item.name)}><Trash2 /></button>
+                      onClick={() => void changeFiles({ operation: "delete", path: item.path }, uiText("已删除 ", "Deleted ") + item.name)}><Trash2 /></button>
                   </>}
                 </div>
               )}

@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 18
+# Happiest Tied helper version: 19
 import argparse
 import base64
 import concurrent.futures
@@ -21,8 +21,9 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 18
-BOARD_REVISION = 19
+VERSION = 19
+BOARD_REVISION = 20
+ROOM_REVISION = 1
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
@@ -581,6 +582,7 @@ def prune(root, members, routes):
         if not (root / "messages" / path.name).exists():
             path.unlink(missing_ok=True)
     prune_member_state(root, members)
+    room_call(root, "membership", members, routes)
 
 
 def install_helpers(root, base, payload):
@@ -598,6 +600,8 @@ def install_helpers(root, base, payload):
             atomic_text(path, source)
     if board_upgrade:
         atomic_text(root / "board.py", payload["board"])
+    if payload.get("room") and version(root / "room.py") < ROOM_REVISION:
+        atomic_text(root / "room.py", payload["room"])
     hooks = payload.get("hooks", {})
     for provider, filename in (("claude", "status.py"), ("codex", "session-hook.py")):
         source = hooks.get(provider)
@@ -621,6 +625,22 @@ def install_helpers(root, base, payload):
 @lru_cache(maxsize=4)
 def monitor_module(script):
     return runpy.run_path(str(script))
+
+
+def room_module(root):
+    script = root / "room.py"
+    return monitor_module(script) if script.is_file() and version(script) >= ROOM_REVISION else None
+
+
+def room_call(root, action, *args):
+    """Room helpers that must not break the inbox when the room module is missing or damaged."""
+    module = room_module(root)
+    if module is None:
+        return None
+    try:
+        return module[action](root, *args)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def monitor(root, action, *args):
@@ -685,7 +705,7 @@ def briefing_states(base, members):
     return states, probes
 
 
-def view(root, base, group_id, members, routes, after, briefings=False):
+def view(root, base, group_id, members, routes, after, briefings=False, observed=None):
     messages = []
     size = 0
     cursor = None
@@ -729,6 +749,8 @@ def view(root, base, group_id, members, routes, after, briefings=False):
         result["coordination"] = monitor(root, "coordination")
         result["monitor"] = monitor(root, "settings")
         result["board"] = monitor(root, "public_board", members)
+        room_call(root, "observe", members, routes, observed or {}, result["board"])
+        result["room"] = room_call(root, "summary", members, routes)
     if briefings:
         result["projectMemory"] = monitor(root, "public_memory", members)
         result["briefings"], result["hookProbes"] = briefing_states(base, members)
@@ -750,7 +772,7 @@ def disable_group(root):
     for name in ("bridges.json", "bridge-authority.json", "bridge-history.json", "bridge-received.json",
                  "spawn-policy.json", "spawned.json"):
         (root / name).unlink(missing_ok=True)
-    for name in ("messages", "decisions", "bridge-pending", "requests"):
+    for name in ("messages", "decisions", "bridge-pending", "requests", "room", "room-archive"):
         folder = root / name
         if folder.is_dir():
             shutil.rmtree(folder)
@@ -1104,9 +1126,12 @@ def app(action, group_id, payload):
             print(json.dumps({"initialized": False, "version": installed}))
             return
         board_revision = version(root / "board.py")
-        needs_upgrade = min(installed, context_version) < VERSION or board_revision < BOARD_REVISION
+        room_revision = version(root / "room.py")
+        needs_upgrade = (min(installed, context_version) < VERSION or board_revision < BOARD_REVISION
+                         or room_revision < ROOM_REVISION)
         if action == "read" and needs_upgrade:
-            print(json.dumps({"initialized": True, "version": min(installed, context_version), "boardRevision": board_revision}))
+            print(json.dumps({"initialized": True, "version": min(installed, context_version), "boardRevision": board_revision,
+                              "roomRevision": room_revision}))
             return
         disabled = root / "disabled"
         if action == "ensure" and disabled.exists():
@@ -1180,6 +1205,15 @@ def app(action, group_id, payload):
         routes = read_routes(root)
         if action.startswith("bridge_"):
             print(json.dumps(bridge_app(root, action, payload, members), ensure_ascii=False))
+            return
+        if action.startswith("room_"):
+            module = room_module(root)
+            if needs_upgrade or module is None:
+                raise ValueError("Open Tied settings again to update the Tied helper.")
+            try:
+                print(json.dumps(module["app"](root, members, routes, action, payload), ensure_ascii=False))
+            except module["RoomError"] as error:
+                raise ValueError(error.message)
             return
         if action == "coordinate":
             if needs_upgrade:
@@ -1269,7 +1303,8 @@ def app(action, group_id, payload):
             return
         if action in ("read", "upgrade") and payload.get("observed"):
             monitor(root, "observe", members, payload["observed"])
-        result = view(root, base, group_id, members, routes, payload.get("after", ""), payload.get("briefings", False))
+        result = view(root, base, group_id, members, routes, payload.get("after", ""), payload.get("briefings", False),
+                      payload.get("observed"))
         print(json.dumps({**result, "version": VERSION, "initialized": True}, ensure_ascii=False))
 
 
@@ -1349,6 +1384,9 @@ def agent(root=None, argv=None):
     retire.add_argument("--text", required=True, help="Reason")
     for action in (team, status, send, spawn, retire):
         action.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    module = room_module(root)
+    if module is not None:
+        module["register"](actions, lambda parser: parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS))
     try:
         args = parser.parse_args(argv)
         result, lines = agent_action(root, args)
@@ -1395,6 +1433,17 @@ def member_request(root, members, args):
         [request_id + " · pending"]
 
 
+def room_agent(root, members, routes, args):
+    module = room_module(root)
+    if module is None:
+        raise AgentError("no_room", "This group has no room.", "Use send for approved tasks, or ask the user to open a room.")
+    command = shlex.join(["python3", str(root / "exchange.approval.py"), "--as", args.sender])
+    try:
+        return module["run"](root, members, routes, args, command)
+    except module["RoomError"] as error:
+        raise AgentError(error.code, error.message, error.next_step)
+
+
 def agent_action(root, args):
     with (root.parent / ".membership.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1412,11 +1461,17 @@ def agent_action(root, args):
                        for p in bridge_file(root / "bridges.json", {}).get("targets", {}).values()]
             if bridges:
                 next_step = "Use a recipient ID or @group with status --of or send --to."
+            if room_call(root, "is_open") is True:
+                next_step = "A room is open: run room to see your tasks. send is free discussion along your routes."
             result = {"members": members, "recipients": list(recipients), "routes": routes, "hosts": hosts, "bridges": bridges, "next": next_step}
             lines = [key + (" · " + " ".join(role.split()) if role else "") for key, role in recipients.items()]
             return result, lines + [f"@{p['name']} · {p['role']} · {p['description']}" for p in bridges]
         if args.action in ("spawn", "retire"):
             return member_request(root, members, args)
+        room_open = room_call(root, "is_open") is True
+        if args.action in ("room", "task", "note", "ask") or (
+                args.action == "send" and room_open and not args.to.startswith("@") and not args.forward):
+            return room_agent(root, members, routes, args)
         target = args.of if args.action == "status" else args.to
         if target.startswith("@"):
             return bridge_agent(root, members, args, target)

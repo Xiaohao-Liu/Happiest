@@ -1,5 +1,34 @@
 # Happiest 软件开发文档
 
+## 0.4.9 Monitor 整理连线、Room 界面与概览横滑
+
+- 整理连线：tied-monitor.py 的 coordinate 新增 `routes` 和 `routes_clear`。`routes` 要求 Monitor 已启用、至少两名成员，420 秒内已有进行中的请求时拒绝；它写入 routes-proposal.json（`pending`），用 queue 的 routes_ticket 启动 worker，worker 调 propose_routes，用 safe_model_output 让模型返回 `{"routes":[{"from","to","why"}],"summary","roles"}`。checked_routes 校验 1–64 条连线、成员必须存在、不能自连、去重、DFS 拒绝环路，角色只保留给当前没有角色的成员。结果在锁内且请求仍是最新时写回。coordination() 返回 routesProposal，coordinate 保存前把它从状态里取出，不写进 coordination.json；关闭 Monitor 时删除建议。BOARD_REVISION 升到 20（ssh.rs 与 tied-exchange.py），helper 头版本 20，已有组在下次读取时升级。
+- 前端：src/tied-organize.tsx 把建议里的会话 ID 换成成员 key（丢弃已不在组里的成员并去重），计算新增、断开、保留和角色建议，渲染按钮和建议卡。TiedGraph 新增 `organize` 和 `preview`：只在定向协作时显示整理入口，预览时画建议连线并标出新增，暂停连线编辑。应用建议时更新草稿连线、补空角色，并调用 `routes_clear`，保存仍走原来的 setup。useTiedInboxes 在建议进行中把设置页的刷新从 8 秒改为 2 秒。main.tsx 只在 onMemory 同一行加了 onOrganize，行数不变。
+- Room 界面：新增 src/tied-room-controls.tsx（Avatar、成员选择器 Pick、TaskMark、Segmented、Stepper、Switch），共享的 SelectField 增加 `icon`、`className` 和 `menuWidth`。tied-room-view.tsx、tied-room-open.tsx、RoomPanel 和 tied-room.css 重写，只用主题变量；`.ov-body .co` 下的按钮和输入框样式选择器优先级更高，所以卡片规则统一写成 `:is(.room-panel, .ov-body .co) .room-card ...`。组织图可收起为头像条，状态存在 `happiest.room.compactChart`。
+- 概览横滑：src/trackpad-scroll.ts 的手势发起区域去掉 `.overview-workspace`（0.3.17 加入），只保留 `.sidebar, .archive-dashboard`。触摸横滑本来就只从会话栏和归档页发起。
+- 测试：scripts/test-tied-bridge.py 新增 test_monitor_route_proposal（未启用时拒绝、桩模型返回、重复请求拒绝、去重和理由、角色过滤、routes.json 不变、保存工作流后 routesProposal 不落盘、routes_clear，以及 checked_routes 的环路、自连、未知成员和空列表）；去掉环路检查或把 pop 改成 get 时测试会失败。scripts/test-space-workspaces.mjs 新增 Tied 设置里的整理流程（请求、等待、预览、关闭预览、应用、保存后连线和已有角色），夹具里故意放一条重复连线，去掉前端去重时测试失败；还新增在概览大页面上原生横滑和滚轮横滑都不切换空间，去掉修复时失败。scripts/test-tied-room-ui.mjs 改为新的结构：成员选择器的头像和状态、⌘/Ctrl+回车发送、验收开关、模板卡片、没有原生下拉框、头像条收起和记忆、任务线程里不出现底部输入框。
+
+## 0.4.8 Room 面板与自动提交
+
+- 界面：src/tied-room-panel.tsx 提供 useRoomPanel、RoomButton 和 RoomPanel。面板是 `.detail-docked` 右栏，和会话详情、网页预览互斥，用同一个右栏宽度；手机上用 Dialog 全屏打开。src/tied-room-canvas.tsx 是组织图画布，布局在 src/tied-room-chart.ts（纯函数，借鉴 Paperclip 组织图的 tidy tree 和直角连线，没有复制代码）。src/tied-room-view.tsx 只保留任务线程、动态、输入框和预算设置。工作概览去掉了 Room 视图，openRoom 回到工作区并打开负责人的会话。main.tsx 的「移除机器」对话框移到 session-dialogs.tsx，给面板接入腾出行数，行数上限降到新值。
+- 自动提交：tied_room_wake 不再因为终端有人在看而只填入，去掉了 force 参数。agy_input.rs 的提交路径先读 `#{session_activity} #{session_attached}`：有客户端连着时，要求最近按键的秒数小于当前秒减一，也就是至少安静了一整秒；粘贴后 0.35 秒再读一次，变了就输出 unsent，不按回车。没有客户端时跳过安静检查，但回车前的比对仍然有效，期间有人接入也会让它变化。只读接管照旧拒绝。
+- 调度：useTiedRooms 在 room_answer、room_user、room_open、room_state、room_import 成功后 400 毫秒内跑一次调度，不等 6 秒轮询；被拒绝的成员保留退避。room.py 的任务创建活动带上 member，指派也会点亮连线。
+- 2026-12-26 在 macOS ARM64、tmux 3.8 上用独立 TMUX_TMPDIR 观察：通过 Happiest 的 attach 输入一个键后 60 毫秒内 `session_activity` 已更新为当前秒；新建会话和客户端接入也会更新它；窗格持续输出 3 秒只更新 `window_activity`，`session_activity` 不变。时间只精确到秒：按键发生在某秒的 0.9 时，0.1 秒后的下一秒检查会误判为安静，因此要求差两秒。
+- 测试：Rust 新增 room_wake_yields_to_a_user_typing_in_an_attached_terminal（真实 attach，安静时提交、刚按过键时不写、粘贴期间按键时只留填入），去掉安静检查或回车前比对后这条测试都会失败。scripts/tied-room.test.mjs 新增组织图布局、两列中轴、成环保护、适应窗口和卡片状态优先级测试。scripts/test-tied-room-ui.mjs 改为驱动面板：组织图、节点切换终端、缩放复位、决策卡、任务线程、标签页、开启表单和手机全屏页。scripts/test-space-workspaces.mjs 在真实工作区里检查「等我处理」打开面板、节点切换会话、侧栏和标题栏按钮、切到组外会话时隐藏，以及回答后立即调度。
+
+## 0.4.7 Tied Room
+
+- 机制参考 Paperclip（github.com/paperclipai/paperclip，MIT）：任务领取、合并唤醒、带续跑方式的结构化决策卡、等待守卫、有上限的续跑和任务看门狗。只借鉴机制，没有复制代码，出处写在 src-tauri/src/ssh/tied-room.py 的模块说明里。
+- 机器侧新增 room.py（Room 修订 1），随 exchange 与 context 升到版本 19，由 setup、join 和 upgrade 一起安装；旧组首次读取时按 roomRevision 触发升级。数据在组目录的 room/：room.json、tasks/T-n.json 与 .thread.jsonl、asks/A-n.json、queues.json、pairs.json、discussions/、notes.jsonl、activity.jsonl、watchdog.json，全部在 .membership.lock 下用临时文件加 os.replace 写入。关闭后整目录移到 room-archive/（保留 5 份），解散组时一并删除。
+- Agent 命令挂在原有 CLI 上：room、task new|take|say|set|show、note、ask（含 --withdraw）；Room 开启时 send 变成按成员对计数的讨论，跨组 @ 和 --forward 仍走审批。连线用与 exchange 相同的 permits；反向信息只有完成和阻塞通知。协作说明在 Room 开启时替换审批相关的几行。
+- 唤醒调度只在 Mac：src/tied-room-host.ts 每 6 秒由认领到 tied_room_claim 的窗口对开启的 Room 调用 room_queue，再按 room_wake_begin → tied_room_wake → room_wake_finish/room_wake_release 处理，同一时刻只写一个终端。tied_room_wake 复用 stage_ready_tied 的元数据与校验和检查，粘贴确认后 0.35 秒、且不在复制模式时才发送回车；用户正在查看的终端只填入，只读接管直接拒绝。明确拒绝按 5 秒起指数退避，tmux 没有回执时记为“结果待核实”并提示检查终端。额度低于房间设定比例的成员暂停唤醒。
+- 这是对“回车留给用户”规则的一处有意例外，来自用户确认的方案：唤醒包仅在 CLI 空闲、输入框为空、未被查看且非只读时提交。其余 Tied 投递、设计批注和审批仍只填入。
+- 续跑：提交后记录完成令牌，令牌变化或先运行后空闲即视为一轮结束；该成员此后没有任务、留言、笔记、卡片或讨论时自动续跑，最多两次后标记“连续无进展”。看门狗在全部成员空闲、无排队、根任务未完成且静止 90 秒后按状态指纹运行一次，先做规则核验，Monitor 启用时再让小模型复核；模型输出只接受 ok、wait、reopen、ask 四种结论，其余记入 rejected。
+- 手机：tied_settings 的白名单加入 room_view、room_answer、room_user、room_state，唤醒相关操作只在 Mac。Mac 把待决定的卡片放进工作区快照的 roomAsks；Android 后台拉取后比对 room-notified.json，把新卡写入 room-notify.json，由 WorkspaceSyncJob.kt 发通知。配对后的第一次拉取只记录不推送。Android 13 以上在出现 Room 时请求一次通知权限，清单加入 POST_NOTIFICATIONS。
+- 测试：scripts/test-tied-room.py（22 项，隔离 HOME，模拟 claude CLI 作看门狗模型）覆盖连线、领取冲突、唤醒表与合并、暂停与补发、回执与重复认领、等待守卫、续跑上限与标记清除、看门狗指纹去重与权限、预算暂停、来回上限、六种决策卡状态机、Monitor 补卡、工作流转任务、成员移除、大房间摘要限长和升级。逐项删去对应守卫后相应测试都会失败。scripts/tied-room.test.mjs 覆盖调度候选、退避、额度、模板与任务树。Rust 新增 tied_room 单元测试和两个隔离 tmux 测试：room_wake_submits_only_into_an_empty_idle_composer 和 room_runs_end_to_end_with_fake_members（三名原始模式假成员走完指派、讨论、完成通知、草稿拦截和用户验收）。scripts/test-tied-room-ui.mjs 与 scripts/test-space-workspaces.mjs 检查 Room 页、等我处理、调度退避和手机推送数据。
+- Room 摘要随组读取一起返回，控制在 96 KiB 内（exchange 输出上限 256 KiB）：依次截短活动和白板、去掉已处理卡片、缩短卡片和任务文本，仍超出时只保留前面的待决定卡片并返回 hiddenAsks。列表长度不变，按序号回答依然有效；缩短过的卡片带 short，界面打开时通过 room_view 取全文。
+- 2026-12-26 在 macOS ARM64、tmux 3.8 上用独立 TMUX_TMPDIR 运行以上 tmux 测试，没有向用户会话投递，没有使用新的 CLI 参数。看门狗沿用 Monitor 已记录的 claude -p / codex exec 调用。
+
 ## 0.4.6 工作台和跨机器文件中转
 
 - 以 0.4.5 为基线。移除侧栏原生材质和 Hindsight。已保存的数据留在原处，Monitor 版本 19 停止提炼经验、发布项目笔记或把它们加入提示。Tied 职责仍在使用。
@@ -571,3 +600,11 @@ On Linux, used an isolated tmux socket with the Very Happy 0.2.279 terminal mana
 ### Very Happy RPC throttling and terminal errors — 2026-12-19
 
 On macOS ARM64, the installed Very Happy CLI reports version 0.2.280. Its local `sessionOps` implementation recognizes server RPC limit responses with `rpc_rate_limited` or `rpc_account_rate_limited`, uses `retryAfterMs`, and retries bounded permission calls. Its RPC handler wraps remote exceptions as an encrypted `{ error }` response. Happiest 0.2.151 issued a session-list `rpc-call` every 5 seconds per connected machine and treated a rate-limit response as machine unavailability. It also treated an encrypted `{ error: "terminal-gone" }` response from `open-terminal` as an incompatible terminal. The 0.2.154 workbench tests now exercise the rate-limit path, and the client tests exercise short retry, long cooldown and daemon error propagation. These were isolated fixture checks, without a live relay call.
+
+### Room wake and AGY announcement · 2026-12-27
+
+On macOS ARM64, ran the installed `agy --version` in an isolated PTY: 1.6.4. A read-only capture of the reported blocked session showed the exact Introducing Gemini Helium announcement, its passive “esc to dismiss” line and an empty composer. No input was sent to that live session. The native guard recognizes only this verified notice and empty composer, checks pane identity, modes, screen fingerprint and recent client activity again, then sends one Escape. It returns not-ready; a later scheduling attempt must validate the normal composer before filling/submitting. Other notices, permission prompts, waiting state, drafts and running input are refused.
+
+The real `submit_ready_tied` entry point passed an isolated tmux/C-PTY fixture for notice dismissal then a separate revalidated wake. Disabling only the dismissal branch made the test fail on expected Escape bytes (`[]` versus `[27]`); restoring it passed. The fixture uses a stand-in executable named agy, not a live model. Existing Room wake, recent-key guard and end-to-end fake-member PTY checks passed too. A native wake is bounded at 30 seconds; the frontend waits 45 seconds for its acknowledgement and quarantines ambiguous events instead of replaying them. An unresolved invocation also prevents another wake to that member. Expired server leases are preserved as uncertain history after 120 seconds.
+
+Persistent-notice follow-up: the pane records the last dismissed announcement fingerprint in a pane-local tmux option before Escape. A persistent notice is left for the user after the first attempt. The isolated real-entry regression reproduced three Escape bytes before the guard, then expects exactly one across three scheduling attempts (`/tmp/happiest-room-notice-once-red.log`, `/tmp/happiest-room-notice-once-green.log`). No retry is inferred as successful delivery.

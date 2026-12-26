@@ -1,0 +1,39 @@
+/* Monitor's route suggestion in Tied settings. Theme tokens only. */
+.tied-organize { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 2px 9px 6px; }
+.tied-organize small { flex: 1 1 180px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+button.tied-organize-button { gap: 5px; border-color: color-mix(in srgb, var(--accent) 35%, var(--edge)); color: var(--accent); }
+button.tied-organize-button:hover:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+button.tied-organize-button svg { width: 13px; height: 13px; }
+.tied-organize-error { margin: 0 9px 6px; }
+.tied-organize-card {
+  display: grid; gap: 8px; margin: 2px 6px 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--edge));
+  border-radius: 12px; background: color-mix(in srgb, var(--accent) 6%, var(--dialog));
+}
+.tied-organize-card header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tied-organize-card header > svg { flex: none; width: 14px; height: 14px; color: var(--accent); }
+.tied-organize-card header strong { font-size: 12.5px; }
+.tied-organize-card header > small { color: var(--muted); font-size: 11px; }
+.tied-organize-card label.tied-organize-preview {
+  display: inline-flex; flex: none; align-items: center; gap: 5px; margin-inline-start: auto; color: var(--muted); font-size: 11px; font-weight: 500;
+  white-space: nowrap; cursor: pointer;
+}
+.tied-organize-card .tied-organize-preview input { flex: none; width: auto; min-height: 0; margin: 0; }
+.tied-organize-card p { margin: 0; font-size: 12px; line-height: 1.5; }
+.tied-organize-card ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.tied-organize-card li { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.45; }
+.tied-organize-card li > svg { flex: none; width: 12px; height: 12px; margin-top: 3px; padding: 1px; border-radius: 50%; }
+.tied-organize-card li[data-change=added] > svg { background: var(--online-bg); color: var(--online); }
+.tied-organize-card li[data-change=removed] > svg { background: var(--danger-bg); color: var(--danger); }
+.tied-organize-card li[data-change=role] > svg { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.tied-organize-card li b { font-weight: 600; }
+.tied-organize-card li small { display: block; color: var(--muted); font-size: 11px; }
+.tied-organize-card li[data-change=removed] span { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 50%, transparent); }
+.tied-organize-card li[data-change=removed] small { text-decoration: none; }
+.tied-organize-kept { color: var(--muted); font-size: 11px; }
+.tied-organize-card footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.tied-organize-card footer small { flex: 1 1 160px; color: var(--muted); font-size: 11px; }
+.tied-graph-edge[data-change=added] .tied-graph-edge-line { stroke: var(--online); stroke-width: 2; stroke-dasharray: 5 5; }
+.tied-graph-edge[data-change] { pointer-events: none; }
+.tied-graph-scroll[data-preview] { border-color: color-mix(in srgb, var(--accent) 45%, var(--edge)); }
+.tied-organize-applied { display: flex; align-items: center; gap: 5px; color: var(--online); }
+.tied-organize-applied svg { width: 12px; height: 12px; }

@@ -11,7 +11,8 @@
   --panel-radius: 12px;
   --panel-shadow: 0 0 0 1px var(--hairline), 0 2px 4px color-mix(in srgb, black 8%, transparent), 0 5px 14px color-mix(in srgb, black 9%, transparent);
   --backdrop: color-mix(in srgb, black 36%, transparent);
-  --muted: color-mix(in srgb, var(--fg) 68%, var(--canvas));
+  /* Includes the most strongly tinted selected rows in both themes. */
+  --muted: color-mix(in srgb, var(--fg) 78%, var(--canvas));
   --space-base-toolbar: var(--canvas);
   --hairline: color-mix(in srgb, var(--fg) 10%, transparent);
   --wash: color-mix(in srgb, var(--fg) 6%, transparent);
@@ -26,7 +27,9 @@
   -webkit-font-smoothing: antialiased;
 }
 :root[data-theme="dark"]:is([data-desktop],[data-mobile]) { --canvas: color-mix(in srgb, black, white 10%); }
-:root[data-theme="light"]:is([data-desktop],[data-mobile]) { --canvas: color-mix(in srgb, white, black 2%); }
+:root[data-theme="light"]:is([data-desktop],[data-mobile]) {
+  --canvas: color-mix(in srgb, white, black 2%);
+}
 :root[data-theme=dark] .app:not(.mobile-workbench) {
   --panel-shadow: 0 0 0 1px var(--wash), 0 2px 4px color-mix(in srgb, black 18%, transparent), 0 6px 16px color-mix(in srgb, black 18%, transparent);
 }
@@ -318,7 +321,7 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
 .toolbar-panel .toolbar-item svg, .toolbar-panel .space-archive svg { color: var(--muted); stroke-width: 1.7; }
 .toolbar-panel .space-switcher .space-name { display: block; max-width: none; }
 .sidebar .space-panel :is(.space-item,.space-archive)[aria-current]:not([aria-current=false]) {
-  background: var(--selected-bg); color: var(--accent); font-weight: 550;
+  background: var(--selected-bg); color: var(--fg); font-weight: 550;
 }
 .space-panel .space-check { margin-left: auto; }
 .toolbar-panel .command-entry { margin: 1px 1px 3px; }
@@ -342,7 +345,7 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
 .app:not(.mobile-workbench) .tied-session-members .session-item > .session-row { min-height: 28px; padding: 2px 4px; }
 .app .session-title { font-size: 13px; font-weight: 500; }
 .app [aria-current=true] .session-title { font-weight: 650; }
-.app .session-meta { opacity: .88; line-height: 1.15; }
+.app .session-meta { line-height: 1.15; }
 .app .session-status { width: 6px; height: 6px; }
 .app .session-status.idle { opacity: .45; }
 .app .session-row[data-unread] .session-status { background: var(--online); opacity: 1; }
@@ -437,7 +440,8 @@ dialog.desktop-palette { width: min(590px, 92vw); padding: 0; border: 1px solid 
 .desktop-palette > :is(header,form) input { background: none; border: none; outline: none; min-width: 0; flex: 1; font-size: 16px; color: var(--fg); }
 .desktop-palette [role=listbox] { max-height: min(50vh, 380px); overflow: auto; padding: 7px; }
 .desktop-palette [role=option] { width: 100%; justify-content: flex-start; height: 36px; border: none; background: transparent; }
-.desktop-palette [role=option][aria-selected=true] { background: var(--selected-bg); color: var(--accent); }
+.desktop-palette [role=option][aria-selected=true] { background: var(--selected-bg); color: var(--fg); }
+.desktop-palette [role=option][aria-selected=true] small { color: inherit; }
 .desktop-palette small { margin-left: auto; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: no-preference) {
   .desktop-palette[open], .preview-annotation-editor { animation: panel-in .15s ease-out; }

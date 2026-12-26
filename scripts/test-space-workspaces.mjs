@@ -129,6 +129,47 @@ try {
   await check("!spaceFixture.staged && !spaceFixture.finished && !spaceFixture.approval.receipt && spaceFixture.attempts<=5 && !!document.querySelector('.tied-inbox-row .primary')","persistent refusal releases the request without duplicate writes");
   if(errors.length)throw Error(errors.join('\n'));
   console.log('PASS: manual Tied approval, transient refusal, blocked input and ambiguous delivery.');
+  // Tied Room: the Overview tab and inline decision cards, the Mac scheduler's guarded wakes and the phone feed.
+  await cdp('Page.navigate',{url:warmUrl+'&overview&room'});
+  await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='tied_room_claim')"));
+  await read("spaceFixture.roomOutcome='busy'");
+  await wait(()=>read("spaceFixture.calls.some(c=>c.args.operation==='room_wake_release'&&c.args.payload.reason==='busy')"));
+  await check("spaceFixture.roomWakes[0].sessionId===spaceFixture.ids[3] && spaceFixture.roomWakes[0].text.startsWith('[Tied Room · 唤醒]') && !('force' in spaceFixture.roomWakes[0]) && !spaceFixture.calls.some(c=>c.args.operation==='room_wake_finish')","a busy terminal releases the wake and keeps its events");
+  await read("spaceFixture.roomOutcome='submitted'");
+  await wait(()=>read("spaceFixture.calls.some(c=>c.args.operation==='room_wake_finish'&&c.args.payload.outcome==='submitted')"), );
+  await check("spaceFixture.roomWakes.length===2 && spaceFixture.publishedAsks?.[0]?.id==='A-1' && spaceFixture.publishedAsks[0].project==='论文修订'","the retry after backoff submits once and the phone feed carries the pending card");
+  await click('.overview-button');
+  await click('.ov-index [data-view=attention]');
+  await wait(()=>read("!!document.querySelector('.ov-attention .room-card')"));
+  await screenshot('room-attention');
+  const queued = await read("spaceFixture.calls.filter(c=>c.args.operation==='room_queue').length");
+  await read("spaceFixture.answeredAt=performance.now();document.querySelector('.ov-attention .room-card .room-primary').click()");
+  await wait(()=>read("spaceFixture.calls.some(c=>c.args.operation==='room_answer')"));
+  // The answer wakes its creator right away instead of on the next six-second poll.
+  await wait(()=>read("spaceFixture.calls.filter(c=>c.args.operation==='room_queue').length>"+queued));
+  await check("performance.now()-spaceFixture.answeredAt<1500","an answer runs the scheduler at once");
+  await check("JSON.stringify(spaceFixture.calls.find(c=>c.args.operation==='room_answer').args.payload)===JSON.stringify({ask:'A-1',action:'answer',note:'',choice:1,text:''})","the recommended choice is answered from Needs me");
+  await wait(()=>read("!document.querySelector('.ov-attention .room-card')"));
+  // Room lives beside the terminal: Needs me opens it with the lead's session; a node switches the terminal.
+  await read("spaceFixture.overviewData['tied-1'].room.asks.push({...spaceFixture.overviewData['tied-1'].room.asks[0],id:'A-2',state:'pending',title:'是否补做消融实验？'})");
+  await click('.ov-refresh');
+  await wait(()=>read("[...document.querySelectorAll('.ov-attention .co-row + button, .ov-attention button')].some(b=>b.textContent.includes('是否补做消融实验'))"));
+  await read("[...document.querySelectorAll('.ov-attention button')].find(b=>b.textContent.includes('是否补做消融实验')).click()");
+  await wait(()=>read("document.querySelectorAll('.room-panel .room-node').length===3"));
+  await check("document.querySelector('.app').classList.contains('with-inspector') && document.querySelector('.room-panel .room-node[aria-current=true]')?.textContent.includes('主笔')","the lead's terminal opens next to the room");
+  await screenshot('room-panel');
+  await read("[...document.querySelectorAll('.room-panel .room-node')].find(b=>b.textContent.includes('审校')).click()");
+  await wait(()=>read("document.querySelector('.room-panel .room-node[aria-current=true]')?.textContent.includes('审校')"));
+  await check("Object.values(spaceFixture.attachments).some(a=>a.sessionId===spaceFixture.ids[3]) && !!document.querySelector('.room-panel:not([hidden])')","a node opens that member's session and the room stays open");
+  await click('.tied-session-block[data-active-tie] .room-button');
+  await wait(()=>read("!document.querySelector('.room-panel:not([hidden])')"));
+  await click('.terminal-actions .room-header-button');
+  await wait(()=>read("!!document.querySelector('.room-panel:not([hidden])')"));
+  await read("[...document.querySelectorAll('.session-row[data-session-key]')].find(b=>!b.dataset.sessionKey.includes(spaceFixture.ids[2])&&!b.dataset.sessionKey.includes(spaceFixture.ids[3])&&b.getClientRects().length).click()");
+  await wait(()=>read("!document.querySelector('.room-panel:not([hidden])')"));
+  await check("!document.querySelector('.app').classList.contains('with-inspector')","the room hides for sessions outside the group");
+  if(errors.length)throw Error(errors.join('\n'));
+  console.log('PASS: Tied Room panel beside the terminal, inline decision, prompt wake, guarded wake with backoff and phone feed.');
   await cdp('Page.navigate',{url:warmUrl+'&overview&approval&autoReview'});
   await wait(()=>read("!!document.querySelector('.tied-approval-entry')"));
   await click('.overview-button');
@@ -835,7 +876,7 @@ try {
   await open();
   await settings();
   const clickDialogText = async text => {
-    const find = `[...document.querySelectorAll('dialog[open] button')].find(e=>!e.disabled && (e.getAttribute("aria-label") || e.textContent.trim()).startsWith(${JSON.stringify(text)}))`;
+    const find = `[...document.querySelectorAll('dialog[open] button')].find(e=>e.getClientRects().length && !e.disabled && (e.getAttribute("aria-label") || e.textContent.trim()).startsWith(${JSON.stringify(text)}))`;
     await wait(()=>read('!!'+find));
     await read(find+'.click()');
   };
@@ -852,14 +893,21 @@ try {
   await clickDialogText('Files');
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='remote_directory'&&c.args.machineId==='vh:remote')"));
   await clickDialogText('Port forwarding');
+  await wait(()=>read("!!document.querySelector('.port-forward-form input[type=number]')"));
   await read("document.querySelector('.port-forward-form input[type=number]').focus()");
   await cdp('Input.insertText',{text:'8000'});
   await clickDialogText('Add forward');
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='start_port_forward'&&c.args.machineId==='vh:remote'&&c.args.remotePort===8000)"));
   await wait(()=>read("document.querySelector('.port-forward')?.textContent.includes('41234')"));
   console.log('PASS: remote files and port forwarding on a Very Happy machine without a ready Agent.');
-  await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
-  await wait(()=>read("!document.querySelector('dialog[open]')"));
+  const returnToPlugin = async () => {
+    await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
+    await wait(()=>read("document.querySelector('dialog[open].settings-dialog .plugin-detail-nav')?.getClientRects().length"));
+    await check("document.activeElement?.textContent==='Files' && !document.querySelector('.port-forward-form')", "return to the same machine and Files action in the plugin");
+    await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
+    await wait(()=>read("!document.querySelector('dialog[open]')"));
+  };
+  await returnToPlugin();
   await settings();
   await clickDialogText('Plugins');
   await clickDialogText('Very Happy');
@@ -1305,6 +1353,13 @@ try {
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Overview'",'swipe reaches the global overview');
   await read("spaceScroll('begin',-800,'.session-section');spaceScroll('end')");
   await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Overview'",'first boundary does not wrap');
+  // The big Overview page keeps horizontal swipes to itself; only the sidebar switches spaces.
+  await read("spaceScroll('begin',300,'.overview-workspace');spaceScroll('end')");
+  await sleep(200);
+  await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Overview'",'a native swipe on the Overview page does not switch spaces');
+  await scrollAt('.overview-workspace', 130, 0);
+  await sleep(220);
+  await check("document.querySelector('.space-switcher [aria-current=true]').textContent.trim()==='Overview'&&!document.querySelector('[data-trackpad-gesture]')",'swipes on the Overview page do not switch spaces');
   await read("spaceScroll('begin',120,'.session-section');spaceScroll('end')");
   await wait(()=>read("document.querySelector('.space-switcher [aria-current=true]')?.textContent.trim()==='Alpha'"));
   await read("spaceScroll('begin',120,'.session-section')");
@@ -1343,7 +1398,7 @@ try {
   await click('.web-preview-docked:not([hidden]) button[aria-label="Close web preview"]');
   await settings();
   await read("[...document.querySelectorAll('.settings-nav button')].find(e=>e.textContent.trim()==='Sessions').click()");
-  await click('button[aria-label="删除空间 Paper"]');
+  await click('button[aria-label="Delete space Paper"]');
   await click('.management-inline .danger-button');
   await wait(()=>read("![...document.querySelectorAll('.space-switcher button')].some(e=>e.textContent.trim()==='Paper')"));
   await wait(()=>read('Object.keys(spaceFixture.attachments).length===1'));
@@ -1444,6 +1499,37 @@ try {
   await screenshot('tied-spawn-agent-names');
   await read("spaceFixture.showSpawnRequest=false");
   await click('dialog[open] .dialog-header button[aria-label="Close"]');
+  // Directed collaboration: Monitor drafts the routes, the canvas previews them, applying fills the draft and Save stores it.
+  await read("spaceFixture.organize={calls:[],proposal:{}}");
+  await click('button[aria-label="Tied settings"]');
+  await read("[...document.querySelectorAll('dialog[open] .settings-nav button')].find(e=>e.textContent.trim().startsWith('Collaboration')).click()");
+  await read("[...document.querySelectorAll('dialog[open] .tied-graph-section .settings-choices label')].find(e=>e.textContent.includes('Directed')).querySelector('input').click()");
+  await wait(()=>read("document.querySelector('dialog[open] .tied-organize-button')?.disabled===false"));
+  await check("!document.querySelector('dialog[open] .tied-graph-edge')",'directed mode starts without routes');
+  await click('dialog[open] .tied-organize-button');
+  await wait(()=>read("spaceFixture.organize.calls.join()==='routes'&&document.querySelector('dialog[open] .tied-organize-button').textContent.includes('organizing')"));
+  await check("document.querySelector('dialog[open] .tied-organize-button').disabled",'the button waits while Monitor organizes');
+  await read(`window.organizeIds=[spaceFixture.ids[2],...['0004','0005'].map(end=>Object.values(spaceFixture.attachments).find(a=>a.sessionId.endsWith(end)).sessionId)];
+    spaceFixture.organize.proposal={at:Date.now()/1000,summary:'Gamma drafts; the reviewers check in turn.',
+      routes:[{from:organizeIds[0],to:organizeIds[1],why:'Drafts go to review'},{from:organizeIds[1],to:organizeIds[2],why:'Review lead signs off'},{from:organizeIds[1],to:organizeIds[2]}],
+      roles:{[organizeIds[0]]:'Author',[organizeIds[2]]:'Ignored role','codex-gone':'Nobody'}}`);
+  await wait(()=>read("!!document.querySelector('dialog[open] .tied-organize-card')"), 'the suggestion arrives with the fast poll');
+  await check("document.querySelectorAll('dialog[open] .tied-organize-card li[data-change=added]').length===2&&document.querySelector('dialog[open] .tied-organize-card').textContent.includes('Drafts go to review')",'the suggestion lists each new route with its reason');
+  await check("document.querySelectorAll('dialog[open] .tied-graph-edge[data-change=added]').length===2&&!!document.querySelector('dialog[open] .tied-graph-scroll[data-preview]')",'the canvas previews the suggested routes');
+  await screenshot('tied-organize-preview');
+  await read("document.querySelector('dialog[open] .tied-organize-preview input').click()");
+  await wait(()=>read("!document.querySelector('dialog[open] .tied-graph-edge')&&!document.querySelector('dialog[open] .tied-graph-scroll[data-preview]')"));
+  await read("document.querySelector('dialog[open] .tied-organize-preview input').click()");
+  await click('dialog[open] .tied-organize-card button.primary');
+  await wait(()=>read("spaceFixture.organize.calls.join()==='routes,routes_clear'&&!document.querySelector('dialog[open] .tied-organize-card')&&!!document.querySelector('dialog[open] .tied-organize-applied')"));
+  await check("document.querySelectorAll('dialog[open] .tied-graph-edge').length===2&&!document.querySelector('dialog[open] .tied-graph-edge[data-change]')",'applying turns the suggestion into editable routes');
+  await click('dialog[open] .tied-settings-footer button[type=submit]');
+  await wait(()=>read("!document.querySelector('dialog[open]')"));
+  await check(`(()=>{const tie=JSON.parse(localStorage.getItem('happiest.spaces')).ties.find(t=>t.members.length===3);
+    const key=id=>JSON.stringify(['local',id]);
+    return JSON.stringify(tie.routes)===JSON.stringify([{from:key(organizeIds[0]),to:key(organizeIds[1])},{from:key(organizeIds[1]),to:key(organizeIds[2])}])
+      &&tie.members.find(m=>m.key===key(organizeIds[2])).role==='Review lead'})()`,'saving stores the applied routes and keeps existing roles');
+  await read("spaceFixture.organize=undefined");
   await read("[...document.querySelectorAll('.session-more')].find(e=>e.getClientRects().length&&e.getAttribute('aria-label').endsWith('Gamma CLI')).click()");
   await read("[...document.querySelectorAll('.session-action-menu:popover-open button')].find(e=>e.textContent.trim()==='Archive Tied group').click()");
   await click('dialog[open] button[type=submit]');
@@ -1846,8 +1932,7 @@ try {
     await clickDialogText('Remote Mac');
     await clickDialogText('Files');
     await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='remote_directory'&&c.args.machineId==='vh:remote')"));
-    await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
-    await wait(()=>read("!document.querySelector('dialog[open]')"));
+    await returnToPlugin();
     await openMobileAccount();
     await clickDialogText('Reconnect and refresh machines');
     await wait(()=>read("spaceFixture.calls.filter(c=>c.cmd==='vh_bind'&&c.args.ids.includes('remote')).length>=2"));

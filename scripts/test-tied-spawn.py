@@ -23,7 +23,7 @@ class TiedSpawn(unittest.TestCase):
         self.lead, self.dev = f"claude-{uuid.uuid4()}", f"codex-{uuid.uuid4()}"
         self.root = Path(self.home) / ".local/share/happiest/tied" / self.group
         self.helpers = {"source": EXCHANGE.read_text(), "context": CONTEXT.read_text(),
-                        "board": (HELPERS / "tied-monitor.py").read_text()}
+                        "board": (HELPERS / "tied-monitor.py").read_text(), "room": (HELPERS / "tied-room.py").read_text()}
         self.app("setup", {"members": {self.lead: "Lead", self.dev: "Dev"}, "routes": [{"from": self.lead, "to": self.dev}]})
 
     def tearDown(self):

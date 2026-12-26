@@ -85,18 +85,13 @@ export function fitTerminalPane<S, M>(pane: TerminalPane<S, M>) {
   if (!xterm || !fit || !pane.element.current?.clientWidth || !pane.element.current.clientHeight) return;
   const size = fit.proposeDimensions();
   if (!size) return;
-  // Android WebView may round fractional cell widths differently after zoom
-  // or a renderer switch. Use the rendered grid in the same coordinate space.
-  let fitted = size.cols;
+  // FitAddon uses the renderer's cell metrics. The painted screen can still
+  // have the previous width after xterm.cols changes during a burst of fits.
+  const fitted = size.cols;
   const host = pane.element.current;
   const shared = pane.active.current?.sharedCols ?? 0;
   let rows = size.rows;
   if (host.closest(".android-client")) {
-    const screen = host.querySelector(".xterm-screen")?.getBoundingClientRect();
-    if (screen?.width && xterm.cols > 0) {
-      const cellWidth = screen.width / xterm.cols / (Number(host.dataset.mirrorScale) || 1);
-      fitted = Math.min(fitted, Math.max(2, Math.floor((host.getBoundingClientRect().width - 1) / cellWidth)));
-    }
     // Read-only tmux clients must retain the writer's columns. Scale only
     // the local view, with an explicit original-size mode for reading details.
     const scale = shared > fitted && !host.hasAttribute("data-actual-size") ? fitted / shared : 1;

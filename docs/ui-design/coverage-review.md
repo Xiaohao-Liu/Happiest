@@ -19,7 +19,7 @@ Use it in two ways:
   - Tied Room tabs: `Tab` in `src/tied-room-panel.tsx:68`.
 - **Existing capture tooling:**
   - `scripts/test-space-workspaces.mjs` is a headless Chrome test with seeded fixtures. `scripts/test-design-capture.mjs` and `scripts/test-preview-snapshot.swift` are also available.
-  - **Today's screenshot set (Audit2, 2026-12-26):** `dist-mobile/reviews/ui-audit-2026-12-26/`, with 106 files in `workspaces/`, 27 in `preview/` and 13 in `room/`. Audit2 reports that the Room and preview runs passed; the workspace run was still in progress at the time of this review.
+  - **Today's screenshot set (Audit2, 2026-12-26):** `dist-mobile/reviews/ui-audit-2026-12-26/`, with 106 files in `workspaces/`, 27 in `preview/` and 13 in `room/`. Audit2 reports all three headless runs (workspaces, preview, Room) passed on 2026-12-26, with 146 captures (106 + 27 + 13, matching the file count). Audit2's manual notes are in `docs/ui-design/baseline-review.md`.
 
 ## 2. Page and state checklist
 
@@ -107,7 +107,7 @@ The plugin row pattern (installed / not installed / disabled / with action) must
 
 1. **Approvals have no single source.** Approval UI is spread across `main.tsx`, `tied-spawn.tsx`, `decisions.tsx` and `session-tied-fields.tsx`. The spec needs one approval / manual-fill component family before restyling.
 2. **State classes are ad hoc.** Empty, loading and error states use per-file class names: 18 in `remote-details.tsx`, 10 in `main.tsx`, 6 in `overleaf-workspace.tsx`. No shared empty / loading / error component exists apart from `async-feedback.tsx`.
-3. **21 hard-coded colours remain.** All are in `style.css`, outside token declarations; the 76 token definitions are not defects. The spec must map each of the 21 to a semantic token and lower `rule-baseline.json` to match.
+3. **21 colour literals outside token declarations (code observation, not a defect by itself).** All are in `style.css`. Each needs a visual check before it's called a problem: decide whether a semantic token should replace it, then lower `rule-baseline.json` to match.
 4. **Recently removed memory UI.** Hindsight and the memory panel were removed in 0.4.6. The spec must not include them, and any leftover CSS should be listed for deletion.
 5. **Screenshots need mapping to the checklist.** The same-day set in `dist-mobile/reviews/ui-audit-2026-12-26/` covers a lot of ground, judged by file name:
    - Room tabs in both languages and themes (`room/`), and design preview (`preview/`).
@@ -117,8 +117,40 @@ The plugin row pattern (installed / not installed / disabled / with action) must
    - Experiments, Overleaf (including `overleaf-approval`), Tailscale states, and Very Happy network states.
 
    Not found by name: settings sub-pages other than `light-settings`, the plugin list, Dia, tmux install, remote-details tabs, and generic loading and error states. Use this set as the "before" baseline, and tie each §2 row to a named screenshot.
-6. **`main.tsx` concentration.** Routing, settings, approvals and HD live in one 4,542-line file. A per-page rollout needs these split along the sections above, as AGENTS.md's line budget asks.
+6. **`main.tsx` concentration (code observation, not a defect by itself).** Routing, settings, approvals and HD all live in one file that sits exactly at its line budget. This matters for implementation order: page-by-page rollout will be easier once these are split along the sections above.
 7. **Mobile and HD in a desktop-first spec.** Phone, HD and corner rules must be first-class sections, not footnotes.
+
+## 3a. Evidence levels
+
+Every finding in this document is tagged with one of these levels:
+- **Code:** read in the source only. Says what exists, not how it looks.
+- **Screenshot:** seen in a capture from `dist-mobile/reviews/ui-audit-2026-12-26/`. Shows a static state, not behaviour.
+- **Interaction:** exercised by a passing headless run, per Audit2's report. I did not re-run these.
+- **To verify:** not yet seen in any of the above.
+
+Nothing here declares any page accepted.
+
+## 3b. Independent screenshot check (T-5, 2026-12-26, working tree 0.4.9)
+
+I opened these captures myself (level: screenshot):
+
+| File (`dist-mobile/reviews/ui-audit-2026-12-26/`) | Shows | Findings |
+|---|---|---|
+| `workspaces/light-settings.png` | Settings › General, Chinese, light | All 8 tabs visible in an even segmented bar. Grouped cards (外观 / 会话 / 会话活动 / 连接) with consistent row height, segmented controls and toggles. The close button shows a focus ring on open (autofocus). Segmented controls vary in width with label length, which is fine but worth specifying. |
+| `workspaces/vh-mac-network.png` | Settings › Plugins › Very Happy, English, dark, 403 state | Red error banner with recovery text. "Network access" uses a native disclosure triangle, unlike the Chevron icons used elsewhere. "Back to plugins" has a focus ring. Primary and destructive actions ("Sign out and remove credentials") share the same neutral button style, so the destructive action isn't distinguished. |
+| `room/room-settings-en-light.png` | Tied Room settings, English, light | Budget steppers with hint text. "Save budget" is disabled. "Close and archive the room" uses a red outline danger button, which is a pattern the Very Happy page doesn't reuse. |
+| `workspaces/hd-files.png` | HD session details › Files, dark | Tabs, path bar, upload / new-folder buttons, file rows with icon actions. Delete is a plain grey icon, not marked as destructive. |
+| `workspaces/hd-preview.png` | HD file preview | Toolbar mixes icon-only buttons with labelled buttons ("Open externally", "Download"). The toolbar needs a rule for which actions get labels. |
+| `workspaces/android-hd-compact.png` | Android HD, compact density, Chinese | Grouped Tied sessions with status chips (待确认 / 空闲), a green "已连接" pill, and a terminal key bar. Activity list at the bottom. |
+| `workspaces/workflow-phone-group.png` | Phone Overview › 协作看板 (Tied group workflow) | "立即填入" / "空闲后填入" (manual fill) render low-contrast, apparently disabled while the input is empty. The disabled state isn't explained beside them. Below that is the Agent quota table. |
+
+**Requested but not found in the capture set (to verify):**
+- Settings tabs 会话 / 机器 / 局域网同步 / 插件 list / Skills / 快捷键 / 关于. Only General, and the Very Happy plugin sub-page, were captured.
+- **Machine group settings** (`machine-group-settings.tsx`). `workflow-phone-group` shows a Tied group, not a machine group.
+- Plugin list rows (installed / not installed), Dia, and Todos settings.
+- tmux install, remote-details tabs other than Files, and generic loading and error states outside Very Happy.
+
+The capture script needs these states seeded before T-2 can tick them off.
 
 ## 4. Delivery bar for the UI spec (T-2 / T-3)
 

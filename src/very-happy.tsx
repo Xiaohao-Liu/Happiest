@@ -301,8 +301,8 @@ function MachineBrowser({ machine, open, newAgent, inspect }: VeryHappyActions &
       <button type="button" onClick={() => open({
         machine: machine.id, id: crypto.randomUUID(), label: "Web", create: true,
       })}>{uiText("新建 Web 终端", "New Web terminal")}</button>
-      <button type="button" onClick={() => inspect(machine.id, "files")}>{uiText("文件", "Files")}</button>
-      <button type="button" onClick={() => inspect(machine.id, "forwarding")}>{uiText("端口转发", "Port forwarding")}</button>
+      <button type="button" onClick={event => { event.currentTarget.focus({ preventScroll: true }); inspect(machine.id, "files"); }}>{uiText("文件", "Files")}</button>
+      <button type="button" onClick={event => { event.currentTarget.focus({ preventScroll: true }); inspect(machine.id, "forwarding"); }}>{uiText("端口转发", "Port forwarding")}</button>
     </div>}
     {[...(web ?? []), ...(tmux ?? [])].map(target => <button className="settings-row" type="button"
       key={target.id} onClick={() => open(target)}>{target.label}</button>)}

@@ -79,6 +79,26 @@ export function MachineRenameDialog({ host, draft, setDraft, save, close }: {
   </NativeForm>;
 }
 
+/** Confirms removing a machine: what goes away here and on synced devices, and what stays on the machine. */
+export function MachineRemovalDialog({ name, address, sessions, busy, error, remove, close }: {
+  name: string; address: string; sessions: number; busy: boolean; error: string; remove: () => void; close: () => void;
+}) {
+  return <Dialog title={uiText("移除机器", "Remove machine")} busy={busy} close={close}>
+    <form onSubmit={(event) => { event.preventDefault(); remove(); }}>
+      <p>{uiText("将从 Happiest 中移除这台机器，以及它在空间、最近使用、置顶和 Tied 组中的会话记录。已保存的 SSH 凭据和端口转发也会一并移除，并同步到其他设备。",
+        "This removes the machine from Happiest, along with its sessions in spaces, recent sessions, pins and Tied groups. Its saved SSH login and port forwards are removed too, and the change syncs to your other devices.")}</p>
+      <p className="form-hint">{name} · {address}{sessions ? uiText(` · ${sessions} 个会话`, ` · ${sessions} sessions`) : ""}</p>
+      <p className="form-hint">{uiText("机器上的会话和文件不受影响，tmux 会话会继续运行。以后重新添加这台机器，仍在运行的会话会重新出现。",
+        "Sessions and files on the machine are untouched and tmux sessions keep running. If you add the machine again, running sessions show up again.")}</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <footer className="dialog-actions">
+        <button type="button" disabled={busy} onClick={close}>{uiText("取消", "Cancel")}</button>
+        <button className="danger-button" disabled={busy}>{busy ? uiText("正在移除", "Removing") : uiText("移除机器", "Remove machine")}</button>
+      </footer>
+    </form>
+  </Dialog>;
+}
+
 export function SessionEditDialog({ name, setName, tags, setTags, placeholder, tied, save, close }: {
   name: string; setName: (value: string) => void; tags: string; setTags: (value: string) => void; placeholder: string; tied: boolean;
   save: (name: string, tags: string) => void; close: () => void;

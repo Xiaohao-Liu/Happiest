@@ -5,8 +5,8 @@ import { mobileClient } from "./native";
 import { uiText } from "./ui-language";
 import { useSpaceVisibility } from "./retained-space";
 
-export function Dialog({ title, busy, wide, docked = false, drawer = false, sessionPopup = false, terminalOverlay = false, headerAction, elementRef, back, close, children }: {
-  title: string; busy: boolean; wide?: boolean; docked?: boolean; drawer?: boolean; sessionPopup?: boolean; terminalOverlay?: boolean; headerAction?: ReactNode; elementRef?: RefObject<HTMLDialogElement | null>;
+export function Dialog({ title, busy, wide, settings, docked = false, drawer = false, sessionPopup = false, terminalOverlay = false, headerAction, elementRef, back, close, children }: {
+  title: string; busy: boolean; wide?: boolean; settings?: boolean; docked?: boolean; drawer?: boolean; sessionPopup?: boolean; terminalOverlay?: boolean; headerAction?: ReactNode; elementRef?: RefObject<HTMLDialogElement | null>;
   back?: () => void; close: () => void; children: ReactNode;
 }) {
   const internalRef = useRef<HTMLDialogElement>(null);
@@ -26,9 +26,19 @@ export function Dialog({ title, busy, wide, docked = false, drawer = false, sess
     if (!visible) element?.close();
     else if (element && !element.open) element.showModal();
   }, [visible, docked, terminalOverlay]);
-  const classes = "dialog" + (wide ? " detail-dialog" : "") + (docked ? " detail-docked" : terminalOverlay ? " detail-terminal-overlay" : drawer ? " detail-drawer" : sessionPopup ? " android-detail-page" : "");
+  const classes = "dialog" + (settings ? " settings-dialog" : "") + (wide ? " detail-dialog" : "") + (docked ? " detail-docked" : terminalOverlay ? " detail-terminal-overlay" : drawer ? " detail-drawer" : sessionPopup ? " android-detail-page" : "");
   return (
-    <dialog ref={dialog} className={classes} aria-labelledby={titleId} onCancel={(event) => {
+    <dialog ref={dialog} className={classes} aria-labelledby={titleId} onKeyDown={(event) => {
+      // Chromium can dispatch a non-cancelable native close request on repeated Esc.
+      // Give child overlays and the IME first refusal, then navigate exactly one level.
+      if ((!back && !busy && !settings) || event.key !== "Escape" || event.defaultPrevented ||
+          event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
+          (event.target as Element).closest("dialog") !== event.currentTarget ||
+          event.currentTarget.querySelector(":popover-open")) return;
+      event.preventDefault();
+      if (!busy && !event.repeat) (back ?? close)();
+    }} onCancel={(event) => {
+      if (event.target !== event.currentTarget) return;
       event.preventDefault();
       if (!busy) (back ?? close)();
     }}>

@@ -338,6 +338,26 @@ pub fn tied_publish_bridges(state: State<'_, LanState>, window: tauri::Window, s
     Ok(())
 }
 
+/// The Tied Room scheduler window publishes pending decision cards; phones notify about new ones.
+#[tauri::command]
+pub fn tied_publish_room_asks(
+    state: State<'_, LanState>,
+    scheduler: State<'_, crate::tied_room::Scheduler>,
+    window: tauri::Window,
+    asks: Value,
+) -> Result<(), SshError> {
+    #[cfg(desktop)]
+    {
+        let asks = crate::tied_room::checked_room_asks(asks)?;
+        if scheduler.owns(window.label()) {
+            state.published.lock().unwrap().room_asks = asks;
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (state, scheduler, window, asks);
+    Ok(())
+}
+
 pub(crate) fn release_bridge_relay(state: &LanState, window: &str) {
     #[cfg(desktop)]
     {

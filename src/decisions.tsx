@@ -9,7 +9,7 @@ import { uiText as t } from "./ui-language";
 
 const marks = shelf<{ id: string; at: number; until: number }>("marks", 200);
 export type Decision = { key: string; label: string; name: string; text: string; click: () => void;
-  member?: OverviewMember; project?: OverviewGroup; token: string; groupId?: string };
+  member?: OverviewMember; project?: OverviewGroup; token: string; groupId?: string; inline?: import("react").ReactNode };
 export function useDecisionMarks() { return marks.useRows(); }
 export function decisionTokens(project: OverviewGroup, source: OverviewSource) {
   const ids = source.queue.filter(q => !q.staged && q.group.id === project.id).map(q => q.id).sort();

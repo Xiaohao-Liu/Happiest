@@ -28,7 +28,7 @@ const gutter = 12;
 const hostHeight = 40;
 const hostGap = 40;
 
-export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, memberAction, memberPicker, briefingAction, hosts = [], openHosts, bridges = [], openBridges }: {
+export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, memberAction, memberPicker, briefingAction, hosts = [], openHosts, bridges = [], openBridges, organize, preview }: {
   members: Node[];
   routes?: TiedRoute[];
   onRoutes: (routes: TiedRoute[] | undefined) => void;
@@ -42,6 +42,10 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
   openHosts?: () => void;
   bridges?: BridgePeer[];
   openBridges?: () => void;
+  /** Directed mode only: the Monitor organize control, shown above the canvas. */
+  organize?: ReactNode;
+  /** Monitor's suggested routes, drawn instead of the current ones while previewing. */
+  preview?: (TiedRoute & { why?: string })[];
 }) {
   const arrowId = useId();
   const [selection, select] = useState<Selection | null>(null);
@@ -56,7 +60,8 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const edges = routes ?? [];
+  const edges: (TiedRoute & { why?: string })[] = (routes !== undefined && preview) || routes || [];
+  const existing = new Set((routes ?? []).map(({ from, to }) => from + ">" + to));
   const levels = new Map(members.map(({ key }) => [key, 0]));
   for (let step = 0; step < members.length; step++) {
     let changed = false;
@@ -173,11 +178,13 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
     return member ? memberLabel(member) : key;
   };
   const title = (key: string) => members.find((member) => member.key === key)?.title ?? key;
+  const previewing = routes !== undefined && preview !== undefined;
   const selectedNode = selection && "node" in selection ? members.find((member) => member.key === selection.node) : undefined;
   const selectedRoute = selection && "route" in selection ? edges.find(({ from, to }) => from === selection.route.from && to === selection.route.to) : undefined;
 
   function choose(node: string) {
     setMessage("");
+    if (previewing) { select({ node }); setFrom(""); return; }
     if (!from || from === node) {
       select({ node });
       setFrom("");
@@ -220,7 +227,8 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
           }
         }} />
       {memberPicker}
-    <div className="tied-graph-scroll" ref={scroller}>
+      {routes !== undefined && organize}
+    <div className="tied-graph-scroll" ref={scroller} data-preview={previewing || undefined}>
       <div className="tied-graph" style={{ width, height }}>
         <svg className="tied-graph-edges" width={width} height={height}>
           <defs><marker id={arrowId} viewBox="0 0 7 7" refX="6" refY="3.5"
@@ -236,6 +244,11 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
           {edges.map((route) => {
             const d = edgePath(route);
             if (!d) return null;
+            if (previewing) return <g key={JSON.stringify([route.from, route.to])} className="tied-graph-edge"
+              data-change={existing.has(route.from + ">" + route.to) ? "kept" : "added"}>
+              <title>{title(route.from)} → {title(route.to)}{route.why ? " · " + route.why : ""}</title>
+              <path className="tied-graph-edge-line" d={d} markerEnd={`url(#${arrowId})`} />
+            </g>;
             return <g key={JSON.stringify([route.from,route.to])} className="tied-graph-edge" data-selected={selectedRoute === route}
               role="button" tabIndex={busy ? -1 : 0}
               aria-label={label(route.from) + " → " + label(route.to)}
@@ -277,7 +290,7 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
       </div>
     </div>
       <div className="tied-graph-caption">
-        {from ? <>
+        {previewing ? <span role="status">{uiText("正在预览 Monitor 的建议：绿色虚线是新增连线。", "Previewing Monitor's suggestion: green dashes are new routes.")}</span> : from ? <>
           <span role="status">{uiText("选择目标会话", "Select a destination session")}</span>
           <button type="button" className="text-button" onClick={() => { setFrom(""); setMessage(""); }}>{uiText("取消连线", "Cancel connection")}</button>
         </> : <span>{routes === undefined
@@ -308,7 +321,7 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
           placeholder={uiText("例如评审、实现、测试", "Reviewer, implementer, tester")}
           value={selectedNode.role} onChange={(event) => setRole(selectedNode.key, event.target.value)} /></label>
       {(routes !== undefined || members.length > 2) && <div className="settings-row tied-graph-actions">
-        {routes !== undefined && <button type="button" className="compact" onClick={() => { setMessage(""); setFrom(selectedNode.key); }}>
+        {routes !== undefined && !previewing && <button type="button" className="compact" onClick={() => { setMessage(""); setFrom(selectedNode.key); }}>
           <ArrowRight aria-hidden="true" />{uiText("从此成员连线", "Connect from this member")}
         </button>}
         {members.length > 2 && <button type="button" className="text-button" onClick={() => { remove(selectedNode.key); select(null); setFrom(""); setMessage(""); }}>
@@ -327,7 +340,7 @@ export function TiedGraph({ members, routes, onRoutes, setRole, remove, busy, me
         <button type="button" className="compact" onClick={openHosts}><Settings2 aria-hidden="true" />{uiText("在远程主机页管理", "Manage in Remote hosts")}</button>
       </div>}
     </section>}
-    {selectedRoute && <section className="tied-graph-properties" aria-label={uiText("连接设置", "Connection settings")}>
+    {selectedRoute && !previewing && <section className="tied-graph-properties" aria-label={uiText("连接设置", "Connection settings")}>
       <h3 title={title(selectedRoute.from) + " → " + title(selectedRoute.to)}>{label(selectedRoute.from)} → {label(selectedRoute.to)}</h3>
       <div className="settings-row tied-graph-actions">
         <button type="button" className="text-button" onClick={() => { onRoutes(edges.filter((edge) => edge !== selectedRoute)); select(null); }}>

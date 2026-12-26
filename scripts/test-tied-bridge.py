@@ -13,7 +13,7 @@ from pathlib import Path
 FILES = Path(__file__).resolve().parents[1] / "src-tauri/src/ssh"
 EXCHANGE = Path(os.environ.get("HAPPIEST_BRIDGE_TEST_HELPER", FILES / "tied-exchange.py"))
 SOURCE = {name: (FILES / filename).read_text() for name, filename in [
-    ("source", "tied-exchange.py"), ("context", "tied-context.py"), ("board", "tied-monitor.py")
+    ("source", "tied-exchange.py"), ("context", "tied-context.py"), ("board", "tied-monitor.py"), ("room", "tied-room.py")
 ]}
 if EXCHANGE != FILES / "tied-exchange.py":
     SOURCE["source"] = EXCHANGE.read_text()
@@ -115,6 +115,46 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(data["workflow"]["mode"], "free")
             self.assertEqual(data["revision"], 0)
             time.sleep(.3)
+
+    def test_monitor_route_proposal(self):
+        home, _, member, other = self.groups["A"]
+        root = self.folder("A")
+        self.app("A", "coordinate", {"kind": "routes"}, succeeds=False)
+        (root / "monitor.json").write_text(json.dumps({"enabled": True, "provider": "claude"}))
+        # Stub the model only: the real worker, validation, file locks and poll run.
+        output = json.dumps({"summary": "Liaison leads, scientist executes",
+                             "routes": [{"from": member, "to": other, "why": "Hands off experiments"},
+                                        {"from": member, "to": other, "why": "duplicate"}],
+                             "roles": {other: "Scientist", "unknown": "x"}})
+        cli = home / "claude"
+        cli.write_text("#!/bin/sh\necho " + shlex.quote(output) + "\n")
+        cli.chmod(0o700)
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"PATH": str(home) + os.pathsep + os.environ["PATH"]}):
+            self.assertTrue(self.app("A", "coordinate", {"kind": "routes"})["routesProposal"]["pending"])
+            self.app("A", "coordinate", {"kind": "routes"}, succeeds=False)
+            for _ in range(40):
+                time.sleep(.1)
+                data = self.app("A", "read", {})["coordination"]
+                if not data["routesProposal"].get("pending"):
+                    break
+            proposal = data["routesProposal"]
+            self.assertEqual(proposal["routes"], [{"from": member, "to": other, "why": "Hands off experiments"}])
+            self.assertEqual(proposal["summary"], "Liaison leads, scientist executes")
+            # Both members already have roles, so Monitor does not rename them.
+            self.assertEqual(proposal["roles"], {})
+            self.assertEqual(json.loads((root / "routes.json").read_text()), [])
+            self.app("A", "coordinate", {"kind": "workflow", "revision": 0, "workflow": {"mode": "free", "steps": []}})
+            self.assertNotIn("routesProposal", json.loads((root / "coordination.json").read_text()))
+            self.assertEqual(self.app("A", "coordinate", {"kind": "routes_clear"})["routesProposal"], {})
+            time.sleep(.3)
+        checked = runpy.run_path(str(FILES / "tied-monitor.py"))["checked_routes"]
+        team = {"a": "Lead", "b": "", "c": "Review"}
+        self.assertEqual(checked({"routes": [{"from": "a", "to": "b"}, {"from": "b", "to": "c"}], "roles": {"b": "Builder", "c": "QA"}}, team)["roles"], {"b": "Builder"})
+        for routes in ([{"from": "a", "to": "b"}, {"from": "b", "to": "c"}, {"from": "c", "to": "a"}],
+                       [{"from": "a", "to": "a"}], [{"from": "a", "to": "z"}], []):
+            with self.assertRaises(ValueError):
+                checked({"routes": routes}, team)
 
     def sync(self, source, *destinations):
         return self.app(source, "bridge_sync", {"name": source, "liaison": self.groups[source][2], "targets": {
@@ -229,8 +269,8 @@ class BridgeTest(unittest.TestCase):
         old = self.folder("A") / "exchange.approval.py"
         old.write_text("# Happiest Tied helper version: 10\n")
         self.assertEqual(self.app("A", "read", {})["version"], 10)
-        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 18)
-        self.assertIn("helper version: 18", old.read_text())
+        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 19)
+        self.assertIn("helper version: 19", old.read_text())
 
 
 if __name__ == "__main__":

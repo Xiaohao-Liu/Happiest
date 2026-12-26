@@ -26,6 +26,7 @@ class TiedJoin(unittest.TestCase):
                 "source": EXCHANGE.read_text(),
                 "context": (HELPERS / "tied-context.py").read_text(),
                 "board": (HELPERS / "tied-monitor.py").read_text(),
+                "room": (HELPERS / "tied-room.py").read_text(),
             }
 
             def run(action, payload, check=True):

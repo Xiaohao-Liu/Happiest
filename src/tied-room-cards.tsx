@@ -1,0 +1,141 @@
+import { useEffect, useState } from "react";
+import { Check, CircleCheck, Columns2, ListChecks, MessageCircleQuestion, Scale, Split, X, type LucideIcon } from "lucide-react";
+import type { RoomCall, RoomCard } from "./tied-room";
+import { uiText as t } from "./ui-language";
+
+const kindName: Record<RoomCard["kind"], [string, string]> = {
+  confirm: ["确认", "Confirm"], choose: ["选择", "Choose"], questions: ["问答", "Questions"],
+  checklist: ["清单", "Checklist"], verdicts: ["逐项裁定", "Verdicts"], compare: ["对比", "Compare"],
+};
+const kindIcon: Record<RoomCard["kind"], LucideIcon> = {
+  confirm: CircleCheck, choose: Split, questions: MessageCircleQuestion, checklist: ListChecks, verdicts: Scale, compare: Columns2,
+};
+const sourceName = (card: RoomCard, name: (id: string) => string) => card.source === "watchdog" ? t("看门狗", "Watchdog")
+  : card.source === "monitor" ? "Monitor · " + name(card.createdBy) : card.source === "room" ? t("房间", "Room") : name(card.createdBy);
+
+type Compare = { kind: "diff" | "files"; diff?: string[]; truncated?: boolean; left: string; right: string };
+
+function Diff({ group, card, call }: { group: string; card: RoomCard; call: RoomCall }) {
+  const [compare, setCompare] = useState<Compare>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    call<{ compare?: Compare }>(group, "room_view", { ask: card.id }).then(result => { if (live) setCompare(result.compare); })
+      .catch(reason => { if (live) setError(String(reason)); });
+    return () => { live = false; };
+  }, [group, card.id, call]);
+  if (error) return <p role="alert">{error}</p>;
+  if (!compare) return <small>{t("正在读取两个版本…", "Loading both versions…")}</small>;
+  if (compare.kind !== "diff") return <div className="room-compare"><code>{compare.left}</code><code>{compare.right}</code>
+    <small>{t("非文本文件，请在机器上打开两个版本比较。", "Binary files: open both versions on the machine to compare.")}</small></div>;
+  return <pre className="room-diff" aria-label={t("两个版本的差异", "Differences between the versions")}>
+    {compare.diff!.map((line, index) => <span key={index} data-sign={line[0] === "+" && !line.startsWith("+++") ? "add"
+      : line[0] === "-" && !line.startsWith("---") ? "remove" : undefined}>{line + "\n"}</span>)}
+    {compare.truncated && <small>{t("差异过长，只显示前 800 行。", "Long diff: first 800 lines shown.")}</small>}
+  </pre>;
+}
+
+type CardProps = { group: string; card: RoomCard; call: RoomCall; name: (id: string) => string; readOnly?: boolean };
+
+/** One decision card. Only the user resolves cards; the answer goes back to the room and wakes the creator by its policy.
+ * A card shortened to fit a large room's summary loads its full text first; answers are by index either way. */
+export function RoomCardView(props: CardProps) {
+  const { group, card, call } = props;
+  const [full, setFull] = useState<RoomCard>();
+  useEffect(() => {
+    if (!card.short) return;
+    let live = true;
+    call<{ card?: RoomCard }>(group, "room_view", { ask: card.id }).then(result => { if (live && result.card) setFull(result.card); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [group, card.id, card.short, call]);
+  return <CardBody {...props} card={full && full.state === card.state ? full : card} />;
+}
+
+function CardBody({ group, card, call, name, readOnly }: CardProps) {
+  const [note, setNote] = useState("");
+  const [choice, setChoice] = useState<number | null>(card.kind === "choose" ? card.recommend : null);
+  const [answers, setAnswers] = useState(() => card.questions.map(() => ""));
+  const [checked, setChecked] = useState<number[]>([]);
+  const [verdicts, setVerdicts] = useState(() => card.items.map(() => ({ verdict: "", note: "" })));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = card.state === "pending" && !readOnly;
+  const answer = async (action: "accept" | "reject" | "answer", extra: object = {}) => {
+    setBusy(true);
+    setError("");
+    try { await call(group, "room_answer", { ask: card.id, action, note, ...extra }); }
+    catch (reason) { setError(String(reason)); }
+    finally { setBusy(false); }
+  };
+  const ready = card.kind === "choose" ? choice !== null || !!note.trim()
+    : card.kind === "questions" ? answers.every(value => value.trim())
+    : card.kind === "verdicts" ? verdicts.every(item => item.verdict)
+    : card.kind === "compare" ? choice !== null || !!note.trim() : true;
+  const submit = () => card.kind === "choose" ? answer("answer", { choice, text: "" })
+    : card.kind === "questions" ? answer("answer", { answers })
+    : card.kind === "checklist" ? answer("answer", { checked })
+    : card.kind === "verdicts" ? answer("answer", { verdicts })
+    : answer(choice === null ? "answer" : "accept", choice === null ? {} : { choice });
+  const Kind = kindIcon[card.kind];
+  return <article className="room-card" data-state={card.state} data-kind={card.kind}>
+    <header className="room-card-head">
+      <span className="room-kind" data-kind={card.kind}><Kind aria-hidden="true" />{t(...kindName[card.kind])}</span>
+      <small>{sourceName(card, name)}{card.task && " · " + card.task}{card.then === "none" ? "" : card.then === "wake-on-accept" ? t(" · 接受后继续", " · continues on accept") : ""}</small>
+    </header>
+    <strong className="room-card-title">{card.title}</strong>
+    {card.body && <p>{card.body}</p>}
+    {card.why && <blockquote className="room-why"><small>{t("理由", "Why")}</small>{card.why}</blockquote>}
+    {card.file && <code className="room-file" title={card.file.sha256}>{card.file.path}</code>}
+    {card.kind === "choose" && <div className="room-options" role="radiogroup" aria-label={card.title}>
+      {card.options.map((option, index) => <label key={index} className="room-option" data-recommended={card.recommend === index}>
+        <input type="radio" name={card.id} disabled={!pending || busy} checked={choice === index} onChange={() => setChoice(index)} />
+        <span>{option}</span>{card.recommend === index && <em>{t("推荐", "Recommended")}</em>}
+      </label>)}
+    </div>}
+    {card.kind === "questions" && card.questions.map((question, index) => <label key={index} className="room-field">
+      <span>{question}</span>
+      <textarea rows={2} disabled={!pending || busy} value={answers[index]} onChange={event => setAnswers(answers.map((value, i) => i === index ? event.target.value : value))} />
+    </label>)}
+    {card.kind === "checklist" && card.items.map((item, index) => <label key={index} className="room-option room-check">
+      <input type="checkbox" disabled={!pending || busy} checked={checked.includes(index)}
+        onChange={event => setChecked(event.target.checked ? [...checked, index] : checked.filter(value => value !== index))} /><span>{item}</span>
+    </label>)}
+    {card.kind === "verdicts" && card.items.map((item, index) => <div key={index} className="room-verdict">
+      <span>{item}</span>
+      <div className="room-verdict-row">
+        {(["accept", "reject"] as const).map(verdict => <button key={verdict} type="button" data-verdict={verdict} aria-pressed={verdicts[index]!.verdict === verdict} disabled={!pending || busy}
+          onClick={() => setVerdicts(verdicts.map((value, i) => i === index ? { ...value, verdict } : value))}>
+          {verdict === "accept" ? <><Check />{t("接受", "Accept")}</> : <><X />{t("拒绝", "Reject")}</>}</button>)}
+        <input aria-label={t("备注", "Note")} placeholder={t("备注", "Note")} disabled={!pending || busy} value={verdicts[index]!.note}
+          onChange={event => setVerdicts(verdicts.map((value, i) => i === index ? { ...value, note: event.target.value } : value))} />
+      </div>
+    </div>)}
+    {card.kind === "compare" && <>
+      {card.compare ? <Diff group={group} card={card} call={call} /> : null}
+      <div className="room-options" role="radiogroup" aria-label={card.title}>
+        {[card.compare?.left ?? card.options[0], card.compare?.right ?? card.options[1]].map((option, index) => <label key={index} className="room-option">
+          <input type="radio" name={card.id} disabled={!pending || busy} checked={choice === index} onChange={() => setChoice(index)} />
+          <span>{index ? t("右侧：", "Right: ") : t("左侧：", "Left: ")}{option}</span>
+        </label>)}
+      </div>
+    </>}
+    {pending ? <>
+      <textarea className="room-note-input" rows={note.includes("\n") ? 3 : 1} disabled={busy} value={note} aria-label={t("回复说明", "Reply")}
+        placeholder={card.kind === "confirm" ? t("拒绝时写明原因", "Give a reason when rejecting") : t("补充说明（可选）", "Note (optional)")}
+        onChange={event => setNote(event.target.value)} />
+      <div className="co-row room-actions">
+        {card.kind === "confirm" ? <>
+          <button type="button" className="room-secondary" disabled={busy || !note.trim()} title={note.trim() ? undefined : t("先写明拒绝原因", "Give a reason first")} onClick={() => void answer("reject")}><X />{t("拒绝", "Reject")}</button>
+          <button type="button" className="room-primary" disabled={busy} onClick={() => void answer("accept")}><Check />{t("接受", "Accept")}</button>
+        </> : <>
+          {card.kind === "compare" && <button type="button" className="room-secondary" disabled={busy || !note.trim()} onClick={() => void answer("reject")}>{t("都不采用", "Neither")}</button>}
+          <button type="button" className="room-primary" disabled={busy || !ready} onClick={() => void submit()}><Check />{t("提交决定", "Submit decision")}</button>
+        </>}
+      </div>
+    </> : card.state !== "pending" && <small className="room-resolved" data-state={card.state}>{t({ accepted: "已接受", rejected: "已拒绝", answered: "已回答", expired: "已过期", withdrawn: "已撤回", pending: "" }[card.state],
+      { accepted: "Accepted", rejected: "Rejected", answered: "Answered", expired: "Expired", withdrawn: "Withdrawn", pending: "" }[card.state])}
+      {card.response && typeof card.response.note === "string" && card.response.note ? " · " + card.response.note : ""}
+      {card.response && typeof card.response.reason === "string" && card.response.reason ? " · " + card.response.reason : ""}</small>}
+    {error && <p role="alert">{error}</p>}
+  </article>;
+}

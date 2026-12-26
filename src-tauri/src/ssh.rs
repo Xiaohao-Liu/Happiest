@@ -5,6 +5,7 @@ mod archives;
 mod git_tools;
 pub mod agent_settings;
 mod agy_input;
+pub(crate) use agy_input::Paste;
 pub mod history;
 mod local;
 mod key_login;
@@ -1270,8 +1271,10 @@ impl Machine {
         const SOURCE: &str = include_str!("ssh/tied-exchange.py");
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
-        const VERSION: u64 = 18;
-        const BOARD_REVISION: u64 = 19;
+        const ROOM: &str = include_str!("ssh/tied-room.py");
+        const VERSION: u64 = 19;
+        const BOARD_REVISION: u64 = 20;
+        const ROOM_REVISION: u64 = 1;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
@@ -1315,7 +1318,7 @@ impl Machine {
                 };
                 let seed = payload["seed"].as_str().filter(|member| members.contains_key(*member));
                 serde_json::json!({"members": members, "source": SOURCE, "context": CONTEXT,
-                    "board": BOARD, "hooks": hooks(), "routes": routes, "monitor": monitor, "seed": seed, "briefings": true})
+                    "board": BOARD, "room": ROOM, "hooks": hooks(), "routes": routes, "monitor": monitor, "seed": seed, "briefings": true})
             }
             "bridge_sync" => {
                 if !payload["targets"].is_object() || payload.to_string().len() > 32 * 1024 {
@@ -1336,7 +1339,7 @@ impl Machine {
                 let role = payload["role"].as_str().filter(|role| role.len() <= 320 && !role.chars().any(char::is_control))
                     .ok_or("无效的 Tied 角色。")?;
                 let mut args = serde_json::json!({"peer": peer, "member": member, "role": role, "source": SOURCE,
-                    "context": CONTEXT, "board": BOARD, "hooks": hooks()});
+                    "context": CONTEXT, "board": BOARD, "room": ROOM, "hooks": hooks()});
                 if !payload["routeFrom"].is_null() {
                     args["routeFrom"] = session("routeFrom")?.into();
                 }
@@ -1502,6 +1505,7 @@ impl Machine {
                 "id": cursor("id").ok_or("无效的 Tied 请求。")?,
                 "receipt": cursor("receipt").ok_or("无效的审批凭据。")?,
             }),
+            operation if crate::tied_room::is_operation(operation) => crate::tied_room::checked_payload(operation, payload)?,
             _ => return Err("无效的协作操作。".into()),
         };
         // Host operations test ssh connections or log in once with a password. Stay under the 30 s phone relay limit.
@@ -1509,12 +1513,14 @@ impl Machine {
         let mut result = self.run_tied_helper(SOURCE, group, operation, &args, timeout).await?;
         if operation == "read" && result["initialized"] == true
             && (result["version"].as_u64().is_some_and(|version| version < VERSION)
-                || result["boardRevision"].as_u64().is_some_and(|version| version < BOARD_REVISION))
+                || result["boardRevision"].as_u64().is_some_and(|version| version < BOARD_REVISION)
+                || result["roomRevision"].as_u64().is_some_and(|version| version < ROOM_REVISION))
         {
             let mut upgrade = args;
             upgrade["source"] = SOURCE.into();
             upgrade["context"] = CONTEXT.into();
             upgrade["board"] = BOARD.into();
+            upgrade["room"] = ROOM.into();
             upgrade["hooks"] = hooks();
             result = self.run_tied_helper(SOURCE, group, "upgrade", &upgrade, SSH_TIMEOUT).await?;
         }

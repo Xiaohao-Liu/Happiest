@@ -72,35 +72,7 @@ async fn agent_stages_to_the_pane_without_a_terminal_client() {
     assert!(std::env::var_os("TMUX_TMPDIR").is_some());
     let folder = tempfile::tempdir().unwrap();
     let log = folder.path().join("input");
-    let source = folder.path().join("prompt.c");
-    let fixture = folder.path().join("agy");
-    std::fs::write(&source, r#"
-#include <fcntl.h>
-#include <stdio.h>
-#include <termios.h>
-#include <unistd.h>
-
-int main(int argc, char **argv) {
-    struct termios terminal;
-    if (argc != 4 || tcgetattr(STDIN_FILENO, &terminal) != 0) return 1;
-    cfmakeraw(&terminal);
-    if (tcsetattr(STDIN_FILENO, TCSANOW, &terminal) != 0) return 1;
-    int log = open(argv[1], O_WRONLY | O_CREAT, 0600);
-    if (log < 0) return 1;
-    const char *edge = "──────────────────────────────";
-    printf("\x1b[?2004h\x1b[?25h\x1b[10;1H%s\x1b[11;1H%s\x1b[12;1H%s\x1b[13;1H%s\x1b[14;1H? for shortcuts\x1b[12;3H",
-           argv[2], edge, argv[3], edge);
-    fflush(stdout);
-    char input[4096];
-    ssize_t size;
-    while ((size = read(STDIN_FILENO, input, sizeof(input))) > 0) {
-        if (write(log, input, size) != size) return 1;
-    }
-    close(log);
-    return 0;
-}
-"#).unwrap();
-    assert!(std::process::Command::new("cc").arg(&source).arg("-o").arg(&fixture).status().unwrap().success());
+    let fixture = prompt_fixture(folder.path());
     let machine = Machine::local();
     let draft = "[Tied from Audit fixture]\n中文任务\nSecond line";
     for (agent, name, status, marker, prompt, ready) in [
@@ -136,6 +108,372 @@ int main(int argc, char **argv) {
         machine.end_session(&id).await.unwrap();
         assert!(!machine.stage_ready_tied(&id, draft).await.unwrap());
     }
+}
+
+#[tokio::test]
+#[ignore = "requires tmux and an isolated TMUX_TMPDIR"]
+async fn room_wake_submits_only_into_an_empty_idle_composer() {
+    assert!(std::env::var_os("TMUX_TMPDIR").is_some());
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("input");
+    let binary = folder.path().join("2.1.352");
+    std::fs::copy(prompt_fixture(folder.path()), &binary).unwrap();
+    let machine = Machine::local();
+    let packet = "[Tied Room · 唤醒]\n房间目标：fixture\nT-2 实验（待办，你负责）";
+    for (marker, prompt, expected) in [
+        ("idle", "❯\u{a0}", Paste::Submitted),
+        ("idle", "❯\u{a0}\x1b[2msuggested task\x1b[0m", Paste::Submitted),
+        ("idle", "❯\u{a0}user draft", Paste::NotReady),
+        ("running", "❯\u{a0}", Paste::NotReady),
+        ("waiting", "❯\u{a0}", Paste::NotReady),
+    ] {
+        std::fs::write(&log, []).unwrap();
+        let id = format!("claude-{}", Uuid::new_v4());
+        let command = format!("exec {} {} '' {}", shell_quote(binary.to_str().unwrap()),
+            shell_quote(log.to_str().unwrap()), shell_quote(prompt));
+        machine.capture(format!("{TMUX} new-session -d -s {id} {} \\; set-option -t {id} @happiest-agent-activity {marker}", shell_quote(&command))).await.unwrap();
+        for _ in 0..40 {
+            let state = machine.capture(format!("{TMUX} display-message -p -t '{id}:' '#{{bracket_paste_flag}}'")).await.unwrap();
+            if state.trim() == "1" { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(machine.submit_ready_tied(&id, packet).await.unwrap(), expected, "{marker}:{prompt}");
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        let mut wanted = Vec::new();
+        if expected == Paste::Submitted {
+            wanted = tied_paste(packet).unwrap();
+            wanted.push(b'\r');
+        }
+        assert_eq!(std::fs::read(&log).unwrap(), wanted, "{marker}:{prompt}");
+        machine.end_session(&id).await.unwrap();
+        assert_eq!(machine.submit_ready_tied(&id, packet).await.unwrap(), Paste::NotReady, "ended session");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires tmux, cc and an isolated TMUX_TMPDIR"]
+async fn room_wake_dismisses_only_the_known_idle_model_notice() {
+    assert!(std::env::var_os("TMUX_TMPDIR").is_some());
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("input");
+    let binary = prompt_fixture(folder.path());
+    let machine = Machine::local();
+    let packet = "[Tied Room · 唤醒]\nfixture";
+    let notice = "\x1b[8;1H┃ Introducing Gemini Helium\x1b[9;1H┃ The next evolution of Gemini models for efficient, fast tasks.\x1b[10;1H┃ esc to dismiss";
+    for (status, marker, prompt, dismiss, stays) in [
+        (notice, "running", "> ", true, false),
+        (notice, "running", "> ", true, true),
+        (notice, "waiting", "> ", false, false),
+        (notice, "running", "> user draft", false, false),
+        ("┃ Permission required: esc to dismiss", "running", "> ", false, false),
+    ] {
+        std::fs::write(&log, []).unwrap();
+        let id = format!("agy-{}", Uuid::new_v4());
+        let command = format!("exec {} {} {} {} {}", shell_quote(binary.to_str().unwrap()), shell_quote(log.to_str().unwrap()), shell_quote(status), shell_quote(prompt), if stays { "keep-notice" } else { "normal" });
+        machine.capture(format!("{TMUX} new-session -d -s {id} {} \\; set-option -t {id} @happiest-agent-activity {marker}", shell_quote(&command))).await.unwrap();
+        for _ in 0..40 {
+            if machine.capture(format!("{TMUX} display-message -p -t '{id}:' '#{{bracket_paste_flag}}'")).await.unwrap().trim() == "1" { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(machine.submit_ready_tied(&id, packet).await.unwrap(), Paste::NotReady);
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        assert_eq!(std::fs::read(&log).unwrap(), if dismiss {vec![27]} else {vec![]}, "{marker}:{prompt}");
+        if stays {
+            for _ in 0..2 { assert_eq!(machine.submit_ready_tied(&id, packet).await.unwrap(), Paste::NotReady); }
+            tokio::time::sleep(Duration::from_millis(70)).await;
+            assert_eq!(std::fs::read(&log).unwrap(), vec![27], "persistent notice gets only one Escape");
+        } else if dismiss {
+            assert_eq!(machine.submit_ready_tied(&id, packet).await.unwrap(), Paste::Submitted);
+            let mut expected = vec![27]; expected.extend(tied_paste(packet).unwrap()); expected.push(b'\r');
+            tokio::time::sleep(Duration::from_millis(70)).await;
+            assert_eq!(std::fs::read(&log).unwrap(), expected);
+        }
+        machine.end_session(&id).await.unwrap();
+    }
+}
+
+/// Room wakes also go into a terminal the user is watching. A key from the attached client in the current
+/// second refuses the paste, and a key while the paste settles leaves it unsent for the user.
+#[tokio::test]
+#[ignore = "requires tmux, cc and an isolated TMUX_TMPDIR"]
+async fn room_wake_yields_to_a_user_typing_in_an_attached_terminal() {
+    assert!(std::env::var_os("TMUX_TMPDIR").is_some());
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("input");
+    let binary = folder.path().join("2.1.352");
+    std::fs::copy(prompt_fixture(folder.path()), &binary).unwrap();
+    let machine = Machine::local();
+    let packet = "[Tied Room · 唤醒]\n房间目标：fixture\nT-2 实验（待办，你负责）";
+    let start = |id: String| {
+        let command = format!("exec {} {} '' {}", shell_quote(binary.to_str().unwrap()), shell_quote(log.to_str().unwrap()), shell_quote("❯\u{a0}"));
+        let machine = machine.clone();
+        async move {
+            machine.capture(format!("{TMUX} new-session -d -x 100 -y 28 -s {id} {} \\; set-option -t {id} @happiest-agent-activity idle", shell_quote(&command))).await.unwrap();
+            for _ in 0..40 {
+                let state = machine.capture(format!("{TMUX} display-message -p -t '{id}:' '#{{bracket_paste_flag}}'")).await.unwrap();
+                if state.trim() == "1" { break; }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            let terminal = machine.attach(&id, 100, 28, false).await.unwrap();
+            // Attaching counts as activity, recorded in whole seconds: wait for a full quiet second.
+            tokio::time::sleep(Duration::from_millis(2100)).await;
+            terminal
+        }
+    };
+    let mut wanted = tied_paste(packet).unwrap();
+
+    // Watched but quiet: the wake is submitted.
+    std::fs::write(&log, []).unwrap();
+    let id = format!("claude-{}", Uuid::new_v4());
+    let terminal = start(id.clone()).await;
+    assert_eq!(machine.submit_ready_tied(&id, packet).await.unwrap(), Paste::Submitted);
+    tokio::time::sleep(Duration::from_millis(70)).await;
+    wanted.push(b'\r');
+    assert_eq!(std::fs::read(&log).unwrap(), wanted);
+    wanted.pop();
+    terminal.close().await;
+    machine.end_session(&id).await.unwrap();
+
+    // A key just now: nothing is written.
+    std::fs::write(&log, []).unwrap();
+    let id = format!("claude-{}", Uuid::new_v4());
+    let terminal = start(id.clone()).await;
+    terminal.input(b"x".to_vec()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(machine.submit_ready_tied(&id, packet).await.unwrap(), Paste::NotReady);
+    tokio::time::sleep(Duration::from_millis(70)).await;
+    assert_eq!(std::fs::read(&log).unwrap(), b"x");
+    terminal.close().await;
+    machine.end_session(&id).await.unwrap();
+
+    // A key while the paste settles: the packet stays in the composer without Enter.
+    std::fs::write(&log, []).unwrap();
+    let id = format!("claude-{}", Uuid::new_v4());
+    let terminal = start(id.clone()).await;
+    let typing = async {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::fs::read(&log).unwrap().is_empty() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        terminal.input(b"y".to_vec()).await.unwrap();
+    };
+    let (outcome, ()) = tokio::join!(machine.submit_ready_tied(&id, packet), typing);
+    assert_eq!(outcome.unwrap(), Paste::Staged);
+    tokio::time::sleep(Duration::from_millis(70)).await;
+    wanted.push(b'y');
+    assert_eq!(std::fs::read(&log).unwrap(), wanted);
+    terminal.close().await;
+    machine.end_session(&id).await.unwrap();
+}
+
+/// Calls the group machine helper's app entry point in a throwaway HOME, as Happiest does over SSH.
+fn room_app(home: &std::path::Path, group: &str, action: &str, payload: serde_json::Value) -> serde_json::Value {
+    use std::io::Write;
+    let mut input = serde_json::json!({
+        "source": include_str!("tied-exchange.py"), "context": include_str!("tied-context.py"),
+        "board": include_str!("tied-monitor.py"), "room": include_str!("tied-room.py"),
+    });
+    input.as_object_mut().unwrap().extend(payload.as_object().unwrap().clone());
+    let mut child = std::process::Command::new("python3")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ssh/tied-exchange.py")).args(["app", action, group])
+        .env("HOME", home).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+        .spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{action}: {}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).unwrap_or(serde_json::Value::Null)
+}
+
+/// Three fake members in an isolated tmux work through a room: the lead assigns, the developer finishes and
+/// discusses, completion notices flow back, a draft blocks a wake until it is cleared, and the user accepts the goal.
+#[tokio::test]
+#[ignore = "requires tmux, python3, cc and an isolated TMUX_TMPDIR"]
+async fn room_runs_end_to_end_with_fake_members() {
+    assert!(std::env::var_os("TMUX_TMPDIR").is_some());
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let home = dir.join("home");
+    std::fs::create_dir(&home).unwrap();
+    let source = dir.join("agent.c");
+    let binary = dir.join("2.1.352");
+    // Draws an empty Claude composer (or a user draft until Ctrl-U), then on Enter writes the pasted packet
+    // to a file, hides the composer while the brain script acts, and redraws it.
+    std::fs::write(&source, r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+static void draw(const char *prompt) {
+    const char *edge = "──────────────────────────────";
+    printf("\x1b[2J\x1b[?2004h\x1b[?25h\x1b[10;1H\x1b[11;1H%s\x1b[12;1H%s\x1b[13;1H%s\x1b[14;1H? for shortcuts\x1b[12;3H", edge, prompt, edge);
+    fflush(stdout);
+}
+int main(int argc, char **argv) {
+    struct termios terminal;
+    if ((argc != 4 && argc != 5) || tcgetattr(STDIN_FILENO, &terminal) != 0) return 1;
+    cfmakeraw(&terminal);
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &terminal) != 0) return 1;
+    static char packet[65536];
+    size_t size = 0;
+    int draft = argv[3][0] == '1';
+    draw(draft ? "\xe2\x9d\xaf\xc2\xa0user draft" : "\xe2\x9d\xaf\xc2\xa0");
+    char input;
+    while (read(STDIN_FILENO, &input, 1) == 1) {
+        if (input == 0x15) { draft = 0; draw("\xe2\x9d\xaf\xc2\xa0"); continue; }
+        if (input != '\r') { if (size < sizeof(packet) - 1) packet[size++] = input; continue; }
+        packet[size] = 0;
+        FILE *file = fopen(argv[1], "w");
+        if (!file) return 1;
+        fputs(packet, file);
+        fclose(file);
+        size = 0;
+        printf("\x1b[2J\x1b[1;1Hworking");
+        fflush(stdout);
+        if (system(argv[2]) != 0) return 1;
+        draw("\xe2\x9d\xaf\xc2\xa0");
+    }
+    return 0;
+}
+"#).unwrap();
+    assert!(std::process::Command::new("cc").arg(&source).arg("-o").arg(&binary).status().unwrap().success());
+    let group = Uuid::new_v4().to_string();
+    let [lead, dev, review] = [0; 3].map(|_| format!("claude-{}", Uuid::new_v4()));
+    let routes = serde_json::json!([{"from": lead, "to": dev}, {"from": dev, "to": review}, {"from": lead, "to": review}]);
+    room_app(&home, &group, "setup", serde_json::json!({"members": {&lead: "Lead", &dev: "Dev", &review: "Review"}, "routes": routes}));
+    room_app(&home, &group, "room_open", serde_json::json!({"goal": "写完实验报告", "lead": lead}));
+    let root = home.join(".local/share/happiest/tied").join(&group);
+    let brain = dir.join("brain.py");
+    std::fs::write(&brain, format!(r#"
+import json, os, subprocess, sys
+member, packet_path, log_path = sys.argv[1:4]
+packet = open(packet_path, encoding="utf8").read()
+def run(*args):
+    result = subprocess.run([sys.executable, {exchange:?}, "--as", member, "--json", *args], capture_output=True, text=True,
+                            env={{**os.environ, "HOME": {home:?}}})
+    with open(log_path, "a", encoding="utf8") as log:
+        log.write(" ".join(args[:2]) + " -> " + result.stdout.strip().splitlines()[-1] + "\n")
+assert packet.startswith("\x1b[200~[Tied Room · 唤醒]") or packet.startswith("[Tied Room · 唤醒]"), packet[:80]
+if member == {lead:?}:
+    if "统筹目标 T-1" in packet:
+        run("task", "new", "--title", "跑实验", "--to", {dev:?}, "--accept", "说明完成情况")
+    if "T-2 跑实验 完成" in packet:
+        run("task", "set", "T-1", "--status", "done", "--note", "实验完成，报告就绪")
+elif member == {dev:?}:
+    if "task take T-2" in packet:
+        run("task", "take", "T-2")
+        run("send", "--to", {review:?}, "--text", "请复核实验设置")
+        run("task", "set", "T-2", "--status", "done", "--note", "完成并自测")
+elif "请复核实验设置" in packet:
+    run("note", "--text", "已复核，设置无误")
+"#, exchange = root.join("exchange.approval.py"), home = home, lead = lead, dev = dev, review = review)).unwrap();
+    let machine = Machine::local();
+    for member in [&lead, &dev, &review] {
+        let packet = dir.join(format!("{member}.packet"));
+        let log = dir.join(format!("{member}.log"));
+        let think = format!("python3 {} {} {} {}", shell_quote(brain.to_str().unwrap()), member, shell_quote(packet.to_str().unwrap()), shell_quote(log.to_str().unwrap()));
+        let command = format!("exec {} {} {} {}", shell_quote(binary.to_str().unwrap()), shell_quote(packet.to_str().unwrap()),
+            shell_quote(&think), if member == &review { "1" } else { "0" });
+        machine.capture(format!("{TMUX} new-session -d -s {member} {} \\; set-option -t {member} @happiest-agent-activity idle", shell_quote(&command))).await.unwrap();
+        for _ in 0..40 {
+            let state = machine.capture(format!("{TMUX} display-message -p -t '{member}:' '#{{bracket_paste_flag}}'")).await.unwrap();
+            if state.trim() == "1" { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+    // The scheduler loop of the Mac, driven by the same operations: queue, begin, guarded paste with Enter, finish or release.
+    let mut refused = 0;
+    let mut cleared = false;
+    let mut accepted = false;
+    for _ in 0..80 {
+        let queue = room_app(&home, &group, "room_queue", serde_json::json!({}));
+        for member in [&lead, &dev, &review] {
+            if queue["members"][member]["waking"] != true || queue["members"][member]["staged"] == true { continue; }
+            let begin = room_app(&home, &group, "room_wake_begin", serde_json::json!({"member": member}));
+            let Some(packet) = begin["packet"].as_str() else { continue };
+            let receipt = begin["receipt"].as_str().unwrap();
+            match machine.submit_ready_tied(member, packet).await.unwrap() {
+                Paste::Submitted => { room_app(&home, &group, "room_wake_finish", serde_json::json!({"member": member, "receipt": receipt, "outcome": "submitted"})); }
+                outcome => {
+                    assert_eq!(outcome, Paste::NotReady);
+                    room_app(&home, &group, "room_wake_release", serde_json::json!({"member": member, "receipt": receipt, "reason": "busy"}));
+                    if member == &review && !cleared {
+                        refused += 1;
+                        // The user's draft blocked the wake. Clearing it lets the next tick deliver.
+                        machine.capture(format!("{TMUX} send-keys -t '{member}:' C-u")).await.unwrap();
+                        cleared = true;
+                    }
+                }
+            }
+        }
+        let summary = room_app(&home, &group, "read", serde_json::json!({}))["room"].clone();
+        let root_task = summary["tasks"].as_array().unwrap().iter().find(|task| task["id"] == "T-1").unwrap().clone();
+        let gate = summary["asks"].as_array().unwrap().iter().find(|card| card["gate"] == "T-1" && card["state"] == "pending").cloned();
+        if let (Some(card), false) = (gate, accepted) {
+            assert_eq!(root_task["status"], "in_review");
+            room_app(&home, &group, "room_answer", serde_json::json!({"ask": card["id"], "action": "accept"}));
+            accepted = true;
+        }
+        if accepted && std::fs::read_to_string(dir.join(format!("{review}.log"))).is_ok_and(|log| log.contains("note")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    let summary = room_app(&home, &group, "read", serde_json::json!({}))["room"].clone();
+    let status = |id: &str| summary["tasks"].as_array().unwrap().iter().find(|task| task["id"] == id).unwrap()["status"].clone();
+    assert_eq!((status("T-1"), status("T-2")), (serde_json::json!("done"), serde_json::json!("done")));
+    assert!(accepted && refused == 1, "accepted {accepted}, refused {refused}");
+    let lead_log = std::fs::read_to_string(dir.join(format!("{lead}.log"))).unwrap();
+    let dev_log = std::fs::read_to_string(dir.join(format!("{dev}.log"))).unwrap();
+    let review_log = std::fs::read_to_string(dir.join(format!("{review}.log"))).unwrap();
+    assert!(lead_log.contains("task new -> {\"ok\":true") && lead_log.contains("task set -> {\"ok\":true"), "{lead_log}");
+    assert_eq!(dev_log.matches("{\"ok\":true").count(), 3, "{dev_log}");
+    assert!(review_log.contains("note --text -> {\"ok\":true"), "{review_log}");
+    // Every member was woken by a packet, and the queues are empty at the end.
+    let queues = room_app(&home, &group, "room_queue", serde_json::json!({}));
+    assert!([&lead, &dev, &review].iter().all(|member| queues["members"][member]["waking"] == false));
+    for member in [&lead, &dev, &review] { machine.end_session(member).await.unwrap(); }
+}
+
+/// A raw-mode fake CLI that draws a composer and logs every byte it receives.
+fn prompt_fixture(folder: &std::path::Path) -> std::path::PathBuf {
+    let source = folder.join("prompt.c");
+    let fixture = folder.join("agy");
+    std::fs::write(&source, r#"
+#include <fcntl.h>
+#include <stdio.h>
+#include <termios.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    struct termios terminal;
+    if ((argc != 4 && argc != 5) || tcgetattr(STDIN_FILENO, &terminal) != 0) return 1;
+    cfmakeraw(&terminal);
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &terminal) != 0) return 1;
+    int log = open(argv[1], O_WRONLY | O_CREAT, 0600);
+    if (log < 0) return 1;
+    const char *edge = "──────────────────────────────";
+    printf("\x1b[?2004h\x1b[?25h\x1b[10;1H%s\x1b[11;1H%s\x1b[12;1H%s\x1b[13;1H%s\x1b[14;1H? for shortcuts\x1b[12;3H",
+           argv[2], edge, argv[3], edge);
+    fflush(stdout);
+    int notice = strstr(argv[2], "Introducing Gemini Helium") != NULL;
+    char input[4096];
+    ssize_t size;
+    while ((size = read(STDIN_FILENO, input, sizeof(input))) > 0) {
+        if (write(log, input, size) != size) return 1;
+        if (notice && size == 1 && input[0] == 27 && !(argc > 4 && strcmp(argv[4], "keep-notice") == 0)) {
+            notice = 0;
+            printf("\x1b[8;1H\x1b[2K\x1b[9;1H\x1b[2K\x1b[10;1H\x1b[2K\x1b[12;3H");
+            fflush(stdout);
+        }
+    }
+    close(log);
+    return 0;
+}
+"#).unwrap();
+    assert!(std::process::Command::new("cc").arg(&source).arg("-o").arg(&fixture).status().unwrap().success());
+    fixture
 }
 
 #[tokio::test]

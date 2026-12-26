@@ -8,8 +8,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.os.Handler
 import android.os.Looper
+import org.json.JSONArray
 import java.io.File
 
 // No Activity, WebView, credentials in job extras, wake lock or foreground notification.
@@ -148,6 +153,7 @@ private object WorkspacePull {
                 System.loadLibrary("happiest_lib")
                 isActive() && syncOnce(context.dataDir.absolutePath)
             }.getOrDefault(false)
+            if (success) runCatching { RoomNotifier.post(context) }
             val finished = Thread.currentThread()
             Handler(Looper.getMainLooper()).post {
                 val active = worker === finished
@@ -158,5 +164,40 @@ private object WorkspacePull {
         worker = thread
         thread.start()
         return true
+    }
+}
+
+// Tied Room decision cards that arrived while Happiest was in the background. Rust writes
+// room-notify.json after a pull; each entry is posted once and the file is removed.
+object RoomNotifier {
+    private const val CHANNEL = "tied-room-decisions"
+
+    fun enabled(context: Context) = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+
+    fun post(context: Context) {
+        val file = File(context.dataDir, "room-notify.json")
+        if (!file.isFile) return
+        val entries = runCatching { JSONArray(file.readText()) }.getOrNull()
+        file.delete()
+        if (entries == null || entries.length() == 0) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Tied Room 决策",
+            NotificationManager.IMPORTANCE_DEFAULT).apply { description = "成员提出、等你决定的决策卡" })
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        val open = launch?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
+        for (index in 0 until entries.length()) {
+            val entry = entries.optJSONObject(index) ?: continue
+            val key = entry.optString("key").takeIf { it.isNotEmpty() } ?: continue
+            val notification = Notification.Builder(context, CHANNEL)
+                .setSmallIcon(context.applicationInfo.icon)
+                .setContentTitle(entry.optString("title").take(120))
+                .setContentText(entry.optString("text").take(200))
+                .setStyle(Notification.BigTextStyle().bigText(entry.optString("text").take(400)))
+                .setAutoCancel(true)
+                .apply { if (open != null) setContentIntent(open) }
+                .build()
+            manager.notify(key, 0, notification)
+        }
     }
 }

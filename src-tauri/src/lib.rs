@@ -42,6 +42,7 @@ mod web_preview;
 mod web_preview_design;
 #[cfg(target_os = "macos")]
 mod web_preview_note;
+mod tied_room;
 mod windows;
 
 use std::{
@@ -1273,6 +1274,7 @@ pub fn run() {
 
     builder
         .manage(lan::LanState::default())
+        .manage(tied_room::Scheduler::default())
         .manage(windows::WindowManager::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -1382,6 +1384,7 @@ pub fn run() {
                         #[cfg(any(target_os = "macos", mobile))]
                         very_happy::socket::close_window(label);
                         lan::release_bridge_relay(&window.state::<lan::LanState>(), label);
+                        tied_room::release(&window.state::<tied_room::Scheduler>(), label);
                         window.state::<AppState>().terminal.lock().unwrap().retain(|_, a| a.window != label);
                         window.state::<AppState>().temporary_terminal.lock().unwrap().retain(|_, a| a.window != label);
                         #[cfg(target_os = "macos")]
@@ -1425,6 +1428,8 @@ pub fn run() {
             android_back::android_system_bars,
             #[cfg(target_os = "android")]
             android_back::android_background_sync,
+            #[cfg(target_os = "android")]
+            android_back::android_room_notifications,
             #[cfg(target_os = "android")]
             lan::background::lan_background_cache,
             lan::lan_phone_status,
@@ -1567,6 +1572,9 @@ pub fn run() {
             very_happy::vh_output,
             terminal_auto_tied,
             terminal_stage_tied,
+            tied_room::tied_room_claim,
+            tied_room::tied_room_wake,
+            lan::tied_publish_room_asks,
             lan::tied_publish_bridges,
             lan::tied_read_bridges,
             lan::tied_claim_bridge_relay,

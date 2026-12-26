@@ -123,6 +123,17 @@ class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    // Room decision cards notify through the background pull; Android 13+ asks once for permission.
+    @Command
+    fun roomNotifications(invoke: Invoke) {
+        activity.runOnUiThread {
+            if (Build.VERSION.SDK_INT >= 33 && !RoomNotifier.enabled(activity)) {
+                activity.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 32101)
+            }
+            invoke.resolve(JSObject().apply { put("handled", RoomNotifier.enabled(activity)) })
+        }
+    }
+
     @Command
     fun hideKeyboard(invoke: Invoke) {
         activity.runOnUiThread {

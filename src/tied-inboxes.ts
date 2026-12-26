@@ -27,7 +27,10 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
     return machineId && registration && (machine || throughMac) ? [{ machine, machineId, id: group.id, registration, throughMac }] : [];
   }));
   const request = useRef<() => Promise<number>>(async () => 0);
-  const dutiesUpdating = Boolean(tiedSettingsId && tiedInboxes[tiedSettingsId]?.projectMemory?.pending);
+  // The open settings refresh every two seconds while duties or Monitor's route draft are being written.
+  const edited = tiedSettingsId ? tiedInboxes[tiedSettingsId] : undefined;
+  const routesDraft = edited?.coordination?.routesProposal;
+  const dutiesUpdating = Boolean(edited?.projectMemory?.pending || (routesDraft?.pending && Date.now() / 1000 - (routesDraft.at ?? 0) < 420));
   useEffect(() => {
     let mounted = true;
     let inFlight: Promise<number> | undefined;

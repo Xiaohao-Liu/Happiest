@@ -73,3 +73,13 @@ pub async fn android_background_sync(
         .map_err(|error| error.to_string())?;
     Ok(result.handled)
 }
+
+/// Ask once for notification permission so Tied Room decision cards can reach the phone in the background.
+#[tauri::command]
+pub async fn android_room_notifications(plugin: State<'_, BackNavigation>) -> Result<bool, String> {
+    let result: ResultPayload = plugin.0
+        .run_mobile_plugin_async("roomNotifications", ())
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(result.handled)
+}

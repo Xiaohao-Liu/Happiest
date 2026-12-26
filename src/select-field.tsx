@@ -1,17 +1,18 @@
 import { Check, ChevronDown, Search, type LucideIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { uiText } from "./ui-language";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 
-type Option = { value: string | number; label: string; description?: string; keywords?: string; disabled?: boolean };
+/** icon: an optional leading visual (an avatar, a status mark) shown in the list and on the trigger when selected. */
+type Option = { value: string | number; label: string; description?: string; keywords?: string; disabled?: boolean; icon?: ReactNode };
 type SelectFieldProps = {
   label: string; value: string | number; options: Option[]; onChange: (value: string) => void;
-  icon?: LucideIcon; placeholder?: string; search?: string; empty?: string; disabled?: boolean;
+  icon?: LucideIcon; placeholder?: string; search?: string; empty?: string; disabled?: boolean; className?: string; menuWidth?: number;
 };
 
 function folded(text: string) { return text.normalize("NFKC").toLocaleLowerCase(); }
 
-export function SelectField({ icon: Icon, label, value, options, onChange, placeholder, search, empty, disabled }: SelectFieldProps) {
+export function SelectField({ icon: Icon, label, value, options, onChange, placeholder, search, empty, disabled, className, menuWidth }: SelectFieldProps) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -33,17 +34,20 @@ export function SelectField({ icon: Icon, label, value, options, onChange, place
     if (!panel.current || !trigger.current) return;
     const rect = layoutRect(trigger.current);
     const scale = interfaceScale();
-    const width = window.innerWidth / scale;
-    const height = (window.visualViewport?.height ?? window.innerHeight) / scale;
-    const minWidth = Math.min(Math.max(search ? 280 : 180, rect.width), width - 16);
-    const above = rect.top - 12;
-    const below = height - rect.bottom - 12;
+    const viewport = window.visualViewport;
+    const width = (viewport?.width ?? window.innerWidth) / scale;
+    const height = (viewport?.height ?? window.innerHeight) / scale;
+    const x = (viewport?.offsetLeft ?? 0) / scale;
+    const y = (viewport?.offsetTop ?? 0) / scale;
+    const minWidth = Math.min(Math.max(search ? 280 : menuWidth ?? 180, rect.width), width - 16);
+    const above = rect.top - y - 12;
+    const below = height + y - rect.bottom - 12;
     const up = below < 260 && above > below;
     const left = trigger.current.closest(".settings-row") ? rect.right - minWidth : rect.left;
     Object.assign(panel.current.style, {
-      left: Math.max(8, Math.min(left, width - minWidth - 8)) + "px",
+      left: Math.max(x + 8, Math.min(left, width + x - minWidth - 8)) + "px",
       top: up ? "auto" : rect.bottom + 4 + "px",
-      bottom: up ? height - rect.top + 4 + "px" : "auto",
+      bottom: up ? window.innerHeight / scale - rect.top + 4 + "px" : "auto",
       width: minWidth + "px",
       maxHeight: Math.min(320, Math.max(0, up ? above : below)) + "px",
     });
@@ -59,7 +63,10 @@ export function SelectField({ icon: Icon, label, value, options, onChange, place
     onChange(String(option.value));
   }
   function navigate(event: KeyboardEvent) {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -75,6 +82,7 @@ export function SelectField({ icon: Icon, label, value, options, onChange, place
       if (next) setActive(String(next.value));
     } else if (event.key === "Enter" || (!search && event.key === " ")) {
       event.preventDefault();
+      event.stopPropagation();
       if (highlighted) choose(highlighted);
     } else if (!search && event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
       const match = enabled.find((option) => folded(option.label).startsWith(folded(event.key)));
@@ -83,21 +91,43 @@ export function SelectField({ icon: Icon, label, value, options, onChange, place
   }
 
   useEffect(() => {
-    if (!open) return;
+    const anchor = trigger.current;
+    if (!open || !anchor) return;
     const viewport = window.visualViewport;
-    window.addEventListener("resize", place);
-    viewport?.addEventListener("resize", place);
+    let frame = 0;
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); });
+    }
+    function scroll(event: Event) {
+      // A popover lives in the top layer. Only scrolling its anchor's ancestors moves it.
+      if (event.target instanceof Node && event.target.contains(anchor)) schedule();
+    }
+    const intersection = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) close(false);
+    });
+    const resize = new ResizeObserver(schedule);
+    intersection.observe(anchor);
+    resize.observe(anchor);
+    window.addEventListener("scroll", scroll, true);
+    window.addEventListener("resize", schedule);
+    viewport?.addEventListener("resize", schedule);
+    viewport?.addEventListener("scroll", schedule);
     return () => {
-      window.removeEventListener("resize", place);
-      viewport?.removeEventListener("resize", place);
+      intersection.disconnect();
+      resize.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", scroll, true);
+      window.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("scroll", schedule);
     };
-  }, [open, search]);
+  }, [open, search, menuWidth]);
   useEffect(() => {
     if (open && activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
   }, [open, activeId]);
   useEffect(() => { if (disabled) close(false); }, [disabled]);
 
-  return <div className="select-field">
+  return <div className={className ? "select-field " + className : "select-field"}>
     <button ref={trigger} type="button" className="select-trigger" aria-label={label + (selected ? " · " + selected.label : "")}
       title={selected?.label} aria-haspopup="listbox" aria-expanded={open} aria-controls={id + "-list"}
       disabled={disabled || !options.length} popoverTarget={id} onClick={place}
@@ -107,7 +137,7 @@ export function SelectField({ icon: Icon, label, value, options, onChange, place
           event.currentTarget.click();
         }
       }}>
-      {Icon && <Icon className="select-icon" aria-hidden="true" />}
+      {selected?.icon ?? (Icon && <Icon className="select-icon" aria-hidden="true" />)}
       <span className="select-value" data-placeholder={!selected || undefined}>{selected?.label ?? placeholder ?? uiText("请选择", "Select an option")}</span>
       <ChevronDown className="select-chevron" aria-hidden="true" />
     </button>
@@ -134,7 +164,7 @@ export function SelectField({ icon: Icon, label, value, options, onChange, place
           aria-selected={String(option.value) === String(value)} aria-disabled={option.disabled || undefined}
           data-active={option === highlighted || undefined} onPointerMove={() => { if (!option.disabled) setActive(String(option.value)); }}
           onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option)}>
-          <span className="select-option-copy"><span>{option.label}</span>{option.description && <small>{option.description}</small>}</span>
+          {option.icon}<span className="select-option-copy"><span>{option.label}</span>{option.description && <small>{option.description}</small>}</span>
           {String(option.value) === String(value) && <Check className="select-check" aria-hidden="true" />}
         </li>)}
       </ul>
