@@ -65,15 +65,19 @@ async fn paired_room_preview_checks_registration_and_origin() {
         let cert = cert.clone();
         let mut args = registration.clone();
         args.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+        let download = patch["download"] == true;
         let request: RoomArtifact = serde_json::from_value(args).unwrap();
         let session_id = request.anchor.clone();
         async move {
             protocol::open(&[Ipv4Addr::LOCALHOST], port, &cert, Envelope {
-                token: Some(token), request: Request::MacFiles { session_id, action: MacFileAction::RoomPreview { request } },
+                token: Some(token), request: Request::MacFiles { session_id, action: if download {
+                    MacFileAction::RoomDownload { request }
+                } else { MacFileAction::RoomPreview { request } } },
             }).await
         }
     };
     assert!(open(legacy, json!({})).await.is_err());
+    assert!(open(legacy, json!({"download":true})).await.is_err());
     let (mut stream, size) = open(phone, json!({})).await.unwrap();
     assert_eq!(size, 4);
     assert_eq!(&stream.next().await.unwrap().unwrap()[..], b"safe");
@@ -81,6 +85,40 @@ async fn paired_room_preview_checks_registration_and_origin() {
         json!({"task":null}), json!({"task":"T-2"}), json!({"path":outside}), json!({"path":escape}),
         json!({"path":"file:///tmp/test"}), json!({"group":Uuid::new_v4()})] {
         assert!(open(phone, patch.clone()).await.is_err(), "{patch}");
+        let mut download = patch.clone();
+        download["download"] = serde_json::Value::Bool(true);
+        assert!(open(phone, download).await.is_err(), "download {patch}");
+    }
+    // The real paired download path streams files larger than the preview cap.
+    let large = folder.join("large.zip");
+    let length = crate::remote_files::PREVIEW_LIMIT + 65543;
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = std::fs::File::create(&large).unwrap();
+        file.set_len(length).unwrap();
+        file.write_all(b"start").unwrap();
+        file.seek(SeekFrom::End(-3)).unwrap();
+        file.write_all(b"end").unwrap();
+    }
+    saved["artifacts"].as_array_mut().unwrap().push(json!(large));
+    std::fs::write(&task, saved.to_string()).unwrap();
+    assert!(open(phone, json!({"path":large})).await.is_err());
+    let (stream, size) = open(phone, json!({"path":large,"download":true})).await.unwrap();
+    assert_eq!(size.as_u64(), Some(length));
+    let reader = super::super::room_files::received_file(stream, length);
+    let destination = Path::new(&home).join("downloaded.zip");
+    crate::remote_files::save_download(reader, &destination).await.unwrap();
+    assert_eq!(std::fs::metadata(&destination).unwrap().len(), length);
+    {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = std::fs::File::open(&destination).unwrap();
+        let mut marker = [0; 5];
+        file.read_exact(&mut marker).unwrap();
+        assert_eq!(&marker, b"start");
+        file.seek(SeekFrom::End(-3)).unwrap();
+        let mut end = [0; 3];
+        file.read_exact(&mut end).unwrap();
+        assert_eq!(&end, b"end");
     }
     shared.published.lock().unwrap().metadata.spaces.as_mut().unwrap().assignments.get_mut(&key).unwrap()
         .session.machine_id = "offline-remote".into();

@@ -77,6 +77,7 @@ copyFileSync("src-tauri/android/SshCredentialsPlugin.kt", join(java, "SshCredent
 copyFileSync("src-tauri/android/BackNavigationPlugin.kt", join(java, "BackNavigationPlugin.kt"));
 copyFileSync("src-tauri/android/WorkspaceSyncJob.kt", join(java, "WorkspaceSyncJob.kt"));
 copyFileSync("src-tauri/android/TerminalClipboardPlugin.kt", join(java, "TerminalClipboardPlugin.kt"));
+copyFileSync("src-tauri/android/FileOpenPlugin.kt", join(java, "FileOpenPlugin.kt"));
 
 let settings = readFileSync(gradle, "utf8");
 // Migrate Android projects generated for 0.3.10–12 without reinitializing local Gradle settings.

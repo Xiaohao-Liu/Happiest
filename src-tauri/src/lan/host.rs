@@ -770,7 +770,7 @@ async fn handle(
         Request::MacFiles { session_id, action } => {
             stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
             let machine = match &action {
-                protocol::MacFileAction::RoomPreview { request } => match shared.artifact_machine(&session_id, request) {
+                protocol::MacFileAction::RoomPreview { request } | protocol::MacFileAction::RoomDownload { request } => match shared.artifact_machine(&session_id, request) {
                     Ok(machine) => Some(machine),
                     Err(error) => return protocol::send(&mut stream, &Reply::Err(error)).await,
                 },

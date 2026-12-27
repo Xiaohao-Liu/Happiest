@@ -19,6 +19,7 @@ mod machine_groups;
 #[cfg(target_os = "macos")]
 pub mod ssh_key_migration;
 mod remote_files;
+mod file_open;
 mod remote_status;
 mod session_removal;
 mod ssh;
@@ -1221,6 +1222,8 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         );
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_fs::init()).plugin(file_open::plugin());
     #[cfg(target_os = "macos")]
     let builder = builder
         .manage(html_preview::Previews::default())
@@ -1456,6 +1459,7 @@ pub fn run() {
             skills::skills_action,
             lan::lan_mac_file_preview,
             lan::room_artifact_preview,
+            lan::room_artifact_action,
             lan::terminal::lan_mac_attach,
             #[cfg(target_os = "android")]
             lan::discovery::discover_macs,

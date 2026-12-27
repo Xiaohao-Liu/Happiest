@@ -1,7 +1,8 @@
 import { Check, Copy, ExternalLink, FileImage, FileText, Globe, RefreshCw } from "lucide-react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "./dialog";
+import { FilePreviewPanel } from "./file-preview-panel";
 import { invoke } from "./native";
 import { loopbackLink } from "./port-links";
 import { fileFormat, PreviewContent } from "./preview-content";
@@ -62,7 +63,7 @@ export function RoomArtifacts({ paths, ...registration }: Registration & { paths
         <CopyAddress path={path} />
       </div>;
     })}
-    {current && createPortal(<ArtifactDialog entry={current} source={source} registration={registration}
+    {current && createPortal(<ArtifactDialog key={scope + ":" + current.path} entry={current} source={source} registration={registration}
       close={() => select(undefined)} />, document.body)}
   </div>;
 }
@@ -74,28 +75,31 @@ function ArtifactDialog({ entry, source, registration, close }: {
   const { group, roomId, task } = registration;
   const { machineId, relay, anchor } = source ?? {};
   const remoteLoopback = url && (relay || machineId !== "local") && loopbackLink(url);
-  const format = fileFormat(name);
-  const [bytes, setBytes] = useState<Uint8Array<ArrayBuffer>>();
   const [error, setError] = useState("");
-  const [attempt, retry] = useState(0);
   const [opening, setOpening] = useState(false);
-  const supported = kind === "file" && format.kind !== "unsupported";
-  useEffect(() => {
-    if (!supported || !machineId || !anchor) return;
-    let live = true;
-    setBytes(undefined);
-    setError("");
-    invoke<ArrayBuffer | number[]>("room_artifact_preview", {
-      request: { group, roomId, task: task ?? null, path, anchor, machineId }, relay,
-    }).then(data => {
-      if (!live) return;
-      const content = Array.isArray(data) ? Uint8Array.from(data) : new Uint8Array(data);
-      if (format.kind !== "pdf" && format.kind !== "image" && content.byteLength > 2 * 1024 ** 2) {
-        setError(t("文本文件超过 2 MiB。", "Text exceeds 2 MiB."));
-      } else setBytes(content);
-    }).catch(reason => { if (live) setError(String(reason?.message ?? reason)); });
-    return () => { live = false; };
-  }, [group, roomId, task, path, machineId, anchor, relay, supported, format.kind, attempt]);
+  const [operation, setOperation] = useState<"download" | "openExternal">();
+  const [notice, setNotice] = useState<{ text: string; failed?: boolean }>();
+  const active = useRef(true);
+  const pending = useRef(false);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const fileAction = async (action: "download" | "openExternal") => {
+    if (!source || kind !== "file" || pending.current) return;
+    pending.current = true;
+    setOperation(action);
+    setNotice(undefined);
+    try {
+      const completed = await invoke<boolean>("room_artifact_action", {
+        request: { group, roomId, task: task ?? null, path, anchor, machineId }, relay, action,
+      });
+      if (active.current && completed) setNotice({ text: action === "download"
+        ? t("已下载 ", "Downloaded ") + name : t("已在外部应用中打开 ", "Opened externally ") + name });
+    } catch (reason) {
+      if (active.current) setNotice({ text: String(reason), failed: true });
+    } finally {
+      pending.current = false;
+      if (active.current) setOperation(undefined);
+    }
+  };
   const open = async () => {
     if (!url || remoteLoopback || opening) return;
     setOpening(true);
@@ -105,27 +109,68 @@ function ArtifactDialog({ entry, source, registration, close }: {
     finally { setOpening(false); }
   };
   const message = kind === "invalid" ? t("地址无效，仅可查看原文。", "Invalid address. Original text only.")
-    : remoteLoopback ? t("此地址指向组所在机器的本地服务，请在该机器上打开。", "This address is local to the group’s machine. Open it there.")
-    : kind === "file" && !source ? t("机器不可用，请重新连接后重试。", "Machine unavailable. Reconnect and try again.")
-    : kind === "file" && !supported ? t("暂不支持预览此类型。", "No preview for this file type.") : undefined;
-  return <Dialog title={kind === "invalid" ? t("交付物", "Deliverable") : name} busy={false} close={close}
-    headerAction={<CopyAddress path={path} />}>
-    <div className="room-artifact-preview" data-document={supported && !!source || undefined}>
-      <details open={!!message || !!error || kind === "link"}>
-        <summary>{[source?.label, source?.relay && t("经 Mac", "via Mac"), task ?? t("白板", "Whiteboard"),
-          t("完整地址", "Full address")].filter(Boolean).join(" · ")}</summary>
-        <code dir="auto">{path}</code>
-      </details>
-      {url && !remoteLoopback && <button className="secondary-button" type="button" disabled={opening} onClick={open}>
-        <ExternalLink />{t("在浏览器中打开", "Open in browser")}</button>}
-      {error && <div className="room-read-error" role="alert">{error}
-        {supported && <button className="secondary-button" type="button" onClick={() => retry(attempt + 1)}>
-          <RefreshCw />{t("重试", "Retry")}</button>}</div>}
-      {message ? <p className="detail-empty">{message}</p> : supported && !error && <div className="file-preview-body">
-        {!bytes ? <p role="status" className="detail-empty">{t("正在读取预览…", "Loading preview…")}</p>
-          : !bytes.length ? <p className="detail-empty">{t("文件为空。", "Empty file.")}</p>
-          : <PreviewContent format={format} name={name} path={path} bytes={bytes} onError={() => setError(t("无法显示图片。", "Could not render image."))} />}
-      </div>}
+    : remoteLoopback ? t("此地址指向组所在机器的本地服务，请在该机器上打开。", "This address is local to the group’s machine. Open it there.") : undefined;
+  const address = <details open={!!message || !!error || kind === "link"}>
+    <summary>{[source?.label, source?.relay && t("经 Mac", "via Mac"), task ?? t("白板", "Whiteboard"),
+      t("完整地址", "Full address")].filter(Boolean).join(" · ")}</summary>
+    <code dir="auto">{path}</code>
+  </details>;
+  const busy = opening || !!operation;
+  return <Dialog title={kind === "invalid" ? t("交付物", "Deliverable") : name} busy={busy} close={close}
+    headerless={kind === "file"} headerAction={<CopyAddress path={path} />}>
+    <div className="room-artifact-preview" data-document={kind === "file" || undefined} data-file-panel={kind === "file" || undefined}>
+      {kind === "file" ? <FilePreviewPanel entry={{ name, path, kind: "file", size: null, modifiedAt: null }}
+        downloading={operation === "download"} openingExternal={operation === "openExternal"}
+        download={source ? () => void fileAction("download") : undefined}
+        openExternal={source ? () => void fileAction("openExternal") : undefined}
+        onDismiss={close} dismissLabel={t("返回交付物", "Back to deliverables")}
+        actions={<CopyAddress path={path} />}>
+        {refresh => <>
+          {address}
+          {notice && <p className={notice.failed ? "detail-inline-error" : "file-origin"} role={notice.failed ? "alert" : "status"} data-file-action-notice="">{notice.text}</p>}
+          <ArtifactContent key={refresh} entry={entry} source={source} registration={registration} />
+        </>}
+      </FilePreviewPanel> : <>
+        {address}
+        {url && !remoteLoopback && <button className="secondary-button" type="button" disabled={opening} onClick={open}>
+          <ExternalLink />{t("在浏览器中打开", "Open in browser")}</button>}
+        {error && <div className="room-read-error" role="alert">{error}</div>}
+        {message && <p className="detail-empty">{message}</p>}
+      </>}
     </div>
   </Dialog>;
+}
+
+function ArtifactContent({ entry, source, registration }: { entry: Entry; source?: RoomSource; registration: Registration }) {
+  const format = fileFormat(entry.name);
+  const [bytes, setBytes] = useState<Uint8Array<ArrayBuffer>>();
+  const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
+  const supported = format.kind !== "unsupported";
+  const { group, roomId, task } = registration;
+  const { machineId, relay, anchor } = source ?? {};
+  useEffect(() => {
+    if (!supported || !machineId || !anchor) return;
+    let live = true;
+    setBytes(undefined);
+    setError("");
+    invoke<ArrayBuffer | number[]>("room_artifact_preview", {
+      request: { group, roomId, task: task ?? null, path: entry.path, anchor, machineId }, relay,
+    }).then(data => {
+      if (!live) return;
+      const content = Array.isArray(data) ? Uint8Array.from(data) : new Uint8Array(data);
+      if (format.kind !== "pdf" && format.kind !== "image" && content.byteLength > 2 * 1024 ** 2) {
+        setError(t("文本文件超过 2 MiB，可下载查看。", "Text exceeds 2 MiB. Download it to view it."));
+      } else setBytes(content);
+    }).catch(reason => { if (live) setError(String(reason?.message ?? reason)); });
+    return () => { live = false; };
+  }, [group, roomId, task, entry.path, machineId, anchor, relay, supported, format.kind, attempt]);
+  if (!source) return <p className="detail-empty">{t("机器不可用，请重新连接后重试。", "Machine unavailable. Reconnect and try again.")}</p>;
+  if (!supported) return <p className="detail-empty">{t("此格式可下载后查看。", "Download this file to view it.")}</p>;
+  if (error) return <div className="room-read-error" role="alert">{error}
+    <button className="secondary-button" type="button" onClick={() => retry(attempt + 1)}><RefreshCw />{t("重试", "Retry")}</button></div>;
+  if (!bytes) return <p role="status" className="detail-empty">{t("正在读取预览…", "Loading preview…")}</p>;
+  if (!bytes.length) return <p className="detail-empty">{t("文件为空。", "Empty file.")}</p>;
+  return <PreviewContent format={format} name={entry.name} path={entry.path} bytes={bytes}
+    onError={() => setError(t("无法显示图片。", "Could not render image."))} />;
 }

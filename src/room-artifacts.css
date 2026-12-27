@@ -38,3 +38,14 @@
 @media (pointer: coarse) {
   .room-artifact-row .room-copy-address { min-width: 40px; min-height: 40px; }
 }
+
+.room-artifact-preview[data-file-panel] { padding: 0; gap: 0; }
+.room-artifact-preview[data-file-panel] .file-preview { padding: 0 12px 12px; }
+.room-artifact-preview .file-preview-header { flex-wrap: wrap; }
+.room-artifact-preview .file-preview-name { flex: 1 1 110px; }
+.room-artifact-preview .file-preview-actions { max-width: 100%; flex-wrap: wrap; }
+.room-artifact-preview .file-preview-body > details { margin-block: 10px; }
+@media (pointer: coarse) {
+  .room-artifact-preview .file-preview-header button { min-height: 40px; }
+  .room-artifact-preview .file-preview-header .icon-button { min-width: 40px; }
+}

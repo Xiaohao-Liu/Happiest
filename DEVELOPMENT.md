@@ -614,3 +614,10 @@ Persistent-notice follow-up: the pane records the last dismissed announcement fi
 macOS ARM64、Python 3.12.1，隔离 HOME 与 TMUX_TMPDIR，在 PTY 中实测 exchange.approval.py 20 / room.py 3。新组的 Agent 领取 T-2 后，用 `task set T-2 --status done --artifact /绝对路径 --artifact https://example.invalid/review --note 说明` 和 `note --text 记录 --artifact /绝对路径` 登记产物。关闭 Room 后，经 app 的 `room_view` 核对任务两个地址顺序和白板一个地址，均保留。命令行选项沿用原版。任务详情现在带 `roomId`，Mac 和手机宜一起升级。只读文件须在点击时核对同一轮次的登记并通过原有预览限制。
 
 复现运行 `python3 -B scripts/test-tied-room.py`、`node scripts/audit-ui-interactions.mjs --artifacts`，以及 [T-27 回归记录](docs/ui-design/room-artifacts-0.4.13.md) 中的隔离配对测试。
+
+
+### 2026-12-27 · Room file preview toolbar (0.4.14)
+
+On macOS ARM64, Room and the file browser now use the same FilePreviewPanel. `audit-ui-interactions.mjs --artifacts --toolbar --round` passes 72 checks; the old Room UI fails the four toolbar checks. This exercises the real frontend with a seeded transport, including cancellation, failures, single-flight clicks, busy Esc, refresh and relay context. Native paired testing uses isolated HOME/TMUX_TMPDIR and an installed Room helper; it downloads a 25,231,367-byte synthetic file over bounded frames while the preview path refuses that size. Origin and registration failures are tested for both paths. Stream-size validation has a failing isolated mutation and passing production tests. No user terminal received input.
+
+Android ARM64 compilation validates the content-URI save and FileProvider external-open implementations. The APK contains FsPlugin, FileOpenPlugin and the provider resource. The initial mobile error-conversion compilation failure was corrected before both final builds. System chooser, external applications and provider behavior still require real-device acceptance; headless tests simulate those acknowledgements. Logs and screenshots: `dist-mobile/reviews/room-artifacts-0.4.14/verification/` and `toolbar-final/`. No new coding-agent CLI options were introduced.

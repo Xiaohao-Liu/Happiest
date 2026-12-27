@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "happiest"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2034,6 +2034,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-barcode-scanner",
  "tauri-plugin-dialog",
+ "tauri-plugin-fs",
  "tauri-plugin-opener",
  "tempfile",
  "tokio",

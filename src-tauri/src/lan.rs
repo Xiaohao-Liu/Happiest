@@ -1,6 +1,7 @@
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod background;
 mod todos;
+mod room_files;
 pub(crate) use todos::{cached_todos, todos_action, watch_shared_todos, watch_todos};
 #[cfg(desktop)]
 pub(crate) use todos::publish_todos;
@@ -397,7 +398,7 @@ pub struct RoomArtifact {
 }
 
 impl RoomArtifact {
-    async fn read(&self, machine: &crate::ssh::Machine) -> Result<Vec<u8>, SshError> {
+    async fn verify(&self, machine: &crate::ssh::Machine) -> Result<String, SshError> {
         let path = &self.path;
         if !path.starts_with('/') || path.starts_with("//") || path.chars().any(char::is_control)
             || path.split('/').any(|part| part == "..") || path.len() > 4096
@@ -413,7 +414,12 @@ impl RoomArtifact {
             return Err("未能核对交付物，请刷新 Room 后重试。".into());
         }
         let parent = path.rsplit_once('/').map(|(dir, _)| dir).filter(|dir| !dir.is_empty()).unwrap_or("/");
-        crate::remote_files::preview(machine, path, Some(parent)).await
+        Ok(parent.to_owned())
+    }
+
+    async fn read(&self, machine: &crate::ssh::Machine) -> Result<Vec<u8>, SshError> {
+        let parent = self.verify(machine).await?;
+        crate::remote_files::preview(machine, &self.path, Some(&parent)).await
     }
 }
 
@@ -426,6 +432,18 @@ pub async fn room_artifact_preview(
     }
     let machine = app.machine(&request.machine_id)?;
     request.read(&machine).await.map(tauri::ipc::Response::new)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomFileAction { Download, OpenExternal }
+
+#[tauri::command]
+pub async fn room_artifact_action(
+    app: AppHandle, machines: State<'_, crate::AppState>, state: State<'_, LanState>,
+    request: RoomArtifact, relay: bool, action: RoomFileAction,
+) -> Result<bool, SshError> {
+    room_files::action(app, &machines, &state, request, relay, action).await
 }
 
 async fn file_bytes(

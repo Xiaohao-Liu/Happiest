@@ -32,8 +32,13 @@ export function seedArtifacts() {
       if(p.notes) return {notes:[{text:'审阅前的记录',by:done.assignee,t:done.updatedAt,artifact:paths[1]}],before:0};
       return {thread:[],task:p.task===done.id?done:room.tasks[0]};
     }
-    if(['room_artifact_preview','open_web_link','terminal_clipboard_write','remote_preview','lan_mac_file_preview'].includes(cmd)) artLog.push({cmd,...args});
+    if(['room_artifact_action','room_artifact_preview','open_web_link','terminal_clipboard_write','remote_preview','lan_mac_file_preview'].includes(cmd)) artLog.push({cmd,...args});
     if(cmd==='terminal_clipboard_write'||cmd==='open_web_link')return;
+    if(cmd==='room_artifact_action') {
+      if(window.artActionPending)return new Promise(resolve=>{window.finishArtAction=resolve;});
+      if(window.artActionError)throw Error('Download refused');
+      return window.artActionResult!==false;
+    }
     if(cmd==='room_artifact_preview') {
       const path=args.request.path;
       if(window.deferRead)await new Promise(resolve=>window.resolveRead=resolve);
@@ -58,7 +63,7 @@ export async function auditArtifacts({page,click,read,record,visible,waitFor,cdp
     await visible('.room-panel .room-task-row');
   };
   const preview='.room-artifact-preview';
-  const dismiss=()=>click('dialog:has(.room-artifact-preview) .dialog-header-actions button:last-child');
+  const dismiss=()=>read("(document.querySelector('dialog:has(.room-artifact-preview) [data-file-preview-close]')||document.querySelector('dialog:has(.room-artifact-preview) .dialog-header-actions button:last-child')).click()");
   const item=async n=>{
     await click(`.room-artifact-row:nth-of-type(${n}) .room-artifact-open`);
     await visible(preview);
@@ -88,6 +93,43 @@ export async function auditArtifacts({page,click,read,record,visible,waitFor,cdp
     const bound=logged.request.roomId===state.roomId && logged.request.task==='T-2' &&
       logged.request.machineId===await read('overviewMachine') && logged.relay===(layout==='phone');
     await record(key+'-markdown',bound&&rendered.body==='审阅记录'&&!rendered.imgs&&!rendered.otherReads,{...rendered,relay:logged.relay,machine:logged.request.machineId});
+    if(process.argv.includes('--toolbar')) {
+      const download='.room-artifact-preview .file-preview-actions button[title="'+(language==='zh'?'下载':'Download')+'"]';
+      const external='.room-artifact-preview .file-preview-actions button[title="'+(language==='zh'?'外部打开':'Open externally')+'"]';
+      const toolbar=await read("!!document.querySelector('.room-artifact-preview .file-preview-window .file-preview-actions [data-preview-refresh]')&&!!document.querySelector("+JSON.stringify(download)+")");
+      await record(key+'-shared-file-toolbar',toolbar,{});
+      if(!toolbar){await dismiss();continue;}
+      await click(download);
+      await visible('.room-artifact-preview [data-file-action-notice]');
+      let action=(await log('room_artifact_action')).at(-1);
+      await record(key+'-download',action.action==='download'&&action.request.roomId===state.roomId&&action.request.task==='T-2'&&action.request.path===logged.request.path&&action.relay===logged.relay,action);
+      await click(external);
+      action=(await log('room_artifact_action')).at(-1);
+      await record(key+'-open-externally',action.action==='openExternal'&&action.request.machineId===logged.request.machineId,action);
+      await read("window.artActionResult=false");await click(download);
+      await waitFor(()=>read("!document.querySelector('.room-artifact-preview [data-file-action-notice]')"),'cancel shows no success');
+      await record(key+'-download-cancel',await read("!document.querySelector('.room-artifact-preview [data-file-action-notice]')"),{});
+      await read("window.artActionResult=true;window.artActionError=true");await click(download);
+      await visible('.room-artifact-preview [data-file-action-notice][role=alert]');
+      await record(key+'-download-failure',await read("document.querySelector('.room-artifact-preview [data-file-action-notice]').textContent.includes('refused')"),{});
+      await waitFor(()=>read("!document.querySelector("+JSON.stringify(download)+").disabled"),'file actions ready after failure');
+      await read("window.artActionError=false;window.artActionPending=true;delete window.finishArtAction");
+      const actionsBefore=(await log('room_artifact_action')).length;
+      await read(`(()=>{const b=document.querySelector(${JSON.stringify(download)});b.click();b.click();})()`);
+      await waitFor(()=>read("typeof finishArtAction==='function'&&document.querySelector("+JSON.stringify(download)+").disabled"),'pending file action');
+      await read("window.dialogTrace=[];document.addEventListener('cancel',e=>dialogTrace.push({type:e.type,target:e.target.getAttribute('aria-label'),prevented:e.defaultPrevented}),true)");
+      for(const type of ['keyDown','keyUp'])await cdp('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+      const flight=await read("({open:!!document.querySelector('dialog[open] .room-artifact-preview'),trace:dialogTrace,focus:document.activeElement?.outerHTML.slice(0,200)})");
+      flight.count=(await log('room_artifact_action')).length-actionsBefore;
+      await record(key+'-single-flight',flight.count===1&&flight.open,flight);
+      if(!flight.open){await read("window.artActionPending=false;window.finishArtAction(true)");continue;}
+      await read("window.artActionPending=false;window.finishArtAction(true)");
+      await visible('.room-artifact-preview [data-file-action-notice][role=status]');
+      const reads=(await log('room_artifact_preview')).length;
+      await click('.room-artifact-preview [data-preview-refresh]');
+      await waitFor(async()=> (await log('room_artifact_preview')).length===reads+1,'shared refresh reads again');
+      await record(key+'-refresh',true,{});
+    }
     for(const type of ['keyDown','keyUp'])await cdp('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
     await waitFor(()=>read("!document.querySelector('.room-artifact-preview')"),'Escape closes only the preview');
     await visible('.room-thread');
@@ -97,7 +139,7 @@ export async function auditArtifacts({page,click,read,record,visible,waitFor,cdp
     await record(key+'-pdf',pdfState.width>200&&pdfState.height>200&&!pdfState.overflow,pdfState);
     await dismiss();
     const sideEffects=await read("artLog.filter(c=>c.cmd).slice(beforeRoom).map(c=>c.cmd).filter(c=>c!=='room_artifact_preview')");
-    await record(key+'-no-terminal-side-effects',!sideEffects.length,sideEffects);
+    await record(key+'-no-terminal-side-effects',!sideEffects.filter(c=>!process.argv.includes('--toolbar')||c!=='room_artifact_action').length,sideEffects);
     if(layout){
       await item(4);
       await record(key+'-remote-loopback',await read("!!document.querySelector('.room-artifact-preview .detail-empty')&&!document.querySelector('.room-artifact-preview button')"),{});

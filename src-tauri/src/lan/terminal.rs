@@ -290,6 +290,12 @@ pub async fn serve_files(
     let Ok(_permit) = FILE_SLOTS.try_acquire() else {
         return protocol::send(stream, &Reply::Err("Mac 正在读取其他文件，请稍后重试。".into())).await;
     };
+    if let protocol::MacFileAction::RoomDownload { request } = &action {
+        let Some(machine) = room_machine else {
+            return protocol::send(stream, &Reply::Err("未找到交付物所在的机器。".into())).await;
+        };
+        return super::room_files::serve_download(stream, &machine, request).await;
+    }
     let read = async {
         // A closed Room is readable even after its terminal has exited.
         let (machine, cwd, since) = if matches!(action, MacFileAction::RoomPreview { .. }) {
@@ -300,6 +306,7 @@ pub async fn serve_files(
             (machine, cwd, since)
         };
         let result = match action {
+            MacFileAction::RoomDownload { .. } => return Err("无效的文件传输。".into()),
             MacFileAction::RoomPreview { request } => {
                 let bytes = request.read(&machine).await?;
                 return Ok((serde_json::json!(bytes.len()), Some(bytes)));
