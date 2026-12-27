@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 20
+# Happiest Tied helper version: 22
 import argparse
 import base64
 import concurrent.futures
@@ -21,9 +21,9 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 20
+VERSION = 22
 BOARD_REVISION = 20
-ROOM_REVISION = 3
+ROOM_REVISION = 6
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
@@ -710,6 +710,8 @@ def install_helpers(root, base, payload):
         atomic_text(root / "board.py", payload["board"])
     if payload.get("room") and version(root / "room.py") < ROOM_REVISION:
         atomic_text(root / "room.py", payload["room"])
+    if payload.get("councilSource") and version(root / "council.py") < 1:
+        atomic_text(root / "council.py", payload["councilSource"])
     hooks = payload.get("hooks", {})
     for provider, filename in (("claude", "status.py"), ("codex", "session-hook.py")):
         source = hooks.get(provider)
@@ -859,6 +861,8 @@ def view(root, base, group_id, members, routes, after, briefings=False, observed
         result["board"] = monitor(root, "public_board", members)
         room_call(root, "observe", members, routes, observed or {}, result["board"])
         result["room"] = room_call(root, "summary", members, routes)
+        if result["room"] is None and (root / "room").exists():
+            result["roomReadFailed"] = True
     if briefings:
         result["projectMemory"] = monitor(root, "public_memory", members)
         result["briefings"], result["hookProbes"] = briefing_states(base, members)
@@ -880,7 +884,7 @@ def disable_group(root):
     for name in ("bridges.json", "bridge-authority.json", "bridge-history.json", "bridge-received.json",
                  "spawn-policy.json", "spawned.json"):
         (root / name).unlink(missing_ok=True)
-    for name in ("messages", "decisions", "bridge-pending", "requests", "room", "room-archive"):
+    for name in ("messages", "decisions", "bridge-pending", "requests", "room", "room-archive", "council"):
         folder = root / name
         if folder.is_dir():
             shutil.rmtree(folder)
@@ -926,6 +930,10 @@ def remove_session(base, session):
 
 def bridge_file(path, fallback):
     try:
+        # Only the public discovery directory can span the entire workspace.
+        if path.name == "bridges.json":
+            with path.open(encoding="utf8") as file:
+                return json.loads(file.read(640 * 1024))
         return read_json(path)
     except (OSError, ValueError):
         return fallback
@@ -1059,6 +1067,34 @@ def relay_approval(request, payload):
     return header, chain, body, paths, pattern
 
 
+def council_rows(rows):
+    # A directory is for discovery only. No grant, file path, member id or nested
+    # workspace object may pass through from the host to the public projection.
+    if not isinstance(rows, list) or len(rows) > 256:
+        raise ValueError("Invalid coordinator directory.")
+    result = []
+    for item in rows:
+        if not isinstance(item, dict) or not bridge_address(item.get("name")):
+            raise ValueError("Invalid public name.")
+        row = {"name": item["name"]}
+        for field in ("role", "description"):
+            text = item.get(field)
+            if not isinstance(text, str) or len(text) > 80 or (text and not valid_text(text)):
+                raise ValueError("Invalid coordinator profile.")
+            row[field] = text
+        activity = item.get("activity")
+        row["activity"] = activity if activity in ("running", "waiting", "idle") else "offline"
+        share = item.get("summary")
+        if share is not None:
+            text = share.get("text") if isinstance(share, dict) else None
+            if (not isinstance(text, str) or not 0 < len(text) <= 360 or not valid_text(text)
+                    or type(share.get("updatedAt")) is not int or share["updatedAt"] <= 0):
+                raise ValueError("Invalid shared summary.")
+            row["summary"] = {"text": text, "updatedAt": share["updatedAt"]}
+        result.append(row)
+    return result
+
+
 def bridge_app(root, action, payload, members):
     authority = bridge_file(root / "bridge-authority.json", {})
     public = bridge_file(root / "bridges.json", {})
@@ -1079,10 +1115,31 @@ def bridge_app(root, action, payload, members):
                     continue
                 routes[key] = target["grant"]
                 targets[key] = {field: target[field] for field in ("name", "description", "role", "activity")}
-        bridge_write(root / "bridges.json", {"name": name, "targets": targets})
-        bridge_write(root / "bridge-authority.json", {"liaison": liaison, "routes": routes})
+        issued = payload.get("issuedAt", 0)
+        if type(issued) is not int or issued < authority.get("issuedAt", 0):
+            raise ValueError("Stale bridge configuration.")
+        council = council_rows(payload.get("council", [])) if name and liaison else []
+        projection = {"name": name, "targets": targets}
+        if council:
+            projection["council"] = council
+            # Fail closed if the relay cannot refresh an offline coordinator.
+            now = int(time.time())
+            expires = public.get("expiresAt", 0)
+            projection["expiresAt"] = expires if public.get("council") == council and now + 16 < expires <= now + 30 else now + 30
+        # Preserve the newest revocation even if the old grant is still in flight.
+        # Stable polls reuse the stamp and do not rewrite the authority file.
+        updated = {"liaison": liaison, "routes": routes, "issuedAt": issued}
+        if authority != updated:
+            bridge_write(root / "bridge-authority.json", updated)
+        if public != projection:
+            bridge_write(root / "bridges.json", projection)
         received = bridge_file(root / "bridge-received.json", {})
-        return {"pending": bridge_pending(root, routes, members), "history": list(history.values()), "received": len(received)}
+        result = {"pending": bridge_pending(root, routes, members), "history": list(history.values()), "received": len(received)}
+        if (root / "council.py").is_file() and (payload.get("councilAccess") or (root / "council").exists()):
+            packets = monitor_module(root / "council.py")["synchronize"](root, members, payload, routes, liaison)
+            if packets:
+                result["councilPackets"] = packets
+        return result
     task = str(uuid.UUID(payload["id"]))
     if action == "bridge_import":
         if payload["liaison"] != authority.get("liaison") or payload["liaison"] not in members:
@@ -1313,6 +1370,15 @@ def app(action, group_id, payload):
             return
         members = read_json(manifest)
         routes = read_routes(root)
+        if action.startswith("council_"):
+            if disabled.exists() or not (root / "council.py").is_file():
+                raise ValueError("Refresh the Tied helper before using Council.")
+            try:
+                result = monitor_module(root / "council.py")["app"](root,members,action,payload)
+            except (IndexError, AttributeError, TypeError, KeyError, OverflowError) as error:
+                raise ValueError("Check the meeting fields and current version.") from error
+            print(json.dumps(result, ensure_ascii=False))
+            return
         if action.startswith("bridge_"):
             print(json.dumps(bridge_app(root, action, payload, members), ensure_ascii=False))
             return
@@ -1478,6 +1544,10 @@ def agent(root=None, argv=None):
     parser.add_argument("--as", dest="sender", required=True)
     parser.add_argument("--json", action="store_true")
     actions = parser.add_subparsers(dest="action", required=True)
+    council = actions.add_parser("council", help="Independent coordination meeting")
+    council.add_argument("command", choices=("guide","start","list","show","represent","decline","submit","follow","propose","receipt"))
+    council.add_argument("--id")
+    council.add_argument("--data", default="{}", help="JSON object")
     team = actions.add_parser("team")
     status = actions.add_parser("status")
     status.add_argument("--of", required=True)
@@ -1494,7 +1564,7 @@ def agent(root=None, argv=None):
     retire = actions.add_parser("retire", help="Ask the user to end a member you started")
     retire.add_argument("--member", required=True)
     retire.add_argument("--text", required=True, help="Reason")
-    for action in (team, status, send, spawn, retire):
+    for action in (team, status, send, spawn, retire, council):
         action.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     module = room_module(root)
     if module is not None:
@@ -1563,20 +1633,35 @@ def agent_action(root, args):
         if args.sender not in members:
             raise AgentError("not_member", "The session is no longer a member.", "Check the Tied group in Happiest.")
         routes = read_routes(root)
+        if args.action == "council":
+            try:
+                return monitor_module(root / "council.py")["agent"](root, members, args)
+            except ValueError as error:
+                raise AgentError("council",str(error),"Check council list and the current invitation.")
+            except (KeyError, TypeError, IndexError, AttributeError, OverflowError):
+                raise AgentError("council","Invalid meeting input.","Check required fields and the current invitation.")
         if args.action == "team":
             recipients = {key: role for key, role in members.items()
                           if key != args.sender and permits(members, routes, args.sender, key)}
             hosts = [{"name": host["name"], "ssh": shlex.join(host_command(host)), "note": host["note"]}
                      for host in read_hosts(root) if host.get("status") == "ok"]
             next_step = "Use a recipient ID with status --of or send --to." if recipients else "Ask the user to review this group's allowed routes."
+            public = bridge_file(root / "bridges.json", {})
+            council = council_rows(public.get("council", [])) if public.get("expiresAt", 0) > time.time() else []
             bridges = [{"name": p["name"], "description": p["description"], "role": p["role"]}
-                       for p in bridge_file(root / "bridges.json", {}).get("targets", {}).values()]
+                       for p in public.get("targets", {}).values()]
             if bridges:
                 next_step = "Use a recipient ID or @group with status --of or send --to."
             if room_call(root, "is_open") is True:
                 next_step = "A room is open: run room to see your tasks. send is free discussion along your routes."
             result = {"members": members, "recipients": list(recipients), "routes": routes, "hosts": hosts, "bridges": bridges, "next": next_step}
+            if council:
+                result["council"] = council
             lines = [key + (" · " + " ".join(role.split()) if role else "") for key, role in recipients.items()]
+            for p in council:
+                shared = p.get("summary")
+                suffix = (" · " + str(shared["updatedAt"]) + " · " + shared["text"]) if shared else ""
+                lines.append(f"Council · @{p['name']} · {p['role']} · {p['activity']} · {p['description']}" + suffix)
             return result, lines + [f"@{p['name']} · {p['role']} · {p['description']}" for p in bridges]
         if args.action in ("spawn", "retire"):
             return member_request(root, members, args)

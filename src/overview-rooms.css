@@ -1,0 +1,250 @@
+/* Overview → Rooms: list and org chart. Static styles only; nothing here loops (see the performance budget). */
+.ov-body .ov-layout[data-view=rooms] { grid-template-columns: minmax(0, 1fr); }
+.ov-body .ov-layout[data-view=rooms] > :not(.ov-feed) { display: none; }
+.rooms { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rooms[data-mode=org]:not([data-narrow]) { height: 100%; min-height: 520px; }
+.rooms :is(button, input) { font: inherit; }
+.rooms svg { flex: none; }
+/* The app styles inputs as full-width fields; checkboxes here stay small. */
+.rooms input[type=checkbox] { flex: none; width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+
+.rooms-bar, .rooms-filters, .rooms-chips, .rooms-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rooms-mode { display: inline-flex; padding: 2px; border: 1px solid var(--edge); border-radius: 9px; background: var(--wash); }
+.ov-body .rooms-mode button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 10px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--muted); font-size: 12px; }
+.ov-body .rooms-mode button svg { width: 13px; height: 13px; }
+.ov-body .rooms-mode button[aria-pressed=true] { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, black 10%, transparent); }
+.rooms-scope { padding: 3px 8px; border-radius: 7px; background: var(--wash); color: var(--muted); font-size: 11.5px; cursor: help; }
+.rooms-search { display: flex; flex: 1 1 220px; align-items: center; gap: 6px; min-width: 0; max-width: 380px; margin-left: auto; padding: 0 4px 0 9px;
+  border: 1px solid var(--edge); border-radius: 9px; background: var(--input); color: var(--muted); }
+.rooms-search:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, var(--edge)); box-shadow: var(--room-ring); }
+.rooms-search > svg { width: 14px; height: 14px; }
+.rooms-search input { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; background: transparent; color: var(--fg); font-size: 12.5px; outline: none; }
+.ov-body .rooms-search .icon-button { width: 24px; min-height: 24px; }
+.ov-body .rooms-chips button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 9px; border: 1px solid var(--edge);
+  border-radius: 999px; background: transparent; color: var(--fg); font-size: 12px; }
+.ov-body .rooms-chips button small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ov-body .rooms-chips button[aria-pressed=true] { border-color: color-mix(in srgb, var(--accent) 55%, var(--edge)); background: var(--room-tint); color: var(--accent); font-weight: 600; }
+.ov-body .rooms-chips button[aria-pressed=true] small { color: inherit; }
+.rooms-filters .rooms-select { width: auto; min-width: 128px; max-width: 200px; }
+
+.rooms-selection { padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--edge)); border-radius: 12px; background: var(--room-tint); font-size: 12px; }
+.rooms-selection > strong { color: var(--accent); font-weight: 620; }
+.rooms-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 3px 2px 9px; border: 1px solid var(--edge);
+  border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; }
+.rooms-chip small { color: var(--warning); }
+.rooms-chip[data-hidden] { border-style: dashed; }
+.rooms-chip[data-gone] { border-color: var(--warning-edge); color: var(--warning); text-decoration: line-through; }
+.ov-body .rooms-chip .icon-button { width: 20px; min-height: 20px; }
+.ov-body .rooms-chip .icon-button svg { width: 12px; height: 12px; }
+.rooms-selection .text-button { margin-left: auto; }
+
+.rooms-list { display: grid; gap: 10px; }
+.rooms-list h4 { display: flex; align-items: baseline; gap: 6px; margin: 14px 0 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.rooms-list h4 small { font-weight: 480; }
+.rooms-hint { margin: 4px 0; color: var(--muted); font-size: 12.5px; }
+.rooms-row, .rooms-coordinator {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 12px 14px;
+  border: 1px solid var(--edge); border-radius: 13px; background: var(--surface);
+}
+.rooms-row > input[type=checkbox] { margin-top: 3px; }
+.rooms-row[data-selected] { border-color: color-mix(in srgb, var(--accent) 60%, var(--edge)); box-shadow: var(--room-ring); }
+.rooms-row[data-offline] { border-style: dashed; background: transparent; }
+.rooms-row[data-offline] .rooms-row-main > :not(.rooms-note) { opacity: .62; }
+.rooms-row:is([data-tone=closed], [data-tone=none], [data-tone=unknown]) { background: transparent; }
+.ov-body .rooms-row-main { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; align-items: start; gap: 6px; min-width: 0; min-height: 0;
+  padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg); text-align: start; white-space: normal; cursor: pointer; }
+.ov-body .rooms-row-main:hover:not(:disabled) { background: none; }
+.rooms-row-main:hover strong { color: var(--accent); }
+.rooms-row-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.rooms-row-title, .rooms-coordinator-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.rooms-row-title strong { font-size: 14px; font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.rooms-row-title > small { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+.rooms-where { padding: 1px 7px; border: 1px solid var(--edge); border-radius: 6px; color: var(--muted); font-size: 11px; }
+.rooms-where[data-ambiguous], .org-where[data-ambiguous], .org-outline small[data-ambiguous] { border-color: color-mix(in srgb, var(--accent) 45%, var(--edge)); color: var(--accent); font-weight: 600; }
+.rooms-where[data-ambiguous] { background: var(--room-tint); }
+.rooms-goal { font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.rooms-row:is([data-tone=closed], [data-tone=none], [data-tone=unknown]) .rooms-goal { color: var(--muted); }
+.rooms-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12px; }
+.rooms-meta b { color: var(--fg); font-weight: 600; }
+.rooms-note { justify-self: start; padding: 3px 8px; border: 1px solid var(--edge); border-radius: 7px; font-size: 11.5px; overflow-wrap: anywhere; }
+.rooms-note[data-tone=warn] { border-color: var(--warning-edge); background: var(--warning-bg); color: var(--warning); }
+.rooms-row-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.rooms-row-side time { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.rooms-row-side time[data-stale] { color: var(--warning); }
+.rooms-row-side .compact { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.rooms-row-side .compact svg { width: 13px; height: 13px; }
+.ov-body .rooms-row-side .icon-button { width: 26px; min-height: 26px; }
+.rooms-coordinator { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--edge)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.rooms-coordinator > svg { width: 18px; height: 18px; color: var(--accent); }
+.rooms-coordinator > span { display: grid; gap: 3px; min-width: 0; }
+.rooms-coordinator strong { display: inline; margin-right: 6px; font-size: 14px; font-weight: 650; }
+.rooms-coordinator small { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.org-item { white-space: nowrap; }
+.rooms-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rooms-coordinator .compact { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.rooms-coordinator .compact svg { width: 13px; height: 13px; }
+.rooms-meeting { border-style: solid; border-color: color-mix(in srgb, var(--warning) 50%, var(--edge)); background: color-mix(in srgb, var(--warning) 6%, var(--surface)); }
+.rooms-meeting[data-phase=preview] { border-style: dashed; }
+.rooms-meeting > svg { color: var(--warning); }
+.rooms-meeting .org-badge { background: var(--warning-bg); color: var(--warning); }
+.rooms-meeting small[data-away], .org-meeting small[data-away], .org-outline-meeting small[data-away] { color: var(--warning); }
+.rooms-empty { padding-top: 8vh; }
+
+.org-state, .org-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  font-style: normal; white-space: nowrap; background: var(--wash); color: var(--muted); }
+.org-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.org-state[data-tone=open] { background: var(--online-bg); color: var(--online); }
+.org-state[data-tone=paused], .org-state[data-tone=warn] { background: var(--warning-bg); color: var(--warning); }
+.org-state[data-tone=accent], .org-badge { background: var(--room-tint); color: var(--accent); }
+.org-state:is([data-tone=closed], [data-tone=none], [data-tone=unknown])::before { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+
+/* Org chart canvas. Pan and zoom only move .room-canvas-layer. */
+.org-chart { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; }
+.ov-body .org-canvas { flex: 1; block-size: auto; min-height: 380px; margin: 0; }
+.ov-body .org-canvas .room-canvas-tools .icon-button { width: 26px; min-height: 26px; }
+.org-column { position: absolute; border: 1px dashed var(--edge); border-radius: 16px; background: color-mix(in srgb, var(--fg) 2.5%, transparent); pointer-events: none; }
+.org-column span { position: absolute; top: 9px; left: 14px; display: flex; gap: 6px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.org-column small { font-weight: 480; }
+.org-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.org-edges path, .org-key path { fill: none; stroke: var(--edge-strong); stroke-width: 1.5; }
+.org-edges path[data-kind=space] { stroke: color-mix(in srgb, var(--accent) 45%, var(--edge)); }
+:is(.org-edges, .org-key) path[data-kind=cross] { stroke-dasharray: 4 5; opacity: .6; }
+:is(.org-edges, .org-key) path[data-kind=bridge] { stroke: var(--accent); stroke-width: 1.7; stroke-dasharray: 7 5; }
+/* Coordination grants reading, not sending: a dotted line in a quieter hue than the cross-group sends. */
+:is(.org-edges, .org-key) path[data-kind=coordination] { stroke: color-mix(in srgb, var(--accent) 45%, var(--muted)); stroke-width: 2; stroke-dasharray: .5 5; stroke-linecap: round; }
+:is(.org-edges, .org-key) path[data-kind=meeting] { stroke: var(--warning); stroke-width: 1.6; stroke-dasharray: 6 5; }
+.org-edges path[data-kind=meeting]:is([data-state=joined], [data-state=submitted]) { stroke-width: 2.2; }
+.org-edges path[data-kind=meeting]:is([data-state=absent], [data-state=declined], [data-state=offline], [data-state=revoked]) { stroke-dasharray: 2 5; opacity: .45; }
+.org-edges path[data-kind=meeting][data-state=preview] { opacity: .5; }
+.org-edges marker path { fill: var(--accent); stroke: none; }
+.org-edges path.org-hit { stroke: transparent; stroke-width: 12; stroke-dasharray: none; opacity: 1; pointer-events: stroke; cursor: help; outline: none; }
+.org-edges path.org-hit:is(:hover, :focus-visible) { stroke: color-mix(in srgb, var(--accent) 22%, transparent); }
+.org-group, .org-meeting {
+  position: absolute; display: grid; grid-template-rows: auto auto auto 1fr; gap: 3px; padding: 9px 11px 8px; border: 1px solid var(--edge); border-radius: 13px;
+  background: var(--surface); box-shadow: 0 1px 2px color-mix(in srgb, black 8%, transparent), 0 6px 16px -8px color-mix(in srgb, black 25%, transparent);
+  color: var(--fg); font-size: 11.5px; transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.org-group:hover { border-color: var(--edge-strong); }
+.org-group[data-kind=coordinator] { border-style: dashed; border-color: color-mix(in srgb, var(--accent) 50%, var(--edge)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.org-group[data-selected] { border-color: var(--accent); box-shadow: var(--room-ring); }
+.org-group[data-offline] { border-style: dashed; background: var(--canvas); }
+/* Invited to a live lead meeting: a warning-hued halo, dashed when the group is not taking part. */
+.org-group[data-meeting] { outline: 2px solid color-mix(in srgb, var(--warning) 32%, transparent); outline-offset: 2px; }
+.org-group:is([data-meeting=absent], [data-meeting=declined], [data-meeting=offline], [data-meeting=revoked], [data-meeting=preview]) { outline-style: dashed; outline-width: 1.5px; }
+.org-group[data-offline] > :not(footer, header) { opacity: .6; }
+.org-group[data-offline] > header > :not(.org-state) { opacity: .6; }
+.org-group:is([data-tone=closed], [data-tone=none], [data-tone=unknown]):not([data-kind=coordinator]) { background: var(--canvas); }
+.org-group header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ov-body .org-group-name { flex: 0 1 auto; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; color: var(--fg); font-size: 13.5px; font-weight: 650;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.ov-body .org-group-name:hover:not(:disabled) { color: var(--accent); background: none; }
+.ov-body .org-group header .icon-button { width: 22px; min-height: 22px; margin-left: auto; color: var(--muted); }
+.ov-body .org-group header .icon-button svg { width: 13px; height: 13px; }
+.ov-body :is(.org-where, .org-people) { margin: 0; overflow: hidden; color: var(--muted); font-size: 11.5px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.ov-body .org-where { display: flex; align-items: center; gap: 6px; }
+.org-where > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.org-seat { flex: none; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: var(--warning-bg); color: var(--warning);
+  font-size: 10.5px; font-weight: 600; line-height: 15px; white-space: nowrap; }
+.org-seat:is([data-state=absent], [data-state=declined], [data-state=offline], [data-state=revoked], [data-state=preview]) { border: 1px dashed var(--edge-strong); background: none; color: var(--muted); }
+.org-people b { color: var(--fg); font-weight: 600; }
+.org-group { grid-template-rows: auto auto auto 1fr auto; }
+.org-stats { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; align-self: end; }
+.org-stats > span { flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 1px 6px; border-radius: 6px; background: var(--wash); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.org-stats > span[data-tone=warn] { background: var(--warning-bg); color: var(--warning); }
+.org-stats > span[data-tone=accent] { background: var(--room-tint); color: var(--accent); }
+.org-group footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; min-height: 20px; }
+.org-group footer time { min-width: 0; overflow: hidden; color: var(--muted); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.org-group footer time:is([data-stale], [data-cached]) { color: var(--warning); }
+.org-group footer .org-toggle { margin-left: auto; }
+.ov-body .org-toggle { display: inline-flex; flex: none; align-items: center; gap: 1px; min-height: 20px; padding: 0 5px 0 2px; border: 1px solid var(--edge);
+  border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 10.5px; }
+.ov-body .org-toggle svg { width: 12px; height: 12px; }
+.ov-body .org-toggle[aria-expanded=true] { color: var(--accent); }
+/* Member and "you" cards are the Room chart's cards; restore them under the overview's button reset. */
+.ov-body button.room-node { justify-content: flex-start; min-height: 0; padding: 0 10px; border: 1px solid var(--edge); background: var(--surface); }
+.ov-body button.room-node:hover:not(:disabled) { border-color: var(--edge-strong); background: var(--surface); }
+.ov-body button.room-user { justify-content: center; flex-direction: column; gap: 1px; border-style: dashed; border-color: color-mix(in srgb, var(--accent) 50%, var(--edge)); background: var(--dialog); }
+.ov-body button.room-user:hover:not(:disabled) { background: var(--dialog); }
+.ov-body button.room-user[data-pending] { border-style: solid; border-color: var(--warning); background: color-mix(in srgb, var(--warning) 13%, var(--dialog)); }
+.org-member[disabled] { cursor: default; opacity: .62; }
+:is(.org-member, .org-outline-member) .room-avatar[data-status=unknown] i { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--muted); }
+.org-member .room-node-text { gap: 1px; }
+.org-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.org-tags { display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+.ov-body .org-tags em { flex: none; padding: 0 5px; border-radius: 5px; background: var(--room-tint); color: var(--accent); font-size: 9.5px; font-style: normal; font-weight: 600; line-height: 15px; }
+.org-meeting { grid-template-rows: none; grid-auto-rows: min-content; align-content: start; border-color: color-mix(in srgb, var(--warning) 55%, var(--edge)); background: color-mix(in srgb, var(--warning) 8%, var(--surface)); }
+.org-meeting[data-phase=preview] { border-style: dashed; }
+.ov-body button.org-meeting { justify-content: stretch; align-content: start; min-height: 0; padding: 9px 11px 8px; border: 1px solid color-mix(in srgb, var(--warning) 55%, var(--edge));
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface)); color: var(--fg); text-align: start; white-space: normal; cursor: pointer; }
+.ov-body button.org-meeting[data-phase=preview] { border-style: dashed; }
+.ov-body button.org-meeting:hover:not(:disabled) { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 13%, var(--surface)); }
+.org-meeting :is(strong, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-meeting .org-badge { justify-self: start; background: var(--warning-bg); color: var(--warning); }
+.org-meeting strong { font-size: 13px; }
+.org-meeting small { color: var(--muted); }
+.org-tip {
+  position: absolute; left: 10px; bottom: 10px; max-width: min(560px, calc(100% - 70px)); margin: 0; padding: 8px 11px; border: 1px solid var(--hairline);
+  border-radius: 10px; background: var(--dialog); box-shadow: var(--room-lift); font-size: 12px; line-height: 1.45; pointer-events: none; overflow-wrap: anywhere;
+}
+.org-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; color: var(--muted); font-size: 11px; }
+.org-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ov-body .org-key { flex: none; width: 30px; height: 8px; overflow: visible; }
+.org-legend small { margin-left: auto; }
+
+/* Phone: the same hierarchy as an indented list. */
+.org-outline { display: grid; gap: 8px; }
+.org-outline ul { display: grid; gap: 7px; margin: 0; padding: 0 0 0 12px; border-left: 1px solid var(--edge); list-style: none; }
+.org-outline > ul { margin-left: 10px; }
+.ov-body .org-outline-you { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 8px 12px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 50%, var(--edge)); border-radius: 13px; background: var(--dialog); color: var(--fg); text-align: start; white-space: normal; }
+.ov-body .org-outline-you em { padding: 1px 8px; border-radius: 999px; background: var(--wash); color: var(--muted); font-size: 11px; font-style: normal; }
+.ov-body .org-outline-you[data-pending] { border-style: solid; border-color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, var(--dialog)); }
+.ov-body .org-outline-you[data-pending] em { background: var(--warning-bg); color: var(--warning); font-weight: 600; }
+.org-outline-space h4 { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 7px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.org-outline-space h4 small { font-weight: 480; }
+.org-outline-card { display: flex; align-items: flex-start; gap: 8px; padding: 9px 8px 9px 11px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); }
+.org-outline-card input[type=checkbox] { margin-top: 3px; }
+.org-outline-group[data-selected] > .org-outline-card { border-color: var(--accent); box-shadow: var(--room-ring); }
+.org-outline-group[data-offline] > .org-outline-card { border-style: dashed; background: transparent; }
+.org-outline-group[data-kind=coordinator] > .org-outline-card { border-style: dashed; border-color: color-mix(in srgb, var(--accent) 50%, var(--edge)); }
+.org-outline-group > ul { margin: 7px 0 0 14px; }
+.ov-body .org-outline-main { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 3px; min-width: 0; min-height: 0; padding: 0;
+  border: 0; background: none; color: var(--fg); text-align: start; white-space: normal; }
+.ov-body .org-outline-main:hover:not(:disabled) { background: none; }
+.ov-body .org-outline-main strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 650; }
+.ov-body .org-outline-main small { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.org-outline-links { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.org-outline-links span[data-kind=bridge] { color: var(--accent); }
+.ov-body .org-outline-card > .icon-button { width: 30px; min-height: 30px; color: var(--muted); }
+.ov-body .org-outline-member { display: flex; justify-content: flex-start; white-space: normal; align-items: center; gap: 9px; width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid var(--edge);
+  border-radius: 11px; background: var(--surface); color: var(--fg); text-align: start; }
+.ov-body .org-outline-member[disabled] { opacity: .62; }
+.ov-body .org-outline-member > span:last-child { display: grid; gap: 2px; min-width: 0; }
+.ov-body .org-outline-member strong { display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 620; }
+.ov-body .org-outline-member strong em, .org-member strong em { padding: 0 5px; border-radius: 5px; background: var(--room-tint); color: var(--accent); font-size: 10px; font-style: normal; font-weight: 600; }
+.ov-body :is(.org-outline-member strong, .org-tags) em[data-kind=rep] { background: var(--warning-bg); color: var(--warning); }
+.ov-body button.org-member[data-rep] { border-color: color-mix(in srgb, var(--warning) 60%, var(--edge)); }
+.org-outline-links span[data-kind=meeting] { color: var(--warning); }
+.org-outline-links span[data-kind=meeting]:is([data-state=absent], [data-state=declined], [data-state=offline], [data-state=revoked], [data-state=preview]) { color: var(--muted); }
+.org-outline-group[data-meeting] > .org-outline-card { outline: 2px solid color-mix(in srgb, var(--warning) 32%, transparent); outline-offset: 1px; }
+.ov-body .org-outline-meeting > .org-outline-main { width: 100%; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--warning) 55%, var(--edge)); border-radius: 12px;
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface)); }
+.ov-body .org-outline-meeting > .org-outline-main:hover:not(:disabled) { background: color-mix(in srgb, var(--warning) 13%, var(--surface)); }
+.org-outline-meeting .org-badge { background: var(--warning-bg); color: var(--warning); }
+.ov-body .org-outline-member small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.ov-body .org-outline-member small b { font-weight: 560; }
+.ov-body .org-outline-member[data-status=running] small b { color: var(--accent); }
+.ov-body .org-outline-member:is([data-status=decision], [data-status=blocked]) small b { color: var(--warning); }
+.ov-body .org-outline-member[data-status=attention] small b { color: var(--danger); }
+
+@media (max-width: 640px) {
+  .rooms-row { grid-template-columns: auto minmax(0, 1fr); }
+  .rooms-row-side { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+  .rooms-coordinator { grid-template-columns: auto minmax(0, 1fr); }
+  .rooms-coordinator .rooms-actions { grid-column: 2; }
+  .rooms-filters { column-gap: 14px; }
+  .rooms-search { max-width: none; margin-left: 0; flex-basis: 100%; }
+  .rooms-filters .rooms-select { flex: 1 1 120px; max-width: none; }
+}

@@ -29,9 +29,20 @@ fn plain_text(value: &Value) -> bool {
 
 /// Shape checks before the helper validates every field itself.
 pub(crate) fn checked_payload(operation: &str, payload: Value) -> Result<Value, SshError> {
-    let limit = if operation == "room_open" { 64 * 1024 } else { 24 * 1024 };
+    // An edit carries the previous list for compare-and-set. Keep the existing
+    // 24 KiB limit on the actual update, including large goals and charters.
+    let limit = match operation {
+        "room_open" => 64 * 1024,
+        "room_settings" if payload["expectedDeliverables"].is_array() =>
+            24 * 1024 + payload["expectedDeliverables"].to_string().len().min(16 * 1024),
+        _ => 24 * 1024,
+    };
     if !payload.is_object() || payload.to_string().len() > limit || !plain_text(&payload) {
         return Err("无效的 Room 操作。".into());
+    }
+    if matches!(operation, "room_user" | "room_answer")
+        && payload["roomId"].as_str().and_then(|id| Uuid::parse_str(id).ok()).is_none() {
+        return Err("请重新打开对应的 Room 轮次。".into());
     }
     if operation.starts_with("room_wake_") {
         if !payload["member"].as_str().is_some_and(crate::ssh::valid_session) {
@@ -146,10 +157,15 @@ mod tests {
     #[test]
     fn room_operations_reject_control_text_oversize_and_foreign_members() {
         assert!(is_operation("room_answer") && !is_operation("room_delete"));
-        assert!(checked_payload("room_user", json!({"kind": "say", "task": "T-1", "text": "中文\n第二行"})).is_ok());
-        assert!(checked_payload("room_user", json!({"kind": "say", "text": "bad\u{1b}[2J"})).is_err());
+        assert!(checked_payload("room_user", json!({"kind":"note","text":"missing round"})).is_err());
+        assert!(checked_payload("room_answer", json!({"roomId":"bad","ask":"A-1"})).is_err());
+        assert!(checked_payload("room_user", json!({"roomId":Uuid::new_v4().to_string(), "kind": "say", "task": "T-1", "text": "中文\n第二行"})).is_ok());
+        assert!(checked_payload("room_user", json!({"roomId":Uuid::new_v4().to_string(), "kind": "say", "text": "bad\u{1b}[2J"})).is_err());
         assert!(checked_payload("room_user", json!("text")).is_err());
         assert!(checked_payload("room_settings", json!({"goal": "x".repeat(30_000)})).is_err());
+        let items = vec!["图".repeat(300); 12];
+        assert!(checked_payload("room_settings", json!({"expectedDeliverables":items, "goal":"x".repeat(30_000)})).is_err());
+        assert!(checked_payload("room_settings", json!({"expectedDeliverables":items, "deliverables":items})).is_ok());
         assert!(checked_payload("room_open", json!({"goal": "x".repeat(30_000)})).is_ok());
         let member = "codex-12345678-1234-1234-1234-123456789012";
         assert!(checked_payload("room_wake_begin", json!({"member": member})).is_ok());

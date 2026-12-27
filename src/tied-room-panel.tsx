@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { Activity, ChevronRight, CircleCheck, DoorOpen, Eye, FileText, Gauge, ListTodo, Pause, Play, Power, Settings2, ShieldCheck, Sparkles, StickyNote, Timer, TriangleAlert, X, Zap } from "lucide-react";
+import { Activity, ChevronRight, CircleCheck, DoorOpen, Eye, Gauge, ListTodo, Pause, Play, Power, Settings2, ShieldCheck, Sparkles, StickyNote, Timer, TriangleAlert, X, Zap } from "lucide-react";
 import type { Agent } from "./agents";
 import { Dialog } from "./dialog";
 import { mobileClient } from "./native";
@@ -11,9 +11,11 @@ import { RoomCanvas } from "./tied-room-canvas";
 import { RoomCardView } from "./tied-room-cards";
 import { Avatar, TaskMark } from "./tied-room-controls";
 import { nodeStatus } from "./tied-room-chart";
+import { RoomDeliveries } from "./room-deliveries";
 import { RoomOpen } from "./tied-room-open";
 import { BudgetEditor, Composer, Feed, flagName, statusName, Thread } from "./tied-room-view";
 import { relative } from "./tied-board";
+import { pollWhileVisible } from "./activity-state";
 import { uiText as t } from "./ui-language";
 
 type Session = { id: string; agent: Agent; activity?: string; exited?: boolean };
@@ -49,9 +51,9 @@ const tabIcon = { tasks: ListTodo, feed: Activity, notes: StickyNote, settings: 
 
 /** The room beside the terminal: an org chart of the members, the decisions waiting for the user, then tasks,
  * activity, whiteboard and settings. On a phone it opens as a sheet. */
-export function RoomPanel<S extends Session>({ group, lookup, inbox, call, current, open, close, panelRef, visible = true }: {
+export function RoomPanel<S extends Session>({ group, lookup, inbox, call, current, open, close, panelRef, visible = true, historical = false }: {
   group: TiedGroup; lookup: Lookup<S>; inbox?: TiedInbox; call: RoomCall; current?: string | null; open: (key: string) => void; close: () => void;
-  panelRef: RefObject<HTMLElement | null>; visible?: boolean;
+  panelRef: RefObject<HTMLElement | null>; visible?: boolean; historical?: boolean;
 }) {
   const g = roomGroup(group, lookup);
   const room = inbox?.room;
@@ -89,9 +91,8 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
   const collapse = (value: boolean) => { setCompact(value); localStorage.setItem(compactKey(group.id), value ? "1" : "0"); };
   useEffect(() => {
     if (!visible) return;
-    setNow(Math.floor(Date.now() / 1000));
-    const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 15_000);
-    return () => window.clearInterval(timer);
+    // The relative times refresh on the shared UI poll: never while the window is hidden, slower in the background.
+    return pollWhileVisible(() => setNow(Math.floor(Date.now() / 1000)), 15_000);
   }, [visible]);
   useEffect(() => { setReopen(false); select(undefined); }, [group.id]);
   useEffect(() => {
@@ -116,7 +117,7 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
   const state = async (next: "open" | "paused" | "closed") => {
     setBusy(true);
     setError("");
-    try { await call(g.id, "room_state", { state: next }); }
+    try { await call(g.id, "room_state", { roomId: room?.id, state: next }); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
@@ -167,7 +168,7 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
             : name(need.member) + " · " + flagName(need.kind)}</span></p>)}
         <section ref={decisions} tabIndex={-1} className="room-decisions" aria-label={t("等你决定", "Your decisions")}>
           <h3>{t("等你决定", "Your decisions")}{pending.length > 0 && <small>{pending.length + (room.hiddenAsks ?? 0)}</small>}</h3>
-          {pending.map((card) => <RoomCardView key={card.id} group={g.id} card={card} call={call} name={name} readOnly={closed} />)}
+          {pending.map((card) => <RoomCardView roomId={room.id} key={card.id} group={g.id} card={card} call={call} name={name} readOnly={closed} />)}
           {!!room.hiddenAsks && <small className="room-quiet">{t(`还有 ${room.hiddenAsks} 张卡片，处理上面的之后显示。`, `${room.hiddenAsks} more cards appear after these are settled.`)}</small>}
           {!pending.length && <p className="room-calm"><CircleCheck aria-hidden="true" />{closed ? t("房间已关闭。", "The room is closed.") : t("没有要你决定的事，成员在内部协作。", "Nothing for you to decide; members are working it out.")}</p>}
         </section>
@@ -191,8 +192,7 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
           {tab === "feed" && <Feed rows={room.activity} name={name} who={who} openTask={select} now={now} />}
           {tab === "notes" && <RoomNotes key={room.notesBefore} group={g.id} room={room} call={call} name={name} who={who} now={now} />}
           {tab === "settings" && <div className="room-settings">
-            {!!room.deliverables.length && <section className="room-group-box"><h4><FileText aria-hidden="true" />{t("交付物", "Deliverables")}</h4>
-              <ul>{room.deliverables.map((item) => <li key={item}>{item}</li>)}</ul></section>}
+            {!!room.deliverables.length && <RoomDeliveries group={g.id} room={room} call={call} />}
             <section className="room-group-box"><h4><ShieldCheck aria-hidden="true" />{t("章程：这些决定必须交给你", "Charter: decisions that come to you")}</h4>
               <ul>{room.charter.map((item) => <li key={item}>{item}</li>)}</ul></section>
             {room.watchdog.status && <section className="room-group-box"><h4><Eye aria-hidden="true" />{t("看门狗", "Watchdog")}<small>{room.watchdog.at ? relative(now, room.watchdog.at) : room.watchdog.status}</small></h4>
@@ -200,8 +200,8 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
               {!!room.watchdog.actions?.length && <ul>{room.watchdog.actions.map((item, index) => <li key={index}>{item.task} · {item.verdict}{item.comment ? " · " + item.comment : ""}</li>)}</ul>}</section>}
             {!closed && !mobileClient && <section className="room-group-box"><h4><Gauge aria-hidden="true" />{t("预算", "Budget")}</h4><BudgetEditor g={g} room={room} call={call} /></section>}
             {!!room.asks.filter((card) => card.state !== "pending").length && <details className="room-disclosure"><summary><ChevronRight aria-hidden="true" />{t("已处理的决策卡", "Resolved cards")}<small>{room.asks.filter((card) => card.state !== "pending").length}</small></summary>
-              {room.asks.filter((card) => card.state !== "pending").reverse().map((card) => <RoomCardView key={card.id} group={g.id} card={card} call={call} name={name} readOnly />)}</details>}
-            {!mobileClient && (closed ? <button type="button" className="room-secondary" onClick={() => setReopen(true)}><DoorOpen />{t("开启新 Room", "Open a new room")}</button>
+              {room.asks.filter((card) => card.state !== "pending").reverse().map((card) => <RoomCardView roomId={room.id} key={card.id} group={g.id} card={card} call={call} name={name} readOnly />)}</details>}
+            {!mobileClient && !historical && (closed ? <button type="button" className="room-secondary" onClick={() => setReopen(true)}><DoorOpen />{t("开启新 Room", "Open a new room")}</button>
               : <button type="button" className="room-danger" disabled={busy} onClick={() => void state("closed")}><Power />{t("关闭 Room 并存档", "Close and archive the room")}</button>)}
           </div>}
         </>}

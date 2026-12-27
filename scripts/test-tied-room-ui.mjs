@@ -30,6 +30,7 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
     import { setUiLanguage } from './src/ui-language';
     import { RoomPanel, useRoomPanel } from './src/tied-room-panel';
     import * as roomUi from './src/tied-room-panel';
+    import { TiedSettings } from './src/tied-settings';
     import './src/tied-room.css';
     const query = new URLSearchParams(location.search);
     setUiLanguage(query.get('language') === 'zh' ? 'zh' : 'en');
@@ -51,6 +52,7 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
       asks: [card('A-1', 'choose', '主实验用哪种数据划分？', { options: ['按时间划分（更接近部署）', '随机划分（与基线论文一致）'], recommend: 0, why: '时间划分更难，但审稿人更可能认可。' }),
         card('A-2', 'questions', '投稿前确认两件事', { questions: ['目标会议？', '页数上限按 8 页算吗？'] }),
         card('A-3', 'verdicts', '审阅意见逐条裁定', { items: ['补充消融实验', '把图 3 换成表格'], source: 'watchdog', createdBy: 'watchdog' }),
+        card('A-4', 'questions', 'Experiments 的提问', { questions: ['请确认一下你的意图：'], source: 'monitor' }),
         card('A-0', 'confirm', '删除旧的中间结果', { state: 'accepted', response: { note: '' }, resolvedAt: now - 500 })],
       activity: [{ t: now - 900, by: ids.lead, kind: 'task', text: '创建 T-2 跑主实验并整理结果表 → Experiments', task: 'T-2' },
         { t: now - 600, by: 'room', kind: 'wake', text: '唤醒 Experiments（2 条事件）', member: ids.dev },
@@ -77,7 +79,8 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
         if (operation === 'room_answer') {
           const room = structuredClone(inboxes[group].room);
           const item = room.asks.find(card => card.id === payload.ask);
-          Object.assign(item, { state: payload.action === 'accept' ? 'accepted' : payload.action === 'reject' ? 'rejected' : 'answered', response: payload, resolvedAt: now });
+          Object.assign(item, payload.action === 'dismiss' ? { state: 'withdrawn', response: { reason: '用户已忽略', dismissed: true }, resolvedAt: now }
+            : { state: payload.action === 'accept' ? 'accepted' : payload.action === 'reject' ? 'rejected' : 'answered', response: payload, resolvedAt: now });
           setInboxes({ ...inboxes, [group]: { ...inboxes[group], room } });
           return { room };
         }
@@ -98,8 +101,9 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
       const [current,setCurrent]=useState('local:'+ids.lead);
       const panel=useRoomPanel(groups,{},lookup,setCurrent);
       const active=panel.visible(current,true);
-      window.retention={show:(id)=>panel.show(id,current),select:setCurrent,close:()=>panel.close(active?.id),newRound:()=>setRound('r-new'),overlap:()=>setOverlap(true),resize:panel.resize,width:panel.width,visible:active?.id??null};
-      const props={lookup,inboxes:{g1:{room:{...window.seed(),id:round}},g2:{room:{...window.seed(),id:'r2'}}},call:async()=>({thread:[]}),current,open:setCurrent,close:panel.close,panelRef:panel.ref};
+      window.retention={show:(id,roomId)=>panel.show(id,current,false,roomId),select:setCurrent,close:()=>panel.close(active?.id),newRound:()=>setRound('r-new'),overlap:()=>setOverlap(true),resize:panel.resize,width:panel.width,visible:active?.id??null};
+      const props={lookup,rounds:panel.rounds,inboxes:{g1:{room:{...window.seed(),id:round}},g2:{room:{...window.seed(),id:'r2'}}},call:async(g,op,p)=>p.snapshot&&p.roomId==='r-old'
+        ? {archiveRoom:{...window.seed(),id:'r-old',state:'closed',goal:'Archive only',asks:[]}} : {thread:[]},current,open:setCurrent,close:panel.close,panelRef:panel.ref};
       const Host=roomUi.RoomPanels;
       return <main className="app with-inspector" style={{height:'100vh',display:'grid',gridTemplateColumns:'0 minmax(0,1fr) 430px'}}>
         {Host?<Host groups={groups} active={active?.id} {...props}/>:active&&<RoomPanel key={active.id} group={active} inbox={props.inboxes[active.id]} {...props}/>}
@@ -109,6 +113,14 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
     window.mount = (id, routes = true) => { host.render(null); setTimeout(() => host.render(<App key={id + routes} id={id} routes={routes} />)); };
     window.now = now;
     window.mountRetention=()=>host.render(<RetentionApp/>);
+    window.mountCouncil=()=>{
+      const g={...group('project','Research',true), external:{name:'Profiler',description:'',targets:[],liaison:lookup.keyOf(sessions[0])}};
+      const peers=[{id:'p1',name:'FusionA',role:'Lead',liaison:'other',description:''}];
+      host.render(<main className="app"><TiedSettings group={g} members={g.members.map(m=>({...m,title:m.role,tags:[]}))}
+        candidates={[]} peers={peers} groupNames={['fusiona']} initialTab="external" otherInboxes={[]} pending={[]} busy={false}
+        error="" close={()=>{}} save={async value=>{window.savedCouncil=value}}
+        councilOptions={{groups:[g],spaces:[{id:'default',name:'Main'}],space:'default'}} /></main>);
+    };
   ` } });
 await writeFile(root + '/fixture.js', `window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } }, invoke: async () => null, transformCallback: () => 0 };`);
 await writeFile(root + '/index.html', '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="app.css"><body style="margin:0;background:var(--canvas);color:var(--fg)"><div id="root"></div><script src="fixture.js"></script><script src="app.js"></script>');
@@ -176,7 +188,7 @@ try {
     await wait("document.querySelectorAll('.room-node').length === 4", 'org chart');
     const nodes = await read(`[...document.querySelectorAll('.room-node')].map(b => ({ text: b.textContent, status: b.dataset.status ?? null, current: b.getAttribute('aria-current'), lead: !!b.dataset.lead, r: b.getBoundingClientRect().toJSON() }))`);
     const at = (name) => nodes.find((node) => node.text.includes(name));
-    assert.match(nodes[0].text, zh ? /你.*3 项待决定/ : /You.*3 to decide/, 'the user sits on top with pending decisions');
+    assert.match(nodes[0].text, zh ? /你.*4 项待决定/ : /You.*4 to decide/, 'the user sits on top with pending decisions');
     assert.ok(at('Lead').lead && at('Lead').r.top > nodes[0].r.top && at('Experiments').r.top > at('Lead').r.top && at('Review').r.top > at('Experiments').r.top);
     assert.equal(at('Experiments').status, 'running');
     assert.equal(at('Experiments').current, 'true', 'the terminal session is highlighted');
@@ -212,13 +224,22 @@ try {
     await click('.room-strip-tools button');
     await wait("document.querySelectorAll('.room-node').length === 4", 'chart expands again');
     // The recommended option is preselected; the user picks the other one and submits.
-    assert.equal(await read("document.querySelectorAll('.room-decisions > .room-card').length"), 3);
+    assert.equal(await read("document.querySelectorAll('.room-decisions > .room-card').length"), 4);
+    // Only Monitor's card offers Ignore; it explains that the task keeps going.
+    assert.equal(await read("document.querySelectorAll('.room-decisions .room-dismiss').length"), 1);
+    assert.ok(await read("!!document.querySelector('.room-card[data-source=monitor] .room-card-hint')"));
     assert.equal(await read("document.querySelector('.room-card input[type=radio]:checked').closest('label').dataset.recommended"), 'true');
     await read("document.querySelectorAll('.room-card')[0].querySelectorAll('input[type=radio]')[1].click()");
     await read("document.querySelectorAll('.room-card')[0].querySelector('.room-primary').click()");
     await wait("calls.some(c => c.operation === 'room_answer')", 'answer sent');
-    assert.deepEqual(await read("calls.find(c => c.operation === 'room_answer').payload"), { ask: 'A-1', action: 'answer', note: '', choice: 1, text: '' });
-    await wait("document.querySelectorAll('.room-decisions > .room-card').length === 2", 'answered card leaves');
+    assert.deepEqual(await read("calls.find(c => c.operation === 'room_answer').payload"), { roomId: 'r1', ask: 'A-1', action: 'answer', note: '', choice: 1, text: '' });
+    await wait("document.querySelectorAll('.room-decisions > .room-card').length === 3", 'answered card leaves');
+    await read("document.querySelector('.room-card[data-source=monitor]').scrollIntoView({ block: 'center' })");
+    await shoot(`room-monitor-card-${language}-${theme}`, 1280, 900);
+    await read("document.querySelector('.room-card[data-source=monitor] .room-dismiss').click()");
+    await wait("calls.some(c => c.operation === 'room_answer' && c.payload.action === 'dismiss')", 'ignore sent');
+    assert.deepEqual(await read("calls.find(c => c.operation === 'room_answer' && c.payload.action === 'dismiss').payload"), { roomId: 'r1', ask: 'A-4', action: 'dismiss' });
+    await wait("document.querySelectorAll('.room-decisions > .room-card').length === 2 && !document.querySelector('.room-decisions [data-source=monitor]')", 'ignored card leaves');
     // Questions need every answer before submit.
     const questions = "document.querySelectorAll('.room-decisions > .room-card')[0]";
     assert.equal(await read(questions + ".querySelector('.room-primary').disabled"), true);
@@ -237,7 +258,7 @@ try {
     await read("document.querySelector('.room-thread textarea').focus()");
     await cdp('Input.insertText', { text: zh ? '先用时间划分' : 'Use the time split first' });
     await click('.room-thread .room-send');
-    await wait("calls.some(c => c.operation === 'room_user' && c.payload.kind === 'say' && c.payload.task === 'T-2')", 'comment sent');
+    await wait("calls.some(c => c.operation === 'room_user' && c.payload.roomId === 'r1' && c.payload.kind === 'say' && c.payload.task === 'T-2')", 'comment sent');
     assert.equal(await read("document.querySelectorAll('.room-composer:not([hidden])').length"), 0, 'the thread has its own reply box instead of the composer');
     await read("document.querySelector('.room-panel-scroll').scrollTop = 0");
     await shoot(`room-thread-${language}-${theme}`, 1280, 900);
@@ -253,6 +274,14 @@ try {
     await wait("!!document.querySelector('.room-settings .room-danger')", 'settings');
     await read(scrollTabs);
     await shoot(`room-settings-${language}-${theme}`, 1280, 900);
+    await click('.room-deliveries h4 button');
+    await wait("document.querySelectorAll('.room-delivery').length===2",'edit legacy list');
+    await click('.room-delivery button:not(:disabled)');
+    await wait("document.querySelector('.room-delivery strong').textContent==='实验结果表'",'reorder deliveries');
+    await read("document.querySelector('.room-deliveries').scrollIntoView({block:'center'})");
+    await shoot(`room-deliveries-${language}-${theme}`,1280,900);
+    await click('.room-deliveries .room-primary');
+    await wait("calls.some(c=>c.operation==='room_settings' && c.payload.roomId==='r1' && c.payload.deliverables?.[0].order===0)",'save to the correct round');
     // Radio keyboard navigation has one Tab stop; IME events never change its selection.
     await read("document.querySelector('.room-composer .room-seg [aria-checked=true]').focus()");
     assert.equal(await read("document.querySelectorAll('.room-composer .room-seg button[tabindex=\"0\"]').length"),1);
@@ -302,6 +331,18 @@ try {
     assert.equal(open.template, 'paper-company');
     assert.equal(open.tasks.length, 3);
     assert.deepEqual(open.tasks[2].after, [0, 1]);
+    await read("mountCouncil()");
+    const fields='.tied-settings-content:not([hidden]) section:nth-of-type(2) input[role=switch]';
+    await wait("!!document.querySelector("+JSON.stringify(fields)+")",'coordination switch');
+    await click(fields);
+    await wait("document.querySelectorAll("+JSON.stringify(fields)+").length===2",'explicit scope');
+    await read("document.querySelectorAll("+JSON.stringify(fields)+")[1].click()");
+    await sleep(100);
+    await shoot(`council-settings-${language}-${theme}`,1280,900);
+    await click('.tied-settings-footer button[type=submit]');
+    await wait('!!window.savedCouncil','council saved');
+    assert.deepEqual(await read('savedCouncil.council'),{scope:{mode:'groups',ids:['p1']}});
+    assert.deepEqual(await read('savedCouncil.external.targets'),[]);
     assert.equal(open.lead, 'claude-11111111-1111-4111-8111-111111111111');
     assert.deepEqual(errors, []);
     console.log(`PASS: room panel, ${language}, ${theme}`);
@@ -317,7 +358,13 @@ try {
   assert.ok(await read("!document.querySelector('.room-open') && !document.querySelector('.room-settings .room-danger')"));
   await shoot('room-phone-zh-dark', 412, 900);
   assert.deepEqual(errors, []);
-  console.log('PASS: room panel phone sheet');
+  await read('mountCouncil()');
+  await wait("!!document.querySelector('.tied-settings-content:not([hidden]) section:nth-of-type(2) input[role=switch]')",'phone settings');
+  await click('.tied-settings-content:not([hidden]) section:nth-of-type(2) input[role=switch]');
+  await sleep(120);
+  assert.ok(await read("Array.from(document.querySelectorAll('.tied-settings-content:not([hidden]) .settings-row')).every(r=>r.scrollWidth<=r.clientWidth+1)"),'phone field width');
+  await shoot('council-settings-phone',412,900);
+  console.log('PASS: room panel phone sheet and coordination settings');
   await cdp('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await cdp('Network.setUserAgentOverride',{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36',platform:'MacIntel'});
   await cdp('Page.navigate',{url:'file://'+root+'/index.html?language=en&theme=light'});
@@ -339,6 +386,13 @@ try {
   await read("retention.select('local:claude-11111111-1111-4111-8111-111111111111')");await wait("retention.visible===null",'A stays closed');
   await read("retention.show('g1')");await wait("retention.visible==='g1'",'reopen A');
   await read("retention.newRound()");await wait("document.querySelector('[data-room-group=g1] .room-compose-text').value===''",'new Room round has fresh draft');
+  await read("retention.show('g1','r-old')");
+  await wait("document.querySelector('.room-panel:not([hidden]) .room-goal')?.textContent==='Archive only'",'archive pinned by round');
+  assert.equal(await read("document.querySelectorAll('.room-panel:not([hidden]) .room-composer').length"),0);
+  await read("retention.show('g1','expired')");
+  await wait("document.querySelector('.room-panel:not([hidden]) [role=status]')?.textContent.includes('unavailable')",'no fallback to latest');
+  await read("retention.show('g1')");
+  await wait("!!document.querySelector('.room-panel:not([hidden]) .room-composer')",'back to live room');
   await read("retention.overlap()");
   await read("retention.show('g2')");await wait("retention.visible==='g2'",'explicit second group wins for overlapping member');
   await read("retention.show('g1')");await wait("retention.visible==='g1'",'explicit first group wins for overlapping member');

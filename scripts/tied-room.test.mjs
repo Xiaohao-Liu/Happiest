@@ -148,6 +148,8 @@ test("member cards show the most urgent state first", () => {
   assert.equal(chart.nodeStatus(roomState({}), "a", { activity: "background" }), "running");
   const asked = roomState({ a: { waking: true } }, { asks: [{ state: "pending", createdBy: "a" }] });
   assert.equal(chart.nodeStatus(asked, "a", { activity: "idle" }), "decision");
+  const guessed = roomState({}, { asks: [{ state: "pending", createdBy: "a", source: "monitor" }] });
+  assert.equal(chart.nodeStatus(guessed, "a", { activity: "idle" }), "idle", "a Monitor card does not make the member wait");
   assert.equal(chart.nodeStatus(roomState({ a: { waking: true } }), "a", { activity: "idle" }), "queued");
   assert.equal(chart.nodeStatus(roomState({ a: { task: "T-2" } }, { tasks: [{ id: "T-2", status: "blocked" }] }), "a", { activity: "idle" }), "blocked");
   assert.equal(chart.nodeStatus(undefined, "a", { activity: "idle" }), "idle");

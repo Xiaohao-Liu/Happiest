@@ -38,6 +38,23 @@ impl Machine {
 
     pub(crate) async fn todos_action(&self, action: Action) -> Result<Value, SshError> {
         match action {
+            Action::Draft { writer_key, request } => {
+                let [_, session] = crate::session_removal::parse_key(&writer_key).ok_or("无效的 Todos 写入会话。")?;
+                let input = request.to_string();
+                if !super::valid_session(&session) || input.len() > 196 * 1024 {
+                    return Err("无效的 Todos 草稿。".into());
+                }
+                if request["op"] == "save" {
+                    let listing = self.sessions().await?;
+                    if !listing.sessions.iter().any(|s| s.id == session && !s.exited
+                        && matches!(s.activity_source, super::ActivitySource::Cli)
+                        && matches!(s.activity, super::SessionActivity::Idle | super::SessionActivity::Background)) {
+                        return Err("写入会话尚未就绪。".into());
+                    }
+                }
+                let output = self.todos_command(&format!("_draft {}", shell_quote(&session)), Some(input.as_bytes())).await?;
+                serde_json::from_str(&output).map_err(|_| "请重新读取 Todos 核对保存结果。".into())
+            }
             Action::Install => {
                 self.todos_command("_install", Some(SOURCE.as_bytes())).await?;
                 Ok(Value::Null)

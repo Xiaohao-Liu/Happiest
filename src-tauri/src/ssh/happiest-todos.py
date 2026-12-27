@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -28,11 +29,14 @@ UPDATE = (
     "Write version 2: use today's date and detailed items at the top level; put a detailed timeline for tomorrow "
     "and short dated summaries for other known dates through {last_day} in plans. "
     "Keep existing plans and stable item IDs unless the user changed them. Use separate IDs for recurring tasks. "
-    "Leave unknown dates empty; do not invent plans. Save with happiest-todos write."
+    "Leave unknown dates empty; do not invent plans. Preview with happiest-todos preview FILE --json. Save with happiest-todos write --base REVISION FILE using the revision from show. Merge after conflicts."
 )
 HELP = """Version 2 · Today, tomorrow and a rolling 14-day preview.
 happiest-todos show [--json]
-happiest-todos write [-|FILE] [--json]  Replace the saved plan atomically.
+happiest-todos preview [-|FILE] [--json]  Inspect added, removed, rescheduled, edited and conflicting items.
+happiest-todos write --base REVISION [-|FILE] [--json]  Use show.result.revision before replacing an existing plan.
+happiest-todos merge --base REVISION --original FILE [-|PROPOSED] --json  Merge the old and proposed plans onto the latest plan. Resolve conflicts and review the returned content before write.
+Preserve optional source on items linked to a Council resolution. A personal checkbox is not project verification.
 happiest-todos done ID / undone ID    Update an item's completion state.
 happiest-todos --version
 Use --json with any command for one {ok,result} or {ok,error} object.
@@ -117,7 +121,19 @@ def validate_day(day, prefix, seen, *, required_items, allow_summary):
         raise Invalid(f"{field('summary')}: add a summary or timeline items")
     for index, item in enumerate(items):
         name = field(f"items[{index}]")
-        object_at(item, name, "id time title actions boundary")
+        object_at(item, name, "id time title actions boundary source")
+        if "source" in item:
+            src=item["source"]
+            fields="machine group roomId task host meeting version action representative"
+            object_at(src,name+".source",fields)
+            for k in fields.split():
+                if k=="version":
+                    if type(src.get(k)) is not int or src[k]<1:
+                        raise Invalid("Invalid resolution version")
+                else:
+                    field_text(src.get(k),name+".source."+k,160,required=True)
+            if any(not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",src[k]) for k in ("group","host","meeting","roomId")) or not re.fullmatch(r"T-[1-9][0-9]{0,3}",src["task"]):
+                raise Invalid("Invalid Council reference")
         value = id_value(item.get("id"), name + ".id")
         if value in seen:
             raise Invalid(f"{name}.id: duplicate {value!r}")
@@ -213,14 +229,14 @@ def locked():
 
 def visible(data, done, updated_at):
     return {"content": data, "done": [item["id"] for item in all_items(data) if isinstance(done, dict) and done.get(item["id"]) is True],
-            "updatedAt": updated_at}
+            "updatedAt": updated_at,"revision":revision(data)}
 
 
 def snapshot():
     path = ROOT / "todos.json"
     data = read(path, None)
     if data is None:
-        return {"content": None, "done": [], "updatedAt": 0}
+        return {"content": None, "done": [], "updatedAt": 0,"revision":revision(None)}
     return visible(validate(data), read(ROOT / "done.json", {}), round(path.stat().st_mtime * 1000))
 
 
@@ -229,18 +245,157 @@ def show():
         return snapshot()
 
 
-def write(data):
+def revision(data):
+    # Version 2 describes the schema. Revision identifies the plan independently
+    # of completion toggles in done.json and filesystem timestamp granularity.
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False,
+                                      separators=(",", ":")).encode()).hexdigest()
+
+
+def by_id(data):
+    if not data:
+        return {}
+    return {item["id"]:dict(item,date=day["date"]) for day in [data,*data.get("plans",[])]
+            for item in day.get("items",[])}
+
+
+def interval(value):
+    match = re.fullmatch(r"\s*([01]\d|2[0-3]):([0-5]\d)\s*[-–—]\s*([01]\d|2[0-4]):([0-5]\d)\s*",value)
+    if match:
+        h, m, end, n = map(int,match.groups())
+        if 60*h+m < 60*end+n <= 1440:
+            return (60*h+m,60*end+n)
+
+
+def changes(old,new):
+    a,b=by_id(old),by_id(new)
+    result=dict(added=[],removed=[],rescheduled=[],edited=[],conflicts=[])
+    for key in sorted(set(a) | set(b)):
+        before,after=a.get(key),b.get(key)
+        if before==after:
+            continue
+        if not before:
+            result["added"].append(after)
+        elif not after:
+            result["removed"].append(before)
+        else:
+            moved=any(before[k]!=after[k] for k in ("date","time"))
+            result["rescheduled" if moved else "edited"].append(dict(before=before,after=after))
+    scheduled = []
+    for key,item in b.items():
+        window=interval(item["time"])
+        if not window:
+            continue
+        for other,start,end in scheduled:
+            prior=b[other]
+            if (item["date"]==prior["date"] and start<window[1] and window[0]<end and
+                    any(k not in a or any(a[k][f]!=b[k][f] for f in ("date","time")) for k in (key,other))):
+                result["conflicts"].append(dict(kind="overlap",ids=[key,other]))
+        scheduled.append((key,*window))
+    return result
+
+
+def merge(base,current,proposed):
+    """Three-way merge whole items by stable id, and day text by field."""
+    if current==base:
+        return proposed,[]
+    conflicts=[]
+    def choose(kind,key,prev,now,idea):
+        if idea==prev or now==idea:
+            return now
+        if now==prev:
+            return idea
+        conflicts.append(dict(kind=kind,id=key,current=now,proposed=idea))
+        return now
+    if not base or not current or base["date"]!=current["date"] or proposed["date"]!=base["date"]:
+        return current,[dict(kind="date",current=current,proposed=proposed)]
+    def metadata(plan):
+        return {d["date"]:{k:v for k,v in d.items() if k not in ("items","plans","version","date")}
+                for d in [plan,*plan.get("plans",[])]}
+    am,bm,cm=map(metadata,(base,current,proposed))
+    days={}
+    for day in dict.fromkeys([*bm,*cm,*am]):
+        old,latest,want=(d.get(day,{}) for d in (am,bm,cm))
+        row=dict(date=day)
+        for field in ("summary","preface","afterword"):
+            chosen=choose("description",day+"/"+field,old.get(field),latest.get(field),want.get(field))
+            if chosen is not None:
+                row[field]=chosen
+        days[day]=row
+    a,b,c=map(by_id,(base,current,proposed))
+    for key in dict.fromkeys([*b,*c,*a]):
+        row=choose("item",key,a.get(key),b.get(key),c.get(key))
+        if row:
+            days[row["date"]].setdefault("items",[]).append({k:v for k,v in row.items() if k!="date"})
+    first=days.pop(current["date"])
+    first.setdefault("items",[])
+    rest=[d for d in days.values() if d.get("items") or d.get("summary")]
+    return validate(dict(first,version=2,plans=rest)),conflicts
+
+
+class Stale(Invalid):
+    def __init__(self,detail):
+        super().__init__("Plan changed. Merge with the current revision and review before saving.")
+        self.detail=detail
+
+
+def transaction(data, base, *, preview=False, original=None, writer=None, require_base=True):
     validate(data)
     with locked():
-        if data["version"] == 1:
-            previous = read(ROOT / "todos.json", None)
-            if previous and previous.get("plans"):
-                retained = [plan for plan in previous["plans"] if plan["date"] != data["date"]]
-                data = validate({**data, "version": VERSION, "plans": retained})
-        done = read(ROOT / "done.json", {})
-        result = visible(data, done, atomic(ROOT / "todos.json", data))
+        previous=snapshot()
+        current=previous["content"]
+        if data["version"] == 1 and current and current.get("plans"):
+            retained = [plan for plan in current["plans"] if plan["date"] != data["date"]]
+            data = validate({**data,"version":VERSION,"plans":retained})
+        if len(json.dumps(data,ensure_ascii=False,separators=(",",":")).encode())>LIMIT:
+            raise Invalid("document: maximum size is 96 KiB")
+        stale=base != previous["revision"] if base is not None else bool(require_base and current is not None)
+        conflicts=[]
+        if original is not None:
+            validate(original)
+            if revision(original)!=base:
+                raise Invalid("Original plan does not match the supplied revision.")
+            data,conflicts=merge(original,current,data)
+        diff=changes(current,data)
+        diff["conflicts"].extend(conflicts)
+        info=dict(revision=previous["revision"],diff=diff,stale=stale,content=data)
+        if preview:
+            if original is not None:
+                info["current"] = current
+            return info
+        if current==data:
+            return dict(previous,diff=diff,unchanged=True)
+        if stale or conflicts:
+            raise Stale({**info,"current":current})
+        if writer:
+            empty_writer(writer)
+            if diff["conflicts"]:
+                raise Invalid("Resolve conflicting times before saving the draft.")
+        done=read(ROOT / "done.json",{})
+        result=visible(data,done,atomic(ROOT/"todos.json",data))
     signal()
-    return result
+    return dict(result,diff=diff)
+
+
+def write(data, base=None):
+    return transaction(data,base)
+
+
+def draft(session):
+    raw=sys.stdin.buffer.read(2*LIMIT+4097)
+    if len(raw)>2*LIMIT+4096:
+        raise Invalid("Plan payload too large.")
+    request=json.loads(raw)
+    op=request["op"]
+    if op not in ("preview","save","merge"):
+        raise Invalid("Unknown draft operation.")
+    if op=="save" and (request.get("confirmed") is not True or not request.get("base")):
+        raise Invalid("Review and confirm the current plan first.")
+    try:
+        return transaction(request["proposed"],request.get("base"),preview=op!="save",
+                           original=request["original"] if op=="merge" else None,writer=session)
+    except Stale as error:
+        return error.detail
 
 
 def check(item_id, checked):
@@ -353,6 +508,17 @@ def blank_prompt(session_id, command, x, row):
     return not suffix or bool(re.search(r"\x1b\[(?:0;)?2m\s*" + re.escape(suffix), row))
 
 
+def empty_writer(session_id):
+    inspect = "#{pane_id}|#{cursor_x}|#{cursor_y}|#{pane_in_mode}|#{pane_dead}|#{pane_current_command}"
+    pane, x, y, mode, dead, command = tmux("display-message", "-p", "-t", session_id + ":", inspect).strip().split("|", 5)
+    if not re.fullmatch(r"%\d+", pane) or mode != "0" or dead != "0":
+        raise Invalid("The Todos writer is not at an empty CLI prompt.")
+    rows = tmux("capture-pane", "-p", "-e", "-t", pane).splitlines()
+    if int(y) >= len(rows) or not blank_prompt(session_id, command, int(x), rows[int(y)]):
+        raise Invalid("The Todos writer is not at an empty CLI prompt. Clear the draft or finish the current prompt.")
+    return pane, inspect, x, y, mode, dead, command
+
+
 def request_update(session_id, today=None, instruction=""):
     # Reuse bracketed paste, as with Tied. A scheduled update must never replace
     # a draft, submit a permission dialog, or send input to a shell.
@@ -362,13 +528,7 @@ def request_update(session_id, today=None, instruction=""):
         raise Invalid("The Todos instruction must be one line and at most 280 characters.")
     today = day_date(today, "today") if today is not None else datetime.date.today()
     with locked():
-        inspect = "#{pane_id}|#{cursor_x}|#{cursor_y}|#{pane_in_mode}|#{pane_dead}|#{pane_current_command}"
-        pane, x, y, mode, dead, command = tmux("display-message", "-p", "-t", session_id + ":", inspect).strip().split("|", 5)
-        if not re.fullmatch(r"%\d+", pane) or mode != "0" or dead != "0":
-            raise Invalid("The Todos writer is not at an empty CLI prompt.")
-        rows = tmux("capture-pane", "-p", "-e", "-t", pane).splitlines()
-        if int(y) >= len(rows) or not blank_prompt(session_id, command, int(x), rows[int(y)]):
-            raise Invalid("The Todos writer is not at an empty CLI prompt. Clear the draft or finish the current prompt.")
+        pane, inspect, x, y, mode, dead, command = empty_writer(session_id)
         import uuid
         buffer = "happiest-todos-" + uuid.uuid4().hex
         last_day = today + datetime.timedelta(days=13)
@@ -397,6 +557,9 @@ def main(args):
         if args == ["_watch"]:
             watch()
             return 0
+        if len(args)==2 and args[0]=="_draft":
+            print(json.dumps(draft(args[1]),ensure_ascii=False,separators=(",",":")))
+            return 0
         if args == ["_app_show"]:
             print(json.dumps(show(), ensure_ascii=False))
             return 0
@@ -420,17 +583,25 @@ def main(args):
             parser = Parser(add_help=False)
             subs = parser.add_subparsers(dest="command", required=True)
             subs.add_parser("show", add_help=False)
-            subs.add_parser("write", add_help=False).add_argument("file", nargs="?", default="-")
+            for name in ("preview","write","merge"):
+                cmd=subs.add_parser(name,add_help=False)
+                cmd.add_argument("file", nargs="?", default="-")
+                cmd.add_argument("--base", required=name=="merge")
+                if name=="merge":
+                    cmd.add_argument("--original", required=True)
             for name in ("done", "undone"):
                 subs.add_parser(name, add_help=False).add_argument("id")
             opts = parser.parse_args(args)
-            if opts.command == "write":
-                if opts.file == "-":
-                    result = write(load(sys.stdin.buffer))
-                else:
-                    with open(opts.file, "rb") as data:
-                        result = write(load(data))
-                summary = f"Saved {sum(1 for _ in all_items(result['content']))} items."
+            if opts.command in ("write","preview","merge"):
+                def document(path):
+                    if path=="-":
+                        return load(sys.stdin.buffer)
+                    with open(path,"rb") as data:
+                        return load(data)
+                result=transaction(document(opts.file),opts.base,preview=opts.command!="write",
+                                   original=document(opts.original) if opts.command=="merge" else None)
+                summary = ("Saved" if opts.command=="write" else "Preview") + " · " + json.dumps(
+                    {k:len(v) for k,v in result["diff"].items()})
             elif opts.command in ("done", "undone"):
                 result = check(opts.id, opts.command == "done")
                 summary = f"{opts.id}: {opts.command}."
@@ -453,14 +624,18 @@ def main(args):
             print(json.dumps({"ok": True, "result": result}, ensure_ascii=False, separators=(",", ":")))
         else:
             print(summary)
+            if "revision" in result:
+                print("Revision: "+result["revision"])
             print("Next: " + next_step)
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        next_step = "Correct the reported field or check the file access, then retry."
+        next_step = ("Run happiest-todos show for the current revision, then write --base REVISION FILE "
+                     "or merge --base REVISION --original ORIGINAL FILE." if isinstance(error, Stale)
+                     else "Correct the reported field or check the file access, then retry.")
         if args and args[0].startswith("_"):
             print(str(error), file=sys.stderr)
         elif structured:
-            print(json.dumps({"ok": False, "error": {"message": str(error), "next": next_step}}, ensure_ascii=False, separators=(",", ":")))
+            print(json.dumps({"ok": False, "error": {"message": str(error), "next": next_step, **getattr(error,"detail",{})}}, ensure_ascii=False, separators=(",", ":")))
         else:
             print(str(error))
             print("Next: " + next_step)

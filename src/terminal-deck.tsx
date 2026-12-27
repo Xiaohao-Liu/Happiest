@@ -119,13 +119,31 @@ export type SurfaceOptions<S, M> = {
   dispose?: (pane: TerminalPane<S, M>) => void;
 };
 
+// Like GTK's cursor blink timeout: a focused cursor blinks after input, output or focus, then rests, so a terminal the
+// user is only reading does not restyle it every frame (performance budget in DEVELOPMENT.md).
+const cursorBlinkMs = 10_000;
+// WebGL renderers of terminals that are on screen. A hidden terminal gives its context back and draws with the DOM.
+const webglRenderers = new WeakMap<Terminal, { dispose(): void } | "loading">();
+
+function releaseWebgl(xterm: Terminal) {
+  const renderer = webglRenderers.get(xterm);
+  webglRenderers.delete(xterm);
+  if (!renderer || renderer === "loading") return;
+  const canvases = Array.from(xterm.element?.querySelectorAll("canvas") ?? []);
+  renderer.dispose();
+  // Disposing removes the canvas; losing the context frees its GPU memory now rather than at garbage collection.
+  for (const canvas of canvases) {
+    if (!canvas.isConnected) (canvas.getContext("webgl2") as WebGL2RenderingContext | null)?.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+}
+
 export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: SurfaceOptions<S, M>, shown = true) {
   const visible = useSpaceVisibility() && shown;
   const visibility = useRef(visible);
   visibility.current = visible;
   const latest = useRef(options);
   latest.current = options;
-  const webglLoaded = useRef(false);
+  const blink = useRef<() => void>(() => {});
   useLayoutEffect(() => {
     const element = pane.element.current;
     if (!element) return;
@@ -149,8 +167,20 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
       if (xterm.element && !element.contains(xterm.element)) {
         element.appendChild(xterm.element);
         if (xterm.options.fontSize !== latest.current.fontSize) xterm.options.fontSize = latest.current.fontSize;
-        xterm.options.cursorBlink = visibility.current && getActivity() === "foreground";
       }
+      let lastActive = performance.now(), blinkTimer = 0;
+      const updateBlink = () => {
+        window.clearTimeout(blinkTimer);
+        blinkTimer = 0;
+        const left = cursorBlinkMs - (performance.now() - lastActive);
+        const on = visibility.current && getActivity() === "foreground" && left > 0;
+        if (xterm.options.cursorBlink !== on) xterm.options.cursorBlink = on;
+        if (on) blinkTimer = window.setTimeout(updateBlink, left);
+      };
+      // Output can arrive many times a second: only note the time; the pending timer looks again when it fires.
+      const wake = () => { lastActive = performance.now(); if (!blinkTimer) updateBlink(); };
+      blink.current = updateBlink;
+      updateBlink();
       pane.terminal.current = xterm;
       pane.fit.current = fit;
       pane.serializer.current = serializer;
@@ -178,17 +208,22 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
         fitTerminalPane(pane);
       });
       observer.observe(element);
-      const activity = subscribeActivity(() => { xterm.options.cursorBlink = visibility.current && getActivity() === "foreground"; });
+      const activity = subscribeActivity(() => { lastActive = performance.now(); updateBlink(); });
+      const written = xterm.onWriteParsed(wake);
+      element.addEventListener("focusin", wake);
       const size = xterm.onResize(({ cols, rows }) => {
         if (pane.active.current?.ready) void invoke("terminal_resize", { attachmentId: pane.active.current.id, cols, rows }).catch(() => {});
       });
-      const input = xterm.onData((data) => { if (visibility.current) latest.current.onData(data, pane); });
+      const input = xterm.onData((data) => { wake(); if (visibility.current) latest.current.onData(data, pane); });
       const bell = xterm.onBell(() => latest.current.bell(pane));
       const links = bindTerminalLinks(xterm, (text) => latest.current.link(text, pane), latest.current.mac, () => latest.current.codex(pane));
       return () => {
-        observer.disconnect(); activity(); size.dispose(); input.dispose(); bell.dispose(); links.dispose();
+        observer.disconnect(); activity(); size.dispose(); input.dispose(); bell.dispose(); links.dispose(); written.dispose();
+        element.removeEventListener("focusin", wake);
         clipboard.dispose(); unbindBrowsing(); unbindIme?.(); pane.gestures.current?.dispose();
         pane.gestures.current = null;
+        window.clearTimeout(blinkTimer);
+        blink.current = () => {};
         xterm.options.cursorBlink = false;
         xterm.element?.remove();
       };
@@ -212,27 +247,35 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
       pane.terminal.current = null;
       pane.fit.current = null;
       pane.serializer.current = null;
+      releaseWebgl(current.xterm);
       current.xterm.dispose();
     };
   }, [pane]);
   useLayoutEffect(() => {
     const terminal = pane.terminal.current;
     if (!terminal) return;
-    terminal.options.cursorBlink = visible && getActivity() === "foreground";
+    blink.current();
     if (!visible) terminal.blur();
     else if (!latest.current.mac) fitTerminalPane(pane);
   }, [visible, pane]);
   useEffect(() => {
     const xterm = pane.terminal.current;
-    if (!xterm || !options.webgl || webglLoaded.current) return;
-    webglLoaded.current = true;
+    if (!xterm) return;
+    if (!options.webgl || !visible) {
+      releaseWebgl(xterm);
+      return;
+    }
+    if (webglRenderers.has(xterm)) return;
+    webglRenderers.set(xterm, "loading");
     void import("@xterm/addon-webgl").then(({ WebglAddon }) => {
-      if (pane.terminal.current !== xterm) return;
+      // Hidden or replaced while the renderer loaded.
+      if (pane.terminal.current !== xterm || webglRenderers.get(xterm) !== "loading") return;
       const renderer = new WebglAddon();
-      renderer.onContextLoss(() => renderer.dispose());
-      try { xterm.loadAddon(renderer); fitTerminalPane(pane); } catch { renderer.dispose(); }
-    }).catch(() => {});
-  }, [options.webgl, pane]);
+      renderer.onContextLoss(() => { if (webglRenderers.get(xterm) === renderer) releaseWebgl(xterm); else renderer.dispose(); });
+      try { xterm.loadAddon(renderer); webglRenderers.set(xterm, renderer); fitTerminalPane(pane); }
+      catch { webglRenderers.delete(xterm); renderer.dispose(); }
+    }).catch(() => { webglRenderers.delete(xterm); });
+  }, [options.webgl, visible, pane]);
   useEffect(() => {
     const xterm = pane.terminal.current;
     if (!xterm) return;

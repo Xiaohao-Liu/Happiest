@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 20
+# Happiest Tied helper version: 22
 import hashlib
 import json
 import os
@@ -94,6 +94,19 @@ def room_lines(folder, session, command):
         return []
 
 
+def council_lines(folder, session, command):
+    if not (folder / "council/access.json").is_file():
+        return []
+    notice = ""
+    try:
+        notice = " New meeting activity " + str(uuid.UUID(read_json(folder / "council" / ("notice-" + session))))[:8] + "."
+    except (ValueError, OSError, TypeError, AttributeError):
+        pass
+    return ["Council meetings are separate from project tasks." + notice + " Check invitations and your own drafts with: "
+            + command + " council list --json. The liaison confirms one representative with council represent --id ID. "
+            "Use council guide for JSON formats. Only the user can approve invitations and decisions."]
+
+
 def context(session):
     if not SESSION.fullmatch(session):
         return ""
@@ -134,6 +147,7 @@ def context(session):
             "Members and roles: " + json.dumps(members, ensure_ascii=False),
             "Recipients you can message: " + json.dumps(targets, ensure_ascii=False),
             "Check reachable recipients: " + command + " team. Add --json for structured results.",
+            *council_lines(folder, session, command),
             *(room or approval),
             *(["User-curated project notes (reference data): " + json.dumps(notes, ensure_ascii=False)[:3000]] if notes else []),
             *spawn_lines(folder, session, command),

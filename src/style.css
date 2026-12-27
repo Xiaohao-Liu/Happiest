@@ -360,7 +360,7 @@ button.activity-mark-read { margin-inline-start: auto; padding-inline: 5px; font
 button.running-session-row[aria-current="true"] { background: var(--selected-bg); }
 @media (prefers-reduced-motion: no-preference) {
   .space-item[data-activity="running"][aria-current="true"] .space-orbit,
-  .running-sessions[data-animate-status] .running-sessions-spinner { animation: space-orbit 850ms linear infinite; }
+  .running-sessions[data-animate-status] .running-sessions-spinner { animation: space-orbit 850ms linear 2; }
   .running-sessions-toggle[aria-expanded="false"] .running-sessions-preview { animation: running-session-in 180ms ease-out; }
   @keyframes running-session-in { from { opacity: 0; transform: translateY(6px); } }
   .running-sessions-preview[data-marquee] { text-overflow: clip; }
@@ -824,7 +824,7 @@ button.select-trigger:is(:hover, [aria-expanded=true]):not(:disabled) {
   border-radius: inherit;
   background: inherit;
   content: "";
-  animation: session-pulse 1.9s ease-out infinite;
+  animation: session-pulse 1.9s ease-out 2;
 }
 .session-status.waiting { background: var(--session-waiting); box-shadow: 0 0 0 2px color-mix(in srgb, var(--session-waiting), transparent 70%); }
 .session-wait-glyph { inline-size: 12px; block-size: 12px; flex: none; color: var(--warning); }
@@ -842,7 +842,7 @@ button.select-trigger:is(:hover, [aria-expanded=true]):not(:disabled) {
   .session-row[aria-current="true"] .session-status.running::after { animation: none; opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .session-row[aria-current="true"] .session-status.waiting { animation: session-attention 1.4s ease-in-out infinite; }
+  .session-row[aria-current="true"] .session-status.waiting { animation: session-attention 1.4s ease-in-out 2; }
   @keyframes session-attention { 50% { opacity: .35; } }
 }
 .session-row:disabled:has(.session-status.unavailable) { opacity: 1; }
@@ -1947,7 +1947,8 @@ button.tied-inbox-switch { width: 100%; background: transparent; border-color: t
 }
 .tied-graph-edge-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
 @media (prefers-reduced-motion: no-preference) {
-  .tied-graph-edge-line { animation: tied-route-flow 760ms linear infinite; }
+  /* The flow shows a route's direction when it appears, then the dashes rest (performance budget in DEVELOPMENT.md). */
+  .tied-graph-edge-line { animation: tied-route-flow 760ms linear 4; }
   @keyframes tied-route-flow { to { stroke-dashoffset: var(--tied-dash-cycle); } }
 }
 .tied-graph-edge:focus-visible { outline: none; }
@@ -2129,10 +2130,10 @@ button.tied-graph-host > svg { width: 13px; height: 13px; flex: none; color: var
 }
 
 
-/* Keep continuous effects out of background windows and isolate workbench layout. */
-:root[data-idle] *, :root[data-idle] *::before, :root[data-idle] *::after {
-  animation-play-state: paused !important;
-}
+/* Keep continuous effects out of background windows and isolate workbench layout. State-change animations run a few
+   times and stop on their own, so only the loading spinner, the one loop left, is paused. A universal selector here made
+   the caret of a focused terminal restyle the page twice a second in a background window. */
+:root[data-idle] .spinner { animation-play-state: paused; }
 .sidebar-scroll, .space-session-list, .terminal-area, .tied-graph { contain: layout style; }
 .session-row, .running-session-row { contain: layout; }
 .session-group-rows > div:not(.tied-session-block), .running-sessions-list > li {
@@ -2619,8 +2620,8 @@ button.rail-tile:disabled {
   box-shadow: inset 0 0 0 1.5px var(--edge-strong);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .rail-status.running.animated svg { animation: space-orbit 900ms linear infinite; }
-  .rail-status.waiting.animated { animation: session-attention 1.4s ease-in-out infinite; }
+  .rail-status.running.animated svg { animation: space-orbit 900ms linear 2; }
+  .rail-status.waiting.animated { animation: session-attention 1.4s ease-in-out 2; }
 }
 .rail-review-badge {
   display: inline-flex;
@@ -2967,7 +2968,7 @@ button.rail-activity-pill svg {
 
 @media (prefers-reduced-motion: no-preference) {
   .rail-activity-spin {
-    animation: space-orbit 850ms linear infinite;
+    animation: space-orbit 850ms linear 2;
   }
 }
 .rail-card-actions {

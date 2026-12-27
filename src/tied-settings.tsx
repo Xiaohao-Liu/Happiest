@@ -13,6 +13,8 @@ import { mergeTiedTags, validBridgeName, type TiedGroup, type TiedRoute } from "
 import { tiedBrief, type MemoryOperation, type TiedInbox, type TiedMessage } from "./tied-exchange";
 import { TiedHosts, tiedHostIssues, type HostAction } from "./tied-hosts";
 import { RelayFiles, BridgeRisk, emptyExternal, TiedExternalSettings } from "./tied-external";
+import { CouncilFields, type CouncilOptions } from "./tied-council";
+import type { CouncilSettings } from "./tied-sessions";
 import type { BridgePeer } from "./tied-bridge";
 import { uiText } from "./ui-language";
 
@@ -29,7 +31,8 @@ function useTiedField<T>(current: T): [T, (value: T) => void, boolean] {
   return [local ? local.value : current, (value) => setLocal(JSON.stringify(value) === saved ? undefined : { value }), !!local];
 }
 
-export function TiedSettings({ group, members, candidates, close, save, inbox, pending, busy, error, onResolve, initialTab, otherInboxes, openInbox, agents, onMemory, onOrganize, onHosts, peers, groupNames, memberRequests }: {
+export function TiedSettings({ group, members, candidates, close, save, inbox, pending, busy, error, onResolve, initialTab, otherInboxes, openInbox, agents, onMemory, onOrganize, onHosts, peers, groupNames, memberRequests, councilOptions }: {
+  councilOptions?: CouncilOptions;
   group: TiedGroup;
   members: Option[];
   candidates: Option[];
@@ -62,6 +65,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   const [draft, setDraft, draftEdited] = useTiedField(group.members);
   const [autoMode, setAutoMode, autoModeEdited] = useTiedField(group.autoMode !== false);
   const [external, setExternal, externalEdited] = useTiedField(group.external ?? emptyExternal);
+  const [council, setCouncil, councilEdited] = useTiedField<CouncilSettings>(group.council ?? {});
   const [externalError, setExternalError] = useState("");
   const [routes, setRoutes, routesEdited] = useTiedField<TiedRoute[] | undefined>(group.routes);
   const [previewing, setPreviewing] = useState(true);
@@ -117,7 +121,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
     setAdding(false);
   }
 
-  const dirty = draftEdited || autoModeEdited || externalEdited || routesEdited || tagsEdited ||
+  const dirty = councilEdited || draftEdited || autoModeEdited || externalEdited || routesEdited || tagsEdited ||
     (!!monitor && JSON.stringify(monitor) !== JSON.stringify(inbox?.monitor ?? initialMonitor(agents, false)));
   const [discard, setDiscard] = useState<{ leave: () => void }>();
   const [saving, setSaving] = useState(false);
@@ -138,9 +142,14 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
       setTab("external");
       return;
     }
+    if (council.scope && (!name || !draft.some(member => member.key === external.liaison))) {
+      setExternalError(uiText("请为全局协调组填写组名并选择默认对接人。", "Set a public name and default liaison for the coordinator."));
+      setTab("external");
+      return;
+    }
     const hasExternal = !!group.external || !!(name || external.description || external.liaison || external.targets.length);
     setSaving(true);
-    void save({ ...group, autoMode: autoMode ? undefined : false, routes, members: draft.map((member) => ({ ...member, role: member.role.trim() })), tags: parseTags(tags),
+    void save({ ...group, council: councilEdited ? council : group.council, autoMode: autoMode ? undefined : false, routes, members: draft.map((member) => ({ ...member, role: member.role.trim() })), tags: parseTags(tags),
       external: hasExternal ? { ...external, name, description: external.description.trim(),
         liaison: draft.some(({ key }) => key === external.liaison) ? external.liaison : "" } : undefined }, monitor)
       .finally(() => setSaving(false));
@@ -204,7 +213,8 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
         {memberRequests?.collaboration}
       </div>
       <div className="settings-content tied-settings-content" hidden={tab !== "external"}>
-        <TiedExternalSettings draft={external} change={(value) => { setExternal(value); setExternalError(""); }}
+        <TiedExternalSettings coordinator={!!council.scope} council={councilOptions && <CouncilFields group={group} value={council}
+          change={value => { setCouncil(value); setExternalError(""); }} peers={peers} options={councilOptions} external={external} />} draft={external} change={(value) => { setExternal(value); setExternalError(""); }}
           peers={peers} members={draft.map(({ key, role }) => ({ key, title: role || [...members, ...candidates].find((item) => item.key === key)?.title || uiText("成员", "Member") }))} />
       </div>
       <div className="settings-content tied-settings-content" hidden={tab !== "hosts"}>

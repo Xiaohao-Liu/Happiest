@@ -411,7 +411,7 @@ elif "请复核实验设置" in packet:
         let gate = summary["asks"].as_array().unwrap().iter().find(|card| card["gate"] == "T-1" && card["state"] == "pending").cloned();
         if let (Some(card), false) = (gate, accepted) {
             assert_eq!(root_task["status"], "in_review");
-            room_app(&home, &group, "room_answer", serde_json::json!({"ask": card["id"], "action": "accept"}));
+            room_app(&home, &group, "room_answer", serde_json::json!({"roomId": summary["id"], "ask": card["id"], "action": "accept"}));
             accepted = true;
         }
         if accepted && std::fs::read_to_string(dir.join(format!("{review}.log"))).is_ok_and(|log| log.contains("note")) {
@@ -1301,3 +1301,47 @@ async fn skills_archives_round_trip_over_ssh() {
 
 #[path = "spawn_guard_tests.rs"]
 mod spawn_guard_tests;
+
+#[tokio::test]
+async fn council_install_and_preview_in_isolated_home() {
+    // Machine::local inherits HOME. Isolate the process, including all Tied hooks.
+    if std::env::var_os("HAPPIEST_COUNCIL_CHILD").is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ssh::tests::council_install_and_preview_in_isolated_home", "--nocapture"])
+            .env("HAPPIEST_COUNCIL_CHILD", home.path())
+            .env("HOME", home.path()).env("TMUX_TMPDIR",home.path())
+            .env_remove("XDG_CACHE_HOME").env_remove("XDG_DATA_HOME")
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    use serde_json::json;
+    let home = std::env::var_os("HAPPIEST_COUNCIL_CHILD").unwrap();
+    assert_eq!(home, std::env::var_os("HOME").unwrap());
+    let local = Machine::local();
+    let id = || Uuid::new_v4().to_string();
+    let (host, target, room) = (id(), id(), id());
+    let (owner, other) = (format!("codex-{}",id()),format!("claude-{}",id()));
+    let member = format!("codex-{}",id());
+    local.tied_exchange(&host,"setup",json!({"members":{&owner:"Lead",&other:"Review"}})).await.unwrap();
+    let installed = std::path::PathBuf::from(home).join(".local/share/happiest/tied").join(&host);
+    assert!(installed.join("council.py").exists());
+    let pair = json!({"host":host,"hostName":"Host","hostContact":owner,"target":target,
+        "name":"Peer","machine":"local","liaison":member,"grant":"auth","roomId":room,"lead":member,"online":true});
+    let sync = json!({"name":"Host","liaison":owner,"issuedAt":1,"councilAccess":{"host":true,"links":[pair]},
+        "targets":{"peer":{"name":"Peer","role":"Lead","description":"","grant":"auth","activity":"idle"}}});
+    local.tied_exchange(&host,"bridge_sync",sync.clone()).await.unwrap();
+    let meeting = local.tied_exchange(&host,"council_ui",json!({"op":"start","topic":"Review","hours":20,
+        "deadline":4000000000u64,"groups":[target]})).await.unwrap();
+    assert_eq!(meeting["state"],"preview");
+    assert_eq!(meeting["projects"]["Peer"]["roomId"],room);
+    let no_send = local.tied_exchange(&host,"bridge_sync",sync.clone()).await.unwrap();
+    assert!(no_send.get("councilPackets").is_none());
+    let allow = json!({"op":"invite","reviewed":true,"id":meeting["id"],"rev":meeting["rev"],"version":0});
+    local.tied_exchange(&host,"council_ui",allow).await.unwrap();
+    let sent = local.tied_exchange(&host,"bridge_sync",sync).await.unwrap();
+    assert_eq!(sent["councilPackets"][0]["to"],target);
+    assert!(local.tied_exchange(&host,"council_import",sent["councilPackets"][0].clone()).await.is_err());
+}

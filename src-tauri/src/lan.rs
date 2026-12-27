@@ -4,7 +4,7 @@ mod todos;
 mod room_files;
 pub(crate) use todos::{cached_todos, todos_action, watch_shared_todos, watch_todos};
 #[cfg(desktop)]
-pub(crate) use todos::publish_todos;
+pub(crate) use todos::{check_draft_writer, publish_todos};
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) mod discovery;
 #[cfg(desktop)]

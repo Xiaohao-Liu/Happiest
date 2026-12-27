@@ -148,7 +148,7 @@ try {
   // The answer wakes its creator right away instead of on the next six-second poll.
   await wait(()=>read("spaceFixture.calls.filter(c=>c.args.operation==='room_queue').length>"+queued));
   await check("performance.now()-spaceFixture.answeredAt<1500","an answer runs the scheduler at once");
-  await check("JSON.stringify(spaceFixture.calls.find(c=>c.args.operation==='room_answer').args.payload)===JSON.stringify({ask:'A-1',action:'answer',note:'',choice:1,text:''})","the recommended choice is answered from Needs me");
+  await check("JSON.stringify(spaceFixture.calls.find(c=>c.args.operation==='room_answer').args.payload)===JSON.stringify({roomId:'room-1',ask:'A-1',action:'answer',note:'',choice:1,text:''})","the recommended choice is answered from Needs me");
   await wait(()=>read("!document.querySelector('.ov-attention .room-card')"));
   // Room lives beside the terminal: Needs me opens it with the lead's session; a node switches the terminal.
   await read("spaceFixture.overviewData['tied-1'].room.asks.push({...spaceFixture.overviewData['tied-1'].room.asks[0],id:'A-2',state:'pending',title:'是否补做消融实验？'})");

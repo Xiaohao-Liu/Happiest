@@ -1,3 +1,4 @@
+import { MeetingLink, type OpenMeeting } from "./council-source";
 import { VeryHappyEntry, VeryHappySettings, type VeryHappyActions } from "./very-happy";
 import { ArrowLeft, Bookmark, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Dot, Link2, RefreshCw, Send } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
@@ -225,7 +226,7 @@ function ActionTags({ action, open }: { action?: ResolvedAction; open: TodosCont
   </span>;
 }
 
-export function TodosIsland({ todo, leftRegion }: {
+export function TodosIsland({ todo, leftRegion, meeting }: { meeting?: OpenMeeting;
   todo: TodosController; leftRegion?: RefObject<HTMLElement | null>;
 }) {
   const id = useId();
@@ -350,6 +351,7 @@ export function TodosIsland({ todo, leftRegion }: {
                       </button>
                     </div>
                     <div className="todos-item-body" id={itemId} hidden={!expanded}>
+                      {meeting && item.source && <MeetingLink source={item.source} open={meeting} />}
                       {!!item.actions?.length && <ul>{item.actions.map((action, i) => {
                         const key = item.id + ":" + (action.id ? "id:" + action.id : String(i));
                         return <li key={key}><Dot aria-hidden="true" /><span className="todos-action-text">{action.text}<ActionTags action={todo.matches.get(key)} open={openTarget} /></span></li>;

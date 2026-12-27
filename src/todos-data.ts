@@ -1,10 +1,10 @@
 import type { Agent } from "./agents";
 
-export type TodosItem = { id: string; time: string; title: string; actions?: TodoAction[]; boundary?: string };
+export type TodosItem = { source?: import("./council-meetings").MeetingSource; id: string; time: string; title: string; actions?: TodoAction[]; boundary?: string };
 export type TodoAction = { id?: string; text: string; refs?: string[] };
 export type TodosDay = { date: string; summary?: string; preface?: string; items?: TodosItem[]; afterword?: string };
 export type TodosDocument = TodosDay & { version: 1 | 2; items: TodosItem[]; plans?: TodosDay[] };
-export type TodosSnapshot = { content: TodosDocument | null; done: string[]; updatedAt: number };
+export type TodosSnapshot = { revision?: string; content: TodosDocument | null; done: string[]; updatedAt: number };
 export type TodosProvider = "off" | "claude" | "codex";
 export type TodosWriter = { key: string; id: string; machineId: string; machineLabel: string; paired: boolean;
   title: string; nativeId?: string; agent: Agent; spaceLabel?: string; tags: string[]; online: boolean; exited: boolean; ready: boolean };

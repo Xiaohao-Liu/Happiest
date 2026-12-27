@@ -7,7 +7,8 @@ import { uiText } from "./ui-language";
 
 export const emptyExternal: TiedExternal = { name: "", liaison: "", description: "", targets: [] };
 
-export function TiedExternalSettings({ draft, change, members, peers }: {
+export function TiedExternalSettings({ draft, change, members, peers, coordinator, council }: {
+  coordinator?: boolean; council?: React.ReactNode;
   draft: TiedExternal; change: (updated: TiedExternal) => void;
   members: { key: string; title: string }[]; peers: BridgePeer[];
 }) {
@@ -17,13 +18,14 @@ export function TiedExternalSettings({ draft, change, members, peers }: {
       <label className="settings-row tied-setting-input"><span>{uiText("组名", "Group name")}</span>
         <input value={draft.name} maxLength={32} placeholder="@project" spellCheck={false}
           onChange={(event) => change({ ...draft, name: event.target.value })} /></label>
-      <div className="settings-row tied-setting-input"><span>{uiText("对接人", "Liaison")}</span>
-        <SelectField label={uiText("对接人", "Liaison")} value={draft.liaison} onChange={(value) => change({ ...draft, liaison: value })}
+      <div className="settings-row tied-setting-input"><span>{coordinator ? uiText("默认对接人", "Default liaison") : uiText("对接人", "Liaison")}</span>
+        <SelectField label={coordinator ? uiText("默认对接人", "Default liaison") : uiText("对接人", "Liaison")} value={draft.liaison} onChange={(value) => change({ ...draft, liaison: value })}
           options={[{ value: "", label: uiText("不接收跨组任务", "Do not receive cross-group tasks") },
             ...members.map(({ key, title }) => ({ value: key, label: title }))]} /></div>
       <label className="settings-row tied-setting-input"><span>{uiText("公开说明", "Public description")}</span>
         <input value={draft.description} maxLength={80} onChange={(event) => change({ ...draft, description: event.target.value })} /></label>
     </section>
+    {council}
     <section>
       <h3>{uiText("允许发送到", "Allowed destinations")}</h3>
       {peers.length === 0 && <p className="settings-note">{uiText("其他组设置组名和对接人后，会出现在这里。", "Other groups appear here after they set a name and liaison.")}</p>}

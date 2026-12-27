@@ -52,14 +52,14 @@ export function Thread({ g, room, task: header, call, close, name, who }: { g: R
     if (!text.trim() || busy || !visible) return;
     setBusy(true);
     setError("");
-    try { await call(g.id, "room_user", { kind: "say", task: task.id, text: text.trim() }); setText(""); }
+    try { await call(g.id, "room_user", { roomId: room.id, kind: "say", task: task.id, text: text.trim() }); setText(""); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
   const status = async (next: string) => {
     if (!visible || busy) return;
     setBusy(true);
-    try { await call(g.id, "room_user", { kind: "status", task: task.id, status: next }); }
+    try { await call(g.id, "room_user", { roomId: room.id, kind: "status", task: task.id, status: next }); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
@@ -139,9 +139,9 @@ export function Composer({ g, room, call, hidden = false, compact = false, expan
     setBusy(true);
     setError("");
     try {
-      if (mode === "task") await call(g.id, "room_user", { kind: "task", to, title: body.split("\n")[0]!.slice(0, 120), body, accept: withAccept ? accept.trim() : "" });
-      else if (mode === "note") await call(g.id, "room_user", { kind: "note", text: body });
-      else await call(g.id, "room_user", { kind: "say", task, text: body });
+      if (mode === "task") await call(g.id, "room_user", { roomId: room.id, kind: "task", to, title: body.split("\n")[0]!.slice(0, 120), body, accept: withAccept ? accept.trim() : "" });
+      else if (mode === "note") await call(g.id, "room_user", { roomId: room.id, kind: "note", text: body });
+      else await call(g.id, "room_user", { roomId: room.id, kind: "say", task, text: body });
       setText("");
       setAccept("");
       setWithAccept(false);
@@ -189,7 +189,7 @@ export function BudgetEditor({ g, room, call }: { g: RoomGroup; room: RoomSummar
   const save = async () => {
     setBusy(true);
     setError("");
-    try { await call(g.id, "room_settings", { budget: { ...room.budget, wakes: wakes || null, hours: hours || null } }); setSaved(true); }
+    try { await call(g.id, "room_settings", { roomId: room.id, budget: { ...room.budget, wakes: wakes || null, hours: hours || null } }); setSaved(true); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };

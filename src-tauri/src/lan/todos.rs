@@ -112,6 +112,18 @@ pub(crate) async fn watch_shared_todos(
 }
 
 #[cfg(desktop)]
+pub(crate) fn check_draft_writer(state: &LanState, expected: &str, machine: &str) -> Result<(), SshError> {
+    let shared = state.published.lock().unwrap();
+    let current = shared.todos.borrow();
+    if current.as_ref().is_some_and(|b| b.enabled && b.accepts_instructions && b.writer_key.as_deref() == Some(expected))
+        && crate::session_removal::parse_key(expected).is_some_and(|[id,_]| id == machine) {
+        Ok(())
+    } else {
+        Err("Todos 写入会话已更换，请刷新计划。".into())
+    }
+}
+
+#[cfg(desktop)]
 pub(crate) fn publish_todos(state: &LanState, mut board: SharedTodos) {
     if !board.enabled { board = SharedTodos::default(); }
     if board.writer_key.as_ref().is_some_and(|key| key.len() > 1_024) ||
@@ -184,4 +196,19 @@ mod tests {
         link.token = uuid::Uuid::new_v4();
         assert_ne!(pairing_id(&link), initial);
     }
+}
+
+#[cfg(all(test, desktop))]
+#[test]
+fn council_plan_requires_the_current_writer_and_machine() {
+    let state = LanState::default();
+    let writer = serde_json::json!(["local", format!("codex-{}",uuid::Uuid::new_v4())]).to_string();
+    let other = serde_json::json!(["local", format!("codex-{}",uuid::Uuid::new_v4())]).to_string();
+    assert!(check_draft_writer(&state, &writer, "local").is_err());
+    publish_todos(&state, SharedTodos { enabled: true, writer_key: Some(writer.clone()), ..Default::default() });
+    assert!(check_draft_writer(&state, &writer, "local").is_ok());
+    assert!(check_draft_writer(&state, &writer, "remote").is_err());
+    assert!(check_draft_writer(&state, &other, "local").is_err());
+    publish_todos(&state, SharedTodos::default());
+    assert!(check_draft_writer(&state, &writer, "local").is_err());
 }

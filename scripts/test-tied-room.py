@@ -48,7 +48,10 @@ class Room(unittest.TestCase):
     def env(self):
         return {**os.environ, "HOME": self.home, "PATH": f"{self.bin}:{os.environ['PATH']}", "HAPPIEST_ROOM_INLINE_WATCHDOG": "1"}
 
-    def app(self, action, payload=None, check=True):
+    def app(self, action, payload=None, check=True, bind=True):
+        if bind and (action in ("room_user", "room_answer") or (action == "room_view" and "ask" in (payload or {}))):
+            active = json.loads((self.root / "room/room.json").read_text())
+            payload = {"roomId": active["id"], **(payload or {})}
         result = subprocess.run([sys.executable, EXCHANGE, "app", action, self.group], input=json.dumps({**self.helpers, **(payload or {})}),
                                 encoding="utf8", capture_output=True, env=self.env(), timeout=20)
         if check:
@@ -180,6 +183,79 @@ class Room(unittest.TestCase):
         packet = self.wake(self.review)["packet"]
         self.assertEqual(packet.count(f"\n{first} "), 1)
 
+    # Parents say why a task exists; only blockers hold up completion ----------------------------------------
+    def test_open_children_do_not_block_completion(self):
+        self.open()
+        work = self.new_task(self.lead, self.dev, "实验")
+        child = self.new_task(self.dev, self.review, "顺手修的 bug", "说明", "--parent", work)
+        self.ok(self.dev, "task", "take", work)
+        result = self.agent(self.dev, "task", "set", work, "--status", "done", "--note", "实验完成")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.task(work)["status"], "done")
+        self.assertEqual(result["result"]["openChildren"], [child])
+        self.assertIn(child, result["result"]["next"])
+        # A task created with --blocks still holds its parent until it finishes.
+        held = self.new_task(self.lead, self.dev, "写方法")
+        blocker = self.new_task(self.dev, self.review, "先核对数据", "说明", "--parent", held, "--blocks", held)
+        self.ok(self.dev, "task", "take", held)
+        reply = self.agent(self.dev, "task", "set", held, "--status", "done", "--note", "写完")
+        self.assertFalse(reply["ok"])
+        self.assertEqual(reply["error"]["code"], "guard_done")
+        self.assertIn(blocker, reply["error"]["message"])
+        self.assertNotEqual(self.task(held)["status"], "done")
+        # The room goal can be submitted with open subtasks; its acceptance card lists them for the user.
+        result = self.ok(self.lead, "task", "set", "T-1", "--status", "done", "--note", "初稿写完")
+        self.assertEqual(self.task("T-1")["status"], "in_review")
+        self.assertEqual(set(result["openChildren"]), {child, held, blocker})
+        card = next(card for card in self.room()["asks"] if card.get("gate") == "T-1" and card["state"] == "pending")
+        self.assertIn("初稿写完", card["body"])
+        for identifier in (child, held, blocker):
+            self.assertIn(identifier, card["body"])
+
+    def test_parent_can_be_none_or_changed_without_cycles(self):
+        self.open()
+        default = self.new_task(self.lead, self.dev, "实验")
+        self.assertEqual(self.task(default)["parent"], "T-1")
+        alone = self.new_task(self.lead, self.dev, "修 Room 的 bug", "说明", "--parent", "none")
+        self.assertIsNone(self.task(alone)["parent"])
+        # The creator and the assignee can move a task; nobody else can.
+        self.ok(self.lead, "task", "set", alone, "--parent", "T-1")
+        self.assertEqual(self.task(alone)["parent"], "T-1")
+        self.ok(self.dev, "task", "set", alone, "--parent", "none")
+        self.assertIsNone(self.task(alone)["parent"])
+        self.assertEqual(self.task(alone)["status"], "todo", "moving a task leaves its status alone")
+        self.assertEqual(self.error(self.review, "task", "set", alone, "--parent", "T-1"), "not_allowed")
+        # No cycles: not under itself or under one of its own descendants.
+        child = self.new_task(self.dev, self.dev, "子任务", "说明", "--parent", default)
+        grandchild = self.new_task(self.dev, self.review, "孙任务", "说明", "--parent", child)
+        self.assertEqual(self.error(self.lead, "task", "set", default, "--parent", default), "invalid_parent")
+        self.assertEqual(self.error(self.lead, "task", "set", default, "--parent", grandchild), "invalid_parent")
+        self.assertEqual(self.task(default)["parent"], "T-1")
+        self.assertEqual(self.error(self.lead, "task", "set", "T-1", "--parent", default), "not_allowed")
+        self.assertEqual(self.error(self.lead, "task", "set", default, "--parent", "T-99"), "invalid_parent")
+        # The new parent must be the goal, the sender's own task, or one the sender can assign along its routes.
+        mine = self.new_task(self.lead, self.lead, "Lead 自己的任务")
+        self.assertEqual(self.error(self.dev, "task", "set", grandchild, "--parent", mine), "not_allowed")
+        self.ok(self.dev, "task", "set", grandchild, "--parent", alone)
+        self.assertEqual(self.task(grandchild)["parent"], alone)
+        self.ok(self.lead, "task", "set", mine, "--parent", grandchild)
+        # A status change and a move in one call; neither applies when the other is refused.
+        self.assertEqual(self.error(self.dev, "task", "set", child, "--status", "in_review", "--parent", "none"), "guard_review")
+        self.assertEqual(self.task(child)["parent"], default)
+        self.ok(self.dev, "task", "take", child)
+        self.ok(self.dev, "task", "set", child, "--status", "done", "--note", "做完", "--parent", "none")
+        self.assertEqual((self.task(child)["status"], self.task(child)["parent"]), ("done", None))
+        self.assertEqual(self.error(self.dev, "task", "set", alone), "usage")
+        # The collaboration notes and the command help explain the default parent and both options.
+        notes = "\n".join(load_room().context_lines(self.root, None, "cmd"))
+        self.assertIn("--parent T-n|none", notes)
+        self.assertIn("task set T-n --parent", notes)
+        self.assertIn("default", notes.lower())
+        for step in ("new", "set"):
+            help_text = subprocess.run([sys.executable, self.root / "exchange.approval.py", "--as", self.dev, "task", step, "--help"],
+                                       encoding="utf8", capture_output=True, env=self.env(), timeout=20).stdout
+            self.assertIn("none", help_text, step)
+
     def test_paused_room_keeps_events_and_resume_drains_them(self):
         self.open()
         self.app("room_state", {"state": "paused"})
@@ -266,21 +342,39 @@ class Room(unittest.TestCase):
         self.app("room_answer", {"ask": card["id"], "action": "accept"})
         self.assertEqual(self.task("T-1")["status"], "done")
 
-    def test_parent_cannot_finish_with_open_children(self):
+    def test_parent_waits_only_on_blockers(self):
         self.open()
-        self.new_task(self.lead, self.dev)
+        self.new_task(self.lead, self.dev, "实验", "说明", "--blocks", "T-1")
         self.assertEqual(self.error(self.lead, "task", "set", "T-1", "--status", "done", "--note", "x"), "guard_done")
+        self.new_task(self.lead, self.dev, "顺手的整理")
+        self.assertEqual(self.task("T-1")["status"], "blocked")
 
     # Liveness ----------------------------------------------------------------------------------------
+    # Liveness runs on the exchange's observation of each member; the clock is set per observation.
+    def awaiting(self, member):
+        return json.loads((self.root / "room/queues.json").read_text()).get(member, {}).get("awaiting")
+
+    def observe_at(self, member, state, token, at):
+        module = load_room()
+        module.stamp = lambda: at
+        module.observe(self.root, json.loads((self.root / "members.json").read_text()), self.routes, {member: [state, token]})
+
+    def quiet_turn(self, member, before, after):
+        """A woken member works briefly, its turn ends with a Stop and it stays idle past the settle and recheck delays."""
+        start = self.awaiting(member)["at"]
+        self.observe_at(member, "running", before, start + 5)
+        for offset in (20, 32, 45, 60, 80):
+            self.observe_at(member, "idle", after, start + offset)
+
     def test_liveness_continues_twice_then_flags(self):
         self.open()
         self.new_task(self.lead, self.dev)
         token = "a" * 32
         self.wake(self.dev, token=token)
         for round_ in range(3):
-            self.app("read", {"observed": {self.dev: ["running", token]}})
-            token = f"{round_ + 1:032x}"
-            self.app("read", {"observed": {self.dev: ["idle", token]}})
+            following = f"{round_ + 1:032x}"
+            self.quiet_turn(self.dev, token, following)
+            token = following
             events = self.queue(self.dev)
             if round_ < 2:
                 self.assertEqual([event["kind"] for event in events], ["continue"], round_)
@@ -293,6 +387,75 @@ class Room(unittest.TestCase):
         self.ok(self.dev, "task", "take", "T-2")
         self.app("read", {"observed": {self.dev: ["idle", token]}})
         self.assertIsNone(self.room()["members"][self.dev]["flag"])
+
+    def test_liveness_ignores_short_idle_between_tool_calls(self):
+        self.open()
+        work = self.new_task(self.lead, self.dev)
+        self.wake(self.dev, token="a" * 32)
+        start = self.awaiting(self.dev)["at"]
+        # Idle samples between tool calls or while thinking, spaced wider than the recheck delay, then more work.
+        for offset, state in ((5, "running"), (11, "idle"), (28, "idle"), (33, "running"), (40, "idle"), (58, "idle"), (63, "running")):
+            self.observe_at(self.dev, state, "a" * 32, start + offset)
+        self.assertEqual(self.queue(self.dev), [])
+        self.assertIsNotNone(self.awaiting(self.dev))
+        # Its progress lands later in the same round, before the turn ends: no nudge.
+        self.ok(self.dev, "task", "take", work)
+        for offset in (60, 72, 85, 100):
+            self.observe_at(self.dev, "idle", "b" * 32, start + offset)
+        self.assertEqual(self.queue(self.dev), [])
+        self.assertIsNone(self.awaiting(self.dev))
+
+    def test_liveness_checks_progress_again_before_the_nudge(self):
+        self.open()
+        work = self.new_task(self.lead, self.dev)
+        self.wake(self.dev, token="a" * 32)
+        start = self.awaiting(self.dev)["at"]
+        self.observe_at(self.dev, "running", "a" * 32, start + 5)
+        for offset in (20, 32):
+            self.observe_at(self.dev, "idle", "b" * 32, start + offset)
+        self.assertEqual(self.queue(self.dev), [], "the nudge waits for one more look")
+        # The member's update is written a little after its turn ended.
+        self.ok(self.dev, "task", "take", work)
+        self.observe_at(self.dev, "idle", "b" * 32, start + 60)
+        self.assertEqual(self.queue(self.dev), [])
+        self.assertIsNone(self.awaiting(self.dev))
+        # A nudge already queued is dropped once the member makes progress after it.
+        time.sleep(1.1)
+        self.ok(self.lead, "send", "--to", self.dev, "--text", "看一下数据")
+        self.wake(self.dev, token="b" * 32)
+        self.quiet_turn(self.dev, "b" * 32, "c" * 32)
+        self.assertEqual([event["kind"] for event in self.queue(self.dev)], ["continue"])
+        self.ok(self.dev, "task", "say", work, "--text", "数据已核对")
+        self.observe_at(self.dev, "idle", "c" * 32, int(time.time()) + 200)
+        self.assertEqual(self.queue(self.dev), [])
+
+    def test_liveness_leaves_finished_and_waiting_members_alone(self):
+        self.open()
+        work = self.new_task(self.lead, self.dev, "实验")
+        other = self.new_task(self.lead, self.review, "复核")
+        self.ok(self.dev, "task", "take", work)
+        token = "a" * 32
+        def quiet_round(label):
+            # The state is set before this wake, so the round itself records no progress.
+            time.sleep(1.1)
+            self.ok(self.lead, "send", "--to", self.dev, "--text", label)
+            nonlocal token
+            self.wake(self.dev, token=token)
+            following = uuid.uuid4().hex
+            self.quiet_turn(self.dev, token, following)
+            token = following
+            self.assertEqual([event["kind"] for event in self.queue(self.dev)], [], label)
+        self.ok(self.dev, "task", "set", work, "--status", "blocked", "--blocked-by", other)
+        quiet_round("blocked by another task")
+        self.ok(self.dev, "task", "set", work, "--status", "in_progress")
+        self.ok(self.dev, "ask", "--task", work, "--kind", "confirm", "--title", "要换数据集吗")
+        quiet_round("waiting on the user's card")
+        card = next(card["id"] for card in self.room()["asks"] if card["state"] == "pending")
+        self.app("room_answer", {"ask": card, "action": "accept"})
+        self.ok(self.review, "task", "take", other)
+        self.ok(self.review, "task", "set", other, "--status", "done", "--note", "已复核")
+        self.ok(self.dev, "task", "set", work, "--status", "done", "--note", "测试通过", "--artifact", str(self.artifact))
+        quiet_round("nothing left to do")
 
     def test_progress_resets_liveness(self):
         self.open()
@@ -516,6 +679,96 @@ class Room(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         self.assertEqual((cards[0]["kind"], cards[0]["questions"], cards[0]["task"]), ("questions", ["要不要换数据集？"], work))
         self.assertIn("reminder", [event["kind"] for event in self.queue(self.dev)])
+        # Monitor's guess leaves the task and the member working: no review, and its reminder does not wake.
+        self.assertEqual(self.task(work)["status"], "in_progress")
+        reminder = next(event for event in self.queue(self.dev) if event["kind"] == "reminder")
+        self.assertEqual((reminder["ask"], reminder["wake"]), (cards[0]["id"], False))
+
+    def test_monitor_fallback_ignores_questions_without_content(self):
+        self.open()
+        work = self.new_task(self.lead, self.dev)
+        self.ok(self.dev, "task", "take", work)
+        module = load_room()
+        members = json.loads((self.root / "members.json").read_text())
+        before = self.queue(self.dev)
+        since = int(time.time())
+        # Lead-ins cut off before the question, very short questions and CLI prompts or menus are not decisions.
+        empty = ["请确认一下你的意图：", "请确认一下你的意图", "**请确认：**", "Please confirm:", "选哪个？", "Do you want to proceed?",
+                 "❯ 1. Yes", "Proceed? (y/n)", "Continue?"]
+        for offset, question in enumerate(empty):
+            board = {"members": [{"id": self.dev, "state": "decision", "question": question, "decisionSince": since + offset}]}
+            for _ in range(2):
+                module.observe(self.root, members, self.routes, {}, board)
+        self.assertEqual([card["questions"] for card in self.room()["asks"] if card["source"] == "monitor"], [])
+        self.assertEqual(self.task(work)["status"], "in_progress")
+        added = self.queue(self.dev)[len(before):]
+        self.assertEqual([(event["kind"], event["wake"]) for event in added], [("reminder", False)] * len(empty))
+
+    def test_question_content_check(self):
+        module = load_room()
+        for question in ("要不要换数据集？", "Should I push the release branch to main?", "两个方案选哪个：A 先写实验，B 先写方法？",
+                         "请确认：主实验用时间划分还是随机划分？", "- 目标会议选哪个？", "这版图可以吗"):
+            self.assertTrue(module.substantive_question(question), question)
+        for question in ("", "请确认一下你的意图：", "请确认一下你的意图", "我想确认几件事：", "选哪个？", "Please choose one:",
+                         "Do you want to proceed?", "❯ 1. Yes", "1. Yes  2. No", "Allow this command? (y/n)", "Continue?",
+                         "Press Enter to continue", "Esc to cancel",
+                         # Statements, list items and cut-off lines are not questions.
+                         '- A-3: a card asking whether Dev2 should also fix the bug where the room nudges a member for "no',
+                         "已经按你的意见改完了。", "- 要不要换数据集", "1) 我已经跑完实验", "他问我要不要换数据集，我回答不要。",
+                         "Should I push to main", "我想确认一下“发布范围…", "下一步：问用户要不要发布",
+                         "他问“要不要换数据集？", "要不要换成（时间划分？", 'Should I keep the "draft?'):
+            self.assertFalse(module.substantive_question(question), question)
+
+    def test_monitor_fallback_skips_a_turn_that_already_asked(self):
+        self.open()
+        work = self.new_task(self.lead, self.dev)
+        self.ok(self.dev, "task", "take", work)
+        module = load_room()
+        members = json.loads((self.root / "members.json").read_text())
+        self.ok(self.dev, "ask", "--task", work, "--kind", "confirm", "--title", "要不要换数据集")
+        # The reply ends a while after the card and repeats the question in prose: no second card.
+        since = int(time.time()) + 40
+        board = {"members": [{"id": self.dev, "state": "decision", "question": "要不要换数据集？", "decisionSince": since}]}
+        module.observe(self.root, members, self.routes, {}, board)
+        self.assertEqual([card["id"] for card in self.room()["asks"] if card["source"] == "monitor"], [])
+        # A later turn's prose question, long after that card, still gets one.
+        board = {"members": [{"id": self.dev, "state": "decision", "question": "要不要把对比实验也重跑一遍？", "decisionSince": since + 4000}]}
+        module.observe(self.root, members, self.routes, {}, board)
+        self.assertEqual(len([card for card in self.room()["asks"] if card["source"] == "monitor"]), 1)
+
+    def test_user_can_dismiss_a_monitor_card(self):
+        self.open()
+        work = self.new_task(self.lead, self.dev)
+        self.ok(self.dev, "task", "take", work)
+        module = load_room()
+        members = json.loads((self.root / "members.json").read_text())
+        since = int(time.time())
+        # Ten seconds apart, so the second question is not taken for a repeat of the first card.
+        for offset, question in zip((0, 10), ("要不要换数据集？", "要不要把对比实验也重跑一遍？")):
+            board = {"members": [{"id": self.dev, "state": "decision", "question": question, "decisionSince": since + offset}]}
+            module.observe(self.root, members, self.routes, {}, board)
+        first, second = [card["id"] for card in self.room()["asks"] if card["source"] == "monitor"]
+        # Ignoring a card while the task is still in progress only records it; the member is not woken.
+        self.app("room_answer", {"ask": first, "action": "dismiss"})
+        card = next(card for card in self.room()["asks"] if card["id"] == first)
+        self.assertEqual((card["state"], card["response"].get("dismissed")), ("withdrawn", True))
+        last = self.queue(self.dev)[-1]
+        self.assertEqual((last["ask"], last["wake"]), (first, False))
+        # A card raised before this fix had put the task in review; ignoring it sends the member back to work.
+        room = module.Room(self.root, members, self.routes)
+        task = room.task(work)
+        task["status"] = "in_review"
+        room.save_task(task)
+        room.commit()
+        self.app("room_answer", {"ask": second, "action": "dismiss"})
+        self.assertEqual(self.task(work)["status"], "in_progress")
+        last = self.queue(self.dev)[-1]
+        self.assertEqual((last["ask"], last["wake"]), (second, True))
+        # Only Monitor's cards can be ignored; a member's own card still needs an answer, and a closed card stays closed.
+        mine = self.ok(self.dev, "ask", "--task", work, "--kind", "confirm", "--title", "发布吗")["id"]
+        self.assertNotEqual(self.app("room_answer", {"ask": mine, "action": "dismiss"}, check=False).returncode, 0)
+        self.assertNotEqual(self.app("room_answer", {"ask": first, "action": "dismiss"}, check=False).returncode, 0)
+        self.assertEqual(next(card for card in self.room()["asks"] if card["id"] == mine)["state"], "pending")
 
     # Membership, workflow and context ---------------------------------------------------------------------
     def test_workflow_import_and_member_removal(self):
@@ -584,7 +837,9 @@ class Room(unittest.TestCase):
             task = dict(json.loads(original), id=f"T-{n}", artifacts=["https://example.test/" + "中"*930]*4)
             (root / "tasks" / f"T-{n}.json").write_text(json.dumps(task))
         self.app("room_state", {"state": "closed"})
-        legacy = self.helpers["room"].replace("version: 3", "version: 2", 1).replace("REVISION = 3", "REVISION = 2", 1)
+        current = load_room().REVISION
+        legacy = self.helpers["room"].replace(f"version: {current}", f"version: {current - 1}", 1).replace(
+            f"REVISION = {current}", f"REVISION = {current - 1}", 1)
         (self.root / "room.py").write_text(legacy + "\nLEGACY_SENTINEL = True\n")
         self.app("upgrade")
         self.assertNotIn("LEGACY_SENTINEL", (self.root / "room.py").read_text()[-64:])
@@ -630,6 +885,53 @@ class Room(unittest.TestCase):
         self.assertFalse(self.agent(self.dev, *args, *(arg for n in range(21) for arg in ("--artifact", f"https://example.test/{n}")))["ok"])
         self.assertEqual(self.task(work)["artifacts"], [])
 
+    def test_cross_round_guard_and_read_only_archive(self):
+        first = self.open()["id"]
+        self.ok(self.lead, "ask", "--kind", "confirm", "--title", "Old decision")
+        self.app("room_state", {"state": "closed", "roomId": first})
+        current = self.open()["id"]
+        self.ok(self.lead, "ask", "--kind", "confirm", "--title", "New decision")
+        for operation, body in [("room_user", {"kind": "say", "task": "T-1", "text": "stale"}),
+                                ("room_answer", {"ask": "A-1", "action": "accept"})]:
+            for token in (first, None):
+                with self.subTest(operation=operation, token=token):
+                    payload = {**body, **({"roomId": token} if token else {})}
+                    self.assertNotEqual(self.app(operation, payload, check=False, bind=False).returncode, 0)
+        room = self.room()
+        self.assertEqual(room["asks"][0]["state"], "pending")
+        self.assertFalse(any("stale" in event["text"] for event in room["activity"]))
+        self.assertEqual([item["id"] for item in room["history"]], [first])
+        previous = self.app("room_view", {"roomId": first, "snapshot": True})["archiveRoom"]
+        self.assertEqual((previous["state"], previous["id"]), ("closed", first))
+        self.assertEqual(self.app("room_view", {"roomId": first, "ask": "A-1"})["card"]["title"], "Old decision")
+        self.assertNotEqual(self.app("room_view", {"roomId": "../bad", "snapshot": True}, False).returncode, 0)
+        self.app("room_answer", {"roomId": current, "ask": "A-1", "action": "accept"})
+        self.assertEqual(self.room()["asks"][0]["state"], "accepted")
+
+    def test_missing_and_broken_room_are_distinct(self):
+        self.assertFalse(self.app("read").get("roomReadFailed"))
+        self.open()
+        (self.root / "room/room.json").write_text("{bad")
+        read = self.app("read")
+        self.assertTrue(read.get("roomReadFailed"))
+        self.assertIsNone(read["room"])
+
+    def test_council_counts_and_delivery(self):
+        room = self.open(deliverables=["Old", {"title": "Paper", "status": "done", "order": 0},
+                        {"title": "Check", "status": "pending", "order": 2, "due": "2027-01-04"}],
+                         tasks=[{"title": "one", "to": self.dev}, {"title": "two", "to": self.dev, "after": [0]}])
+        self.assertEqual((room["taskCount"], room["doneCount"], room["blockedCount"]), (3, 0, 1))
+        self.assertEqual(room["deliverables"][2]["due"], "2027-01-04")
+        self.assertEqual(room["deliverables"][0], "Old")
+        edit = {"roomId":room["id"], "expectedDeliverables": room["deliverables"], "deliverables":["Updated"]}
+        self.app("room_settings", edit)
+        self.assertNotEqual(self.app("room_settings", {**edit, "deliverables":["Stale"]}, False).returncode, 0)
+        self.assertEqual(self.room()["deliverables"], ["Updated"])
+        for item in [{"title":"X", "due":"2027-02-31"}, {"title":"X", "status":"bad"}, {"title":"X","order":-1}]:
+            self.assertNotEqual(self.app("room_settings", {"roomId":room["id"], "deliverables":[item]}, False).returncode, 0)
+        self.app("room_user", {"roomId":room["id"], "kind":"status", "task":"T-2", "status":"done"})
+        self.assertEqual(self.room()["doneCount"], 1)
+
     def test_room_revision_upgrade_preserves_pending_state(self):
         room_id = self.open()["id"]
         work = self.new_task(self.lead, self.dev, "保留升级中的任务")
@@ -639,12 +941,13 @@ class Room(unittest.TestCase):
         task_before, ask_before = task_path.read_bytes(), ask_path.read_bytes()
         events = self.queue(self.dev)
         # An existing revision-1 installation must be replaced, not just a missing helper.
-        legacy = self.helpers["room"].replace("# Happiest Tied helper version: 3", "# Happiest Tied helper version: 1", 1)
-        legacy = legacy.replace("REVISION = 3", "REVISION = 1", 1) + "\nLEGACY_ROOM_SENTINEL = True\n"
+        current = load_room().REVISION
+        legacy = self.helpers["room"].replace(f"# Happiest Tied helper version: {current}", "# Happiest Tied helper version: 1", 1)
+        legacy = legacy.replace(f"REVISION = {current}", "REVISION = 1", 1) + "\nLEGACY_ROOM_SENTINEL = True\n"
         (self.root / "room.py").write_text(legacy)
         self.app("upgrade", {})
         installed = (self.root / "room.py").read_text()
-        self.assertTrue(installed.startswith("# Happiest Tied helper version: 3"), "revision-1 Room was not upgraded")
+        self.assertTrue(installed.startswith(f"# Happiest Tied helper version: {current}"), "revision-1 Room was not upgraded")
         self.assertNotIn("LEGACY_ROOM_SENTINEL", installed)
         self.assertEqual(task_path.read_bytes(), task_before)
         self.assertEqual(ask_path.read_bytes(), ask_before)

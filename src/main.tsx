@@ -68,6 +68,7 @@ import { mergeTiedTags, readTiedGroups, type TiedGroup } from "./tied-sessions";
 import { TiedBranches, TiedMemberStrip, TiedMonitorSummary, TiedMonitorTime, useTiedBoardClock, type TiedBoardSession } from "./tied-board";
 import { initialMonitor, type MonitorConfig, type ProjectMemoryState } from "./tied-monitor";
 import { SessionTiedFields } from "./session-tied-fields";
+import { saveCouncilGroup } from "./council";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { tiedEndpoint, useTiedRooms } from "./tied-room-host";
@@ -2321,7 +2322,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const roomLookup = { sessions, keyOf: sessionKey, titleOf };
   const roomPanel = useRoomPanel(ties, tiedInboxes, roomLookup, openSidebarActivity, JSON.stringify([spaces.active, highlightedKey]));
   const currentTie = currentSession ? tiedByKey.get(sessionKey(currentSession)) : undefined;
-  const roomTie = roomPanel.visible(highlightedKey, !onOverview && !overleafMode && !webPreview && !docked);
+  const roomTie = roomPanel.visible(onOverview ? undefined : highlightedKey, onOverview || (!overleafMode && !webPreview && !docked));
   const withRightPanel = Boolean(webPreview || docked || overleafMode || (roomTie && !mobileClient));
   const nearbyCandidates = nearby.filter((mac) => !profiles.some((machine) => machine.host === mac.host));
   const machineInView = selected?.machine ?? temporary ?? connectedMachine;
@@ -2338,9 +2339,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const editedTie = ties.find((group) => group.id === tiedSettingsId);
   const tiedAnchor = editedTie && spaces.assignments[editedTie.members[0]!.key];
   const useMacTiedRelay = mobileClient && syncPaired && macTerminalAccess !== false;
-  const refreshInboxes = useTiedInboxes({ useMacRelay: useMacTiedRelay, ties, assignments: spaces.assignments, connectedProfiles, tiedSettingsId, tiedInboxes, tiedInboxRevision, currentListings, setTiedInboxes });
+  const { refreshInboxes, roomReads } = useTiedInboxes({ useMacRelay: useMacTiedRelay, ties, assignments: spaces.assignments, connectedProfiles, tiedSettingsId, tiedInboxes, tiedInboxRevision, currentListings, setTiedInboxes });
   const roomCall = useTiedRooms({ ties, assignments: spaces.assignments, profiles, connected: connectedProfiles, useMacRelay: useMacTiedRelay, inboxes: tiedInboxes, setInboxes: setTiedInboxes, revision: tiedInboxRevision, listings, scheduler: nativeChrome });
-  const bridge = useTiedBridge({ groups: ties, assignments: spaces.assignments, connected: connectedProfiles, profiles, listings,
+  const bridge = useTiedBridge({ groups: ties, inboxes: tiedInboxes, assignments: spaces.assignments, connected: connectedProfiles, profiles, listings,
     enabled: nativeChrome || mobileClient && syncPaired, macOffline: mobileClient && syncConnection === "offline", relay: nativeChrome, phone: mobileClient,
     lookupKey: (key) => mobileClient && syncMacProfileId ? remapSessionKey(key, "local", syncMacProfileId) : key });
   const requestsFor = (group: TiedGroup) => {
@@ -2712,7 +2713,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
     updateSpaces((current) => ({
       ...current,
-      ties: (current.ties ?? []).flatMap((item) => item.id !== group.id ? [item] : group.members.length >= 2 ? [group] : []),
+      ties: saveCouncilGroup(current.ties ?? [], group, g => current.assignments[g.members[0]?.key]?.space),
       assignments: placeSessions(current, group.members.flatMap(({ key }) =>
         sessions.find((session) => sessionKey(session) === key) ?? []),
         sessionSpace(current, currentGroup.members[0]!.key)),
@@ -3132,16 +3133,17 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }));
     setMoving(null);
   }
-  function showRoom(id: string, toggle = true) {
+  function showRoom(id: string, toggle = true, roomId?: string) {
     if (toggle && roomTie?.id === id) { roomPanel.close(id); return; }
     if (docked) closeInspector();
     previews.setActiveKey(null);
     const group = ties.find(item => item.id === id);
     const endpoint = group && endpointOf(group);
     const room = tiedInboxes[id]?.room;
-    const detached = toggle && room && group && activeTieId !== id && (room.state === "closed" || endpoint?.throughMac ||
+    const detached = !!roomId && (room?.id !== roomId || room.state === "closed") || (toggle || !!roomId) && room && group && activeTieId !== id && (room.state === "closed" || endpoint?.throughMac ||
       !group.members.some(member => sessions.some(s => sessionKey(s) === member.key && !s.needsConnection && !s.exited)));
-    roomPanel.show(id, highlightedKey, detached);
+    if (onOverview && !detached) setOverviewOrigin(undefined);
+    roomPanel.show(id, highlightedKey, detached, roomId);
   }
   function closeInspector() {
     const pane = inspector?.session && sessionInspectors.current.get(sessionKey(inspector.session));
@@ -3393,14 +3395,14 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const s = sessions.find(s => sessionKey(s) === key && !archivedKey(spaces, key));
     return s && { ...s, paired: !!s.machine.syncMac, idle: !busy && !tiedBusy && !s.exited && !s.needsConnection && s.activitySource === "cli" && s.activity === "idle" };
   });
-  const overview = useOverview({ controls: { reviewing: review.messages, stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
-    save: async (g, payload) => { if (!await editTiedMemory(g, "coordinate", payload)) throw Error(uiText("未保存，请检查连接或刷新后重试。", "Not saved. Check the connection or refresh.")); } }, visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue,
+  const overview = useOverview({ endpointOf, controls: { reviewing: review.messages, stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
+    save: async (g, payload) => { if (!await editTiedMemory(g, "coordinate", payload)) throw Error(uiText("未保存，请检查连接或刷新后重试。", "Not saved. Check the connection or refresh.")); } }, visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue, roomReads, assignments: spaces.assignments,
     sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s), directory: groupingDirectory(sessionKey(s),s.cwd), createdAt: s.createdAt, completionToken: s.completionToken, machineId: s.machineId, paired: !!s.machine.syncMac,
       space: sessionSpace(spaces, sessionKey(s)), machine: machineName(s.machine), agent: s.agent, waitingReason: s.waitingReason,
       approval: s.machineId === "local" && overleaf.bindings[s.id]?.pending ? overleaf.bindings[s.id]?.binding.name : undefined })),
     resources: { machines: fleet, fleet: openFleet, pairedReady: syncPaired && syncConnection === "online" && macTerminalAccess === true,
       details: id => { const machine = profiles.find(p => endpointId(p) === id); if (machine) showMachineDetails(machine); } },
-    focus: !mobileClient && !desktop.focused ? desktop.toggleFocus : undefined, active: onOverview, room: roomCall, openRoom: (id) => showRoom(id, false),
+    focus: !mobileClient && !desktop.focused ? desktop.toggleFocus : undefined, active: onOverview, room: roomCall, openRoom: (id, roomId) => showRoom(id, false, roomId),
     refresh: async () => { const results = await Promise.allSettled(connectedProfiles.map(machine => refreshMachine(endpointId(machine))));
       return { machines: results.filter(r => r.status === "rejected").length, projects: await refreshInboxes() }; },
     todo: todos, open: openSidebarActivity, group: openTiedSettings, settings: () => setSettingsTab("todos"),
@@ -3419,7 +3421,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   return (
     <main ref={spaceSwipePanel} style={{ ...dimensions, ...overleafWorkspace.dimensions }} data-space-color={previewSpaceColor} className={"app" + (desktop.focused ? " focus-mode" : "") + (railMode ? " sidebar-rail" : sidebarHidden ? " sidebar-hidden" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (overleafMode ? " with-overleaf" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
       {desktop.overlay}
-      {!mobileClient && !onOverview && <TodosIsland todo={todos} leftRegion={withRightPanel ? workspacePanel : undefined} />}
+      {overview.councilPanel}{!mobileClient && !onOverview && <TodosIsland meeting={overview.openCouncilSource} todo={todos} leftRegion={withRightPanel ? workspacePanel : undefined} />}
       {searchingSessions && <SessionSearch sessions={sessions} keyOf={sessionKey} titleOf={titleOf} contextOf={activityContext}
         summaryOf={(session) => [session.instruction, tiedInboxes[tiedByKey.get(sessionKey(session))?.id ?? ""]?.board?.members.find(({ id }) => id === session.id)?.doing]}
         close={() => setSearchingSessions(false)} select={(session) => { revealTiedMember(session); void run(() => selectSession(session)); }}
@@ -4369,7 +4371,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
 
       {editedTie && tiedAnchor && (
-        <TiedSettings key={editedTie.id} group={editedTie}
+        <TiedSettings key={editedTie.id} group={editedTie} councilOptions={{ groups: ties, spaces: displaySpaces, space: tiedAnchor.space }}
           agents={listings[tiedAnchor.session.machineId]?.agents} initialTab={tiedSettingsTab} inbox={tiedInboxes[editedTie.id]} pending={requestsFor(editedTie)} busy={tiedBusy} error={tiedError}
           peers={ties.flatMap((group) => group.id !== editedTie.id ? bridgePeer(group) ?? [] : [])}
           groupNames={ties.filter(({ id }) => id !== editedTie.id).flatMap(({ external }) => external?.name.toLowerCase() || [])}
@@ -4440,7 +4442,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         tell: (key, text) => stageIntoSession(key, text, experimentStagedMessage()) }} />
       {overleaf.chooser && <OverleafChooser key={overleaf.chooser} controller={overleaf} openSettings={() => { overleaf.close(); setSettingsTab("plugins"); }} />}
       <RetainedSpaceViews space={spaces.active} spaces={spaceIds}>{overleafMode && <OverleafPdf model={overleafWorkspace} />}</RetainedSpaceViews>
-      <RoomPanels groups={ties} active={roomTie?.id} lookup={roomLookup} inboxes={tiedInboxes} call={roomCall} current={currentSession && sessionKey(currentSession)}
+      <RoomPanels groups={ties} rounds={roomPanel.rounds} active={roomTie?.id} lookup={roomLookup} inboxes={tiedInboxes} call={roomCall} current={currentSession && sessionKey(currentSession)}
         artifactSource={group => {
           const endpoint = endpointOf(group);
           if (!endpoint) return;

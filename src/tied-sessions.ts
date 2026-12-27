@@ -3,7 +3,30 @@ import { parseTags } from "./preferences";
 export type TiedMember = { key: string; role: string };
 export type TiedRoute = { from: string; to: string };
 export type TiedExternal = { name: string; description: string; liaison: string; targets: string[] };
-export type TiedGroup = { id: string; members: TiedMember[]; tags: string[]; pinned: boolean; autoMode?: boolean; routes?: TiedRoute[]; external?: TiedExternal };
+export type ContactScope = { mode: "trusted" | "spaces" | "groups"; ids: string[] };
+export type CouncilSettings = {
+  scope?: ContactScope;
+  trusted?: boolean;
+  share?: { grant: string; text: string; updatedAt: number };
+};
+
+function readCouncil(value: unknown): CouncilSettings | undefined {
+  if (!value || typeof value !== "object") return;
+  const { scope, share, trusted } = value as CouncilSettings;
+  const result: CouncilSettings = {};
+  if (trusted === true) result.trusted = true;
+  if (scope && ["trusted", "spaces", "groups"].includes(scope.mode) && Array.isArray(scope.ids) && scope.ids.length <= 256 &&
+      scope.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 128) &&
+      (scope.mode !== "trusted" || !scope.ids.length)) result.scope = { mode: scope.mode, ids: [...new Set(scope.ids)] };
+  if (share && typeof share.text === "string" && share.text.trim() && share.text.length <= 360 &&
+      !/[\x00-\x1f\x7f-\x9f]/.test(share.text) && typeof share.grant === "string" && share.grant.length <= 2048 &&
+      Number.isSafeInteger(share.updatedAt) && share.updatedAt > 0) {
+    result.share = { text: share.text, grant: share.grant, updatedAt: share.updatedAt };
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
+export type TiedGroup = { council?: CouncilSettings; id: string; members: TiedMember[]; tags: string[]; pinned: boolean; autoMode?: boolean; routes?: TiedRoute[]; external?: TiedExternal };
 export const validBridgeName = (name: string) => /^[\p{L}\p{N}_-]{1,32}$/u.test(name);
 
 export function readTiedGroups(value: unknown): TiedGroup[] {
@@ -30,7 +53,8 @@ export function readTiedGroups(value: unknown): TiedGroup[] {
       ? { name: data.name, description: data.description.slice(0, 80), liaison: data.liaison,
           targets: [...new Set<string>(data.targets.filter((target: unknown) => typeof target === "string" && target !== group.id))].slice(0, 32) }
       : undefined;
-    groups.push({ ...(group.autoMode === false ? { autoMode: false } : {}), id: group.id, members, tags: mergeTiedTags(tags), pinned: group.pinned === true, routes: readTiedRoutes(group.routes, members), external });
+    const council = readCouncil(group.council);
+    groups.push({ ...(council && { council }), ...(group.autoMode === false ? { autoMode: false } : {}), id: group.id, members, tags: mergeTiedTags(tags), pinned: group.pinned === true, routes: readTiedRoutes(group.routes, members), external });
   }
   return groups;
 }

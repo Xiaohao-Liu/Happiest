@@ -31,6 +31,8 @@
 .room-panel button.room-ghost[aria-pressed=true] { background: var(--room-tint); color: var(--accent); }
 .room-panel button.room-ghost svg { width: 13px; height: 13px; }
 .room-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.room-actions .room-dismiss { margin-inline-end: auto; }
+.room-card-hint { color: var(--muted); font-size: 11px; line-height: 1.45; }
 
 /* Decision cards. */
 :is(.room-panel, .ov-body .co) .room-card {
@@ -502,12 +504,14 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 .room-open-actions { position: sticky; bottom: -18px; z-index: 1; margin: 0 -12px -18px; padding: 12px; background: linear-gradient(to bottom, transparent, var(--room-bg) 35%); }
 .room-panel button.room-wide { flex: 1; min-height: 36px; font-size: 13px; }
 
+/* State changes animate a few times, then rest: a route that just carried a message, a member that started running,
+   a room that opened. Nothing loops while the room is still (performance budget in DEVELOPMENT.md). */
 @media (prefers-reduced-motion: no-preference) {
-  .room-edges path[data-kind=flow] { animation: room-flow 900ms linear infinite; }
+  .room-edges path[data-kind=flow] { animation: room-flow 900ms linear 4; }
   .room-node .room-avatar[data-status=running] i::after {
-    content: ""; position: absolute; inset: -5px; border: 2px solid var(--accent); border-radius: 50%; animation: room-pulse 1.8s ease-out infinite;
+    content: ""; position: absolute; inset: -5px; border: 2px solid var(--accent); border-radius: 50%; opacity: 0; animation: room-pulse 1.8s ease-out 2;
   }
-  .room-state[data-state=open] i { animation: room-live 2.4s ease-in-out infinite; }
+  .room-state[data-state=open] i { animation: room-live 2.4s ease-in-out 2; }
   @keyframes room-flow { to { stroke-dashoffset: -14; } }
   @keyframes room-pulse { from { opacity: .7; transform: scale(.6); } to { opacity: 0; transform: scale(1.5); } }
   @keyframes room-live { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--online) 6%, transparent); } }
@@ -546,3 +550,11 @@ dialog:has(> .room-sheet) > .dialog-header { flex: none; }
 
 .dialog.detail-drawer[open]:has(> .room-sheet) { display: flex; flex-direction: column; overflow: hidden; }
 .dialog.detail-drawer > .room-sheet { height: auto; flex: 1 1 0; min-height: 0; }
+
+.room-deliveries h4 .icon-button { margin-inline-start: auto; }
+.room-deliveries li, .room-delivery strong { overflow-wrap: anywhere; }
+.room-deliveries small { color: var(--muted); }
+.room-delivery { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto auto; gap: 4px; font-size: 12px; }
+.room-delivery > div { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: 6px; }
+.room-delivery > div .room-pick { flex: 1 1 90px; }
+.room-panel .room-delivery > div input[type=date] { flex: 1 1 124px; width: auto; }

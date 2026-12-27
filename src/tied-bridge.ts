@@ -1,56 +1,66 @@
-import { useEffect, useRef, useState } from "react";
+import { meetingGrants, permittedPacket, type CouncilPacket } from "./council-meetings";
+import type { TiedInbox } from "./tied-exchange";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { tiedProgress } from "./agent-completions";
 import { endpointId, type Profile, type Session, type SessionListing } from "./machines";
 import { uiText } from "./ui-language";
 import { invoke } from "./native";
 import { tiedExchange, type TiedBridgeOperation, type TiedMessage } from "./tied-exchange";
-import { validBridgeName, type TiedGroup } from "./tied-sessions";
+import type { TiedGroup } from "./tied-sessions";
+import { bridgeGrant, councilDirectory, topology } from "./council";
+export { bridgePeer, type BridgePeer } from "./council";
 
 export type BridgeCounts = { sent: number; completed: number; received: number };
 type Snapshot = { pending: Record<string, TiedMessage[]>; counts: Record<string, BridgeCounts> };
 const empty: Snapshot = { pending: {}, counts: {} };
-type Assignments = Record<string, { session: { id: string; machineId: string } }>;
+type Assignments = Record<string, { space: string; session: { id: string; machineId: string } }>;
 type History = { id: string; to: string; grant: string; chain: string[]; header: string; deliveredAt: number;
   previousToken?: string; backgroundAtDelivery?: boolean; sawBusy?: boolean; completed?: boolean; notified?: boolean };
-type Reply = { pending: Array<TiedMessage & { to: string; grant: string; chain: string[] }>; history: History[]; received: number };
-export type BridgePeer = { id: string; name: string; description: string; liaison: string; role: string };
-
-export function bridgePeer(group: TiedGroup): BridgePeer | undefined {
-  const data = group.external;
-  const member = group.members.find(({ key }) => key === data?.liaison);
-  if (data && validBridgeName(data.name) && member) {
-    return { id: group.id, name: data.name, description: data.description, liaison: member.key, role: member.role || "Liaison" };
-  }
-}
-
+type Reply = { councilPackets?: CouncilPacket[]; pending: Array<TiedMessage & { to: string; grant: string; chain: string[] }>; history: History[]; received: number };
 function coarse(session?: Session) {
   if (!session || session.exited || session.activitySource !== "cli") return "offline";
   if (session.activity === "running" || session.activity === "waiting") return session.activity;
   return session.activity === "idle" || session.activity === "background" ? "idle" : "offline";
 }
 
-export function useTiedBridge({ groups, assignments, connected, profiles, listings, relay, phone, enabled, lookupKey, macOffline }: {
-  groups: TiedGroup[]; assignments: Assignments; connected: Profile[]; profiles: Profile[];
+export function useTiedBridge({ groups, inboxes, assignments, connected, profiles, listings, relay, phone, enabled, lookupKey, macOffline }: {
+  groups: TiedGroup[]; inboxes: Record<string,TiedInbox>; assignments: Assignments; connected: Profile[]; profiles: Profile[];
   listings: Record<string, SessionListing>; relay: boolean; phone: boolean; enabled: boolean; lookupKey: (key: string) => string; macOffline: boolean;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
-  const latest = useRef({ groups, assignments, connected, profiles, listings, snapshot });
-  latest.current = { groups, assignments, connected, profiles, listings, snapshot };
+  const latest = useRef({ groups, inboxes, assignments, connected, profiles, listings, snapshot });
+  latest.current = { groups, inboxes, assignments, connected, profiles, listings, snapshot };
   const revision = useRef(0);
-  const bridgeConfig = JSON.stringify(groups.map(({ id, members, external }) => [id, members, external]));
+  const lastIssued = useRef(0);
+  const bridgeConfig = JSON.stringify(groups.map(({ id, members, external, council }) =>
+    [id, members, external, council, assignments[members[0]?.key]?.space]));
+  const net = useMemo(() => topology(groups, g => assignments[g.members[0]?.key]?.space), [bridgeConfig]);
+  const rounds = net.coordinator && JSON.stringify([...net.projects.keys()].map(id => {
+    const room = inboxes[id]?.room;
+    return [id, room?.id, room?.lead, room?.state, room?.deliverables];
+  }));
   const ready = connected.map(endpointId).sort().join("\n");
   useEffect(() => {
     if (!enabled) { setSnapshot(empty); return; }
     if (macOffline) return;
     let live = true;
     let busy = false;
+    let issuedAt = 0;
     async function refresh() {
       if (!live || busy) return;
       busy = true;
       const before = revision.current;
       try {
         const ownsRelay = relay && await invoke<boolean>("tied_claim_bridge_relay");
-        const current = await (ownsRelay ? reconcile(latest.current)
+        if (!live) return;
+        // Advance once per configuration or relay change, even when a grant is
+        // revoked before its first sync lands. Stable polls reuse this stamp.
+        if (!ownsRelay) issuedAt = 0;
+        else if (!issuedAt) {
+          issuedAt = Math.max(Date.now(), lastIssued.current + 1);
+          lastIssued.current = issuedAt;
+        }
+        const current = await (ownsRelay ? reconcile(latest.current, issuedAt, () => live)
           : phone ? invoke<Snapshot | null>("lan_phone_call", { request: { op: "read_tied_bridges" } })
             : invoke<Snapshot | null>("tied_read_bridges"));
         if (live && revision.current === before) {
@@ -64,7 +74,7 @@ export function useTiedBridge({ groups, assignments, connected, profiles, listin
     void refresh();
     const timer = window.setInterval(() => void refresh(), 8_000);
     return () => { live = false; clearInterval(timer); };
-  }, [relay, phone, enabled, bridgeConfig, macOffline, ready]);
+  }, [relay, phone, enabled, bridgeConfig, macOffline, ready, rounds]);
 
   function replace(group: string, id: string, next?: TiedMessage) {
     revision.current += 1;
@@ -83,11 +93,10 @@ export function useTiedBridge({ groups, assignments, connected, profiles, listin
   function sameRoute(group: string, request: TiedMessage) {
     const route = request.bridge;
     if (!route) return true;
-    const { groups } = latest.current;
-    const source = groups.find(item => item.id === group);
-    const target = groups.find(item => item.id === route.targetGroup);
-    return !!source?.external?.targets.includes(route.targetGroup) &&
-      !!target && bridgePeer(target)?.liaison === route.targetKey;
+    const current = latest.current;
+    const active = topology(current.groups, g => current.assignments[g.members[0]?.key]?.space);
+    return active.routes.get(group)?.some(peer => peer.id === route.targetGroup && peer.liaison === route.targetKey &&
+      peer.name === (route.targetName ?? route.chain.at(-1))) ?? false;
   }
 
   async function relayFiles(group: string, request: TiedMessage, paths: string[], receipt: string, delivery: string) {
@@ -107,23 +116,21 @@ export function useTiedBridge({ groups, assignments, connected, profiles, listin
   const pending = (group: TiedGroup) => (snapshot.pending[group.id] ?? []).flatMap((request) => {
     const bridge = request.bridge;
     if (!bridge) return [];
-    const destination = groups.find(({ id }) => id === bridge.targetGroup);
+    const destination = net.routes.get(group.id)?.find(peer => peer.id === bridge.targetGroup);
     const targetKey = lookupKey(bridge.targetKey);
-    return destination && group.external?.targets.includes(destination.id) && bridgePeer(destination)?.liaison === targetKey
+    return destination && destination.liaison === targetKey && destination.name === (bridge.targetName ?? bridge.chain.at(-1))
       ? [{ ...request, bridge: { ...bridge, targetKey, blocked: macOffline || bridge.blocked, macOffline } }] : [];
   });
   return { pending, counts: snapshot.counts, replace, action, relayFiles, sameRoute };
 }
 
-async function reconcile({ groups, assignments, connected, listings, snapshot }: {
-  groups: TiedGroup[]; assignments: Assignments; connected: Profile[]; listings: Record<string, SessionListing>; snapshot: Snapshot;
-}): Promise<Snapshot> {
+async function reconcile({ groups, inboxes, assignments, connected, listings, snapshot }: {
+  groups: TiedGroup[]; inboxes: Record<string,TiedInbox>; assignments: Assignments; connected: Profile[]; listings: Record<string, SessionListing>; snapshot: Snapshot;
+}, issuedAt: number, active: () => boolean): Promise<Snapshot> {
   const eligible = groups.filter(({ external }) => external);
   if (!eligible.length) return empty;
-  const peers = new Map(eligible.flatMap((group) => {
-    const peer = bridgePeer(group);
-    return peer ? [[group.id, peer] as const] : [];
-  }));
+  const net = topology(groups, g => assignments[g.members[0]?.key]?.space);
+  const { peers } = net;
   const output: Snapshot = { pending: {}, counts: {} };
   const machines = new Map(connected.filter(({ syncMac }) => !syncMac).map((machine) => [endpointId(machine), machine]));
   const sample = (key: string) => {
@@ -135,40 +142,44 @@ async function reconcile({ groups, assignments, connected, listings, snapshot }:
     const machine = machineId && machines.get(machineId);
     return machine && machineId ? { machine, machineId } : undefined;
   };
+  const access = meetingGrants(net, inboxes, id => !!locate(net.byId.get(id)!));
+  const packets = new Map<string,CouncilPacket[]>();
   await Promise.allSettled(eligible.map(async (group) => {
     output.pending[group.id] = (snapshot.pending[group.id] ?? []).flatMap((request) => {
       const peer = request.bridge && peers.get(request.bridge.targetGroup);
-      return peer && group.external?.targets.includes(peer.id) && peer.liaison === request.bridge?.targetKey && request.bridge
+      return peer && net.routes.get(group.id)?.includes(peer) && peer.liaison === request.bridge?.targetKey && request.bridge && peer.name === (request.bridge.targetName ?? request.bridge.chain.at(-1))
         ? [{ ...request, bridge: { ...request.bridge, blocked: true } }] : [];
     });
     if (snapshot.counts[group.id]) output.counts[group.id] = snapshot.counts[group.id];
     const source = locate(group);
     if (!source) return;
     const self = group.external!;
-    const links = new Map(self.targets.flatMap((id) => {
-      const peer = peers.get(id);
-      const destination = groups.find((item) => item.id === id);
-      if (!peer || !destination || id === group.id) return [];
-      const grant = JSON.stringify([group.id, peer.id, peer.liaison, peer.name.toLowerCase()]);
+    const links = new Map((net.routes.get(group.id) ?? []).map(peer => {
+      const destination = net.byId.get(peer.id)!;
+      const grant = bridgeGrant(group.id, peer);
       const recipient = sample(peer.liaison);
-      return [[peer.name.toLowerCase(), { peer, destination, grant, recipient, online: locate(destination) }] as const];
+      return [peer.name.toLowerCase(), { peer, destination, grant, recipient, online: locate(destination) }] as const;
     }));
     const perform = <T,>(operation: TiedBridgeOperation, payload: object) =>
       tiedExchange<T>(source.machine, source.machineId, group.id, operation, payload);
     const reply = await perform<Reply>("bridge_sync", {
+      issuedAt, councilAccess: access.get(group.id), council: councilDirectory(net, group.id, peer =>
+        locate(net.byId.get(peer.id)!) ? coarse(sample(peer.liaison)) : "offline"),
       name: self.name, liaison: peers.has(group.id) ? assignments[self.liaison]?.session.id : null,
       targets: Object.fromEntries([...links].map(([address, item]) => [address, {
         name: item.peer.name, description: item.peer.description, role: item.peer.role, grant: item.grant,
         activity: item.online ? coarse(item.recipient) : "offline",
       }])),
     });
+    packets.set(group.id, reply.councilPackets ?? []);
     output.pending[group.id] = reply.pending.flatMap((request) => {
       const link = links.get(request.to);
       const target = link && assignments[link.peer.liaison]?.session;
-      if (!link || link.grant !== request.grant || !target) return [];
+      if (!link || link.grant !== request.grant || !target ||
+          request.chain.at(-1) !== link.peer.name || request.chain.at(-2) !== self.name) return [];
       const { id, sender, text, createdAt, receipt, delivery, chain } = request;
       return [{ id, sender, text, createdAt, receipt, delivery, target: target.id,
-        bridge: { sourceGroup: group.id, targetGroup: link.peer.id, targetKey: link.peer.liaison, chain,
+        bridge: { sourceGroup: group.id, targetName: link.peer.name, targetGroup: link.peer.id, targetKey: link.peer.liaison, chain,
           relayKey: source.machineId !== target.machineId ? link.peer.liaison : undefined,
           blocked: !link.online || !link.recipient || link.recipient.exited } }];
     });
@@ -189,6 +200,24 @@ async function reconcile({ groups, assignments, connected, listings, snapshot }:
       }
     }));
   }));
+  // Both helpers check the same pair under their respective membership locks.
+  // Replaying after a lost ack is safe. Only actions need an explicit retry.
+  for (const [id, batch] of packets) {
+    const source = locate(net.byId.get(id)!);
+    if (!source) continue;
+    for (const packet of batch) {
+      if (!active() || !permittedPacket(access, id, packet)) continue;
+      const dest = locate(net.byId.get(packet.to)!);
+      let receipt;
+      try {
+        if (dest && packets.has(packet.to)) receipt = await tiedExchange(dest.machine, dest.machineId,
+          packet.to, "council_import", packet);
+      } catch { /* Unknown delivery. Never infer success. */ }
+      if (!active() || (!receipt && packet.kind !== "action")) continue;
+      await tiedExchange(source.machine, source.machineId, id, "council_ack",
+        { packet, receipt, failed: !receipt }).catch(() => undefined);
+    }
+  }
   // Limit a single phone snapshot while preserving the oldest requests.
   let bytes = 0;
   for (const { group, request } of Object.entries(output.pending).flatMap(([group, items]) =>

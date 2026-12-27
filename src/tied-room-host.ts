@@ -31,16 +31,20 @@ export function useTiedRooms(options: Options) {
   current.current = options;
   // Set by the scheduler: run a tick soon, so an answer or a new task reaches the member without waiting for the poll.
   const kick = useRef<() => void>(undefined);
+  const updates = useRef(new Map<string, number>());
   const call = useRef<RoomCall>(async (groupId, operation, payload) => {
     const { ties, assignments, profiles, connected, useMacRelay, setInboxes, revision } = current.current;
     const group = ties.find(({ id }) => id === groupId);
     const endpoint = group && tiedEndpoint(group, assignments, profiles, connected, useMacRelay);
     if (!endpoint) throw new Error("找不到 Tied 组所在的机器。");
+    const previous = current.current.inboxes[groupId]?.room?.id;
+    const update = (updates.current.get(groupId) ?? 0) + 1;
+    if (operation !== "room_view") updates.current.set(groupId, update);
     const result = await tiedSettingsExchange<{ room?: RoomSummary | null }>(endpoint.machine, endpoint.machineId, groupId, operation, payload, endpoint.throughMac);
     const room = result && "room" in result ? validRoom(result.room) : undefined;
-    if (room) {
+    if (operation !== "room_view" && room && updates.current.get(groupId) === update && current.current.ties.some(t => t.id === groupId && t.members[0]?.key === group?.members[0]?.key)) {
       revision.current += 1;
-      setInboxes((inboxes) => inboxes[groupId] ? { ...inboxes, [groupId]: { ...inboxes[groupId]!, room } } : inboxes);
+      setInboxes((inboxes) => inboxes[groupId] && (inboxes[groupId].room?.id === previous || inboxes[groupId].room?.id === room.id) ? { ...inboxes, [groupId]: { ...inboxes[groupId]!, room } } : inboxes);
     }
     if (["room_answer", "room_user", "room_open", "room_state", "room_import"].includes(operation)) kick.current?.();
     return result as never;

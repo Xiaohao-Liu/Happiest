@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "./native";
 import { readPreference } from "./preferences";
+import { pollWhileVisible } from "./activity-state";
 import { windowStorageKey } from "./multi-window";
 
 export const overleaf = <T>(operation: { kind: string; [key: string]: unknown }) => invoke<T>("overleaf_ui", { operation });
@@ -54,17 +55,15 @@ export function useOverleaf(enabled: boolean, session?: string) {
 
   useEffect(() => {
     if (!enabled) return;
-    let active = true;
-    let timer: number;
-    async function poll() {
-      try { await refresh(); if (active) setConnected(true); }
-      catch { if (active) setConnected(false); }
-      if (active) timer = window.setTimeout(poll, 2500);
-    }
-    const wake = () => { void refresh().catch(() => {}); };
-    window.addEventListener("focus", wake);
-    void poll();
-    return () => { active = false; window.clearTimeout(timer); window.removeEventListener("focus", wake); };
+    let active = true, busy = false;
+    // The shared UI poll skips a hidden window, slows down in the background and refreshes when the window returns.
+    const stop = pollWhileVisible(() => {
+      if (busy) return;
+      busy = true;
+      refresh().then(() => { if (active) setConnected(true); }, () => { if (active) setConnected(false); })
+        .finally(() => { busy = false; });
+    }, 2500);
+    return () => { active = false; stop(); };
   }, [enabled, refresh]);
 
   const active = session ? bindings[session]?.binding : undefined;

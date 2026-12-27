@@ -1,3 +1,4 @@
+import { useCouncil, type CouncilOptions } from "./council-meeting-view";
 import { Workflow, Send, ListChecks, DoorOpen } from "lucide-react";
 import { RoomCardView } from "./tied-room-cards";
 import { pendingCards, type RoomCall } from "./tied-room";
@@ -22,6 +23,7 @@ import { archiveSpace, overviewId } from "./spaces";
 import { relative, StateLabel, useTiedBoardClock } from "./tied-board";
 import type { TodosController } from "./todos-controller";
 import { getUiLanguage, uiText as t } from "./ui-language";
+import { RoomsView, roomsCount, useRoomsState } from "./overview-rooms";
 
 
 export { overviewId };
@@ -37,15 +39,15 @@ export function OverviewButton({ active, selected, select }: { active: boolean; 
     }}><OverviewIcon /></button>;
 }
 
-type View = "all" | "board" | "outbox" | "accept" | Metric;
-type Options = OverviewSource & {
+type View = "all" | "board" | "outbox" | "accept" | "rooms" | Metric;
+type Options = OverviewSource & Pick<CouncilOptions, "endpointOf"> & {
   controls: Controls;
   resources: Resources; active: boolean; focus?: () => void; refresh: Refresh;
   visible: boolean; rail: boolean; compact: boolean; native: boolean;
   todo: TodosController; open: (key: string) => void; group: (id: string, tab?: "inbox") => void;
   settings: () => void; back: () => void; room?: RoomCall;
   /** Shows a group's room beside the terminal in the workspace. */
-  openRoom?: (id: string) => void;
+  openRoom?: (id: string, roomId?: string) => void;
 };
 type Actions = Pick<Options, "open" | "group"> & { workflow: (id: string) => void; room: (id: string) => void; now: number; ignore: (id: string) => void; plan?: (title: string, text: string) => void };
 
@@ -132,6 +134,7 @@ export function useOverview(options: Options) {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string>();
   const [showSearch, setShowSearch] = useState(false);
+  const rooms = useRoomsState();
   // Keep drafts across Space switches, but never transfer one to another writer.
   const composer = useMemo<Composer>(() => ({ text: "" }), [options.todo.settings.writer]);
   const now = useTiedBoardClock(options.visible);
@@ -142,11 +145,13 @@ export function useOverview(options: Options) {
     const tab = layout.current?.parentElement?.querySelector<HTMLElement>(".ov-tab-scroll [aria-pressed=true]");
     if (tab) tab.parentElement!.scrollLeft = tab.offsetLeft - (tab.parentElement!.clientWidth - tab.offsetWidth) / 2;
   }, [view, scope, query, options.visible]);
-  if (!options.visible) return {};
+  const council = useCouncil(options);
+  const meetingControls = { councilPanel: council.panel, openCouncilSource: council.source };
+  if (!options.visible) return { ...meetingControls, index: undefined, content: undefined };
   const { spaces, todo, group, open, compact, rail, back } = options;
   const { groups, members } = collectOverview(options, now, ignored);
   function workflow(id: string) { setProjectId(id); choose("board"); }
-  const room = (id: string) => options.openRoom?.(id);
+  const room = (id: string) => options.openRoom?.(id, options.inboxes[id]?.room?.id);
   const actions: Actions = { open, group, now, ignore, workflow, room, plan: todo.settings.enabled ?
     (title, text) => composer.fill?.(planInstruction(title, text)) : undefined };
   const activeScope = spaces.find(s => s.id === scope);
@@ -165,6 +170,7 @@ export function useOverview(options: Options) {
   const tasks = projects.flatMap(g => g.todo.map(card => ({ g, card })));
   const completed = projects.flatMap(g => g.done.map(card => ({ g, card }))).sort((a, b) => b.card.last - a.card.last);
   const decisions: Decision[] = [
+    ...council.decisions.filter(d => matches(d.name, d.label, d.text)),
     ...projects.filter(g => g.pending).map(g => ({ key: g.id, project: g, groupId: g.id, token: decisionTokens(g, options), label: t("Tied 收件箱", "Tied inbox"), name: g.name,
       text: t(g.pending + " 条请求待审批", g.pending + " requests to review"), click: () => group(g.id, "inbox") })),
     ...visible.filter(m => m.issue).map(m => ({ key: m.session.key, member: m, groupId: m.group?.id, token: decisionKey(m), label: m.issue,
@@ -173,9 +179,9 @@ export function useOverview(options: Options) {
     ...projects.flatMap(g => {
       const summary = options.inboxes[g.id]?.room;
       const name = (id: string) => g.members.find(m => m.session.id === id)?.role || id.slice(0, 14);
-      const cards = summary?.state === "closed" ? [] : pendingCards(summary).map(card => ({ key: "room:" + g.id + ":" + card.id, groupId: g.id, token: "room:" + card.id,
+      const cards = !summary || summary.state === "closed" ? [] : pendingCards(summary).map(card => ({ key: JSON.stringify(["room", g.id, summary.id, card.id]), groupId: g.id, token: "room:" + summary.id + ":" + card.id,
         label: t("Room 决策卡", "Room decision"), name: g.name + " · " + (card.source === "agent" ? name(card.createdBy) : card.source), text: card.title, click: () => room(g.id),
-        inline: options.room && <RoomCardView group={g.id} card={card} call={options.room} name={name} /> }));
+        inline: options.room && <RoomCardView key={summary.id + card.id} roomId={summary.id} group={g.id} card={card} call={options.room} name={name} /> }));
       const needs = (summary?.state === "closed" ? [] : summary?.needs ?? []).map(need => ({ key: "room-need:" + g.id + ":" + need.kind + ("member" in need ? need.member : ""), groupId: g.id,
         token: "room-need:" + g.id + ":" + need.kind + ("member" in need ? need.member : "") + ("at" in need ? need.at : ""), label: "Room", name: g.name, click: () => room(g.id),
         text: need.kind === "budget" ? t("预算用完，Room 已暂停", "Budget used up; the room is paused") : need.kind === "quiet" ? t("Room 已静止，看门狗已核验", "The room is quiet; the watchdog checked it")
@@ -194,6 +200,7 @@ export function useOverview(options: Options) {
   const views = [
     { key: "all", name: t("工作概览", "Overview"), icon: OverviewIcon, count: null },
     { key: "attention", name: t("等我处理", "Needs me"), icon: Inbox, count: attention.length },
+    { key: "rooms", name: "Rooms", icon: DoorOpen, count: roomsCount(options, now) },
     { key: "working", name: t("运行中", "Running"), icon: Activity, count: working.length },
     { key: "open", name: t("项目待做", "Open tasks"), icon: CircleDashed, count: tasks.length },
     { key: "finished", name: t("最近完成", "Recently done"), icon: CheckCheck, count: completed.length },
@@ -251,8 +258,9 @@ export function useOverview(options: Options) {
       <h2>{title}</h2>
       {activeScope && <button className="ov-scope" onClick={() => setScope("")}>{activeScope.name}<X /></button>}
       <time>{today}</time>
+      {council.button}
       <RefreshButton refresh={async () => {
-        const [result] = await Promise.all([options.refresh(), refreshLimits.current?.()]);
+        const [result] = await Promise.all([options.refresh(), refreshLimits.current?.(), council.refresh()]);
         return result;
       }} />
       {options.focus && <button className="icon-button ov-immersive" aria-label={t("看板大屏", "Expand dashboard")}
@@ -271,11 +279,14 @@ export function useOverview(options: Options) {
     {compact && <nav className="ov-tabs"><div className="ov-tab-scroll">{viewButtons}</div><label><ListFilter /><select aria-label={t("按空间筛选", "Filter by space")}
       value={activeScope?.id ?? ""} onChange={e => setScope(e.target.value)}><option value="">{t("全部空间", "All spaces")}</option>
       {counts.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label></nav>}
-    <div className="ov-layout" ref={layout}>
+    <div className="ov-layout" ref={layout} data-view={view}>
       <div className="ov-feed" key={JSON.stringify([view, scope, query])}>
         {view === "board" && <Board initialId={projectId} projects={projects} fleet={members} controls={controls} inboxes={options.inboxes} settings={group} />}
         {view === "outbox" && <Outbox members={visible} controls={controls} open={open} />}
         {view === "accept" && <Acceptance members={members} controls={controls} open={open} />}
+        {view === "rooms" && <RoomsView source={options} now={now}
+          meeting={rows => council.start(rows.map(({id, roomId}) => ({id, roomId: roomId ?? ""})))} meetings={council.meetings} openMeeting={council.open} scope={scope} setScope={setScope} query={query} ui={rooms}
+          act={{ openRoom: options.openRoom, open, settings: id => group(id), needsMe: () => choose("attention") }} />}
         {overview && !!(visible.length || projects.length) && <>
           <Metrics projects={projects} working={working.length} attention={attention.length} open={tasks.length}
             dates={completed.map(({ card }) => card.last)} now={now} choose={choose} reveal={reveal} />
@@ -338,10 +349,10 @@ export function useOverview(options: Options) {
         </div>}
       </div>
       {notice}
-      <Agenda key={todo.settings.writer} {...{ todo, ties: options.ties, settings: options.settings, composer, open }}>
+      <Agenda meeting={council.source} key={todo.settings.writer} {...{ todo, ties: options.ties, settings: options.settings, composer, open }}>
         <OverviewResources resources={options.resources} active={options.active} desktop={!todo.shared} refreshRef={refreshLimits} />
       </Agenda>
     </div>
   </div>;
-  return { index, content };
+  return { ...meetingControls, index, content };
 }

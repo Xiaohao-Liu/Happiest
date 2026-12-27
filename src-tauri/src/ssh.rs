@@ -1280,9 +1280,10 @@ impl Machine {
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
         const ROOM: &str = include_str!("ssh/tied-room.py");
-        const VERSION: u64 = 20;
+        const COUNCIL: &str = include_str!("ssh/tied-council.py");
+        const VERSION: u64 = 22;
         const BOARD_REVISION: u64 = 20;
-        const ROOM_REVISION: u64 = 3;
+        const ROOM_REVISION: u64 = 6;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
@@ -1326,10 +1327,24 @@ impl Machine {
                 };
                 let seed = payload["seed"].as_str().filter(|member| members.contains_key(*member));
                 serde_json::json!({"members": members, "source": SOURCE, "context": CONTEXT,
-                    "board": BOARD, "room": ROOM, "hooks": hooks(), "routes": routes, "monitor": monitor, "seed": seed, "briefings": true})
+                    "board": BOARD, "room": ROOM, "councilSource": COUNCIL, "hooks": hooks(), "routes": routes, "monitor": monitor, "seed": seed, "briefings": true})
+            }
+            "council_ui" | "council_import" | "council_ack" => {
+                let op = payload["op"].as_str().unwrap_or("");
+                if !payload.is_object() || payload.to_string().len() > 120 * 1024
+                    || (operation == "council_ui" && (!matches!(op, "list" | "start" | "show" | "invite" | "cancel"
+                        | "edit" | "accept" | "return" | "reject" | "retry" | "retry_action") || (!matches!(op, "list" | "start") && cursor("id").is_none())))
+                    || (operation == "council_import" && cursor("to") != Some(group))
+                    || (operation == "council_ack" && payload["packet"]["from"].as_str() != Some(&group.to_string()))
+                {
+                    return Err("无效的会议请求。".into());
+                }
+                payload
             }
             "bridge_sync" => {
-                if !payload["targets"].is_object() || payload.to_string().len() > 32 * 1024 {
+                if !payload["targets"].is_object() || payload["targets"].to_string().len() > 32 * 1024
+                    || payload.get("council").is_some_and(|rows| !rows.as_array().is_some_and(|a| a.len() <= 256))
+                    || payload.to_string().len() > 640 * 1024 {
                     return Err("无效的 Tied 桥接配置。".into());
                 }
                 payload
@@ -1347,7 +1362,7 @@ impl Machine {
                 let role = payload["role"].as_str().filter(|role| role.len() <= 320 && !role.chars().any(char::is_control))
                     .ok_or("无效的 Tied 角色。")?;
                 let mut args = serde_json::json!({"peer": peer, "member": member, "role": role, "source": SOURCE,
-                    "context": CONTEXT, "board": BOARD, "room": ROOM, "hooks": hooks()});
+                    "context": CONTEXT, "board": BOARD, "room": ROOM, "councilSource": COUNCIL, "hooks": hooks()});
                 if !payload["routeFrom"].is_null() {
                     args["routeFrom"] = session("routeFrom")?.into();
                 }
@@ -1562,6 +1577,7 @@ impl Machine {
             upgrade["context"] = CONTEXT.into();
             upgrade["board"] = BOARD.into();
             upgrade["room"] = ROOM.into();
+            upgrade["councilSource"] = COUNCIL.into();
             upgrade["hooks"] = hooks();
             result = self.run_tied_helper(SOURCE, group, "upgrade", &upgrade, SSH_TIMEOUT).await?;
         }
