@@ -11,6 +11,7 @@ export type OverviewSession = TiedBoardSession & {
   key: string; directory?: string; machineId?: string; paired?: boolean; createdAt?: number | null; completionToken?: string; space: string; machine: string; agent: Agent; approval?: string; waitingReason?: WaitingReason;
 };
 export type OverviewSource = {
+  saveCouncil?: (group: TiedGroup) => void;
   roomReads?: ReadonlyMap<string, import("./rooms-data").ReadState>; assignments?: Record<string, { space: string }>;
   spaces: Space[]; sessions: () => OverviewSession[]; ties: TiedGroup[];
   inboxes: Record<string, TiedInbox>; queue: TiedQueueItem[];

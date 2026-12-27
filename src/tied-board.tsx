@@ -1,4 +1,4 @@
-import { Columns3, Info, Route, X } from "lucide-react";
+import { Activity, Columns3, Info, Route, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { SessionActivity } from "./machines";
 import { monitorModels, type TiedBoard } from "./tied-monitor";
@@ -395,8 +395,10 @@ export function TiedMonitorSummary({ board, sessions, approvals, openMember, ope
 export function TiedMonitorTime({ board, now }: { board?: TiedBoard; now: number }) {
   const at = board?.updatedAt ?? 0;
   const error = board?.monitor.lastError;
-  return <small className="tied-monitor-time" data-error={Boolean(error) || undefined} title={error || undefined}>
-    Monitor{at ? " " + relative(now, at) : ""}
+  // A small icon in the crowded group row, so the group's name keeps its room; the time and any error are in the title.
+  const text = "Monitor" + (at ? " · " + relative(now, at) : "");
+  return <small className="tied-monitor-time" data-error={Boolean(error) || undefined} title={error ? text + " · " + error : text}>
+    <Activity aria-label={text} role="img" />
   </small>;
 }
 

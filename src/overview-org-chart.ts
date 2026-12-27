@@ -8,7 +8,7 @@ import type { OrgLink, RoomRow } from "./rooms-data";
  * member nodes at all. */
 
 export const orgSize = {
-  user: { width: 184, height: 44 }, coordinator: { width: 300, height: 124 }, meeting: { width: 264, height: 124 },
+  user: { width: 232, height: 44 }, coordinator: { width: 300, height: 124 }, meeting: { width: 264, height: 124 },
   group: { width: 260, height: 124 }, level: 56, header: 34, gap: 16, column: 36, pad: 30, sub: 52,
   /** Spacing of parallel vertical lanes beside a sub-column, and of the horizontal rails under the tree bus. */
   lane: 7, rail: 5,

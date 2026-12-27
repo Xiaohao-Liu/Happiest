@@ -1,4 +1,6 @@
 // Production hook and dialogs, private RPC fixture. No workspace or network credentials.
+import { useState } from "react";
+import { TiedSettings } from "../../src/tied-settings";
 import { createRoot } from "react-dom/client";
 import { useOverview } from "../../src/overview";
 import { useCouncil } from "../../src/council-meeting-view";
@@ -7,6 +9,7 @@ import { MeetingLink } from "../../src/council-source";
 import "../../src/style.css";
 import "../../src/desktop.css";
 import "../../src/overview.css";
+import "../../src/tied-room.css";
 const query = new URLSearchParams(location.search);
 setUiLanguage(query.get("language") === "zh" ? "zh" : "en");
 document.documentElement.dataset.theme = query.get("theme");
@@ -48,7 +51,7 @@ const inboxes = Object.fromEntries(
         tasks: [],
         deliverables: [],
         activity: [],
-        goal: "Mock",
+        goal: ["协调项目节奏","复核论文实验数据","整理实验结果","复核结论","汇总阶段产出","核对任务依赖","整理参考文献"][i],
       },
     },
   ])
@@ -205,7 +208,9 @@ window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
       projects: Object.fromEntries(
         req.groups.map((id, index) => {
           const i = ids.indexOf(id);
-          return [names[i], { ...project(i, "preview"), online: index !== 2 }];
+          const room = inboxes[id].room;
+          return [names[i], { ...project(i, "preview"), roomId: room?.state === "open" ? room.id : "",
+            lead: room?.state === "open" ? room.lead : null, online: index !== 2 }];
         })
       ),
     });
@@ -225,6 +230,13 @@ window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
   return structuredClone(m);
 };
 window.record = m;
+window.withReceipts = () => {
+  accept();
+  for (const d of m.deliveries.filter(d=>d.name==="KBL")) {
+    d.source.roomId = "";
+    d.source.task = "";
+  }
+};
 const opts = {
   endpointOf: () => ({ machineId: "local", machine: {}, throughMac: layout !== "desktop" }),
   sessions: () => sessions,
@@ -243,9 +255,23 @@ const opts = {
   },
 };
 function Overview() {
+  const [editing,setEditing]=useState(null);
+  const [,rerender]=useState(0);
+  const saveCouncil = value => {
+    window.savedContact = value;
+    Object.assign(ties.find(g=>g.id===value.id),value);
+    rerender(i=>i+1);
+  };
+  const info = item => {
+    const session = sessions.find(s=>s.key===item.members[0].key);
+    return {title:session.title, machine:session.machine,spaceName:opts.spaces.find(s=>s.id===session.space)?.name};
+  };
+  const group = ties.find(g=>g.id===editing?.id);
+  const phone = layout==="phone";
   const view = useOverview({
     ...opts,
     visible: true,
+    saveCouncil, group:(id,tab)=>setEditing({id,tab}),
     queue: [],
     controls: {},
     resources: { machines: [] },
@@ -253,10 +279,18 @@ function Overview() {
     todo: { ...opts.todo, now: new Date(), done: new Set(), content: null, sessions: [], matches: new Map(), position: {} },
   });
   return (
-    <main className="app" style={{ display: "grid", gridTemplateColumns: "235px 1fr" }}>
-      <div>{view.index}</div>
+    <main className={phone ? "app mobile-workbench layout-phone show-terminal" : "app"} style={{display:"grid",gridTemplateColumns:phone?"minmax(0,1fr)":"235px 1fr"}}>
+      <div hidden={phone}>{view.index}</div>
       <section className="workspace overview-workspace">{view.content}</section>
       {view.councilPanel}
+      {group && <TiedSettings key={group.id} group={group} members={group.members.map(m=>({...m,title:m.role,tags:[]}))}
+        candidates={[]} peers={[]} groupNames={[]} initialTab={editing.tab} otherInboxes={[]} pending={[]} busy={false}
+        error="" close={()=>setEditing(null)} save={async value=>{
+          window.savedContact=value;
+          Object.assign(group,value);
+          setEditing(null);
+        }}
+        councilOptions={{groups:ties,spaces:opts.spaces,space:"P1",info,saveCouncil}} />}
     </main>
   );
 }
@@ -287,4 +321,24 @@ function App() {
 }
 const root = createRoot(document.getElementById("root"));
 root.render(<App />);
-window.mountOverview = () => root.render(<Overview />);
+window.mountOverview = (idle = false, unappointed = false, mode = "") => {
+  if (idle) {
+    sessions.forEach((s,i) => { s.space = i === 2 ? "P2" : "P1"; });
+    opts.spaces = [{id:"P1",name:"Papers"},{id:"P2",name:"ML"}];
+    ties[0].council.scope = {mode:"all",ids:[]};
+    for (const group of ties) {
+      group.tags = [group.external.name];
+      group.external = { ...group.external,name:"",targets:[] };
+      if (group === ties[4]) group.external.liaison = "";
+    }
+    if(unappointed) ties[0].external.liaison = "";
+    m.projects.Archive = {group:ids[4],status:"revoked",needsLiaison:true};
+    if (mode === "none") delete ties[0].council.scope;
+    if (mode === "few") ties[0].council.scope = {mode:"groups",ids:ids.slice(1,5)};
+    sessions[6].offline=true;
+    delete inboxes[ids[2]].room;
+    inboxes[ids[3]].room.state = "closed";
+    Object.assign(m.projects.KBL, {roomId:"", lead:null});
+  }
+  root.render(<Overview />);
+};

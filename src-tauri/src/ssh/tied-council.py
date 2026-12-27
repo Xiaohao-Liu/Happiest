@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 1
+# Happiest Tied helper version: 3
 """Council meetings. All entry points run under the exchange membership lock.
 
 A host and a project keep different records. Only explicit packets cross this
@@ -95,9 +95,12 @@ def next_due(meta):
 def fresh(root, members, pair):
     if pair["host"] == root.name:
         return pair["hostContact"] in members
+    if pair["target"] != root.name or pair["liaison"] not in members:
+        return False
+    if pair["roomId"] == "":
+        return pair["lead"] is None
     meta = read(root / "room/room.json", {})
-    return (pair["target"] == root.name and pair["liaison"] in members and
-            meta.get("id") == pair["roomId"] and meta.get("state") in ("open","paused") and
+    return (meta.get("id") == pair["roomId"] and meta.get("state") in ("open","paused") and
             meta.get("lead") == pair.get("lead"))
 
 
@@ -107,48 +110,90 @@ def access(root):
     return auth
 
 
+NO_LIAISON = "该组没有对接人，请在 Tied 设置的「对外」页设置对接人。"
+
+
+def implicit(link):
+    # Revision 2 installed these markers on both ends of an inferred contact.
+    return bool(link.get("fallback") or link.get("hostFallback"))
+
+
 def lookup(auth, pair):
     link = auth["links"].get(pair["target"])
-    return link if link and binding(link) == pair else None
+    if not link or implicit(link):
+        return None
+    if binding(link) == pair:
+        return link
+    # An existing group-only invitation never acquires rights to a later
+    # room. Keep its original recipient, not the new round's lead.
+    if (pair["roomId"] == "" and pair["lead"] is None and link["roomId"] and
+            all(link[k] == pair[k] for k in BOUND if k not in ("roomId", "lead"))):
+        return dict(link, due=None)
+    return None
 
 
 def synchronize(root, members, payload, routes, liaison):
     """Mac status and send permission are independent of meeting membership."""
     data = payload.get("councilAccess") or {}
     folder = root / "council"
-    if not data and not folder.exists():
+    if not data and not payload.get("councilCoordinator") and not folder.exists():
         return []
     now = int(time.time())
     host = data.get("host") is True
     path = folder/"access.json"
     old = read(path, {})
     links = {}
-    for item in array(data.get("links", []), 128):
+    contact = payload.get("councilLiaison", liaison)
+    appointed = contact in members and data.get("contact", contact) == contact
+    missing = payload.get("councilMissing") or {}
+    require(isinstance(missing, dict) and len(missing) <= 256)
+    missing = {uid(k):text(v,100) for k,v in missing.items()} if host else {}
+    name = data.get("name", payload.get("name"))
+    for item in array(data.get("links", []), 256):
         pair = binding(item)
         target = uid(pair["target"])
         require(uid(pair["host"]) != target)
+        if implicit(item):
+            missing[target] = pair["name"]
+            continue
+        if not pair["grant"] or not appointed or not pair["liaison"] or not pair["hostContact"] or target in missing:
+            continue
         if host:
-            if (pair["host"] != root.name or pair["hostContact"] != liaison or
-                    pair["hostName"] != payload["name"] or not pair["grant"] or
-                    routes.get(pair["name"].lower()) != pair["grant"]):
+            if pair["host"] != root.name or pair["hostContact"] != contact or pair["hostName"] != name:
                 continue
-        elif target != root.name or pair["name"] != payload["name"] or pair["liaison"] != liaison:
+        elif target != root.name or pair["name"] != name or pair["liaison"] != contact:
             continue
         if item.get("unresolved"):
             # During cold start the workspace and the room inbox may arrive
             # in either order. A missing snapshot grants no new access.
             previous = old.get("links",{}).get(target)
-            if not previous or any(previous[k]!=pair[k] for k in BOUND if k not in ("roomId","lead")):
+            if not previous or implicit(previous) or any(
+                    previous[k] != pair[k] for k in BOUND if k not in ("roomId","lead")):
                 continue
             if fresh(root,members,previous):
                 links[target] = dict(previous,online=False)
             continue
         if not fresh(root, members, pair):
             continue
-        uid(pair["roomId"])
+        if pair["roomId"] != "":
+            uid(pair["roomId"])
+        else:
+            require(pair["lead"] is None and item.get("due") is None)
         links[target] = dict(pair, online=item.get("online") is True,
                              due=item.get("due"), evidence=item.get("evidence"))
-    auth = {"host":host, "links":links, "issuedAt":payload.get("issuedAt",0)}
+    auth = {"host":host and appointed, "links":links, "issuedAt":payload.get("issuedAt",0),
+            "missing":missing, "noHost":not appointed and (host or bool(payload.get("councilCoordinator")))}
+    # Reconcile before replacing old metadata. Even choosing the same member
+    # explicitly later cannot turn an inferred invitation into an approved one.
+    legacy = {key:link for key,link in old.get("links",{}).items() if implicit(link)}
+    if legacy:
+        for record in folder.glob("*/record.json"):
+            meeting = read(record)
+            if meeting:
+                before = copy.deepcopy(meeting)
+                reconcile(root, members, old, meeting, now)
+                if meeting != before:
+                    save(root,meeting)
     if (all(old.get(k) == v for k,v in auth.items()) and now+16 < old.get("expires",0) <= now+30):
         auth = old
     else:
@@ -224,6 +269,8 @@ def reconcile(root, members, auth, m, now):
         pair = m["pair"]
         link = lookup(auth, pair)
         if not link or not fresh(root, members, pair) or m.get("rep", pair["liaison"]) not in members:
+            if implicit(auth["links"].get(pair["target"],{})):
+                m["needsLiaison"] = True
             m["revoked"] = True
             m.pop("out", None)
         if now>=m["deadline"] and m.get("out",{}).get("kind")=="reply" and not m.get("actions"):
@@ -233,6 +280,9 @@ def reconcile(root, members, auth, m, now):
         pair = p["pair"]
         link = lookup(auth, pair)
         if not link or not fresh(root, members, pair):
+            if (implicit(auth["links"].get(pair["target"],{})) or auth.get("noHost")
+                    or pair["target"] in auth.get("missing",{})):
+                p["needsLiaison"] = True
             p["revoked"] = True
             p.pop("out", None)
             for a in m["deliveries"]:
@@ -276,12 +326,23 @@ def start(root, members, auth, sender, data):
              budget=number(data.get("budget",24),500,1,True), used=0, createdAt=now,
              projects={}, cards=[], deliveries=[])
     for raw in array(data["groups"],12,1):
-        name = text(raw, 36).lstrip("@")
-        hits = [v for v in auth["links"].values() if name in (v["name"], v["target"])]
-        require(len(hits)==1, "Check the coordination scope, room and allowed destinations.")
-        link = hits[0]
-        require(link["name"] not in m["projects"], "Duplicate group.")
-        m["projects"][link["name"]] = dict(pair=binding(link), online=link["online"], status="preview",
+        token = text(raw, 101)
+        if token.startswith("@"):
+            token = token[1:]
+        missing = auth.get("missing",{})
+        require(token not in missing, NO_LIAISON)
+        link = auth["links"].get(token)
+        if not link:
+            require(not any(label.lower() == token.lower() for label in missing.values()), NO_LIAISON)
+            hits = [v for v in auth["links"].values() if v["name"].lower() == token.lower()]
+            require(len(hits)==1, "Check coordination scope. For duplicate names use the group ID from team.")
+            link = hits[0]
+        require(not implicit(link), NO_LIAISON)
+        label = link["name"]
+        if sum(v["name"].lower()==label.lower() for v in auth["links"].values()) > 1:
+            label += " · " + link["target"]
+        require(label not in m["projects"], "Duplicate group.")
+        m["projects"][label] = dict(pair=binding(link), online=link["online"], status="preview",
                                             due=link["due"], evidence=link["evidence"], seq=0)
     require(m["budget"] >= sum(p["online"] for p in m["projects"].values()), "Increase the invitation budget.")
     save(root,m)
@@ -358,7 +419,7 @@ def project_action(root, members, auth, m, sender, op, data):
         require(time.time()<m["deadline"] and not m.get("declined") and not m.get("actions"),"Discussion closed.")
         if op == "represent":
             require(sender == pair["liaison"],"Only the liaison may designate a representative.")
-            rep = data.get("member") or pair.get("lead") or sender
+            rep = data.get("member") or (pair["lead"] if pair["lead"] in members else sender)
             require(rep in members)
             if m.get("rep") == rep:
                 return
@@ -399,11 +460,14 @@ def follow(m, data):
         m["stop"]="budget"
 
 
-def action(raw):
+def action(raw, with_room):
     identifier = text(raw.get("id"),48)
     require(re.fullmatch(r"[A-Za-z0-9_-]+",identifier))
-    task = raw.get("task","T-1")
-    require(re.fullmatch(r"T-[1-9][0-9]{0,3}",task))
+    task = raw.get("task", "T-1" if with_room else "")
+    if with_room:
+        require(re.fullmatch(r"T-[1-9][0-9]{0,3}",task))
+    else:
+        require(task == "", "Omit the task for an idle group.")
     return dict(id=identifier, text=text(raw.get("text")), personal=raw.get("personal") is True, task=task)
 
 
@@ -428,7 +492,7 @@ def proposal(m, data, user):
         if hours < opinion["minimum"]:
             require(raw.get("exception") in ("defer","reduce"),"Mark below-minimum items defer or reduce for user review.")
             card["below"].append(name)
-        actions = [action(a) for a in array(raw.get("actions",[]),8)]
+        actions = [action(a, p["pair"]["roomId"]) for a in array(raw.get("actions",[]),8)]
         require(len(set(a["id"] for a in actions))==len(actions),"Duplicate action ID in one group.")
         require(actions or raw.get("exception")=="defer","Provide an action or defer this group.")
         count += len(actions)
@@ -474,7 +538,7 @@ def approve(m, data):
 
 
 def receive_action(root, m, body):
-    a = action(body["action"])
+    a = action(body["action"], m["pair"]["roomId"])
     s = body["source"]
     pair = m["pair"]
     require(m.get("repToken") and body["repToken"]==m["repToken"] and not m.get("declined"))
@@ -488,8 +552,12 @@ def receive_action(root, m, body):
         return old["status"]
     require(not m["actions"] or next(iter(m["actions"].values()))["source"]["version"]==s["version"],
             "A different resolution was already delivered.")
-    require(body["seq"]==m.get("opinionSeq",m["seq"]) and body["due"]==next_due(read(root/"room/room.json")))
-    require((root/"room/tasks"/(a["task"]+".json")).is_file(), "Original room task is unavailable.")
+    require(body["seq"]==m.get("opinionSeq",m["seq"]))
+    if pair["roomId"]:
+        require(body["due"]==next_due(read(root/"room/room.json")))
+        require((root/"room/tasks"/(a["task"]+".json")).is_file(), "Original room task is unavailable.")
+    else:
+        require(body["due"] is None)
     m["actions"][a["id"]] = dict(source=s, action=a, status="delivered", at=int(time.time()))
     return "delivered"
 
@@ -537,7 +605,7 @@ def receive(root, members, auth, packet):
     pair, kind, body = packet["pair"], packet["kind"], packet["body"]
     mid = uid(packet["id"])
     link = lookup(auth,pair)
-    require(link and fresh(root,members,pair), "Grant or room changed.")
+    require(link and link["online"] and fresh(root,members,pair), "Grant, connection or room changed.")
     reply = kind=="reply"
     require(packet["to"]==root.name==(pair["host"] if reply else pair["target"]) and
             packet["from"]==(pair["target"] if reply else pair["host"]))
@@ -545,7 +613,9 @@ def receive(root, members, auth, packet):
     now = int(time.time())
     status = "delivered"
     if kind=="invite" and not path.exists():
-        require(now<body["deadline"] and pair["liaison"] in members)
+        require(pair == binding(link) and now<body["deadline"] and pair["liaison"] in members)
+        if not pair["roomId"]:
+            require(read(root/"room/room.json",{}).get("state") not in ("open","paused"), "Refresh the current round.")
         m = dict(id=mid, side="project", rev=0, pair=pair, round=1, seq=0, state="invited",
                  actions={}, notice=uid(packet["key"]), invite=body, **{k:body[k] for k in ("topic","hours","deadline","expires","rounds")})
         save(root,m)
@@ -553,7 +623,8 @@ def receive(root, members, auth, packet):
         m = load(root,members,auth,mid)
         before = copy.deepcopy(m)
         if reply:
-            p = m["projects"][pair["name"]]
+            p = next((p for p in m["projects"].values() if p["pair"]["target"]==pair["target"]),None)
+            require(p)
             require(p["pair"]==pair and not p.get("revoked"))
             receive_reply(m,p,body,link)
         else:
@@ -595,7 +666,7 @@ def acknowledge(root,members,auth,data):
     elif msg["kind"]=="reply":
         m.pop("out")
     else:
-        p=m["projects"][msg["pair"]["name"]]
+        p=next(p for p in m["projects"].values() if p["pair"]==msg["pair"])
         p.pop("out")
         p["sent"]=int(time.time())
     save(root,m)
@@ -626,6 +697,8 @@ def view(m, sender=None, brief=False, version=None):
             withdrawn=True
             if not sender:
                 result["projects"][name] = {"status":"revoked","group":p["pair"]["target"]}
+                if p.get("needsLiaison"):
+                    result["projects"][name]["needsLiaison"] = True
             continue
         fields = ("status","online","changed","role","answered","sent","follow","at")
         item = {k:p[k] for k in fields if k in p}
@@ -682,8 +755,12 @@ def run(root,members,op,data,sender=None):
     require(isinstance(data,dict) and len(encoded(data))<MAX_WIRE)
     auth=access(root)
     if op=="start":
-        author=sender or next(iter(auth["links"].values()),{}).get("hostContact")
-        require(author in members)
+        require(not auth.get("noHost"),NO_LIAISON)
+        host_contact=next(iter(auth["links"].values()),{}).get("hostContact")
+        require(not any(link.get("hostFallback") for link in auth["links"].values()),NO_LIAISON)
+        author=sender or host_contact
+        require(not auth.get("links") or host_contact in members,NO_LIAISON)
+        require(not auth.get("links") or author in members)
         return view(start(root,members,auth,author,data),sender)
     if op=="list":
         return listing(root,members,auth,sender)
@@ -759,11 +836,11 @@ def agent(root,members,args):
         guide = [
             "Use council list; council show --id ID. Add --json for structured output.",
             "Pass --data JSON to the following commands. Times are Unix seconds. Do not include private messages or files.",
-            "Host: council start with topic, hours, groups (public names from team), deadline, rounds (1 or 2), budget (contacts), optional expires. Wait for user approval.",
+            "Host: council start with topic, hours, groups (unique display names or exact group IDs from team, IDs required for duplicates), deadline, rounds (1 or 2), budget (contacts), optional expires. Wait for user approval.",
             "Liaison: council represent --id ID with optional member (defaults to project lead), or decline.",
             "Representative: submit --id ID with deliverable, due (YYYY-MM-DD), ideal and minimum hours, impact, needs, optional fixed and evidence (only references in allowedEvidence).",
-            "Host: follow --id ID with question for conflicting groups. Then propose --id ID with recommendation, alternative, tradeoff, assumptions[] and allocations keyed by public name.",
-            "Each allocation has hours, reason, optional exception (defer or reduce), actions [{id,text,task,personal}]. Only the user decides. Do not silently cut minimum requirements.",
+            "Host: follow --id ID with question for conflicting groups. Then propose --id ID with recommendation, alternative, tradeoff, assumptions[] and allocations keyed exactly as in the projects object from council show.",
+            "Each allocation has hours, reason, optional exception (defer or reduce), actions [{id,text,personal}]. Omit task unless referencing a known task in the invited round. Only the user decides. Do not silently cut minimum requirements.",
             "Projects: receipt --id ID with version, action ID (action) and status received, running, then verified after actual project verification.",
         ]
         return {"guide":guide,"next":"Use council list."}, guide

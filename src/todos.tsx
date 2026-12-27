@@ -170,16 +170,17 @@ function TodosPrompt({ todo }: { todo: TodosController }) {
   </div>;
 }
 
-function TodosIslandLabels({ time, title }: { time: string; title: string }) {
+function TodosIslandLabels({ time, title, measured }: { time: string; title: string; measured?: () => void }) {
   const copy = useRef<HTMLSpanElement>(null);
   const timeText = useRef<HTMLSpanElement>(null);
   const titleText = useRef<HTMLSpanElement>(null);
   const hasTitle = time !== title;
   useLayoutEffect(() => {
-    if (!copy.current || !timeText.current || !titleText.current) return;
+    if (!copy.current || !timeText.current) return;
     const scale = interfaceScale();
     copy.current.style.setProperty("--todos-time-width", Math.ceil(timeText.current.getBoundingClientRect().width / scale) + "px");
-    copy.current.style.setProperty("--todos-title-width", Math.ceil(titleText.current.getBoundingClientRect().width / scale) + "px");
+    if (titleText.current) copy.current.style.setProperty("--todos-title-width", Math.ceil(titleText.current.getBoundingClientRect().width / scale) + "px");
+    measured?.();
   }, [time, title]);
   return <span className="todos-island-copy" ref={copy} aria-hidden="true">
     <span className="todos-island-summary"><span ref={timeText}>{time}</span></span>
@@ -226,8 +227,33 @@ function ActionTags({ action, open }: { action?: ResolvedAction; open: TodosCont
   </span>;
 }
 
-export function TodosIsland({ todo, leftRegion, meeting }: { meeting?: OpenMeeting;
-  todo: TodosController; leftRegion?: RefObject<HTMLElement | null>;
+type IslandPlace = { panel: number; island: number; fit?: "dot" | "hidden" };
+
+/** Where an element's visible text and icons end. Its own box may stretch to fill the header, and text cut off with an
+ * ellipsis ends at its clipping parent. */
+function contentRight(element: HTMLElement) {
+  let right = element.getBoundingClientRect().left;
+  const range = document.createRange();
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let box: DOMRect;
+    if (node instanceof Text) {
+      if (!node.data.trim() || !node.parentElement) continue;
+      range.selectNodeContents(node);
+      box = range.getBoundingClientRect();
+      if (box.width) right = Math.max(right, Math.min(box.right, node.parentElement.getBoundingClientRect().right));
+    } else if (node instanceof SVGSVGElement || node instanceof HTMLImageElement) {
+      box = node.getBoundingClientRect();
+      if (box.width) right = Math.max(right, box.right);
+    }
+  }
+  return right;
+}
+
+/** `leftRegion` centres the island on that region instead of the window; `header` is the workspace whose terminal header
+ * the island must leave clear. */
+export function TodosIsland({ todo, leftRegion, header, meeting }: { meeting?: OpenMeeting;
+  todo: TodosController; leftRegion?: RefObject<HTMLElement | null>; header?: RefObject<HTMLElement | null>;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -238,20 +264,42 @@ export function TodosIsland({ todo, leftRegion, meeting }: { meeting?: OpenMeeti
   const [detailDate, setDetailDate] = useState<string>();
   const [direction, setDirection] = useState<"forward" | "back">();
   const [opened, setOpened] = useState(new Set<string>());
-  const [center, setCenter] = useState<number>();
+  const [place, setPlace] = useState<IslandPlace>();
+  const remeasure = useRef<() => void>(undefined);
   useEffect(() => {
-    const workspace = leftRegion?.current;
-    if (!workspace || !todo.settings.enabled) { setCenter(undefined); return; }
+    const workspace = leftRegion?.current ?? header?.current;
+    if (!workspace || !todo.settings.enabled) { setPlace(undefined); remeasure.current = undefined; return; }
+    const bar = header?.current?.querySelector<HTMLElement>(":scope > .terminal-header");
+    const title = bar?.querySelector<HTMLElement>(":scope > .terminal-title"), actions = bar?.querySelector<HTMLElement>(":scope > .terminal-actions");
+    // The island floats over the terminal header but never over its title or buttons: where the gap between them is
+    // too narrow for the time label it shrinks to its status dot, and where even the dot does not fit it hides. The
+    // label's width is measured once (TodosIslandLabels), so hovering, which widens the island, does not change this.
     const measure = () => {
-      const right = workspace.getBoundingClientRect().right;
-      setCenter(right > 0 && window.innerWidth ? Math.min(50, 50 * right / window.innerWidth) : undefined);
+      const width = window.innerWidth, right = workspace.getBoundingClientRect().right;
+      if (!(right > 0 && width)) { setPlace(undefined); return; }
+      const scale = interfaceScale(), copy = trigger.current?.querySelector<HTMLElement>(".todos-island-copy");
+      const preferred = leftRegion?.current ? Math.min(width, right) / 2 : width / 2;
+      let fit: IslandPlace["fit"], center = preferred;
+      if (bar?.getClientRects().length && title && actions) {
+        const from = contentRight(title) + 8 * scale, to = actions.getBoundingClientRect().left - 8 * scale;
+        const label = parseFloat(copy?.style.getPropertyValue("--todos-time-width") ?? "") || 120;
+        const full = (label + 36) * scale, dot = 34 * scale;
+        fit = to - from >= full ? undefined : to - from >= dot ? "dot" : "hidden";
+        const size = fit ? dot : full;
+        if (fit !== "hidden") center = Math.min(Math.max(preferred, from + size / 2), to - size / 2);
+      }
+      const next = { panel: 100 * preferred / width, island: 100 * center / width, fit };
+      setPlace(old => old && old.fit === next.fit && Math.abs(old.island - next.island) < .05 && Math.abs(old.panel - next.panel) < .05 ? old : next);
     };
     measure();
+    remeasure.current = measure;
     const observer = new ResizeObserver(measure);
-    observer.observe(workspace);
-    if (workspace.parentElement) observer.observe(workspace.parentElement);
-    return () => observer.disconnect();
-  }, [leftRegion, todo.settings.enabled]);
+    for (const element of [workspace, workspace.parentElement, bar, title, actions]) if (element) observer.observe(element);
+    // A new session's title changes the text but not the stretched title box.
+    const edits = new MutationObserver(measure);
+    if (title) edits.observe(title, { childList: true, subtree: true, characterData: true });
+    return () => { observer.disconnect(); edits.disconnect(); remeasure.current = undefined; };
+  }, [leftRegion, header, todo.settings.enabled]);
   const { content, position, done, today, now } = todo;
   const tomorrow = todosLocalDate(now, 1);
   const dayDate = detailDate ?? (view === "tomorrow" ? tomorrow : view === "today" ? today : undefined);
@@ -299,13 +347,13 @@ export function TodosIsland({ todo, leftRegion, meeting }: { meeting?: OpenMeeti
       else if (returnDate) list.querySelector<HTMLButtonElement>(`[data-plan-date="${CSS.escape(returnDate)}"]`)?.focus({ preventScroll: true });
     });
   }
-  const placement = leftRegion && center !== undefined ? { "--todos-center": center + "%" } as CSSProperties : undefined;
+  const placement = place ? { "--todos-center": place.panel + "%" } as CSSProperties : undefined;
   return createPortal(<>
-    <button ref={trigger} type="button" className="todos-island" style={placement} popoverTarget={id}
+    <button ref={trigger} type="button" className="todos-island" style={place && { "--todos-center": place.island + "%" } as CSSProperties} popoverTarget={id} data-fit={place?.fit}
       aria-label={["Todos", timeLabel === heading ? "" : timeLabel, heading].filter(Boolean).join(" · ")}
       title={[heading, todo.shared && !todo.shared.live && sharedStatus(todo.shared)].filter(Boolean).join(" · ")} data-status={status}>
       <span className="todos-status-dot" aria-hidden="true" />
-      <TodosIslandLabels key={timeLabel === heading ? "one" : "two"} time={timeLabel} title={heading} />
+      <TodosIslandLabels key={timeLabel === heading ? "one" : "two"} time={timeLabel} title={heading} measured={() => remeasure.current?.()} />
     </button>
     <div id={id} className="todos-panel" style={placement} popover="auto" role="region" aria-label="Todos" ref={panel}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); } }}

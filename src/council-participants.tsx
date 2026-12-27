@@ -4,6 +4,7 @@ import type { OrgModel } from "./rooms-data";
 import { Scope, stamp } from "./council-parts";
 
 export function participantState(p: Participation) {
+  if (p.needsLiaison) return t("需要设置对接人","Liaison required");
   return {
     preview: t("待邀请", "Not sent"),
     invited: t("已邀请", "Invited"),

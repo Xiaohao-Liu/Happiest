@@ -126,13 +126,16 @@ def validate_day(day, prefix, seen, *, required_items, allow_summary):
             src=item["source"]
             fields="machine group roomId task host meeting version action representative"
             object_at(src,name+".source",fields)
+            group_only = src.get("roomId") == "" and src.get("task") == ""
             for k in fields.split():
+                if group_only and k in ("roomId", "task"):
+                    continue
                 if k=="version":
                     if type(src.get(k)) is not int or src[k]<1:
                         raise Invalid("Invalid resolution version")
                 else:
                     field_text(src.get(k),name+".source."+k,160,required=True)
-            if any(not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",src[k]) for k in ("group","host","meeting","roomId")) or not re.fullmatch(r"T-[1-9][0-9]{0,3}",src["task"]):
+            if any(not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",src[k]) for k in ("group","host","meeting") + (() if group_only else ("roomId",))) or (not group_only and not re.fullmatch(r"T-[1-9][0-9]{0,3}",src["task"])):
                 raise Invalid("Invalid Council reference")
         value = id_value(item.get("id"), name + ".id")
         if value in seen:

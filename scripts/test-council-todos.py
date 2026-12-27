@@ -1,6 +1,7 @@
 """Exercise the real CLI, using only a temporary HOME."""
 import concurrent.futures
 import copy
+import uuid
 import json
 import os
 import subprocess
@@ -31,6 +32,15 @@ class Plan(unittest.TestCase):
                        plans=[dict(date="2027-01-05",items=[item("tomorrow",9)]),dict(date="2027-01-10",summary="other")])
         self.seed=self.run_cli("write",data=self.plan)
         self.run_cli("done","keep")
+
+    def test_group_source_has_no_fictitious_task(self):
+        uid=lambda: str(uuid.uuid4())
+        ref=dict(machine="local",group=uid(),roomId="",task="",host=uid(),meeting=uid(),version=1,action="a1",representative="Lead")
+        plan=self.change()
+        plan["items"][2]["source"]=ref
+        self.run_cli("preview",data=plan)
+        ref["task"]="T-1"
+        self.run_cli("preview",data=plan,ok=False)
 
     def test_no_blind_replacement(self):
         raw=self.path.read_bytes()

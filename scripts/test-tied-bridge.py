@@ -302,8 +302,8 @@ class BridgeTest(unittest.TestCase):
         old = self.folder("A") / "exchange.approval.py"
         old.write_text("# Happiest Tied helper version: 10\n")
         self.assertEqual(self.app("A", "read", {})["version"], 10)
-        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 22)
-        self.assertIn("helper version: 22", old.read_text())
+        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 24)
+        self.assertIn("helper version: 24", old.read_text())
         self.assertTrue((self.folder("A") / "council.py").is_file())
 
 

@@ -1,7 +1,8 @@
-import { ArrowUpRight, CalendarPlus, RotateCw } from "lucide-react";
+import { useState } from "react";
+import { ArrowUpRight, CalendarPlus, Copy, RotateCw } from "lucide-react";
 import { uiText as t } from "./ui-language";
 import type { MeetingSource } from "./council-meetings";
-import { Body, short, stamp, type MeetingProps } from "./council-parts";
+import { Body, stamp, type MeetingProps } from "./council-parts";
 
 export function ReceiptList({
   meeting: m,
@@ -13,8 +14,9 @@ export function ReceiptList({
   plan: () => void;
   source: (ref: MeetingSource) => void;
 }) {
+  const [copied, notify] = useState<{key:string; ok:boolean}>();
   const states = {
-    pending: t("待批准", "Pending approval"),
+    pending: t("待送达", "Pending delivery"),
     delivered: t("已送达", "Delivered"),
     received: t("已接收", "Received"),
     running: t("执行中", "In progress"),
@@ -30,7 +32,7 @@ export function ReceiptList({
             </small>
             <button className="primary" disabled={disabled} onClick={plan}>
               <CalendarPlus />
-              {t("Todos 草稿", "Todos draft")}
+              {t("预览 Todos 变更", "Preview Todos changes")}
             </button>
           </>
         )
@@ -45,11 +47,11 @@ export function ReceiptList({
               <div>{action.text}</div>
               <button
                 className="text-button"
-                disabled={!!warning || disabled}
+                disabled={!!warning || disabled || (!ref.roomId && status === "pending")}
                 title={[m.id, ref.group, ref.roomId, ref.action].join(" · ")}
                 onClick={() => source(ref)}
               >
-                V{ref.version} · {short(ref.roomId)} · {ref.task} · {ref.action}
+                {ref.roomId ? t(`打开 ${name} 房间 ${ref.task}`, `Open ${name} Room ${ref.task}`) : t(`打开 ${name} 收件箱`, `Open ${name} inbox`)}
                 <ArrowUpRight />
               </button>
               {warning ? (
@@ -68,14 +70,23 @@ export function ReceiptList({
               </span>
               {at && <small>{stamp(at)}</small>}
               {error && !warning && status === "pending" && (
-                <button
+                <><button
                   className="compact"
                   disabled={disabled}
                   onClick={() => act({ op: "retry_action", group: ref.group, action: action.id })}
                 >
                   <RotateCw />
-                  {t("重试", "Retry")}
+                  {t("重试投递", "Retry delivery")}
                 </button>
+                <button type="button" className="compact" disabled={disabled} onClick={async () => {
+                  const key = ref.group + "/" + action.id;
+                  const message = t("请先检查行动是否已收到，避免重复执行。", "Check for prior delivery before acting.");
+                  try {
+                    await navigator.clipboard.writeText([message, name + " · " + ref.meeting + " V" + ref.version + " · " + ref.action, action.text].join("\n"));
+                    notify({key,ok:true});
+                  } catch { notify({key,ok:false}); }
+                }}><Copy />{t("复制指令","Copy instruction")}</button>
+                {copied?.key === ref.group + "/" + action.id && <small role="status">{copied.ok ? t("已复制","Copied") : t("复制失败","Copy failed")}</small>}</>
               )}
             </div>
           </div>

@@ -22,7 +22,7 @@ const project=(id,host=false)=>{
 const inboxes={B:{room:{id:"r2",lead:"writer",state:"open",deliverables:[{title:"x",order:0,status:"pending",due:"2027-01-12"}],
   tasks:[{title:"PRIVATE"}]}},C:{room:{id:"r3",state:"paused"}}};
 
-test("Council exchange needs both permissions; a receipt is not a reverse send route",()=>{
+test("Council exchange needs scope but not a bridge; a receipt is not a reverse send route",()=>{
   const groups=[project("A",true),project("B"),project("C")];
   const grants=()=>meetingGrants(topology(groups,()=>""),inboxes,()=>true);
   const access=grants();
@@ -39,7 +39,8 @@ test("Council exchange needs both permissions; a receipt is not a reverse send r
   assert.ok(!permittedPacket(access,"A",{...msg,pair:{...pair,roomId:"r1"}}));
   assert.ok(!permittedPacket(meetingGrants(topology(groups,()=>""),{},()=>true),"A",msg));
   groups[0].external.targets=[];
-  assert.ok(!permittedPacket(grants(),"A",msg));
+  assert.ok(permittedPacket(grants(),"A",msg));
+  assert.deepEqual(topology(groups,()=>"").routes.get("A"),[]);
   groups[0].external.targets=["B"];
   groups[0].council.scope.ids=[];
   assert.ok(!permittedPacket(grants(),"A",msg));
@@ -77,3 +78,69 @@ test("Personal scheduling is idempotent and cannot retarget a different meeting,
   assert.equal(resolveAction(source,meeting),undefined);
   assert.throws(()=>scheduleAction(snapshot,line,"2027-01-04","13:00-14:00","revoked"));
 });
+
+test("all scope requires appointed liaisons even with a room lead, without granting ordinary sends",()=>{
+  const groups=["A","B","C","D"].map(id=>project(id));
+  for(const g of groups){g.external.name=""; g.tags=["Writing team"];}
+  groups[0].council={scope:{mode:"all",ids:[]}};
+  groups[3].members.push({key:JSON.stringify(["remote","D-lead"]),role:"Lead"});
+  const boxes={A:{},B:{},C:{room:{state:"closed",id:"old",lead:"C-liaison"}},D:{room:{state:"open",id:"current",lead:"D-lead"}}};
+  const eligible=()=>meetingGrants(topology(groups,()=>"work"),boxes,()=>true);
+  for (const group of groups) {
+    const saved=group.external.liaison;
+    for (const bad of ["", "removed"]) {
+      group.external.liaison=bad;
+      assert.equal(eligible().has(group.id),false);
+      if (group===groups[0]) assert.equal(eligible().size,0);
+    }
+    group.external.liaison=saved;
+  }
+  const net=topology(groups,()=>"work");
+  assert.equal(net.coordinator.id,"A");
+  assert.equal(net.routes.size,0);
+  const access=meetingGrants(net,boxes,id=>id!=="C");
+  const links=access.get("A").links;
+  assert.deepEqual(links.map(l=>[l.target,l.roomId,l.liaison,l.online]),[
+    ["B","","B-liaison",true],["C","","C-liaison",false],["D","current","D-liaison",true]]);
+  assert.equal(links[0].name,"Writing team");
+  assert.equal(links[0].hostContact,"A-liaison");
+  const {online,due,evidence,unresolved,...pair}=links[0];
+  const msg={from:"A",to:"B",kind:"invite",pair};
+  assert.equal(permittedPacket(access,"A",msg),true);
+  assert.equal(permittedPacket(access,"A",{...msg,to:"C"}),false);
+  for(const invalid of [{...boxes,B:undefined},{...boxes,B:{readFailed:true}}])
+    assert.equal(permittedPacket(meetingGrants(net,invalid,()=>true),"A",msg),false);
+  assert.equal(permittedPacket(meetingGrants(net,boxes,()=>false),"A",msg),false);
+  groups[0].council.scope={mode:"groups",ids:["D"]};
+  assert.equal(permittedPacket(meetingGrants(topology(groups,()=>"work"),boxes,()=>true),"A",msg),false);
+});
+
+test("a scope repair grants only the requested group, preserving ordinary routes", () => {
+  const { addMeetingContact } = module.exports;
+  const [host, b, c, d] = [project("A",true), project("B"), project("C"), project("D")];
+  const groups = [host,b,c,d];
+  const space = g => g.id === "B" ? "one" : "two";
+  for (const scope of [{mode:"groups", ids:["B"]}, {mode:"spaces",ids:["one"]}, {mode:"trusted",ids:[]}]) {
+    host.council.scope=scope;
+    b.council.trusted=true;
+    const changed=addMeetingContact(groups,host.id,"C",space);
+    const net=topology(groups.map(g=>g.id===changed.id?changed:g),space);
+    assert.deepEqual([...net.projects.keys()],["B","C"]);
+    assert.deepEqual(net.routes.get("A").map(g=>g.id),["B","C"]);
+    assert.equal(host.council.scope,scope);
+    assert.equal(addMeetingContact(groups,"X","C",space),undefined);
+    assert.equal(addMeetingContact(groups,"A","A",space),undefined);
+  }
+});
+
+test("meeting steps separate actual submissions, receipts and unsent actions", () => {
+  const { meetingProgress } = module.exports;
+  const projects = Object.fromEntries(["submitted","incomplete","offline","revoked","declined","absent"].map(status=>[status,{status}]));
+  const m={projects,state:"collecting",deliveries:[]};
+  assert.deepEqual(meetingProgress(m),{step:2,submitted:1,total:6,delivered:0,actions:0});
+  assert.equal(meetingProgress({...m,state:"returned",version:2}).step,2);
+  assert.equal(meetingProgress({...m,state:"decision"}).step,3);
+  const actions = [{status:"pending",error:"deliveryUnconfirmed"},{status:"verified"},{status:"delivered"}];
+  assert.deepEqual(meetingProgress({...m,state:"accepted",deliveries:actions}),{step:4,submitted:1,total:6,delivered:2,actions:3});
+});
+

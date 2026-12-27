@@ -74,8 +74,12 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
       });
       setTiedInboxes(current => {
         const next = { ...current };
-        for (const result of inboxes) {
-          if (result.status !== "fulfilled") continue;
+        for (const [index, result] of inboxes.entries()) {
+          if (result.status !== "fulfilled") {
+            const id = requested[index].id;
+            if (current[id]) next[id] = { ...current[id], readFailed: true };
+            continue;
+          }
           const [id, page] = result.value;
           next[id] = page.readFailed ? { ...page, room: current[id]?.room } : page;
         }

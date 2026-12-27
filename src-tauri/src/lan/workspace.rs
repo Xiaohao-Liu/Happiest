@@ -156,7 +156,7 @@ impl CouncilSettings {
     fn valid(&self, group: &str) -> bool {
         if let Some(scope) = &self.scope {
             if scope.ids.len() > 256 || !match scope.mode.as_str() {
-                "trusted" => scope.ids.is_empty(),
+                "all" | "trusted" => scope.ids.is_empty(),
                 "spaces" => scope.ids.iter().all(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)),
                 "groups" => scope.ids.iter().all(|id| id != group && uuid::Uuid::parse_str(id).is_ok()),
                 _ => false,
@@ -702,7 +702,10 @@ mod tied_sync_tests {
         let shared: SharedSpaces = serde_json::from_value(raw.clone()).unwrap();
         assert!(shared.valid());
         assert_eq!(serde_json::to_value(shared).unwrap()["ties"][0]["council"]["scope"], scope);
-        for invalid in [json!({"scope":{"mode":"all","ids":[]}}),
+        raw["ties"][0]["council"] = json!({"scope":{"mode":"all","ids":[]}});
+        let all: SharedSpaces = serde_json::from_value(raw.clone()).unwrap();
+        assert!(all.valid());
+        for invalid in [json!({"scope":{"mode":"all","ids":["work"]}}),
                         json!({"scope":{"mode":"trusted","ids":["work"]}}),
                         json!({"scope":{"mode":"groups","ids":["bad"]}}),
                         json!({"share":{"text":"private\nnotes","updatedAt":3,"grant":"x"}}),

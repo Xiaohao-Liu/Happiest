@@ -1,7 +1,9 @@
+import { meetingRound } from "./rooms-data";
 import { useCouncil, type CouncilOptions } from "./council-meeting-view";
 import { Workflow, Send, ListChecks, DoorOpen } from "lucide-react";
 import { RoomCardView } from "./tied-room-cards";
-import { pendingCards, type RoomCall } from "./tied-room";
+import { type RoomCall } from "./tied-room";
+import { roomDecisionCards } from "./room-decisions";
 import { Board } from "./workflow";
 import { checks, useAutopilot } from "./autopilot";
 import { Acceptance, Outbox } from "./dispatch";
@@ -24,6 +26,7 @@ import { relative, StateLabel, useTiedBoardClock } from "./tied-board";
 import type { TodosController } from "./todos-controller";
 import { getUiLanguage, uiText as t } from "./ui-language";
 import { RoomsView, roomsCount, useRoomsState } from "./overview-rooms";
+import { useRoomsRequest } from "./rooms-entry";
 
 
 export { overviewId };
@@ -44,7 +47,7 @@ type Options = OverviewSource & Pick<CouncilOptions, "endpointOf"> & {
   controls: Controls;
   resources: Resources; active: boolean; focus?: () => void; refresh: Refresh;
   visible: boolean; rail: boolean; compact: boolean; native: boolean;
-  todo: TodosController; open: (key: string) => void; group: (id: string, tab?: "inbox") => void;
+  todo: TodosController; open: (key: string) => void; group: (id: string, tab?: "inbox" | "external") => void;
   settings: () => void; back: () => void; room?: RoomCall;
   /** Shows a group's room beside the terminal in the workspace. */
   openRoom?: (id: string, roomId?: string) => void;
@@ -135,6 +138,7 @@ export function useOverview(options: Options) {
   const [expanded, setExpanded] = useState<string>();
   const [showSearch, setShowSearch] = useState(false);
   const rooms = useRoomsState();
+  useRoomsRequest(() => { setProjectId(""); setExpanded(undefined); setView("rooms"); rooms[1](ui => ({ ...ui, mode: "org" })); });
   // Keep drafts across Space switches, but never transfer one to another writer.
   const composer = useMemo<Composer>(() => ({ text: "" }), [options.todo.settings.writer]);
   const now = useTiedBoardClock(options.visible);
@@ -169,8 +173,9 @@ export function useOverview(options: Options) {
   const working = visible.filter(m => m.running);
   const tasks = projects.flatMap(g => g.todo.map(card => ({ g, card })));
   const completed = projects.flatMap(g => g.done.map(card => ({ g, card }))).sort((a, b) => b.card.last - a.card.last);
+  const deciding: Decision[] = council.decisions.filter(d => matches(d.name, d.label, d.text));
   const decisions: Decision[] = [
-    ...council.decisions.filter(d => matches(d.name, d.label, d.text)),
+    ...deciding,
     ...projects.filter(g => g.pending).map(g => ({ key: g.id, project: g, groupId: g.id, token: decisionTokens(g, options), label: t("Tied 收件箱", "Tied inbox"), name: g.name,
       text: t(g.pending + " 条请求待审批", g.pending + " requests to review"), click: () => group(g.id, "inbox") })),
     ...visible.filter(m => m.issue).map(m => ({ key: m.session.key, member: m, groupId: m.group?.id, token: decisionKey(m), label: m.issue,
@@ -179,19 +184,28 @@ export function useOverview(options: Options) {
     ...projects.flatMap(g => {
       const summary = options.inboxes[g.id]?.room;
       const name = (id: string) => g.members.find(m => m.session.id === id)?.role || id.slice(0, 14);
-      const cards = !summary || summary.state === "closed" ? [] : pendingCards(summary).map(card => ({ key: JSON.stringify(["room", g.id, summary.id, card.id]), groupId: g.id, token: "room:" + summary.id + ":" + card.id,
+      const { cards: shown, held } = roomDecisionCards(summary);
+      const cards: Decision[] = !summary ? [] : shown.map(card => ({ key: JSON.stringify(["room", g.id, summary.id, card.id]), groupId: g.id, token: "room:" + summary.id + ":" + card.id,
         label: t("Room 决策卡", "Room decision"), name: g.name + " · " + (card.source === "agent" ? name(card.createdBy) : card.source), text: card.title, click: () => room(g.id),
         inline: options.room && <RoomCardView key={summary.id + card.id} roomId={summary.id} group={g.id} card={card} call={options.room} name={name} /> }));
       const needs = (summary?.state === "closed" ? [] : summary?.needs ?? []).map(need => ({ key: "room-need:" + g.id + ":" + need.kind + ("member" in need ? need.member : ""), groupId: g.id,
         token: "room-need:" + g.id + ":" + need.kind + ("member" in need ? need.member : "") + ("at" in need ? need.at : ""), label: "Room", name: g.name, click: () => room(g.id),
         text: need.kind === "budget" ? t("预算用完，Room 已暂停", "Budget used up; the room is paused") : need.kind === "quiet" ? t("Room 已静止，看门狗已核验", "The room is quiet; the watchdog checked it")
           : need.kind === "stalled" ? name(need.member) + t(" 连续多轮没有进展", " made no progress for several turns") : name("member" in need ? need.member : "") + t(" 的唤醒结果待核实，请检查终端", ": check the terminal for the last wake") }));
+      // Cards the room holds back still count, so Needs me agrees with the "you" node and the Room capsule.
+      if (summary && held) cards.push({ key: "room-held:" + g.id, groupId: g.id, token: "room-held:" + summary.id + ":" + held, count: held,
+        label: t("Room 决策卡", "Room decision"), name: g.name, click: () => room(g.id),
+        text: t(`另有 ${held} 张决策卡，处理上面的之后下发`, `${held} more card${held === 1 ? "" : "s"} follow once these are settled`) });
+      deciding.push(...cards);
       return [...cards, ...needs];
     }),
   ];
   const mark = (item: Decision) => markOf(item, options, local);
   const hidden = decisions.filter(a => mark(a) === -2 || mark(a) > now);
   const attention = decisions.filter(a => !hidden.includes(a));
+  // Counted in items, so each room card and each meeting waiting for the user is 1 here as on the "you" node.
+  const items = (list: Decision[]) => list.reduce((count, item) => count + (item.count ?? 1), 0);
+  const waiting = items(attention), toDecide = items(attention.filter(a => deciding.includes(a)));
   const gates = projects.filter(p => {
     const flow = options.inboxes[p.id]?.coordination?.workflow;
     return flow?.steps[flow.index]?.gate;
@@ -199,7 +213,7 @@ export function useOverview(options: Options) {
   const alerts = pilots.filter(check => projects.some(p => p.id === check.id) && check.history[0] && check.history[0].status !== "ok");
   const views = [
     { key: "all", name: t("工作概览", "Overview"), icon: OverviewIcon, count: null },
-    { key: "attention", name: t("等我处理", "Needs me"), icon: Inbox, count: attention.length },
+    { key: "attention", name: t("等我处理", "Needs me"), icon: Inbox, count: waiting },
     { key: "rooms", name: "Rooms", icon: DoorOpen, count: roomsCount(options, now) },
     { key: "working", name: t("运行中", "Running"), icon: Activity, count: working.length },
     { key: "open", name: t("项目待做", "Open tasks"), icon: CircleDashed, count: tasks.length },
@@ -285,10 +299,10 @@ export function useOverview(options: Options) {
         {view === "outbox" && <Outbox members={visible} controls={controls} open={open} />}
         {view === "accept" && <Acceptance members={members} controls={controls} open={open} />}
         {view === "rooms" && <RoomsView source={options} now={now}
-          meeting={rows => council.start(rows.map(({id, roomId}) => ({id, roomId: roomId ?? ""})))} meetings={council.meetings} openMeeting={council.open} scope={scope} setScope={setScope} query={query} ui={rooms}
-          act={{ openRoom: options.openRoom, open, settings: id => group(id), needsMe: () => choose("attention") }} />}
+          meeting={rows => council.start(rows.map(row => ({id: row.id, roomId: meetingRound(row)})))} meetings={council.meetings} openMeeting={council.open} scope={scope} setScope={setScope} query={query} ui={rooms}
+          act={{ openRoom: options.openRoom, open, settings: group, needsMe: () => choose("attention") }} />}
         {overview && !!(visible.length || projects.length) && <>
-          <Metrics projects={projects} working={working.length} attention={attention.length} open={tasks.length}
+          <Metrics projects={projects} working={working.length} attention={waiting} open={tasks.length}
             dates={completed.map(({ card }) => card.last)} now={now} choose={choose} reveal={reveal} />
           <BriefPanel scope={activeScope?.id || ""} projects={projects} active={options.active} desktop={!todo.shared} searching={!!query}
             digest={digest} change={setDigest} plan={actions.plan} />
@@ -299,7 +313,7 @@ export function useOverview(options: Options) {
           {alerts.map(c => <button key={c.id} onClick={() => workflow(c.id)}>Autopilot · {projects.find(g => g.id === c.id)?.name} · {c.history[0].summary}</button>)}
         </section>}
         {(overview && !!attention.length || view === "attention") && <section className="ov-attention">
-          <h3><Inbox />{t("等我处理", "Needs me")}<small>{attention.length}</small></h3>
+          <h3><Inbox />{t("等我处理", "Needs me")}<small>{waiting}{toDecide > 0 && toDecide < waiting ? " · " + t(`待决定 ${toDecide} 项`, `${toDecide} to decide`) : ""}</small></h3>
           {attention.slice(0, overview ? 3 : undefined).map(a => <div key={a.key}><div className="ov-alert">
             <button onClick={a.click}><CircleAlert /><span><strong>{a.text}</strong><small>{a.name} · {a.label}</small></span><ArrowUpRight /></button>
             <PlanButton plan={actions.plan} title={a.name} text={a.text} />
@@ -308,7 +322,7 @@ export function useOverview(options: Options) {
           {controls.error && <p role="alert">{controls.error}</p>}
           {view === "attention" && !!hidden.length && <details><summary>{t("稍后与归档", "Snoozed and archived")} · {hidden.length}</summary>
             {hidden.map(a => <DecisionActions key={a.key} item={a} until={mark(a)} controls={controls} now={now} restore />)}</details>}
-          {overview && attention.length > 3 && <button className="text-button" onClick={() => choose("attention")}>{t("查看全部", "Show all")} {attention.length}</button>}
+          {overview && attention.length > 3 && <button className="text-button" onClick={() => choose("attention")}>{t("查看全部", "Show all")} {waiting}</button>}
           {!attention.length && <p>{t("当前没有待处理事项。", "Nothing needs your input.")}</p>}
         </section>}
         {overview && !!projects.length && <section>

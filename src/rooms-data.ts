@@ -1,6 +1,7 @@
 import { splitKey, topology } from "./council";
 import { nodeStatus, type NodeStatus } from "./tied-room-chart";
-import { pendingCards, type RoomDelivery, type RoomHistory, type RoomSummary } from "./tied-room";
+import { type RoomDelivery, type RoomHistory, type RoomSummary } from "./tied-room";
+import { roomDecisions } from "./room-decisions";
 import type { TiedInbox } from "./tied-exchange";
 import type { Agent } from "./agents";
 import type { OverviewSource } from "./overview-data";
@@ -16,7 +17,7 @@ export type RoomRow = {
   liaison?: string; liaisonRole?: string; total?: number; done?: number; blocked?: number; blocker?: string; pending: number;
   next?: { title: string; due?: string }; syncedAt?: number; offline: boolean; stale: boolean; failed: boolean;
   monitor: "unknown" | "stale" | "ok"; latest?: string; members: OrgMember[]; routes?: [string, string][];
-  coordinator: boolean; expanded: boolean; historical: boolean; room?: RoomSummary;
+  noCoordinator?: boolean; hostNeedsLiaison?: boolean; inScope?: boolean; coordinator: boolean; expanded: boolean; historical: boolean; room?: RoomSummary;
 };
 export type OrgLink = { kind: "bridge" | "coordination"; from: string; to: string; fromMember?: string; toMember?: string };
 export type OrgModel = {
@@ -35,6 +36,9 @@ export function nextDelivery(items: RoomDelivery[]) {
   return first && { title: first.title, ...(first.due ? { due: first.due } : {}) };
 }
 
+// Closed rounds are read-only history. New invitations address the group.
+export const meetingRound = (row: RoomRow) => row.state === "open" || row.state === "paused" ? row.roomId ?? "" : "";
+
 export type ReadState = { syncedAt?: number; readFailed?: boolean };
 export function inboxReadState(previous: ReadState | undefined, page: TiedInbox | undefined, now: number): ReadState {
   return page ? { syncedAt: now } : { syncedAt: previous?.syncedAt, readFailed: true };
@@ -45,7 +49,7 @@ export function roomsData(source: OverviewSource, now: number, filter: RoomsFilt
   const sessions = new Map(source.sessions().map(s => [s.key, s]));
   const spaceNames = new Map(source.spaces.map(space => [space.id, space.name]));
   const spaceOf = (g: OverviewSource["ties"][number]) => source.assignments?.[g.members[0].key]?.space ?? sessions.get(g.members[0].key)?.space;
-  const net = topology(source.ties, spaceOf);
+  const net = topology(source.ties, spaceOf, group => ({title:sessions.get(group.members[0]?.key)?.title}));
   const state = filter.state;
   const terms = filter.search?.trim().toLowerCase().split(/\s+/) ?? [];
   const matches = (r: RoomRow, tags: string[]) =>
@@ -69,7 +73,7 @@ export function roomsData(source: OverviewSource, now: number, filter: RoomsFilt
     const stale = failed || offline || !syncedAt || now - syncedAt > 30;
     const board = inbox?.monitor?.enabled && inbox.board;
     const monitor = !board ? "unknown" : board.monitor?.lastError || now - board.updatedAt > 900 ? "stale" : "ok";
-    const peer = net.peers.get(id);
+    const peer = net.contacts.get(id);
     const ids = new Map(group.members.map(({key}) => [key, sessions.get(key)?.id ?? splitKey(key)[1]]));
     const routes = group.routes?.flatMap(({from,to}): [string,string][] => {
       const a = ids.get(from), b = ids.get(to);
@@ -96,13 +100,13 @@ export function roomsData(source: OverviewSource, now: number, filter: RoomsFilt
         space, spaceName: spaceNames.get(space) ?? space, machineId, machine: anchor?.machine ?? machineId,
         state: round?.state ?? (inbox && !failed ? "none" : "unknown"), goal: round?.goal ?? "",
         lead, leadRole: members.find(m => m.id === lead)?.role ?? lead ?? "",
-        liaison: peer && ids.get(peer.liaison), liaisonRole: peer?.role,
+        liaison: peer && ids.get(peer.liaison), liaisonRole: peer && (members.find(member => member.key === peer.liaison)?.role || peer.role),
         total: round?.taskCount ?? room?.tasks.length, done: round?.doneCount ?? (full ? tasks.filter(t => t.status === "done").length : undefined),
         blocked: round?.blockedCount ?? (full ? tasks.filter(t => t.status === "blocked").length : undefined),
         blocker: round?.blocker || tasks.find(t => t.status === "blocked")?.title,
-        pending: room && room.state !== "closed" ? pendingCards(room).length + (room.hiddenAsks ?? 0) : 0,
+        pending: roomDecisions(room),
         next: room && nextDelivery(room.deliverables ?? []), syncedAt, offline, stale, failed, monitor,
-        latest: room?.activity.at(-1)?.text, members, routes, coordinator: net.coordinator?.id === id, expanded: false, historical, room,
+        latest: room?.activity.at(-1)?.text, members, routes, noCoordinator: !net.coordinatorGroup, hostNeedsLiaison: !!net.coordinatorGroup && !net.coordinator, inScope: net.coordinatorGroup && net.projects.has(id), coordinator: net.coordinatorGroup?.id === id, expanded: false, historical, room,
       };
       if (matches(row, group.tags)) groups.push(row);
     }

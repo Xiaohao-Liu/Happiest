@@ -72,7 +72,7 @@ import { saveCouncilGroup } from "./council";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { tiedEndpoint, useTiedRooms } from "./tied-room-host";
-import { RoomButton, RoomPanels, useRoomPanel } from "./tied-room-panel";
+import { RoomButton, RoomPanels, requestRooms, roomName, useRoomPanel } from "./tied-room-panel";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
 import { createAgentSession, SessionRotation, type SessionTie } from "./session-rotation";
 import { SessionAgentChoices } from "./session-agent-choices";
@@ -2320,6 +2320,12 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const canDockInspector = !nativeChrome && !androidClient && wideLayout && (!mobileClient || mobileLayout === "hd");
   const docked = Boolean(inspector && (nativeChrome || (inspectedSession && inspectorDocked && canDockInspector)));
   const roomLookup = { sessions, keyOf: sessionKey, titleOf };
+  const councilInfo = (g: TiedGroup) => {
+    const entry = spaces.assignments[g.members[0]?.key];
+    const machine = profiles.find(p => endpointId(p) === entry?.session.machineId);
+    return { title: entry?.session.title, spaceName: displaySpaces.find(s => s.id === entry?.space)?.name, machine: machine && machineName(machine) };
+  };
+  const saveCouncil = (g: TiedGroup) => storeTiedSettings(g, true);
   const roomPanel = useRoomPanel(ties, tiedInboxes, roomLookup, openSidebarActivity, JSON.stringify([spaces.active, highlightedKey]));
   const currentTie = currentSession ? tiedByKey.get(sessionKey(currentSession)) : undefined;
   const roomTie = roomPanel.visible(onOverview ? undefined : highlightedKey, onOverview || (!overleafMode && !webPreview && !docked));
@@ -2713,7 +2719,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
     updateSpaces((current) => ({
       ...current,
-      ties: saveCouncilGroup(current.ties ?? [], group, g => current.assignments[g.members[0]?.key]?.space),
+      ties: saveCouncilGroup(current.ties ?? [], group, g => current.assignments[g.members[0]?.key]?.space, councilInfo),
       assignments: placeSessions(current, group.members.flatMap(({ key }) =>
         sessions.find((session) => sessionKey(session) === key) ?? []),
         sessionSpace(current, currentGroup.members[0]!.key)),
@@ -3290,6 +3296,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
   const [searchingSessions, setSearchingSessions] = useState(false);
   const commandMachine = currentSession?.machine ?? profiles.find(p => workspaceMachine && endpointId(p) === endpointId(workspaceMachine));
+  const openRooms = () => { focusSpace(overviewId); requestRooms(); };
   const desktop = useDesktop<WorkspaceSession>({
     native: nativeChrome, appearance, current: currentSession, sessions, machines: profiles, busy,
     spaces: [overviewSpace(), ...displaySpaces], space: focusSpace, machine: showMachineDetails, title: titleOf,
@@ -3297,7 +3304,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     create: !onOverview && readyMachines.length && spaces.active !== archiveSpace ? () => openSessionForm() : undefined,
     rotate: currentSession ? rotateAction(currentSession) : undefined, edit: editSession, files: inspectSession, end: confirmEndSession,
     canFocus: !mobileClient && (hasTerminal || onOverview) && !overleafMode, split: layoutSupported && !overleafMode ? toggleTerminalLayout : undefined,
-    settings: () => setSettingsTab("general"),
+    settings: () => setSettingsTab("general"), rooms: openRooms, groupRooms: ties.map(tie => ({ title: roomName(tie), open: () => showRoom(tie.id, false) })),
     forward: commandMachine && !commandMachine.local && !commandMachine.syncMac ? () => showMachineDetails(commandMachine, "forwarding") : undefined,
     web: nativeChrome && commandMachine ? url => openSessionWeb(url, commandMachine, highlightedKey) : undefined,
     output: (owner, output) => void run(async () => {
@@ -3395,7 +3402,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const s = sessions.find(s => sessionKey(s) === key && !archivedKey(spaces, key));
     return s && { ...s, paired: !!s.machine.syncMac, idle: !busy && !tiedBusy && !s.exited && !s.needsConnection && s.activitySource === "cli" && s.activity === "idle" };
   });
-  const overview = useOverview({ endpointOf, controls: { reviewing: review.messages, stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
+  const overview = useOverview({ saveCouncil, endpointOf, controls: { reviewing: review.messages, stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
     save: async (g, payload) => { if (!await editTiedMemory(g, "coordinate", payload)) throw Error(uiText("未保存，请检查连接或刷新后重试。", "Not saved. Check the connection or refresh.")); } }, visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue, roomReads, assignments: spaces.assignments,
     sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s), directory: groupingDirectory(sessionKey(s),s.cwd), createdAt: s.createdAt, completionToken: s.completionToken, machineId: s.machineId, paired: !!s.machine.syncMac,
       space: sessionSpace(spaces, sessionKey(s)), machine: machineName(s.machine), agent: s.agent, waitingReason: s.waitingReason,
@@ -3417,11 +3424,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     newSession={canCreate ? () => openSessionForm() : undefined}
     temporary={canOpenShell ? () => openSessionForm("temporary") : undefined}
     fleet={profiles.length && !busy ? openFleet : undefined}
-    refresh={busy ? undefined : () => void run(refresh)} settings={() => setSettingsTab("general")} />;
+    refresh={busy ? undefined : () => void run(refresh)} settings={() => setSettingsTab("general")} rooms={openRooms} />;
   return (
     <main ref={spaceSwipePanel} style={{ ...dimensions, ...overleafWorkspace.dimensions }} data-space-color={previewSpaceColor} className={"app" + (desktop.focused ? " focus-mode" : "") + (railMode ? " sidebar-rail" : sidebarHidden ? " sidebar-hidden" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (overleafMode ? " with-overleaf" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
       {desktop.overlay}
-      {overview.councilPanel}{!mobileClient && !onOverview && <TodosIsland meeting={overview.openCouncilSource} todo={todos} leftRegion={withRightPanel ? workspacePanel : undefined} />}
+      {overview.councilPanel}{!mobileClient && !onOverview && <TodosIsland meeting={overview.openCouncilSource} todo={todos} leftRegion={withRightPanel ? workspacePanel : undefined} header={workspacePanel} />}
       {searchingSessions && <SessionSearch sessions={sessions} keyOf={sessionKey} titleOf={titleOf} contextOf={activityContext}
         summaryOf={(session) => [session.instruction, tiedInboxes[tiedByKey.get(sessionKey(session))?.id ?? ""]?.board?.members.find(({ id }) => id === session.id)?.doing]}
         close={() => setSearchingSessions(false)} select={(session) => { revealTiedMember(session); void run(() => selectSession(session)); }}
@@ -3863,7 +3870,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                   <ChevronDown className="tied-fold-chevron" aria-hidden="true" />
                                 </>}
                                 </button>
-                                {!folded && (activeTie || tiedInboxes[tied.id]?.room) && <RoomButton room={tiedInboxes[tied.id]?.room} active={roomTie?.id === tied.id} toggle={() => showRoom(tied.id)} />}
+                                {!folded && <RoomButton room={tiedInboxes[tied.id]?.room} active={roomTie?.id === tied.id} toggle={() => showRoom(tied.id)} />}
                                 {(!activeTie || folded) && summaryProps && <TiedMonitorSummary {...summaryProps} />}
                               </div>}
                               {summaryProps && mainline && <div className="tied-mainline-track" aria-hidden={!activeTie || folded || undefined} inert={!activeTie || folded || undefined}>
@@ -3930,7 +3937,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                     <SessionActions title={title} cwd={session.cwd} agent={session.agent} agentSessionId={session.agentSessionId} pinned={block.tied?.pinned ?? pinKeys.has(key)} tied={Boolean(block.tied)} disabled={busy} onPin={() => togglePin(session)}
                                       muted={agentCompletions.isMuted(key)} onMute={() => agentCompletions.toggleMute(key)} onUnread={() => agentCompletions.flag(key, "manual")}
                                       onEnd={() => confirmEndSession(session)} onArchive={() => archiveSession(session)} onMove={() => startMove(session)}
-                                      onEdit={() => editSession(session)} onRotate={rotateAction(session)} />
+                                      onEdit={() => editSession(session)} onRotate={rotateAction(session)} onRoom={tied ? () => showRoom(tied.id, false) : undefined} />
                                     {tied && tiedSessions[index] && <TiedMemberStrip board={board} session={tiedSessions[index]} monitor={monitorEnabled}
                                       now={tiedClock} hidden={!activeTie || folded} openMember={() => openBoardMember(tied, session.id)} />}
                                   </div>
@@ -4371,7 +4378,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
 
       {editedTie && tiedAnchor && (
-        <TiedSettings key={editedTie.id} group={editedTie} councilOptions={{ groups: ties, spaces: displaySpaces, space: tiedAnchor.space }}
+        <TiedSettings key={editedTie.id} group={editedTie} councilOptions={{ saveCouncil, groups: ties, spaces: displaySpaces, space: tiedAnchor.space, info: councilInfo }}
           agents={listings[tiedAnchor.session.machineId]?.agents} initialTab={tiedSettingsTab} inbox={tiedInboxes[editedTie.id]} pending={requestsFor(editedTie)} busy={tiedBusy} error={tiedError}
           peers={ties.flatMap((group) => group.id !== editedTie.id ? bridgePeer(group) ?? [] : [])}
           groupNames={ties.filter(({ id }) => id !== editedTie.id).flatMap(({ external }) => external?.name.toLowerCase() || [])}

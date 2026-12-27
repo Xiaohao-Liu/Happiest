@@ -384,7 +384,7 @@ export function DecisionCard({
                 )}
               </div>
               <small>
-                {a.task} · {a.id}
+                {a.task || t("组收件箱决议", "Group inbox decision")} · {a.id}
               </small>
             </div>
           ))

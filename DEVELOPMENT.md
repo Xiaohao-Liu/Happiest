@@ -660,3 +660,30 @@ macOS ARM64、Python 3.12.1，隔离 HOME 与 TMUX_TMPDIR，在 PTY 中实测 ex
 On macOS ARM64, Room and the file browser now use the same FilePreviewPanel. `audit-ui-interactions.mjs --artifacts --toolbar --round` passes 72 checks; the old Room UI fails the four toolbar checks. This exercises the real frontend with a seeded transport, including cancellation, failures, single-flight clicks, busy Esc, refresh and relay context. Native paired testing uses isolated HOME/TMUX_TMPDIR and an installed Room helper; it downloads a 25,231,367-byte synthetic file over bounded frames while the preview path refuses that size. Origin and registration failures are tested for both paths. Stream-size validation has a failing isolated mutation and passing production tests. No user terminal received input.
 
 Android ARM64 compilation validates the content-URI save and FileProvider external-open implementations. The APK contains FsPlugin, FileOpenPlugin and the provider resource. The initial mobile error-conversion compilation failure was corrected before both final builds. System chooser, external applications and provider behavior still require real-device acceptance; headless tests simulate those acknowledgements. Logs and screenshots: `dist-mobile/reviews/room-artifacts-0.4.14/verification/` and `toolbar-final/`. No new coding-agent CLI options were introduced.
+
+### 0.4.18 负责人会议与组级行动
+
+2026-12-27，macOS 27.3.1 arm64，Python 3.12.1，Tied helper 23、Council 修订 2、Room 修订 6。`python3 scripts/test-council-pty.py` 在临时 HOME 和独立 PTY 中执行安装后的 `exchange.approval.py --as MEMBER --json council`。实测通过邀请、确认代表、提交意见、补问、提案、三条行动与回执，Agent 自行裁决被拒绝。Todos v2 预览、版本化写入、拒绝过期修改、合并与来源核对通过。同一 PTY 脚本还用新建的三组临时目录测试两个重名项目。CLI 拒绝模糊名称，按 `team --json` 给出的组 ID 成功邀请空闲组与已结束上一轮的组，两组首位成员均能确认代表并提交意见。没有增加命令行选项。
+
+配对预览测试 `paired_room_preview_checks_registration_and_origin` 需要把 HOME 与 TMUX_TMPDIR 设为同一个新建的 `/tmp/happiest-room-files.XXXXXX` 目录。旧测试固定替换修订 3，在修订 6 上无法生成旧版。改为校验并替换首行版本号后，在独立测试进程中确认修订 2 拒绝预览，读取升级后才允许查看已登记文件。错误组、错误轮次、未登记文件和符号链接仍被拒绝。
+
+`python3 scripts/test-council.py` 隔离每组的 HOME。测试故意让两个未设置公开资料的组同名，分别保留无轮次和已结束轮次。按名称邀请被拒绝，按组 ID 邀请可完成决策和行动回执。收件前后比较任务文件，保留空白来源字段，再开启新轮次，检验此前草稿仍可追溯。普通跨组发送、越权代答和迟到授权仍被拒绝。`node --test scripts/council-relay.test.mjs` 调用实际 Mac 中转函数，用临时目录里的 Python helper 代替网络运输，覆盖自动收发人变化、冷启动和收窄范围时机器离线后重连。修复前未读到收件箱会误撤权，修复后只将身份匹配的旧授权保留为离线，不能用临时推断的首位成员替换原收发人。
+
+`scripts/test-council-ui.mjs` 的第 16 至 20 张截图覆盖多选空闲组、组织架构中的会议、发起会议、邀请预览和最近一轮已结束的组。会议 IPC 使用固定数据，实际授权与任务文件检查由隔离测试负责。截图和回归日志在 `dist-mobile/reviews/council-reach-0418/`。
+
+### 负责人会议仅使用已指定的对接人
+
+2026-12-27，macOS 27.3.1 arm64，Python 3.12.1，Tied helper 24、Council 修订 3、Room 修订 6。此前 0.4.18 测得的首位成员代收规则到此为止。应用版本留给统一集成。
+
+- `python3 scripts/test-council-pty.py` 在临时 HOME 的独立 PTY 运行已安装的 `exchange.approval.py --as MEMBER --json council`。验证无公开名的空闲组与上一轮已结束的组均可按 ID 受邀，对接人确认代表后提交意见。移除其中一组对接人后，按该组 ID 或重名组名调用 `council start` 均被拒绝，另一个组不会误收。移除协调组对接人后发起会议也被拒绝，三次错误均包含「该组没有对接人」。未增加 CLI 选项。
+- `node --test scripts/council-meetings.test.mjs scripts/council-relay.test.mjs scripts/rooms-data.test.mjs` 检查缺失、失效、撤销对接人及离线重连。真实中转连接隔离 Python helper，核对会议授权和普通发送路由分离。`python3 scripts/test-council.py` 覆盖修订 2 旧授权、同步早于脚本升级、阻止迟到行动和提交意见、保留已送达行动。旧版红灯包括无对接人仍可选、协调组仍可发起、旧授权仍收下迟到行动。升级测试另外复现了首次同步先于读取时旧脚本被调用。
+- `scripts/test-council-ui.mjs` 通过真实组件操作 Rooms、组织架构、会议弹窗和 Tied 设置。校验禁选原因、跳转后焦点、留空公开名保存以及协调组缺少对接人时的按钮状态。会议 IPC 使用固定数据，手机和 HD 使用无头浏览器布局。验收目录为 `dist-mobile/reviews/council-liaison-t3/`。
+
+### 负责人会议的发起、反馈与回查
+
+2026-12-27，macOS 27.3.1 arm64、Node 23.11、Python 3.12.1。沿用现有会议 RPC 与 CLI 参数。本轮 UI 在后台的 Chromium 中运行，桌面、手机与 HD 均用隔离数据。入口与布局截图见 `dist-mobile/reviews/council-launcher-t5/`。
+
+- `node scripts/test-council-ui.mjs` 使用真实 React 组件、受控会议数据和隔离的 Todos 工具。覆盖未选组发起、补设对接人、加入范围、保留草稿、批量检查、单条重试和只复制、组行动去向。旧入口只能数到 0 个步骤，预期为 5 个。手机短列表、长列表和横竖屏来回切换都测量底栏矩形。短列表曾把操作贴在最后一条卡片下，现保持在屏幕下沿。
+- `node scripts/test-space-workspaces.mjs` 从实际工作台的 Rooms 入口指定协调组，再为未开任务的组选择对接人。直接检查隔离工作区的持久化结果、自动勾选和没有发送邀请。`node scripts/test-overview-rooms.mjs` 另测组织架构、同名、离线、筛选、中文和英文及 50 组数据。
+- `node scripts/test-tied-room-ui.mjs` 在真实面板中验证同号任务跨组、跨轮次均不跳转，匹配后只定位一次。未接入接收逻辑时测试超时。接入后从面板顶部跳转，曾经能选中任务但标题仍在决策卡下方。回归直接测量标题与面板滚动区位置，测试脚本不代替产品滚到目标。
+- `node --test scripts/council-meetings.test.mjs` 检查三种限定范围修复、普通发送授权和步骤计数。`node scripts/test-idle-performance.mjs` 检查静置时的持续动画和布局开销。会议 UI 使用现有轮询，跳转只在本窗口处理一次。

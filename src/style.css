@@ -1718,6 +1718,9 @@ button.tied-group-meta {
   color: var(--space-text, var(--accent));
 }
 .tied-group-meta:has(.tied-group-tags) .tied-group-machine { max-width: 50%; }
+/* The group's name keeps a readable minimum beside the Monitor icon and the Room capsule. */
+.tied-group-footer .tied-group-meta .tied-group-machine { flex: 0 4 auto; min-width: min(2em, 30%); }
+.tied-group-footer .tied-group-meta .tied-group-tags { flex: 0 1 auto; min-width: min(5em, 45%); }
 .tied-connector { grid-column: 1; grid-row: 3; position: relative; display: grid; place-items: center; color: var(--accent); }
 .tied-session-block[data-folded] .tied-connector { display: none; }
 .tied-branches {
@@ -2196,7 +2199,8 @@ button.tied-mainline-button:hover, button.tied-mainline-button[aria-expanded="tr
   background: var(--surface-hover);
 }
 .tied-member-action { flex: 1; }
-.tied-monitor-time { flex: 0 1 auto; min-width: 0; margin-inline-start: auto; color: var(--muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tied-monitor-time { flex: none; display: inline-grid; place-items: center; margin-inline-start: auto; color: var(--muted); }
+.tied-monitor-time svg { width: 11px; height: 11px; }
 .tied-monitor-time[data-error] { color: var(--session-unavailable); }
 .tied-group-meta:has(.tied-monitor-time) .tied-fold-chevron { margin-inline-start: 0; flex: none; }
 @media (max-width: 720px) {

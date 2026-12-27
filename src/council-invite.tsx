@@ -1,9 +1,12 @@
+import type { OverviewSource } from "./overview-data";
+import { participationIssue, idleMeetingText } from "./overview-rooms-text";
+import { useCouncilSetup } from "./council-setup";
 import { useState } from "react";
 import { LockKeyhole, Eye, Send, UsersRound } from "lucide-react";
 import { SelectField } from "./select-field";
 import { uiText as t } from "./ui-language";
 import { meetingRisks, type MeetingInput } from "./council-meetings";
-import type { OrgModel, RoomRow } from "./rooms-data";
+import { meetingRound, type OrgModel, type RoomRow } from "./rooms-data";
 import { Body, Limits, RiskCheck, RoundId, Scope, stamp, type MeetingProps, type Selection } from "./council-parts";
 
 function localTime() {
@@ -11,16 +14,11 @@ function localTime() {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 function permitted(model: OrgModel, row: RoomRow) {
-  return (
-    !!row.roomId &&
-    (row.state === "open" || row.state === "paused") &&
-    ["bridge", "coordination"].every((kind) =>
-      model.links.some((l) => l.to === row.id && l.from === model.coordinator?.id && l.kind === kind)
-    )
-  );
+  return !!row.liaison && !row.historical && row.state !== "unknown" &&
+    model.links.some(l => l.to === row.id && l.from === model.coordinator?.id && l.kind === "coordination");
 }
-type ComposeProps = { model: OrgModel; selected: Selection[]; create: (input: MeetingInput) => void; back: () => void; busy: boolean };
-export function Compose({ model, selected, create, back, busy }: ComposeProps) {
+type ComposeProps = { source: OverviewSource; appoint:(id:string)=>void; model: OrgModel; selected: Selection[]; create: (input: MeetingInput) => void; back: () => void; busy: boolean };
+export function Compose({ source, model, selected, create, back, busy, appoint }: ComposeProps) {
   const [topic, setTopic] = useState("");
   const [hours, setHours] = useState("20");
   const [deadline, setDeadline] = useState(localTime);
@@ -28,8 +26,12 @@ export function Compose({ model, selected, create, back, busy }: ComposeProps) {
   const [budget, setBudget] = useState("24");
   const [rows, pick] = useState(selected);
   const available = model.rows.filter((row) => !row.coordinator);
+  // A round tag is shown only to tell apart invitees with the same name.
+  const twins = new Set(available.map(row => row.name).filter((name, index, names) => names.indexOf(name) !== index));
+  const setup = useCouncilSetup(source, model, appoint, row =>
+    pick(list => list.length >= 12 || list.some(r => r.id === row.id) ? list : [...list, {id:row.id,roomId:meetingRound(row)}]));
   const invalid = rows.filter(
-    (item) => !available.some((row) => row.id === item.id && row.roomId === item.roomId && permitted(model, row))
+    (item) => !available.some((row) => row.id === item.id && meetingRound(row) === item.roomId && permitted(model, row))
   );
   const until = new Date(deadline).getTime() / 1000;
   const online = rows.filter((r) => available.some((a) => a.id === r.id && !a.offline && !a.failed)).length;
@@ -63,6 +65,7 @@ export function Compose({ model, selected, create, back, busy }: ComposeProps) {
         </>
       }
     >
+      {setup.dialog}
       <label>
         {t("决策问题与约束", "Question and constraints")}
         <textarea
@@ -102,36 +105,31 @@ export function Compose({ model, selected, create, back, busy }: ComposeProps) {
           {t("受邀组", "Invitees")}
           <small>{rows.length} / 12</small>
         </h3>
-        <div className="cm-list">
-          {available.map((row) => {
-            const checked = rows.some((r) => r.id === row.id && r.roomId === row.roomId);
-            return (
-              <label className="cm-row cm-check" key={row.key}>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={!checked && (!permitted(model, row) || rows.length >= 12)}
-                  onChange={(e) =>
-                    pick([...rows.filter((r) => r.id !== row.id), ...(e.target.checked ? [{ id: row.id, roomId: row.roomId! }] : [])])
-                  }
-                />
-                <span className="cm-grow">
-                  {row.name}{" "}
-                  <small>
-                    {row.spaceName} · {row.machine} <RoundId id={row.roomId} />
-                  </small>
-                </span>
-                <small>
-                  {!permitted(model, row)
-                    ? t("检查范围、桥接与房间", "Check scope, bridge and room")
-                    : row.offline || row.failed
-                    ? t("离线", "Offline")
-                    : row.leadRole || row.liaisonRole}
-                </small>
-              </label>
-            );
-          })}
-        </div>
+        {[false,true].map(blocked => {
+          const items = available.filter(row => !!participationIssue(row) === blocked);
+          if (!items.length) return null;
+          return <div className="cm-list cm-invitees" key={String(blocked)}>
+            <small>{blocked ? t("待设置或暂不可用", "Needs setup or unavailable") : t("可参会","Available")} · {items.length}</small>
+            {items.map(row => {
+              const checked = rows.some(r => r.id === row.id && r.roomId === meetingRound(row));
+              const issue = participationIssue(row);
+              return <div className="cm-row cm-invitee" data-offline={row.offline || undefined} key={row.key}>
+                <label className="cm-check cm-grow">
+                  <input type="checkbox" aria-label={row.name} checked={checked}
+                    disabled={!checked && (blocked || rows.length >= 12)}
+                    onChange={e => pick([...rows.filter(r => r.id !== row.id), ...(e.target.checked ? [{ id: row.id, roomId: meetingRound(row) }] : [])])} />
+                  <span className="cm-grow">
+                    <b>{row.name}</b> <small>{row.spaceName} · {row.machine} {meetingRound(row) && twins.has(row.name) && <RoundId id={row.roomId} />}</small>
+                    <small className="cm-idle-note">{issue ? (issue.setup ? issue.text.split(" · ")[0] : issue.text)
+                      : meetingRound(row) ? t("对接人 ", "Liaison ") + row.liaisonRole : idleMeetingText(row.liaisonRole || "—")}</small>
+                  </span>
+                </label>
+                {issue?.setup && <button type="button" className="text-button cm-fix" onClick={()=>setup.repair(row,true)}>
+                  {issue.kind === "scope" ? t("加入范围","Include") : t("一键去设置","Set up")}</button>}
+              </div>;
+            })}
+          </div>;
+        })}
       </section>
       {!!invalid.length && (
         <div role="alert" className="cm-note warn">
@@ -143,8 +141,8 @@ export function Compose({ model, selected, create, back, busy }: ComposeProps) {
       )}
       <p>
         {t(
-          "仅能邀请协调范围内已开通定向桥接的房间。每组每次联系计一次，离线组不会收到邀请。",
-          "Invitations require scope and a directed bridge. Each contact costs one per group. Offline groups are skipped."
+          "可邀请范围内已设置对接人的组，无需开启任务。每组每次联系计一次，离线组会跳过。",
+          "Groups in scope with a liaison can join without opening tasks. Each contact counts once per group. Offline groups are skipped."
         )}
       </p>
       {(+budget < online || +budget > 500 || !(until > Date.now() / 1000)) && (
@@ -160,7 +158,7 @@ export function InvitePreview({ meeting: m, model, act, disabled }: MeetingProps
   const online = projects.filter(([, p]) => p.online).length;
   const changed = projects.some(
     ([, p]) =>
-      p.changed || p.status === "revoked" || !model.rows.some((r) => r.id === p.group && r.roomId === p.roomId && permitted(model, r))
+      p.changed || p.status === "revoked" || !model.rows.some((r) => r.id === p.group && meetingRound(r) === p.roomId && permitted(model, r) && (!p.online || (!r.failed && !r.offline)))
   );
   return (
     <Body
@@ -208,13 +206,14 @@ export function InvitePreview({ meeting: m, model, act, disabled }: MeetingProps
           {projects.map(([name, p]) => {
             const row = model.rows.find((r) => r.id === p.group);
             const role = (id?: string) => row?.members.find((a) => a.id === id)?.role || id || "—";
-            const granted = row && permitted(model, row) && row.roomId === p.roomId && p.status !== "revoked";
-            const access = p.changed ? t("需复核", "Recheck") : granted ? t("已授权", "Authorized") : t("未授权", "No access");
+            const granted = row && permitted(model, row) && meetingRound(row) === p.roomId && p.status !== "revoked";
+            const access = p.needsLiaison ? t("需要设置对接人", "Liaison required") : p.changed ? t("需复核", "Recheck") : granted ? t("已授权", "Authorized") : t("未授权", "No access");
             const offline = p.status === "offline" || (p.status !== "revoked" && !p.online);
             return (
               <div className="cm-row" key={name} data-offline={offline}>
                 <div className="cm-grow">
                   <b>{name}</b> <Scope project={p} model={model} />
+                  {!p.roomId && p.status !== "revoked" && <small className="cm-idle-note">{idleMeetingText(role(p.liaison))}</small>}
                   <p>
                     {t("建议代表", "Proposed")} · {role(p.lead || p.liaison)}　{t("对接人", "Liaison")} · {role(p.liaison)}
                   </p>

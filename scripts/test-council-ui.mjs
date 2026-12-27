@@ -209,9 +209,11 @@ try {
   await boot();
   await click("#need");
   await visible(".cm-total");
+  assert.equal(await read("document.querySelectorAll('.cm-steps > *').length"),5);
+  assert.equal(await read("document.querySelector('.cm-steps [aria-current=step]')?.dataset.step"),"3");
   await snap("02-decision-zh-dark");
   assert.match(await heading(), /40 h[^]*26 h[^]*10 h[^]*30 \/ 30 h/);
-  await click(".cm-top nav button:first-child");
+  await click('.cm-steps button[data-step="2"]');
   await visible(".cm-limits");
   for (const word of ["缺席", "离线", "已拒绝", "已提交"]) assert.ok((await heading()).includes(word));
   await snap("03-discussion-zh-dark");
@@ -245,6 +247,10 @@ try {
   await primary();
   await visible(".cm-badges");
   await snap("05-receipts-zh-dark");
+  await read("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copyOnly=text}}})");
+  await clickText(".cm-badges button", "复制指令");
+  await wait("window.copyOnly?.includes('完成方法章节')", "copied one instruction");
+  assert.equal(await read("calls.filter(c=>c.op==='retry_action').length"),0);
   await clickText(".cm-badges button", "重试");
   assert.deepEqual(await read("calls.filter(c=>c.op==='retry_action').map(c=>[c.action,c.group])"), [
     ["a1", await read("record.projects.FusionA.group")],
@@ -290,7 +296,7 @@ try {
   await click(".cm-top .icon-button:last-child");
   await read("control.source(" + JSON.stringify(ref) + ")");
   await visible(".cm-badges");
-  await clickText(".cm-row .text-button", "a2");
+  await clickText(".cm-row .text-button", "打开 FusionA 房间 T-3");
   assert.deepEqual(await read("link"), [ref.group, ref.roomId]);
   for (const [layout, language, theme, w, h, shot] of [
     ["desktop", "en", "light", 1120, 980, "08-decision-en-light"],
@@ -301,6 +307,8 @@ try {
     await boot(layout, language, theme, w, h);
     await click("#need");
     await visible(".cm-total");
+    // S-02: rounds read like the Rooms list (#21aa), never as 8-character hashes.
+    assert.doesNotMatch(await read("document.querySelector('dialog[open]').innerText"), /\b[0-9a-f]{8}\b/, "no 8-character round hash in " + shot);
     await snap(shot);
   }
   await boot("phone", "zh", "dark", 390, 844);
@@ -368,6 +376,240 @@ try {
   await click(".cm-top [role=alert] button");
   await wait("document.querySelector('.cm-foot .primary').textContent.includes('V2')", "new decision after date change");
   assert.equal(await read("calls.filter(c=>c.op==='accept').length"), 0);
+  await boot("desktop","zh","light",1550,1050);
+  await read("mountOverview(true)");
+  await visible(".ov-alert > button");
+  await click('[data-view="rooms"]');
+  await visible(".rooms-row-main");
+  await click('[aria-label="选择 FusionA"]');
+  await click('[aria-label="选择 KBL"]');
+  assert.equal(await read("document.querySelector('[aria-label=\"选择 Archive\"]').disabled"),true);
+  assert.match(await read("document.querySelector('.rooms-list').innerText"),/设置对接人后可参会/);
+  assert.equal(await read("document.querySelectorAll('.rooms-row input:checked').length"),2);
+  assert.match(await read("document.querySelector('.rooms-list').innerText"),/空闲 · 未开任务/);
+  await sleep(150);
+  await shoot("16-idle-selected", width, height);
+  await clickText(".rooms-mode button","组织架构");
+  await visible(".org-group[data-selected] .org-seat");
+  await sleep(350);
+  assert.equal(await read("document.querySelectorAll('.org-group[data-selected]').length"),2);
+  assert.ok(await read("[...document.querySelectorAll('.org-group[data-selected]')].some(e=>e.innerText.includes('KBL')&&e.innerText.includes('空闲')&&!!e.querySelector('.org-seat'))"));
+  await shoot("17-idle-chart",width,height);
+  await clickText(".rooms-selection button","发起负责人会议");
+  await visible(".cm-body textarea");
+  assert.equal(await read("document.querySelectorAll('.cm-body input:checked').length"),2);
+  await setInput(".cm-body textarea","下周写作和实验各留多少时间？");
+  assert.equal(await disabled(), false);
+  await snap("18-idle-compose");
+  await primary();
+  await visible(".cm-topic");
+  assert.equal(await disabled(), false);
+  assert.equal(await read("record.projects.KBL.roomId"),"");
+  await snap("19-idle-preview");
+  await clickText(".cm-foot button","取消邀请");
+  await visible(".cm-open");
+  await click(".cm-top .icon-button:last-child");
+  await clickText(".rooms-mode button","列表");
+  await clickText(".rooms-selection button","清空");
+  await clickText(".rooms-chips button","已结束");
+  await visible('[aria-label="选择 Review"]');
+  await click('[aria-label="选择 Review"]');
+  await clickText(".rooms-selection button","发起负责人会议");
+  await visible(".cm-body textarea");
+  await setInput(".cm-body textarea","如何复核？");
+  assert.equal(await disabled(),false);
+  await primary();
+  await visible(".cm-topic");
+  assert.equal(await disabled(),false);
+  assert.equal(await read("record.projects.Review.roomId"),"");
+  await snap("20-closed-preview");
+
+  async function contactView(phone=false, noHost=false) {
+    await boot(phone?"phone":"desktop","zh",phone?"light":"dark",phone?412:1420,phone?890:940);
+    await read("mountOverview(true,"+noHost+")");
+    await visible('[data-view="rooms"]');
+    await click('[data-view="rooms"]');
+    await visible(".rooms-row .rooms-appoint");
+    await sleep(150);
+  }
+  const focused = "document.activeElement?.matches('.tied-liaison .select-trigger')";
+  await contactView();
+  await click(".rooms-row .rooms-appoint");
+  await wait(focused,"direct focus on the group's liaison control");
+  await shoot("21-project-settings",width,height);
+  await click(".tied-liaison .select-trigger");
+  await visible(".tied-liaison .select-menu:popover-open li");
+  await clickText(".tied-liaison .select-menu li","Alpha");
+  await click(".tied-settings-footer button[type=submit]");
+  await wait("!!window.savedContact","save a liaison without a public name");
+  assert.equal(await read("savedContact.external.name"),"");
+  assert.equal(await read("savedContact.external.liaison===savedContact.members[0].key"),true);
+  await wait("!document.querySelector('[aria-label=\"选择 Archive\"]').disabled","newly appointed group selectable");
+  await wait("document.querySelector('[aria-label=\"选择 Archive\"]').checked","saved from list selects the group");
+  assert.match(await read("document.querySelector('.rooms-launch').textContent"),/（1）/);
+  await contactView(false,true);
+  await visible(".rooms-coordinator .rooms-appoint");
+  assert.equal(await read("document.querySelectorAll('.rooms-row input:enabled').length"),0);
+  await shoot("22-coordinator-missing",width,height);
+  await click(".rooms-coordinator .rooms-appoint");
+  await wait(focused,"coordinator liaison focused");
+  await visible(".council-appoint");
+  await shoot("23-coordinator-settings",width,height);
+  await click(".council-appoint");
+  assert.ok(await read(focused));
+  await contactView(false,true);
+  await click('[aria-label="负责人会议"]');
+  await visible(".cm-top .warn button");
+  assert.equal(await disabled(),true);
+  await shoot("28-coordinator-blocked",width,height);
+  await click(".cm-top .warn button");
+  await wait(focused,"meeting dialog opens coordinator liaison settings");
+  await contactView(true);
+  await read("document.querySelector('.rooms-row .rooms-appoint').scrollIntoView({block:'center'})");
+  await sleep(180);
+  await shoot("27-phone-list",width,height);
+  await clickText(".rooms-mode button","组织架构");
+  await visible(".org-outline-info .rooms-appoint");
+  await wait(`(() => {
+    const button = document.querySelector('.org-outline-info .rooms-appoint');
+    button.scrollIntoView({block:'center',behavior:'instant'});
+    const r = button.getBoundingClientRect();
+    return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === button;
+  })()`,"phone outline setup action reachable");
+  await sleep(180);
+  const point = await read(`(() => {
+    const r = document.querySelector('.org-outline-info .rooms-appoint').getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+  })()`);
+  assert.ok(point.y > 0 && point.y < height, JSON.stringify(point));
+  // Capture the scrolled viewport. A document clip at (0, 0) can move the
+  // mobile viewport back to its origin before the pointer reaches its target.
+  await writeFile(join(artifacts,"24-phone-contact.png"), Buffer.from(
+    (await cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
+  assert.ok(await read(`document.elementFromPoint(${point.x},${point.y}).matches('.org-outline-info .rooms-appoint')`));
+  for (const type of ["mousePressed","mouseReleased"])
+    await cdp("Input.dispatchMouseEvent",{...point,type,button:"left",clickCount:1});
+  await wait(focused,"phone liaison focused");
+  await shoot("25-phone-settings",width,height);
+  await contactView();
+  await clickText(".rooms-mode button","组织架构");
+  await visible(".org-group .rooms-appoint");
+  await click(".org-group .rooms-appoint");
+  await wait(focused,"graph liaison focused");
+  await click(".tied-settings-footer button[type=button]");
+  await clickText(".rooms-mode button","列表");
+  await clickText(".rooms-meeting button","打开会议");
+  await wait("document.querySelector('.cm-top')?.innerText.includes('需要设置对接人')","legacy invitation warning");
+  await shoot("26-legacy-review",width,height);
+  const entry = async (mode, layout="desktop",language="zh",theme="light") => {
+    await boot(layout,language,theme,layout==="phone"?390:1440,layout==="phone"?844:1030);
+    await read("mountOverview(true,false,"+JSON.stringify(mode)+")");
+    await visible('[data-view="rooms"]');
+    await click('[data-view="rooms"]');
+    await visible(".rooms-launch");
+    await sleep(130);
+  };
+  const viewport = async name => {
+    await sleep(100);
+    await writeFile(join(artifacts,name+".png"), Buffer.from(
+      (await cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
+  };
+  await entry("none");
+  await visible(".rooms-guide");
+  await viewport("29-guide");
+  await click(".rooms-guide button");
+  await click(".cm-setup .select-trigger");
+  await clickText(".cm-setup .select-options li","Council");
+  await click(".dialog-actions .primary");
+  await wait("!document.querySelector('.rooms-guide') && !!document.querySelector('.rooms-host-start')","coordinator selected");
+  await click(".rooms-host-start");
+  await visible(".cm-body textarea");
+  assert.equal(await read("document.querySelectorAll('.cm-invitees input:checked').length"),0);
+  await entry("few","desktop","zh","dark");
+  assert.match(await read("document.querySelector('.rooms-list').innerText"),/未开 Room · 已设对接人 Research，可直接参加负责人会议/);
+  // S-06: the idle card names its liaison once.
+  assert.equal(await read("[...document.querySelectorAll('.rooms-row')].filter(e=>e.innerText.includes('已设对接人 Research')).map(e=>e.querySelector('.rooms-meta').innerText.includes('对接人')).join()"), "false");
+  await viewport("30-launcher");
+  await click(".rooms-bar .rooms-launch");
+  await visible(".cm-body textarea");
+  await setInput(".cm-body textarea","下一轮论文如何安排？");
+  assert.match(await heading(),/未在协调范围/);
+  assert.match(await heading(),/Mac 6 离线 · 缓存 .*将跳过/);
+  assert.match(await heading(),/未开 Room · 由对接人 Research/);
+  // S-02: invitees with distinct names need no round tag.
+  assert.equal(await read("document.querySelectorAll('.cm-invitees .cm-round').length"), 0);
+  await snap("31-invite-issues");
+  await clickText(".cm-invitee button","一键去设置");
+  await visible(".cm-setup .cm-pick-contact");
+  await click(".cm-setup .select-trigger");
+  await clickText(".cm-setup .select-options li","Alpha");
+  await wait("document.querySelector('.cm-invitee [aria-label=Archive]').checked","repaired contact selected");
+  await clickText(".cm-invitee button","加入范围");
+  await visible(".cm-setup");
+  await click("dialog:has(.cm-setup) .dialog-actions .primary");
+  await wait("document.querySelector('.cm-invitee [aria-label=Relay]').checked","scope repaired");
+  assert.equal(await read("document.querySelector('.cm-body textarea').value"),"下一轮论文如何安排？");
+  assert.equal(await read("document.querySelectorAll('.cm-invitees input:checked').length"),2);
+  await snap("32-repaired");
+  await entry("few");
+  await click(".rooms-check");
+  await visible(".cm-contact-item");
+  // S-05: the liaison picker looks like a field and the footer is set off from the list, clear of the dialog's edge.
+  assert.equal(await read(`(()=>{const d=document.querySelector('dialog:has(.cm-setup)'),f=d.querySelector('.cm-setup-footer'),b=f.querySelector('button').getBoundingClientRect(),
+    tr=getComputedStyle(d.querySelector('.cm-pick-contact .select-trigger'));return [d.getBoundingClientRect().bottom-b.bottom>=8,getComputedStyle(f).borderTopWidth!=='0px',tr.borderTopColor!==getComputedStyle(d).backgroundColor,getComputedStyle(f.querySelector('button')).borderTopStyle!=='none'].join()})()`), "true,true,true,true");
+  await viewport("33-batch");
+  await click("dialog:has(.cm-setup) .dialog-actions button");
+  await clickText(".rooms-actions button","协调设置");
+  await visible(".cm-group-setup");
+  assert.match(await read("document.querySelector('.cm-group-setup').innerText"),/FusionA · Papers · Mac 1/);
+  await viewport("34-scope-settings");
+  await clickText(".cm-group-setup button","去设置");
+  await click(".cm-group-setup .cm-pick-contact .select-trigger");
+  await clickText(".cm-group-setup .select-options li","Alpha");
+  await wait("window.savedContact?.tags[0]==='Archive'","batch update peer");
+  await entry("few","phone");
+  const dockVisible = "(()=>{const e=document.querySelector('.rooms-dock');if(!e)return false;const r=e.getBoundingClientRect();return r.bottom<=innerHeight+1&&r.top>=innerHeight-115&&e.scrollWidth<=e.clientWidth+1})()";
+  await wait(dockVisible,"phone default dock");
+  await viewport("35-phone-default");
+  await clickText(".rooms-chips button","已结束");
+  await wait(dockVisible, "short phone list keeps the dock near the bottom");
+  await viewport("42-phone-short-list");
+  await clickText(".rooms-chips button","当前");
+  await cdp("Emulation.setDeviceMetricsOverride", {width:844,height:390,deviceScaleFactor:1,mobile:true});
+  await sleep(120);
+  await wait(dockVisible, "phone in landscape retains the dock");
+  await viewport("43-phone-landscape");
+  await cdp("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await wait(dockVisible, "phone back in portrait");
+  await click('[aria-label="选择 FusionA"]');
+  await clickText(".rooms-mode button","组织架构");
+  await visible(".org-outline-info .rooms-appoint");
+  await read("document.querySelector('.org-outline-info .rooms-appoint').scrollIntoView({block:'center',behavior:'instant'})");
+  await wait(dockVisible,"phone dock retained after selection");
+  await viewport("36-phone-selected");
+  await click(".rooms-dock .rooms-launch");
+  await visible(".cm-body textarea");
+  assert.equal(await read("document.querySelectorAll('.cm-invitees input:checked').length"),1);
+  await snap("37-phone-invite");
+  await entry("few","desktop","en","light");
+  await viewport("38-launcher-en");
+  await click(".rooms-launch");
+  await visible(".cm-body textarea");
+  await snap("39-invite-en");
+  await entry("few");
+  await read("withReceipts()");
+  await clickText(".rooms-meeting button","打开会议");
+  await visible(".cm-badges");
+  assert.match(await heading(),/打开 KBL 收件箱/);
+  await snap("40-destinations");
+  await clickText(".cm-row button","打开 KBL 收件箱");
+  await visible(".cm-group-receipt");
+  assert.match(await read("document.querySelector('.cm-group-receipt').innerText"),/导出指标对照表/);
+  assert.equal(await read("window.link"),undefined);
+  await viewport("41-group-inbox");
+  // S-03: a decision without a room is a group inbox decision.
+  assert.doesNotMatch(await read("document.body.innerText"), /(^|[^各])组行动/);
+  console.log("PASS: coordinator, launcher, batch checks, scope and liaison changes keep draft and auto-select, sticky phone controls and group receipt.");
   assert.deepEqual(errors, []);
   console.log(
     "PASS: review/cancel, invitations, participant states, allocation limits, edits, old versions, receipts, targeted retry, real Todos merge and trace, reject, desktop/phone/HD."

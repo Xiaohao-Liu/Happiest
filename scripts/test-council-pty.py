@@ -36,7 +36,7 @@ def command(name, executable, *args, allowed=True):
     if result:
         reply = json.loads(result)
         assert reply["ok"] == allowed
-        return reply.get("result")
+        return reply.get("result") if allowed else reply["error"]
 
 
 def cli(name, who, op, data=None, allowed=True):
@@ -96,5 +96,49 @@ try:
     command("A",tool,"merge","--base",base,"--original",str(original),str(new),"--json")
     assert command("A",tool,"show","--json")["content"]["items"][0]["source"]["meeting"]==case.m["id"]
     print("PASS: Todos v2 preview, conditional save, stale write refused, merge and meeting reference")
+finally:
+    case.doCleanups()
+
+# Two contacts with the same display name, no public bridge addresses and no
+# active rounds. Use a new set of temporary homes so no old grant can help.
+case = runpy.run_path(str(scripts / "test-council.py"))["Council"]()
+case.setUp()
+try:
+    case.idle()
+    case.ui("cancel")
+    team = command("A",case.folder("A")/"exchange.approval.py","--as",case.groups["A"][2],"--json","team")
+    assert team["bridges"] == []
+    ids = [entry["group"] for entry in team["council"]]
+    assert set(ids) == {case.groups[name][1] for name in "BC"}
+    request = dict(topic="Next review", hours=12, deadline=4000000000)
+    cli("A",2,"start",dict(request,groups=["Writing team"]),allowed=False)
+    case.m = cli("A",2,"start",dict(request,groups=ids))
+    assert set(case.m["projects"]) == {"Writing team · "+group for group in ids}
+    case.ui()
+    case.ui("invite",reviewed=True)
+    for packet in case.sync_groups():
+        case.deliver(packet)
+    for name in "BC":
+        cli(name,2,"represent")
+        cli(name,2,"submit",dict(case.statement(name),evidence=[]))
+    for packet in case.sync_groups():
+        case.deliver(packet)
+    assert all(p["status"]=="submitted" for p in cli("A",2,"show")["projects"].values())
+    assert not (case.folder("B")/"room/room.json").exists()
+    print("PASS: ambiguous name refused, team IDs invite idle and closed groups, appointed contacts represent and submit")
+    # Exercise start in the installed CLI as well as the app. A missing
+    # liaison must not silently redirect to the other group of the same name.
+    config = case.configs["A"]
+    missing = case.groups["B"][1]
+    config["councilMissing"] = {missing: "Writing team"}
+    config["councilAccess"]["links"] = [case.links["C"]]
+    config["council"] = [row for row in config["council"] if row["group"] != missing]
+    case.app("A", "bridge_sync", config)
+    for token in (missing, "Writing team"):
+        assert "该组没有对接人" in str(cli("A",2,"start",dict(request,groups=[token]),allowed=False))
+    config["councilLiaison"] = None
+    case.app("A", "bridge_sync", config)
+    assert "该组没有对接人" in str(cli("A",2,"start",dict(request,groups=[case.groups["C"][1]]),allowed=False))
+    print("PASS: missing target by ID or ambiguous name and missing coordinator liaison refused by council start")
 finally:
     case.doCleanups()

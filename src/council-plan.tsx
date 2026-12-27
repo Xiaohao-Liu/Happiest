@@ -310,7 +310,7 @@ export function Schedule({
                   {row.source && (
                     <small>
                       {" "}
-                      · {short(row.source.meeting)} V{row.source.version} · {short(row.source.group)} / {short(row.source.roomId)}
+                      · {short(row.source.meeting)} V{row.source.version} · {short(row.source.group)}{row.source.roomId && " / " + short(row.source.roomId)}
                     </small>
                   )}
                 </summary>

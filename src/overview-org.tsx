@@ -3,22 +3,24 @@ import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, M
 import { AgentLogo } from "./agent-logo";
 import type { MeetingRow, Participation } from "./council-meetings";
 import { orgLayout, orgUser, type OrgLayout, type OrgMeeting, type OrgNode, type OrgReply } from "./overview-org-chart";
-import { memberState, monitorText, progressText, roomState, roundLabel, syncText, type Where } from "./overview-rooms-text";
+import { participationIssue, memberState, monitorText, progressText, roomState, roundLabel, syncText, type Where } from "./overview-rooms-text";
 import { usePanZoom } from "./pan-zoom";
 import type { OrgMember, OrgModel, RoomRow } from "./rooms-data";
+import { decisionTally, decisionText, type DecisionTally } from "./room-decisions";
 import { uiText as t } from "./ui-language";
 
 /** What the chart can do. Navigation always goes by the row's stable ids, never by its name. */
 export type OrgActions = {
-  room: (row: RoomRow) => void; member: (row: RoomRow, member: OrgMember) => void; settings: (row: RoomRow) => void; you: () => void;
+  room: (row: RoomRow) => void; member: (row: RoomRow, member: OrgMember) => void; settings: (row: RoomRow, tab?: "external") => void; you: () => void;
   /** Opens a lead meeting by its id. */
   meeting?: (id: string) => void;
 };
 /** A live lead meeting as the chart shows it. `groups` are the invited groups with a card here (same group and round). */
 export type MeetingView = OrgMeeting & { title: string; phase: MeetingRow["state"]; total: number; counts: [OrgReply, number][] };
 /** Where a group card stands in a meeting: its reply and confirmed representative role. */
-export type Seat = { meeting: string; title: string; state: OrgReply; role?: string };
-export type Council = { meetings: MeetingView[]; seats: Record<string, Seat> };
+export type Seat = { meeting: string; title: string; state: OrgReply; needsLiaison?: boolean; role?: string };
+/** `need` is the tally behind the Needs-me chip; without it the "you" node counts the rooms on the chart. */
+export type Council = { meetings: MeetingView[]; seats: Record<string, Seat>; need?: DecisionTally };
 type Props = {
   model: OrgModel; now: number; where: Map<string, Where>; expanded: (row: RoomRow) => boolean; toggle: (row: RoomRow) => void;
   selected: Set<string>; select: (row: RoomRow) => void; selectable: (row: RoomRow) => boolean; act: OrgActions; council: Council;
@@ -37,6 +39,12 @@ const phaseName: Record<string, [string, string]> = {
   returned: ["退回补充", "Returned"],
 };
 export const phaseText = (phase: string) => t(...(phaseName[phase] ?? ["进行中", "Live"]));
+/** What waits for the user, counted as room-decisions.ts does everywhere: each room card (held-back ones included) and
+ * each lead meeting at the invitation preview or the decision card is one item. */
+export function needsYou(model: OrgModel, council: Council) {
+  const need = council.need ?? decisionTally([{ pending: model.pending }], council.meetings);
+  return { ...need, text: decisionText(need, t) };
+}
 const replyOf: Record<Participation["status"], OrgReply> = {
   preview: "preview", invited: "invited", represented: "joined", incomplete: "joined", submitted: "submitted",
   declined: "declined", offline: "offline", absent: "absent", revoked: "revoked",
@@ -57,7 +65,7 @@ export function councilView(meetings: readonly MeetingRow[], model: OrgModel): C
       const row = rows.find(item => item.id === project.group && (!project.roomId || item.roomId === project.roomId));
       if (!row || groups.some(item => item.id === row.id)) continue;
       groups.push({ id: row.id, state });
-      seats[row.key] ??= { meeting: meeting.id, title: meeting.topic, state, role: project.role };
+      seats[row.key] ??= { meeting: meeting.id, title: meeting.topic, state, needsLiaison:project.needsLiaison, role: project.role };
     }
     return { id: meeting.id, title: meeting.topic, phase: meeting.state, total: Object.keys(meeting.projects ?? {}).length, groups,
       counts: (Object.keys(replyName) as OrgReply[]).filter(state => counts.has(state)).map(state => [state, counts.get(state)!]) };
@@ -75,6 +83,7 @@ export function meetingLines(view: MeetingView): [string, string] {
 export const Items = ({ items }: { items: unknown[] }) => <>{items.filter(Boolean).map((item, i) =>
   <Fragment key={i}>{i > 0 && " · "}<span className="org-item">{String(item)}</span></Fragment>)}</>;
 /** Only a confirmed representative counts; the lead is not the representative until the group says so. */
+export const seatLabel = (seat:Seat) => seat.needsLiaison ? t("需要设置对接人","Liaison required") : t(...replyName[seat.state]);
 const represents = (seat: Seat | undefined, member: OrgMember) => !!seat?.role && seat.role === member.role && (seat.state === "joined" || seat.state === "submitted");
 
 /** Everything a card shows, as plain values. The scene re-renders only when this changes, so hovering, panning and
@@ -86,7 +95,7 @@ function display(model: OrgModel, layout: OrgLayout, props: Props): Card[] {
   const scope = model.links.filter(link => link.kind === "coordination").length;
   return layout.nodes.map(node => {
     const row = node.key ? rows.get(node.key) : undefined;
-    if (node.kind === "user") return { id: node.id, kind: node.kind, pending: model.pending };
+    if (node.kind === "user") { const need = needsYou(model, props.council); return { id: node.id, kind: node.kind, pending: need.total, text: need.text }; }
     if (node.kind === "meeting") {
       const view = props.council.meetings.find(item => "meeting:" + item.id === node.id);
       return { id: node.id, kind: node.kind, meeting: view?.id, title: view?.title ?? "", phase: view?.phase, phaseText: phaseText(view?.phase ?? ""),
@@ -100,10 +109,10 @@ function display(model: OrgModel, layout: OrgLayout, props: Props): Card[] {
         liaison: member.id === row.liaison, rep: represents(props.council.seats[row.key], member), offline: row.offline };
     }
     const where = props.where.get(row.key), seat = props.council.seats[row.key];
-    return { id: node.id, kind: node.kind, key: row.key, name: row.name, where: where?.text, seat: seat && { state: seat.state, title: seat.title, text: t(...replyName[seat.state]) }, ambiguous: where?.ambiguous, round: roundLabel(row),
+    return { id: node.id, kind: node.kind, key: row.key, name: row.name, where: where?.text, seat: seat && { state: seat.state, title: seat.title, text: seatLabel(seat) }, ambiguous: where?.ambiguous, round: roundLabel(row),
       state: roomState(row), lead: row.leadRole, liaison: row.liaisonRole, progress: progressText(row), blocked: row.blocked ?? 0,
       pending: row.pending, monitor: monitorText(row), full: syncText(row, props.now), stale: row.stale, offline: row.offline, failed: row.failed,
-      expanded: node.expanded, members: row.members.length, selected: props.selected.has(row.key), selectable: props.selectable(row), scope };
+      expanded: node.expanded, members: row.members.length, selected: props.selected.has(row.key), selectable: props.selectable(row), issue:participationIssue(row), scope };
   });
 }
 
@@ -115,7 +124,7 @@ function GroupCard({ node, card }: { node: OrgNode; card: Card }) {
     data-offline={card.offline || undefined} data-selected={card.selected || undefined} data-meeting={card.seat?.state}>
     <header>
       {!coordinator && <input type="checkbox" data-act="select" data-key={card.key} checked={card.selected} disabled={!card.selectable} readOnly
-        aria-label={t("选择 ", "Select ") + card.name} title={card.selectable ? undefined : t("只有在线且进行中或暂停的房间可以选择", "Only online open or paused rooms can be selected")} />}
+        aria-label={t("选择 ", "Select ") + card.name} title={card.issue?.text} />}
       <button type="button" className="org-group-name" data-act="room" data-key={card.key} title={t("打开房间", "Open room")}>{card.name}</button>
       {coordinator ? <em className="org-badge">{t("全局协调组", "Coordinator")}</em>
         : card.offline || card.failed ? <span className="org-state" data-tone="warn">{card.offline ? t("机器离线", "Offline") : t("读取失败", "Read failed")}</span>
@@ -126,8 +135,10 @@ function GroupCard({ node, card }: { node: OrgNode; card: Card }) {
       <span>{[card.where, card.round].filter(Boolean).join(" · ")}</span>
       {card.seat && <span className="org-seat" data-state={card.seat.state} title={t("负责人会议：", "Lead meeting: ") + card.seat.title}>
         {t("会议 · ", "Meeting · ")}{card.seat.text}</span>}</p>
-    <p className="org-people">{coordinator ? <>{t("可联系 ", "Reaches ")}<b>{card.scope}</b>{t(" 个项目组", " groups")}{card.liaison && <> · {t("对接人 ", "Liaison ")}<b>{card.liaison}</b></>}</>
-      : <>{t("负责 ", "Lead ")}<b>{card.lead || "—"}</b>{card.liaison && <> · {t("对接 ", "Liaison ")}<b>{card.liaison}</b></>}</>}</p>
+    {card.issue?.setup ? <button type="button" className="rooms-appoint" data-act="liaison" data-key={card.key}>{card.issue.text}</button>
+      : card.issue ? <p className="org-people" title={card.issue.text}>{card.issue.text}</p>
+      : <p className="org-people">{coordinator ? <>{t("可联系 ", "Reaches ")}<b>{card.scope}</b>{t(" 个项目组", " groups")}{card.liaison && <> · {t("对接人 ", "Liaison ")}<b>{card.liaison}</b></>}</>
+      : <>{t("负责 ", "Lead ")}<b>{card.lead || "—"}</b>{card.liaison && <> · {t("对接 ", "Liaison ")}<b>{card.liaison}</b></>}</>}</p>}
     <div className="org-stats">
       {(card.offline || card.failed) && (coordinator ? <span data-tone="warn">{card.offline ? t("机器离线", "Offline") : t("读取失败", "Read failed")}</span>
         : <span>{card.state.text}</span>)}
@@ -167,7 +178,7 @@ function Scene({ layout, cards, marker }: { layout: OrgLayout; cards: Card[]; ma
       if (node.kind === "user") return <button key={node.id} type="button" className="room-node room-user org-user" style={style} data-act="you"
         data-tip={node.id} data-pending={card.pending > 0 || undefined}>
         <span className="room-user-mark">{t("你 · 董事会", "You · Board")}</span>
-        <small>{card.pending ? t(`${card.pending} 项待决定`, `${card.pending} to decide`) : t("暂无待决定", "Nothing to decide")}</small>
+        <small>{card.text}</small>
       </button>;
       if (node.kind === "meeting") {
         const body = <>
@@ -210,7 +221,12 @@ function describe(id: string | undefined, model: OrgModel, layout: OrgLayout, no
     if (!node || !row) return nodeId === orgUser ? t("你", "You") : "";
     return node.kind === "member" ? row.name + " · " + (row.members.find(m => m.id === node.member)?.role ?? "") : row.name;
   };
-  if (id === orgUser) return t(`待我决策 ${model.pending} 项，包含暂未下发的卡片。点击查看。`, `${model.pending} decisions wait for you, including held-back cards. Click to review.`);
+  if (id === orgUser) {
+    const need = needsYou(model, council);
+    return need.total ? t(`待决定 ${need.text}：房间决策卡每张算 1 项（含暂未下发的），负责人会议每场待你发出邀请或决定算 1 项。点击查看「等我处理」。`,
+      `To decide: ${need.text}. Each room decision card counts 1 (held-back ones included), and so does each lead meeting waiting for you to send or decide. Click for Needs me.`)
+      : t("暂无待决定。点击查看「等我处理」。", "Nothing to decide. Click for Needs me.");
+  }
   const edge = layout.edges.find(item => item.id === id);
   if (edge) {
     const a = named(edge.from), b = named(edge.to);
@@ -262,6 +278,7 @@ export function OrgChart(props: Props & { expandAll: () => void; collapseAll: ()
     if (!row) return;
     if (kind === "room") props.act.room(row);
     else if (kind === "settings") props.act.settings(row);
+    else if (kind === "liaison") props.act.settings(row,"external");
     else if (kind === "toggle") { hold(); props.toggle(row); }
     else if (kind === "select") props.select(row);
     else if (kind === "member") {
@@ -309,11 +326,13 @@ export function OrgOutline(props: Props) {
   const group = (row: RoomRow, coordinator = false) => {
     const open = !coordinator && expanded(row) && row.members.length > 0;
     const state = roomState(row), place = where.get(row.key), sends = targets(row), seat = council.seats[row.key];
+    const issue = participationIssue(row);
     return <li key={row.key} className="org-outline-group" data-kind={coordinator ? "coordinator" : "group"} data-offline={row.offline || undefined}
       data-selected={selected.has(row.key) || undefined} data-meeting={seat?.state}>
       <div className="org-outline-card">
         {!coordinator && <input type="checkbox" checked={selected.has(row.key)} disabled={!selectable(row)} onChange={() => select(row)}
           aria-label={t("选择 ", "Select ") + row.name} />}
+        <div className="org-outline-info">
         <button type="button" className="org-outline-main" onClick={() => act.room(row)}>
           <strong>{row.name}{coordinator ? <em className="org-badge">{t("全局协调组", "Coordinator")}</em>
             : <span className="org-state" data-tone={state.tone}>{state.text}</span>}</strong>
@@ -325,8 +344,11 @@ export function OrgOutline(props: Props) {
           {(sends.length > 0 || coordinated.has(row.id) || seat) && <small className="org-outline-links">
             {sends.length > 0 && <span data-kind="bridge">{t("跨组允许发送 → ", "Sends to → ") + sends.join("、")}</span>}
             {coordinated.has(row.id) && <span data-kind="coordination">{t("在协调范围内", "In coordination scope")}</span>}
-            {seat && <span data-kind="meeting" data-state={seat.state}>{t(`会议「${seat.title}」· `, `Meeting "${seat.title}" · `) + t(...replyName[seat.state])}</span>}</small>}
+            {seat && <span data-kind="meeting" data-state={seat.state}>{t(`会议「${seat.title}」· `, `Meeting "${seat.title}" · `) + seatLabel(seat)}</span>}</small>}
         </button>
+        {issue?.setup ? <button type="button" className="rooms-appoint" onClick={() => act.settings(row, "external")}>{issue.text}</button>
+          : issue && <small className="rooms-reason">{issue.text}</small>}
+        </div>
         {!coordinator && row.members.length > 0 && <button type="button" className="icon-button" aria-expanded={open}
           aria-label={open ? t("折叠成员", "Collapse members") : t("展开成员", "Expand members")} onClick={() => toggle(row)}>
           {open ? <ChevronDown /> : <ChevronRight />}</button>}
@@ -340,9 +362,9 @@ export function OrgOutline(props: Props) {
     </li>;
   };
   return <div className="org-outline">
-    <button type="button" className="org-outline-you" onClick={act.you} data-pending={model.pending > 0 || undefined}>
+    <button type="button" className="org-outline-you" onClick={act.you} data-pending={needsYou(model, council).total > 0 || undefined}>
       <strong>{t("你 · 董事会", "You · Board")}</strong>
-      <em>{model.pending ? t(`待我决策 ${model.pending}`, `${model.pending} to decide`) : t("暂无待决定", "Nothing to decide")}</em>
+      <em>{needsYou(model, council).text}</em>
     </button>
     <ul>
       {model.coordinator && group(model.coordinator, true)}

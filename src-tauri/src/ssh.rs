@@ -1281,9 +1281,10 @@ impl Machine {
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
         const ROOM: &str = include_str!("ssh/tied-room.py");
         const COUNCIL: &str = include_str!("ssh/tied-council.py");
-        const VERSION: u64 = 22;
+        const VERSION: u64 = 24;
         const BOARD_REVISION: u64 = 20;
         const ROOM_REVISION: u64 = 6;
+        const COUNCIL_REVISION: u64 = 3;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
@@ -1570,7 +1571,8 @@ impl Machine {
         if operation == "read" && result["initialized"] == true
             && (result["version"].as_u64().is_some_and(|version| version < VERSION)
                 || result["boardRevision"].as_u64().is_some_and(|version| version < BOARD_REVISION)
-                || result["roomRevision"].as_u64().is_some_and(|version| version < ROOM_REVISION))
+                || result["roomRevision"].as_u64().is_some_and(|version| version < ROOM_REVISION)
+                || result["councilRevision"].as_u64().is_some_and(|version| version < COUNCIL_REVISION))
         {
             let mut upgrade = args;
             upgrade["source"] = SOURCE.into();

@@ -13,7 +13,7 @@ export { bridgePeer, type BridgePeer } from "./council";
 export type BridgeCounts = { sent: number; completed: number; received: number };
 type Snapshot = { pending: Record<string, TiedMessage[]>; counts: Record<string, BridgeCounts> };
 const empty: Snapshot = { pending: {}, counts: {} };
-type Assignments = Record<string, { space: string; session: { id: string; machineId: string } }>;
+type Assignments = Record<string, { space: string; session: { id: string; machineId: string; title?: string | null } }>;
 type History = { id: string; to: string; grant: string; chain: string[]; header: string; deliveredAt: number;
   previousToken?: string; backgroundAtDelivery?: boolean; sawBusy?: boolean; completed?: boolean; notified?: boolean };
 type Reply = { councilPackets?: CouncilPacket[]; pending: Array<TiedMessage & { to: string; grant: string; chain: string[] }>; history: History[]; received: number };
@@ -32,12 +32,13 @@ export function useTiedBridge({ groups, inboxes, assignments, connected, profile
   latest.current = { groups, inboxes, assignments, connected, profiles, listings, snapshot };
   const revision = useRef(0);
   const lastIssued = useRef(0);
-  const bridgeConfig = JSON.stringify(groups.map(({ id, members, external, council }) =>
-    [id, members, external, council, assignments[members[0]?.key]?.space]));
+  const bridgeConfig = JSON.stringify(groups.map(({ id, members, external, council, tags }) =>
+    [id, members, external, council, assignments[members[0]?.key]?.space,
+      !external?.name && (tags?.[0] || assignments[members[0]?.key]?.session.title)]));
   const net = useMemo(() => topology(groups, g => assignments[g.members[0]?.key]?.space), [bridgeConfig]);
-  const rounds = net.coordinator && JSON.stringify([...net.projects.keys()].map(id => {
+  const rounds = net.coordinator && JSON.stringify([net.coordinator.id, ...net.projects.keys()].map(id => {
     const room = inboxes[id]?.room;
-    return [id, room?.id, room?.lead, room?.state, room?.deliverables];
+    return [id, !!inboxes[id], inboxes[id]?.readFailed, room?.id, room?.lead, room?.state, room?.deliverables];
   }));
   const ready = connected.map(endpointId).sort().join("\n");
   useEffect(() => {
@@ -124,12 +125,11 @@ export function useTiedBridge({ groups, inboxes, assignments, connected, profile
   return { pending, counts: snapshot.counts, replace, action, relayFiles, sameRoute };
 }
 
-async function reconcile({ groups, inboxes, assignments, connected, listings, snapshot }: {
+export async function reconcile({ groups, inboxes, assignments, connected, listings, snapshot }: {
   groups: TiedGroup[]; inboxes: Record<string,TiedInbox>; assignments: Assignments; connected: Profile[]; listings: Record<string, SessionListing>; snapshot: Snapshot;
 }, issuedAt: number, active: () => boolean): Promise<Snapshot> {
-  const eligible = groups.filter(({ external }) => external);
-  if (!eligible.length) return empty;
-  const net = topology(groups, g => assignments[g.members[0]?.key]?.space);
+  const net = topology(groups, g => assignments[g.members[0]?.key]?.space,
+    g => ({title: assignments[g.members[0]?.key]?.session.title}));
   const { peers } = net;
   const output: Snapshot = { pending: {}, counts: {} };
   const machines = new Map(connected.filter(({ syncMac }) => !syncMac).map((machine) => [endpointId(machine), machine]));
@@ -143,6 +143,17 @@ async function reconcile({ groups, inboxes, assignments, connected, listings, sn
     return machine && machineId ? { machine, machineId } : undefined;
   };
   const access = meetingGrants(net, inboxes, id => !!locate(net.byId.get(id)!));
+  // Remember even in-flight grants across relay changes. Send an explicit
+  // empty configuration after revocation, including to groups without bridges.
+  const cleanupKey = "happiest.councilRecipients";
+  const known = new Set<string>((localStorage.getItem(cleanupKey) || "").split(",").filter(Boolean));
+  const eligible = groups.filter(g => g.external || access.has(g.id) || known.has(g.id) || net.coordinatorGroup?.id === g.id);
+  const remember = () => {
+    const next = [...known].join(",");
+    if ((localStorage.getItem(cleanupKey) || "") !== next) localStorage.setItem(cleanupKey,next);
+  };
+  for (const id of access.keys()) known.add(id);
+  remember();
   const packets = new Map<string,CouncilPacket[]>();
   await Promise.allSettled(eligible.map(async (group) => {
     output.pending[group.id] = (snapshot.pending[group.id] ?? []).flatMap((request) => {
@@ -153,7 +164,7 @@ async function reconcile({ groups, inboxes, assignments, connected, listings, sn
     if (snapshot.counts[group.id]) output.counts[group.id] = snapshot.counts[group.id];
     const source = locate(group);
     if (!source) return;
-    const self = group.external!;
+    const self = group.external;
     const links = new Map((net.routes.get(group.id) ?? []).map(peer => {
       const destination = net.byId.get(peer.id)!;
       const grant = bridgeGrant(group.id, peer);
@@ -163,20 +174,25 @@ async function reconcile({ groups, inboxes, assignments, connected, listings, sn
     const perform = <T,>(operation: TiedBridgeOperation, payload: object) =>
       tiedExchange<T>(source.machine, source.machineId, group.id, operation, payload);
     const reply = await perform<Reply>("bridge_sync", {
-      issuedAt, councilAccess: access.get(group.id), council: councilDirectory(net, group.id, peer =>
+      issuedAt, councilAccess: access.get(group.id),
+      councilLiaison: self && net.contacts.has(group.id) ? assignments[self.liaison]?.session.id ?? null : null,
+      councilCoordinator: net.coordinatorGroup?.id === group.id,
+      councilMissing: net.coordinator?.id === group.id ? Object.fromEntries(net.missing) : undefined,
+      council: councilDirectory(net, group.id, peer =>
         locate(net.byId.get(peer.id)!) ? coarse(sample(peer.liaison)) : "offline"),
-      name: self.name, liaison: peers.has(group.id) ? assignments[self.liaison]?.session.id : null,
+      name: self?.name ?? "", liaison: self && peers.has(group.id) ? assignments[self.liaison]?.session.id : null,
       targets: Object.fromEntries([...links].map(([address, item]) => [address, {
         name: item.peer.name, description: item.peer.description, role: item.peer.role, grant: item.grant,
         activity: item.online ? coarse(item.recipient) : "offline",
       }])),
     });
+    if (!access.has(group.id) && active()) known.delete(group.id);
     packets.set(group.id, reply.councilPackets ?? []);
     output.pending[group.id] = reply.pending.flatMap((request) => {
       const link = links.get(request.to);
       const target = link && assignments[link.peer.liaison]?.session;
       if (!link || link.grant !== request.grant || !target ||
-          request.chain.at(-1) !== link.peer.name || request.chain.at(-2) !== self.name) return [];
+          request.chain.at(-1) !== link.peer.name || request.chain.at(-2) !== self?.name) return [];
       const { id, sender, text, createdAt, receipt, delivery, chain } = request;
       return [{ id, sender, text, createdAt, receipt, delivery, target: target.id,
         bridge: { sourceGroup: group.id, targetName: link.peer.name, targetGroup: link.peer.id, targetKey: link.peer.liaison, chain,
@@ -200,6 +216,7 @@ async function reconcile({ groups, inboxes, assignments, connected, listings, sn
       }
     }));
   }));
+  if (active()) remember();
   // Both helpers check the same pair under their respective membership locks.
   // Replaying after a lost ack is safe. Only actions need an explicit retry.
   for (const [id, batch] of packets) {

@@ -11,6 +11,7 @@ async function load(entry) {
 }
 const { roomsData, nextDelivery, inboxReadState } = await load("src/rooms-data.ts");
 const { readTiedGroups } = await load("src/tied-sessions.ts");
+const { roomDecisions, roomDecisionCards, decisionTally, decisionText } = await load("src/room-decisions.ts");
 function fixture(count = 4, size = 2) {
   const spaces = Array.from({length:5},(_,i)=>({id:"s"+i, name:"Space "+i}));
   const sessions = [], ties=[], inboxes={};
@@ -73,7 +74,7 @@ test("legacy strings, completed and cancelled deliveries and explicit order",()=
     {title:"X",due:"2027-01-04",order:2,status:"in_progress"}]),{title:"X",due:"2027-01-04"});
   assert.equal(nextDelivery([{title:"skip",order:0,status:"cancelled"}]),undefined);
 });
-test("only explicitly scoped, unique and contactable projects; change and revoke independently",()=>{
+test("scope and ordinary route permissions remain independent across duplicate names and missing liaisons",()=>{
   const s=fixture(), [a,b,c,d]=s.ties;
   a.external.targets=[b.id,c.id];
   a.council={scope:{mode:"groups",ids:[b.id]}};
@@ -84,8 +85,8 @@ test("only explicitly scoped, unique and contactable projects; change and revoke
   assert.equal(edges().length,2);
   a.council.scope={mode:"trusted",ids:[]}; b.council={trusted:true};
   assert.equal(edges().length,3);
-  d.external.name="TEAM1";assert.deepEqual(edges(),[["bridge","g0","g2"]]);
-  c.external.liaison="missing";assert.deepEqual(edges(),[]);
+  d.external.name="TEAM1";assert.deepEqual(edges(),[["bridge","g0","g2"],["coordination","g0","g1"]]);
+  c.external.liaison="missing";assert.deepEqual(edges(),[["coordination","g0","g1"]]);
   assert.deepEqual(readTiedGroups(s.ties)[0].council,a.council);
 });
 
@@ -122,12 +123,52 @@ test("coordinator discovery does not grant send or share private data; rotate, r
   assert.equal(s.ties.filter(t=>t.council?.scope).length,1);
 });
 
-test("malformed, competing or missing coordinator settings fail closed",()=>{
+test("malformed or competing coordinators fail closed, a missing liaison keeps the coordinator visible but ineligible",()=>{
   const s=fixture(), [a,b]=s.ties;
   a.council={scope:{mode:"trusted",ids:["unexpected"]},share:{text:"forged",grant:"x",updatedAt:0}};
   assert.equal(readTiedGroups(s.ties)[0].council,undefined);
   a.council=b.council={scope:{mode:"groups",ids:["g3"]}};
   assert.equal(topology(s.ties,()=>undefined).coordinator,undefined);
   delete a.council;b.external.liaison="missing";
-  assert.equal(roomsData(s,1002).coordinator,undefined);
+  assert.equal(roomsData(s,1002).coordinator.id,b.id);
+  assert.equal(topology(s.ties,()=>undefined).coordinator,undefined);
+});
+
+test("all scope persists but the current lead and first member are not liaisons",()=>{
+  const s=fixture(), [a,b]=s.ties;
+  delete a.external; delete b.external;
+  a.council={scope:{mode:"all",ids:[]}};
+  delete s.inboxes[a.id].room;
+  s.inboxes[b.id].room.lead="g1m1";
+  assert.deepEqual(readTiedGroups(s.ties)[0].council,a.council);
+  const model=roomsData(s,1002,{state:"all"});
+  assert.equal(model.coordinator.liaison,undefined);
+  assert.equal(model.rows.find(r=>r.id===b.id).liaison,undefined);
+  assert.equal(model.links.filter(l=>l.kind==="coordination").length,0);
+  assert.deepEqual(model.links.filter(l=>l.kind==="bridge"),[]);
+  a.council.scope.ids=["unexpected"];
+  assert.equal(readTiedGroups(s.ties)[0].council,undefined);
+});
+test("R-02: with several cards in one room the you node, Needs me, the chip, each row and each capsule count the same items",()=>{
+  const s=fixture(3,2);
+  Object.assign(s.inboxes.g0.room,{asks:[{id:"A-1",state:"pending"},{id:"A-2",state:"pending"},{id:"A-3",state:"answered"}],hiddenAsks:1});
+  s.inboxes.g2.room.asks=[{id:"B-1",state:"pending"}];
+  Object.assign(s.inboxes.g1.room,{state:"closed",asks:[{id:"C-1",state:"pending"}],hiddenAsks:4});
+  const meetings=[{phase:"preview"},{phase:"collecting"},{phase:"decision"},{phase:"done"}];
+  const current=roomsData(s,1001), pendingOnly=roomsData(s,1001,{state:"pending"});
+  const chip=decisionTally(pendingOnly.rows,meetings), you=decisionTally([{pending:current.pending}],meetings);
+  assert.deepEqual(chip,{cards:4,meetings:2,total:6});
+  assert.deepEqual(you,chip);
+  // The old chip counted rooms, not items: 2 rooms + 2 meetings.
+  assert.equal(pendingOnly.rows.length+chip.meetings,4);
+  // Each row and each Room capsule show the room's own items; a closed room asks nothing.
+  assert.deepEqual(roomsData(s,1001,{state:"all"}).rows.map(r=>[r.id,r.pending]),[["g0",3],["g1",0],["g2",1]]);
+  for(const g of s.ties) assert.equal(roomDecisions(s.inboxes[g.id].room),{g0:3,g1:0,g2:1}[g.id]);
+  // Needs me lists the shown cards and one entry for the held-back ones that counts as many.
+  const listed=s.ties.map(g=>roomDecisionCards(s.inboxes[g.id].room)).reduce((n,{cards,held})=>n+cards.length+held,0);
+  assert.equal(listed+meetings.filter(m=>m.phase==="preview"||m.phase==="decision").length,chip.total);
+  assert.equal(decisionText(chip,zh=>zh),"6 项（4 张房间决策卡 · 2 场会议）");
+  assert.equal(decisionText(chip,(zh,en)=>en),"6 items (4 room cards · 2 meetings)");
+  assert.equal(decisionText({cards:1,meetings:0,total:1},(zh,en)=>en),"1 item (1 room card)");
+  assert.equal(decisionText({cards:0,meetings:0,total:0},zh=>zh),"暂无待决定");
 });

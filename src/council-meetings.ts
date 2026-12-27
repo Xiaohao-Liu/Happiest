@@ -20,7 +20,7 @@ export type Opinion = {
 };
 export type Participation = {
   group: string; machine?: string; roomId?: string; lead?: string; liaison?: string;
-  due?: string; evidence?: string; online?: boolean; role?: string; changed?: boolean;
+  due?: string; evidence?: string; online?: boolean; role?: string; changed?: boolean; needsLiaison?: boolean;
   status: "preview" | "invited" | "represented" | "incomplete" | "submitted" | "declined" | "offline" | "absent" | "revoked";
   opinion?: Opinion; answered?: number; follow?: boolean; sent?: number; at?: number;
 };
@@ -74,37 +74,54 @@ type Pair = {
   liaison: string; grant: string; roomId: string; lead: string | null;
 };
 type Link = Pair & { unresolved?: boolean; due: string | null; online: boolean; evidence: string | null };
-export type CouncilAccess = { host: boolean; links: Link[] };
+export type CouncilAccess = { host: boolean; name: string; contact: string; links: Link[] };
 export type CouncilPacket = { from: string; to: string; id: string; key: string; pair: Pair; kind: "invite" | "follow" | "reply" | "action"; body: unknown };
 
 export function meetingGrants(net: Topology, inboxes: Record<string,TiedInbox>, online: (group: string) => boolean) {
   const access = new Map<string,CouncilAccess>();
-  const host = net.coordinator;
-  if (!host) return access;
+  if (!net.coordinator) return access;
+  const host = net.coordinator, hostContact = splitKey(host.liaison)[1];
   const links: Link[] = [];
-  access.set(host.id, {host:true,links});
-  for (const peer of net.routes.get(host.id) ?? []) {
-    const inbox = inboxes[peer.id], room = inbox?.room;
-    if (!net.projects.has(peer.id) || room?.state==="closed" || (!room && inbox && !inbox.readFailed)) continue;
-    const shared = net.byId.get(peer.id)?.council?.share;
-    const [machine,liaison] = splitKey(peer.liaison);
-    const link = { host:host.id, hostName:host.name, hostContact:splitKey(host.liaison)[1],
-      target:peer.id, name:peer.name, machine, liaison, grant:bridgeGrant(host.id,peer),
-      roomId:room?.id ?? "", unresolved:!room, lead:room?.lead ?? null, due:nextDelivery(room?.deliverables ?? [])?.due ?? null,
-      online:!!room && online(peer.id) && !inbox?.readFailed,
+  access.set(host.id, {host:true,name:host.name,contact:hostContact,links});
+  for (const [id,peer] of net.projects) {
+    const room = inboxes[id]?.room;
+    const live = room?.state === "open" || room?.state === "paused" ? room : undefined;
+    const shared = net.byId.get(id)?.council?.share;
+    const unresolved = !inboxes[id] || !!inboxes[id].readFailed;
+    const liaison = splitKey(peer.liaison)[1];
+    const grant = bridgeGrant(host.id, peer);
+    const link = { host:host.id, hostName:host.name, hostContact, target:id, name:peer.name,
+      machine:splitKey(peer.liaison)[0], liaison, grant, roomId:live?.id ?? "", unresolved,
+      lead:live?.lead ?? null, due:nextDelivery(live?.deliverables ?? [])?.due ?? null,
+      online:!unresolved && online(id),
       evidence:shared?.grant===shareGrant(host,peer) ? "summary:"+shared.updatedAt : null };
     links.push(link);
-    access.set(peer.id,{host:false,links:[link]});
+    access.set(id,{host:false,name:peer.name,contact:liaison,links:[link]});
   }
   return access;
 }
 
 export function permittedPacket(access: Map<string,CouncilAccess>, source: string, msg: CouncilPacket) {
   const link = access.get(msg.pair.target)?.links[0];
-  if (!link || source!==msg.from || !access.get(link.host)?.host) return false;
-  if (link.unresolved) return false;
-  const { online: _online, evidence: _evidence, due: _due, unresolved: _unresolved, ...bound } = link;
-  return (msg.kind==="reply" ? msg.from===link.target && msg.to===link.host : msg.from===link.host && msg.to===link.target)
-    && Object.entries(bound).every(([k,v]) => msg.pair[k as keyof Pair]===v);
+  if (!link || source !== msg.from || !access.get(link.host)?.host || link.unresolved || !link.online) return false;
+  if (msg.kind === "reply" ? msg.from !== link.target || msg.to !== link.host :
+    msg.from !== link.host || msg.to !== link.target) return false;
+  // An idle group's prior drafts stay group-bound if a round opens later.
+  // Never reinterpret a round-specific packet as a group-only packet.
+  const pair = msg.pair;
+  const groupOnly = pair.roomId === "" && pair.lead === null && msg.kind !== "invite";
+  return pair.host === link.host && pair.hostName === link.hostName && pair.hostContact === link.hostContact &&
+    pair.target === link.target && pair.name === link.name && pair.machine === link.machine && pair.grant === link.grant &&
+    (groupOnly || pair.roomId === link.roomId && pair.lead === link.lead) &&
+    pair.liaison === link.liaison;
+}
+
+export function meetingProgress(m?: MeetingRow & Partial<Pick<Meeting,"deliveries">>) {
+  const entries = Object.values(m?.projects ?? {});
+  const deliveries = m?.deliveries ?? [];
+  const step = !m || m.state === "preview" || m.state === "cancelled" ? 1
+    : m.state === "accepted" ? 4 : m.state === "decision" || (m.state !== "returned" && m.version > 0) ? 3 : 2;
+  return { step, submitted: entries.filter(p => p.status === "submitted").length, total: entries.length,
+    delivered: deliveries.filter(row => row.status !== "pending").length, actions: deliveries.length };
 }
 

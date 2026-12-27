@@ -82,7 +82,8 @@ try {
   const calls = () => read('JSON.parse(JSON.stringify(window.__rooms))');
   // Visible cards whose role capsule pokes out of the card or whose sync time is cut short.
   const fits = () => read(`[...[...document.querySelectorAll('.org-member')].filter(m => { const role = m.querySelector('.org-role');
-      return role.scrollWidth > role.clientWidth + 1 || [...m.querySelectorAll('.org-tags em')].some(e => e.getBoundingClientRect().right > m.getBoundingClientRect().right - 6); })
+      const k = m.getBoundingClientRect().width / m.offsetWidth; // the chart may be zoomed out; keep the 6 px margin in card pixels
+      return role.scrollWidth > role.clientWidth + 1 || [...m.querySelectorAll('.org-tags em')].some(e => e.getBoundingClientRect().right > m.getBoundingClientRect().right - 6 * k); })
     .map(m => 'member ' + m.textContent), ...[...document.querySelectorAll('.org-group footer time')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => 'time ' + e.textContent)]`);
   await cdp('Runtime.enable');
   await cdp('Page.enable');
@@ -99,9 +100,9 @@ try {
   const rowB = (await texts('.rooms-row'))[1];
   check(rowB.includes('已暂停') && rowB.includes('实验 · lab-r') && rowB.includes('任务 1/3'), 'row B: ' + rowB);
   check((await texts('.rooms-row'))[3].includes('无监控数据'), 'D shows that Monitor is off');
-  check((await texts('.rooms-row')).at(-1).includes('暂无房间'), 'E shows no room');
+  check((await texts('.rooms-row')).at(-1).includes('空闲 · 未开任务'), 'E shows no room');
   check((await texts('.rooms-coordinator'))[0]?.includes('可联系 2 个项目组'), 'coordinator P reaches A and C');
-  check((await texts('.rooms-chips button')).join('|') === '当前4|进行中3|阻塞1|待我决策2|暂停1|已结束1|全部6', 'chip counts: ' + (await texts('.rooms-chips button')).join('|'));
+  check((await texts('.rooms-chips button')).join('|') === '当前4|进行中3|阻塞1|待我决策3|暂停1|已结束1|全部6', 'chip counts: ' + (await texts('.rooms-chips button')).join('|'));
   await shot('rooms-list-zh-dark');
   await click('.rooms-row .compact', '打开房间');
   check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['a', 'a2a2c0de-0000-4000-8000-000000000002']), 'open room goes to A/R2 by id');
@@ -109,7 +110,7 @@ try {
   await click('.rooms-mode button', '组织架构');
   await wait(() => read("document.querySelectorAll('.org-group').length >= 6"), 'org chart');
   await sleep(200);
-  check((await texts('.org-user'))[0]?.includes('3 项待决定'), 'you: 3 decisions: ' + (await texts('.org-user'))[0]);
+  check((await texts('.org-user'))[0]?.includes('3 项（3 张房间决策卡）'), 'you: 3 decisions: ' + (await texts('.org-user'))[0]);
   check((await texts('.org-group[data-kind=coordinator] .org-group-name'))[0] === 'Profiler', 'coordinator node');
   check(JSON.stringify(await texts('.org-column span')) === JSON.stringify(['论文2', '实验3']), 'space columns: ' + (await texts('.org-column span')).join(', '));
   // Role, then its tags: "Review 负责 · 对接".
@@ -210,6 +211,14 @@ try {
   // Lead meetings (P1 hookup): one node per live meeting, lines by group and round, reply states and representatives.
   await open('seed=s0&meeting');
   check(await count('.rooms-meeting') === 2, 'list: a banner per live meeting');
+  // R-02: Needs me counts items like the "you" node: 3 room cards (A has 1, B has 2) and the meeting waiting for you (M2's
+  // invitation preview); it lists only that meeting, and each row shows its own count.
+  check((await texts('.rooms-chips button')).find(text => text.startsWith('待我决策')) === '待我决策4', 'Needs me counts 3 cards and 1 meeting: ' + (await texts('.rooms-chips button')).join('|'));
+  await click('.rooms-chips button', '待我决策');
+  check(await count('.rooms-meeting') === 1 && (await texts('.rooms-meeting'))[0]?.includes('评审排期') && (await texts('.rooms-meeting'))[0]?.includes('待决策 1'), 'Needs me lists only the meeting waiting for you: ' + (await texts('.rooms-meeting')).join('|'));
+  check((await texts('.rooms-row')).map(text => text.match(/待决策 (\d+)/)?.[1]).join() === '1,2', 'each row shows its own items: ' + (await texts('.rooms-row')).map(text => text.match(/待决策 \d+/)?.[0]).join());
+  await shot('rooms-needs-me-zh-dark');
+  await click('.rooms-chips button', '当前');
   check((await texts('.rooms-meeting'))[0]?.includes('收集意见') && (await texts('.rooms-meeting'))[0]?.includes('受邀 4 组 · 已代表 1 · 已提交 1')
     && (await texts('.rooms-meeting'))[0]?.includes('缺席 1 · 已拒绝 1'), 'meeting banner: ' + (await texts('.rooms-meeting'))[0]);
   check((await texts('.rooms-meeting'))[1]?.includes('1 组不在图上'), 'an invitation to an old round is not drawn: ' + (await texts('.rooms-meeting'))[1]);
@@ -234,9 +243,15 @@ try {
     'confirmed representatives are marked: ' + (await texts('.org-member[data-rep] .room-node-text')).join(','));
   check((await fits()).length === 0, 'nothing clipped with meetings: ' + (await fits()).join(', '));
   check((await texts('.org-meeting'))[1]?.includes('预览，未发出邀请'), 'preview meeting: ' + (await texts('.org-meeting'))[1]);
+  // T-4 IX-04: a meeting waiting for you (the preview to send; M1 is still collecting) counts on the "you" node with its own part.
+  check((await texts('.org-user'))[0]?.includes('4 项（3 张房间决策卡 · 1 场会议）'), 'you counts the preview meeting: ' + (await texts('.org-user'))[0]);
+  check(await read("!!document.querySelector('.org-user[data-pending]')"), 'you node is marked while anything waits');
   // pointerover renders at continuous priority, so wait for the note rather than a fixed frame.
   const tipOf = target => read(`(async () => { const e = ${target}; e.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 16)); const tip = document.querySelector('.org-tip')?.textContent; if (tip && e.closest('[data-tip]').dataset.tip && tip) return tip; } })()`);
+  const youTip = await tipOf(`document.querySelector('.org-user')`);
+  check(youTip?.includes('待决定 4 项（3 张房间决策卡 · 1 场会议）') && youTip.includes('每张算 1 项'), 'you tip explains how items count: ' + youTip);
+  await read(`document.querySelector('.org-canvas').dispatchEvent(new PointerEvent('pointerleave'))`);
   const meetingTip = await tipOf(`document.querySelector('.org-meeting')`);
   check(meetingTip?.includes('下周时间分配') && meetingTip.includes('受邀 4 组'), 'meeting node tip: ' + meetingTip);
   await read(`document.querySelector('.org-canvas').dispatchEvent(new PointerEvent('pointerleave'))`);
@@ -252,11 +267,13 @@ try {
   await wait(() => read("document.querySelectorAll('.org-meeting').length === 2"), 'meeting nodes (en)');
   await sleep(200);
   check((await texts('.org-meeting'))[0]?.includes('Collecting input') && (await texts('.org-group .org-seat')).includes('Meeting · Represented'), 'English meeting labels');
+  check((await texts('.org-user'))[0]?.includes('4 items (3 room cards · 1 meeting)'), 'English you node with a meeting: ' + (await texts('.org-user'))[0]);
   await shot('org-chart-meeting-en-light');
   await open('seed=s0&meeting', 390, 844, true);
   await click('.rooms-mode button', '组织架构');
   await wait(() => read("!!document.querySelector('.org-outline')"), 'phone outline with meetings');
   check(await count('.org-outline-meeting') === 2, 'phone: a row per meeting');
+  check((await texts('.org-outline-you'))[0]?.includes('4 项（3 张房间决策卡 · 1 场会议）'), 'phone: you counts the meeting: ' + (await texts('.org-outline-you'))[0]);
   check((await texts('.org-outline-links [data-kind=meeting]'))[0] === '会议「下周时间分配」· 已代表', 'phone: group seat: ' + (await texts('.org-outline-links [data-kind=meeting]'))[0]);
   check((await texts('.org-outline-member em[data-kind=rep]')).length === 2, 'phone: representatives marked');
   const phoneOverflow = await read('document.documentElement.scrollWidth - document.documentElement.clientWidth');
@@ -270,7 +287,7 @@ try {
   await shot('rooms-list-en-light');
   await click('.rooms-mode button', 'Org chart');
   await sleep(250);
-  check((await texts('.org-user'))[0]?.includes('3 to decide'), 'English you node');
+  check((await texts('.org-user'))[0]?.includes('3 items (3 room cards)'), 'English you node: ' + (await texts('.org-user'))[0]);
   check((await fits()).length === 0, 'nothing clipped (en light): ' + (await fits()).join(', '));
   await shot('org-chart-en-light');
   for (const [params, name] of [['seed=s0', 'phone-org-zh-dark'], ['seed=s0&lang=en&theme=light', 'phone-org-en-light']]) {
@@ -285,7 +302,7 @@ try {
   }
   await open('seed=s0', 390, 844, true);
   const buttons = await read(`[...document.querySelectorAll('.rooms-coordinator .rooms-actions .compact')].map(e => Math.round(e.getBoundingClientRect().top))`);
-  check(buttons.length === 2 && buttons[0] === buttons[1], 'phone: the coordinator buttons share a row: ' + buttons.join(','));
+  check(buttons.length >= 2 && buttons.every(top => top === buttons[0]), 'phone: the coordinator buttons share a row: ' + buttons.join(','));
   await shot('phone-list-zh-dark');
   await open('seed=s0', 360, 480, true);
   await click('.rooms-mode button', '组织架构');
@@ -303,7 +320,7 @@ try {
   check(await count('.org-group') === 50, '50 group cards');
   const open3 = [...new Set(await read(`[...document.querySelectorAll('.org-member')].map(e => e.dataset.key)`))].map(key => JSON.parse(key)[1]);
   check(JSON.stringify(open3) === JSON.stringify(['G01', 'G25', 'G50']), 'default: only G01, G25, G50 open: ' + open3.join(','));
-  check((await texts('.org-user'))[0]?.includes('2 项待决定'), 'you: 2 decisions');
+  check((await texts('.org-user'))[0]?.includes('2 项（2 张房间决策卡）'), 'you: 2 decisions');
   await shot('org-chart-50-groups');
   const zoom = await read(`(async () => {
     const element = document.querySelector('.org-canvas'), layer = element.querySelector('.room-canvas-layer'), box = element.getBoundingClientRect();

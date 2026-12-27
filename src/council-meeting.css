@@ -147,3 +147,57 @@ button.cm-source { white-space: normal; text-align: left; overflow-wrap: anywher
   .cm-top header { padding-block: 5px; }
   .cm-top nav { padding-bottom: 4px; }
 }
+
+/* One static five-step track doubles as navigation, without starting polling. */
+.cm-top header .select-field { flex: none; width: 76px; }
+.cm-top nav.cm-steps {
+  display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 5px;
+  padding: 0 var(--cm-pad) 10px;
+}
+.cm-top .cm-steps > :is(span,button) {
+  display: flex; gap: 5px; justify-content: center; align-items: center; min-width: 0;
+  min-height: 32px; padding: 4px; color: var(--muted); border: 1px solid transparent;
+  border-radius: 8px; background: var(--wash); font-size: 12px; font-weight: 540; line-height: 1.35;
+}
+.cm-top .cm-steps i { flex: none; display: grid; place-items: center; width: 16px; height: 16px;
+  background: var(--surface); font-size: 10.5px; font-style: normal; font-weight: 640; border-radius: 50%; }
+.cm-top .cm-steps svg { width: 12px; height: 12px; }
+.cm-top .cm-steps [data-done] i { color: var(--online); background: var(--online-bg); }
+.cm-top .cm-steps [aria-current=step] { background: var(--selected-bg); color: var(--accent); }
+.cm-top .cm-steps button[aria-pressed=true] { border-color: var(--selected-edge); color: var(--accent); }
+.cm-top .cm-steps button:hover:enabled { background: var(--selected-bg); }
+.cm-top .cm-steps small { margin: 0; color: inherit; font-size: 11px; }
+.cm-shell .cm-idle-note { display: block; margin-top: 2px; }
+.cm-shell .cm-invitees { gap: 4px; }
+.cm-shell .cm-invitee { padding: 7px 10px; }
+.cm-shell .cm-invitee .cm-fix { min-height: 30px; color: var(--accent); }
+.cm-badges button svg { width: 13px; height: 13px; }
+.cm-body .cm-row button.text-button { text-align: start; white-space: normal; }
+.dialog:has(> .cm-setup) { width: min(480px, calc(100% - 24px)); }
+.cm-setup { display: grid; gap: 12px; padding: 16px 20px; overflow: auto; font-size: 13px; }
+.cm-setup p, .cm-contact-item small { display: block; font-size: 12px; color: var(--muted); line-height: 1.5; margin: 0; }
+.cm-contact-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.cm-contact-item > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.cm-contact-item > span { color: var(--muted); font-size: 12px; max-width: 45%; overflow-wrap: anywhere; }
+.cm-contact-item .select-field, .cm-group-setup .select-field { width: min(48%, 175px); flex-shrink: 0; }
+/* The liaison picker reads as a field, and the footer sits apart from the list like other dialogs' footers. */
+.cm-contact-item button.select-trigger { border-color: var(--edge); background: var(--input); }
+.cm-setup-footer { flex: none; padding: 8px 12px; border-top: 1px solid var(--edge); background: var(--dialog); }
+.cm-group-setup { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; padding: 7px 10px; align-items: center; }
+.cm-group-setup + .cm-group-setup { border-top: 1px solid var(--hairline); }
+.cm-group-setup .cm-details { font-size: 12px; overflow-wrap: anywhere; }
+.cm-group-setup small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; }
+.cm-group-setup .select-field { width: 140px; }
+.cm-group-setup .text-button { color: var(--accent); }
+.cm-group-setup input[type=checkbox] { justify-self: end; }
+.cm-group-setup .settings-row { grid-column: 1/-1; padding: 0; }
+@media (max-width: 730px) {
+  .cm-top nav.cm-steps { gap: 3px; padding-bottom: 6px; }
+  .cm-top .cm-steps > :is(span,button) { flex-direction: column; gap: 1px; font-size: 11px; padding-inline: 0; min-height: 42px; }
+  .cm-top .cm-steps i { display: none; }
+  .cm-shell .cm-invitee { flex-wrap: wrap; gap: 0; }
+  .cm-shell .cm-invitee .cm-fix { margin-left: auto; min-height: 40px; }
+  .cm-invitee .cm-check { flex-basis: 100%; min-height: 40px; }
+  .cm-badges button.compact { white-space: normal; min-height: 40px; }
+  .cm-top header .select-field { width: 64px; }
+}

@@ -3,7 +3,7 @@ import { parseTags } from "./preferences";
 export type TiedMember = { key: string; role: string };
 export type TiedRoute = { from: string; to: string };
 export type TiedExternal = { name: string; description: string; liaison: string; targets: string[] };
-export type ContactScope = { mode: "trusted" | "spaces" | "groups"; ids: string[] };
+export type ContactScope = { mode: "all" | "trusted" | "spaces" | "groups"; ids: string[] };
 export type CouncilSettings = {
   scope?: ContactScope;
   trusted?: boolean;
@@ -15,9 +15,9 @@ function readCouncil(value: unknown): CouncilSettings | undefined {
   const { scope, share, trusted } = value as CouncilSettings;
   const result: CouncilSettings = {};
   if (trusted === true) result.trusted = true;
-  if (scope && ["trusted", "spaces", "groups"].includes(scope.mode) && Array.isArray(scope.ids) && scope.ids.length <= 256 &&
+  if (scope && ["all", "trusted", "spaces", "groups"].includes(scope.mode) && Array.isArray(scope.ids) && scope.ids.length <= 256 &&
       scope.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 128) &&
-      (scope.mode !== "trusted" || !scope.ids.length)) result.scope = { mode: scope.mode, ids: [...new Set(scope.ids)] };
+      ((scope.mode !== "trusted" && scope.mode !== "all") || !scope.ids.length)) result.scope = { mode: scope.mode, ids: [...new Set(scope.ids)] };
   if (share && typeof share.text === "string" && share.text.trim() && share.text.length <= 360 &&
       !/[\x00-\x1f\x7f-\x9f]/.test(share.text) && typeof share.grant === "string" && share.grant.length <= 2048 &&
       Number.isSafeInteger(share.updatedAt) && share.updatedAt > 0) {

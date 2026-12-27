@@ -6,9 +6,11 @@ import { mobileClient } from "./native";
 import type { TiedInbox } from "./tied-exchange";
 import type { TiedGroup } from "./tied-sessions";
 import { pendingCards, taskTree, type RoomCall, type RoomGroup, type RoomSummary } from "./tied-room";
+import { roomDecisions } from "./room-decisions";
 import { RoomNotes, useRoomIndex } from "./room-history";
 import { RoomCanvas } from "./tied-room-canvas";
 import { RoomCardView } from "./tied-room-cards";
+import { useCouncilTaskTarget } from "./council-task-target";
 import { Avatar, TaskMark } from "./tied-room-controls";
 import { nodeStatus } from "./tied-room-chart";
 import { RoomDeliveries } from "./room-deliveries";
@@ -33,15 +35,21 @@ export function roomGroup<S extends Session>(group: TiedGroup, { sessions, keyOf
 }
 
 export { useRoomPanel } from "./room-layout";
+export { requestRooms } from "./rooms-entry";
 export { RoomPanels } from "./retained-room-panels";
 
-/** The Room button of a Tied group: opens the room beside the terminal and counts decisions waiting for the user. */
+/** The Room entry of a Tied group in the sidebar and the terminal header: a capsule that says "Room", with a dot while the
+ * room runs and "Room · N" while decisions wait. Groups without a room show it too, faded, so the room can always be found.
+ * A narrow terminal or sidebar shrinks it to the door icon with a count badge. */
 export function RoomButton({ room, active, toggle, header }: { room?: RoomSummary; active: boolean; toggle: () => void; header?: boolean }) {
-  const pending = room?.state === "closed" ? 0 : pendingCards(room).length + (room?.hiddenAsks ?? 0);
-  const label = active ? t("收起 Room", "Hide room") : room?.state === "open" ? t("打开 Room", "Show room") : t("Room", "Room");
-  return <button type="button" className={header ? "icon-button room-header-button" : "tied-board-button room-button"} aria-pressed={active}
-    data-state={room?.state} aria-label={label + (pending ? t(` · ${pending} 项待决定`, ` · ${pending} to decide`) : "")} title={label} onClick={toggle}>
-    <DoorOpen aria-hidden="true" />{pending > 0 && <span className="room-button-count">{pending}</span>}
+  const pending = roomDecisions(room);
+  const state = room?.state ?? "none";
+  const label = [active ? t("收起 Room 面板", "Hide the room panel") : t("打开 Room 面板", "Open the room panel"),
+    { open: t("运行中", "running"), paused: t("已暂停", "paused"), closed: t("已关闭", "closed"), none: t("未开启", "not open") }[state],
+    pending > 0 && t(`${pending} 项待决定`, `${pending} to decide`)].filter(Boolean).join(" · ");
+  return <button type="button" className={(header ? "room-header-button" : "tied-board-button room-button") + " room-pill"} aria-pressed={active}
+    data-state={state} data-pending={pending > 0 || undefined} aria-label={label} title={label} onClick={toggle}>
+    <DoorOpen aria-hidden="true" /><span className="room-pill-text">Room</span>{pending > 0 && <span className="room-button-count">{pending}</span>}
   </button>;
 }
 
@@ -80,14 +88,16 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
     const field = panelRef.current?.querySelector<HTMLTextAreaElement>(".room-compose-text");
     if (field?.value.trim() || field === document.activeElement) setComposeOpen(true);
   }, [short]);
-  const showDecisions = () => {
+  const reveal = (target: () => HTMLElement | null | undefined) => {
     if (short) { setShortChart(false); setComposeOpen(false); }
     requestAnimationFrame(() => {
-      decisions.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-      decisions.current?.focus({ preventScroll: true });
+      target()?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      target()?.focus({ preventScroll: true });
     });
   };
-  const [compact, setCompact] = useState(() => localStorage.getItem(compactKey(group.id)) === "1");
+  const showDecisions = () => reveal(() => decisions.current);
+  // A phone starts with the avatar strip, so alerts and the first decision card are on the first screen; an explicit choice sticks.
+  const [compact, setCompact] = useState(() => { const stored = localStorage.getItem(compactKey(group.id)); return stored ? stored === "1" : mobileClient; });
   const collapse = (value: boolean) => { setCompact(value); localStorage.setItem(compactKey(group.id), value ? "1" : "0"); };
   useEffect(() => {
     if (!visible) return;
@@ -95,6 +105,7 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
     return pollWhileVisible(() => setNow(Math.floor(Date.now() / 1000)), 15_000);
   }, [visible]);
   useEffect(() => { setReopen(false); select(undefined); }, [group.id]);
+  useCouncilTaskTarget(group.id, room, visible, select);
   useEffect(() => {
     if (!visible) for (const popover of panelRef.current?.querySelectorAll<HTMLElement>("[popover]") ?? []) popover.hidePopover?.();
   }, [visible, panelRef]);
@@ -123,6 +134,8 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
   };
   const closed = room?.state === "closed";
   const pending = pendingCards(room);
+  const waiting = roomDecisions(room);
+  const running = g.members.filter(item => nodeStatus(room, item.session.id, item.session) === "running").length;
   const { tasks, notice } = useRoomIndex(g.id, room, call, visible && !reopen);
   const task = tasks.find((item) => item.id === selected);
   const hours = room ? Math.round(room.usage.openSeconds / 360) / 10 : 0;
@@ -142,17 +155,20 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
   const body = <>
     {room && <div className="room-panel-summary">
       <p className="room-goal" title={room.goal}>{room.goal}</p>
-      <div className="room-stats">
-        <span className="room-stat" data-warn={room.warn || undefined} role="meter" aria-label={t("唤醒预算", "Wake budget")} aria-valuemin={0} aria-valuemax={100}
-          aria-valuenow={Math.round(share(room.usage.wakes, room.budget.wakes))}>
-          <Zap aria-hidden="true" /><span><b>{room.usage.wakes}</b>{room.budget.wakes ? " / " + room.budget.wakes : ""} {t("次唤醒", "wakes")}</span>
-          <i style={{ inlineSize: share(room.usage.wakes, room.budget.wakes) + "%" }} /></span>
-        <span className="room-stat" data-warn={room.warn || undefined}>
-          <Timer aria-hidden="true" /><span><b>{hours}</b>{room.budget.hours ? " / " + room.budget.hours : ""} h</span>
-          <i style={{ inlineSize: share(hours, room.budget.hours) + "%" }} /></span>
-        {room.state === "open" && <span className="room-stat room-auto" title={t("成员自动提交唤醒和你的回答，只在决策卡处等你。你正在输入时不会提交。",
-          "Members submit wakes and your answers automatically and stop only at decision cards. Nothing is submitted while you type.")}>
-          <Sparkles aria-hidden="true" />{t("自动提交", "Auto-submit")}</span>}
+      {/* What needs the user first; the budget is secondary, on the right. Decisions and alerts jump to their cards. */}
+      <div className="room-brief" role="group" aria-label={t("Room 摘要", "Room summary")}>
+        <button type="button" className="room-brief-item" data-tone="decide" data-active={waiting > 0 || undefined} onClick={showDecisions}
+          title={waiting ? t("直达第一张决策卡", "Go to the first decision card") : undefined}>{t("待你决定", "To decide")}<b>{waiting}</b></button>
+        <button type="button" className="room-brief-item" data-tone="warn" data-active={room.needs.length > 0 || undefined} disabled={!room.needs.length}
+          onClick={() => reveal(() => panelRef.current?.querySelector<HTMLElement>(".room-need"))}>{t("告警", "Alerts")}<b>{room.needs.length}</b></button>
+        <span className="room-brief-item" data-tone="run" data-active={running > 0 || undefined}>{t("运行中", "Running")}<b>{running}</b></span>
+        <span className="room-brief-budget" data-warn={room.warn || undefined}>
+          <span role="meter" aria-label={t("唤醒预算", "Wake budget")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share(room.usage.wakes, room.budget.wakes))}
+            title={t("唤醒预算", "Wake budget")}><Zap aria-hidden="true" />{room.usage.wakes}{room.budget.wakes ? "/" + room.budget.wakes : ""}</span>
+          <span title={t("时长预算", "Time budget")}><Timer aria-hidden="true" />{hours}{room.budget.hours ? "/" + room.budget.hours : ""}h</span>
+          {room.state === "open" && <span className="room-auto" role="img" aria-label={t("自动提交", "Auto-submit")} title={t("自动提交：成员自动提交唤醒和你的回答，只在决策卡处等你。你正在输入时不会提交。",
+            "Auto-submit: members submit wakes and your answers automatically and stop only at decision cards. Nothing is submitted while you type.")}><Sparkles aria-hidden="true" /></span>}
+        </span>
       </div>
     </div>}
     <RoomCanvas g={g} room={room} current={current} open={open} now={now} compact={short ? !shortChart : compact} setCompact={value => { if (short) { setShortChart(!value); if (!value) setComposeOpen(false); } else collapse(value); }}

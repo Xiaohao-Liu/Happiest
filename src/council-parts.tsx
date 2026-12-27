@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { roundTag } from "./council-source";
 import { CalendarClock, MessagesSquare, Repeat2, ShieldAlert } from "lucide-react";
 import { uiText as t } from "./ui-language";
 import { meetingRisks, type Meeting, type MeetingRow, type Operation, type Participation } from "./council-meetings";
@@ -19,7 +20,7 @@ export function stamp(seconds?: number) {
 }
 export const short = (id?: string) => id?.slice(0, 8) || "—";
 export function RoundId({ id }: { id?: string }) {
-  return id ? <code className="cm-round" title={id}>{short(id)}</code> : null;
+  return id ? <code className="cm-round" title={id}>{roundTag(id)}</code> : null;
 }
 export function stateName(state: MeetingRow["state"]) {
   return {

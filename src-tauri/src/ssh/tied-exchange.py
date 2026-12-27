@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 22
+# Happiest Tied helper version: 24
 import argparse
 import base64
 import concurrent.futures
@@ -21,9 +21,10 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 22
+VERSION = 24
 BOARD_REVISION = 20
 ROOM_REVISION = 6
+COUNCIL_REVISION = 3
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
@@ -710,7 +711,7 @@ def install_helpers(root, base, payload):
         atomic_text(root / "board.py", payload["board"])
     if payload.get("room") and version(root / "room.py") < ROOM_REVISION:
         atomic_text(root / "room.py", payload["room"])
-    if payload.get("councilSource") and version(root / "council.py") < 1:
+    if payload.get("councilSource") and version(root / "council.py") < COUNCIL_REVISION:
         atomic_text(root / "council.py", payload["councilSource"])
     hooks = payload.get("hooks", {})
     for provider, filename in (("claude", "status.py"), ("codex", "session-hook.py")):
@@ -1074,9 +1075,12 @@ def council_rows(rows):
         raise ValueError("Invalid coordinator directory.")
     result = []
     for item in rows:
-        if not isinstance(item, dict) or not bridge_address(item.get("name")):
-            raise ValueError("Invalid public name.")
+        if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                or not 0 < len(item["name"].strip()) <= 100 or not valid_text(item["name"])):
+            raise ValueError("Invalid Council display name.")
         row = {"name": item["name"]}
+        if "group" in item:
+            row["group"] = str(uuid.UUID(item["group"]))
         for field in ("role", "description"):
             text = item.get(field)
             if not isinstance(text, str) or len(text) > 80 or (text and not valid_text(text)):
@@ -1101,6 +1105,11 @@ def bridge_app(root, action, payload, members):
     history = bridge_history(root)
     history_path = root / "bridge-history.json"
     if action == "bridge_sync":
+        council_sync = payload.get("councilAccess") or payload.get("councilCoordinator") or (root / "council").exists()
+        # A poll can beat the first inbox read after an upgrade. Never let the
+        # old helper replace the access file before it can be reconciled.
+        if council_sync and version(root / "council.py") < COUNCIL_REVISION:
+            raise ValueError("Refresh the Tied helper before using Council.")
         name = payload.get("name")
         liaison = payload.get("liaison")
         if not bridge_address(name):
@@ -1118,7 +1127,8 @@ def bridge_app(root, action, payload, members):
         issued = payload.get("issuedAt", 0)
         if type(issued) is not int or issued < authority.get("issuedAt", 0):
             raise ValueError("Stale bridge configuration.")
-        council = council_rows(payload.get("council", [])) if name and liaison else []
+        contact = payload.get("councilLiaison", liaison)
+        council = council_rows(payload.get("council", [])) if contact in members else []
         projection = {"name": name, "targets": targets}
         if council:
             projection["council"] = council
@@ -1135,7 +1145,7 @@ def bridge_app(root, action, payload, members):
             bridge_write(root / "bridges.json", projection)
         received = bridge_file(root / "bridge-received.json", {})
         result = {"pending": bridge_pending(root, routes, members), "history": list(history.values()), "received": len(received)}
-        if (root / "council.py").is_file() and (payload.get("councilAccess") or (root / "council").exists()):
+        if council_sync:
             packets = monitor_module(root / "council.py")["synchronize"](root, members, payload, routes, liaison)
             if packets:
                 result["councilPackets"] = packets
@@ -1294,9 +1304,11 @@ def app(action, group_id, payload):
         room_revision = version(root / "room.py")
         needs_upgrade = (min(installed, context_version) < VERSION or board_revision < BOARD_REVISION
                          or room_revision < ROOM_REVISION)
-        if action == "read" and needs_upgrade:
+        council_revision = version(root / "council.py")
+        council_upgrade = council_revision < COUNCIL_REVISION and (council_revision > 0 or (root / "council").exists())
+        if action == "read" and (needs_upgrade or council_upgrade):
             print(json.dumps({"initialized": True, "version": min(installed, context_version), "boardRevision": board_revision,
-                              "roomRevision": room_revision}))
+                              "roomRevision": room_revision, "councilRevision": council_revision}))
             return
         disabled = root / "disabled"
         if action == "ensure" and disabled.exists():
@@ -1371,7 +1383,7 @@ def app(action, group_id, payload):
         members = read_json(manifest)
         routes = read_routes(root)
         if action.startswith("council_"):
-            if disabled.exists() or not (root / "council.py").is_file():
+            if disabled.exists() or council_revision < COUNCIL_REVISION:
                 raise ValueError("Refresh the Tied helper before using Council.")
             try:
                 result = monitor_module(root / "council.py")["app"](root,members,action,payload)
@@ -1439,7 +1451,7 @@ def app(action, group_id, payload):
             print("{}")
             return
         if action == "upgrade":
-            if needs_upgrade:
+            if needs_upgrade or council_upgrade:
                 prune(root, members, routes)
                 install_helpers(root, base, payload)
                 monitor(root, "refresh", members)
@@ -1635,6 +1647,8 @@ def agent_action(root, args):
         routes = read_routes(root)
         if args.action == "council":
             try:
+                if version(root / "council.py") < COUNCIL_REVISION:
+                    raise ValueError("Refresh the Tied helper before using Council.")
                 return monitor_module(root / "council.py")["agent"](root, members, args)
             except ValueError as error:
                 raise AgentError("council",str(error),"Check council list and the current invitation.")
@@ -1661,7 +1675,8 @@ def agent_action(root, args):
             for p in council:
                 shared = p.get("summary")
                 suffix = (" · " + str(shared["updatedAt"]) + " · " + shared["text"]) if shared else ""
-                lines.append(f"Council · @{p['name']} · {p['role']} · {p['activity']} · {p['description']}" + suffix)
+                label = p["name"] + (" · " + p["group"] if p.get("group") else "")
+                lines.append(f"Council · {label} · {p['role']} · {p['activity']} · {p['description']}" + suffix)
             return result, lines + [f"@{p['name']} · {p['role']} · {p['description']}" for p in bridges]
         if args.action in ("spawn", "retire"):
             return member_request(root, members, args)

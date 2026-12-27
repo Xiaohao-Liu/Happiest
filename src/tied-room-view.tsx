@@ -1,3 +1,4 @@
+import { useCouncilThread } from "./council-task-target";
 import { useSpaceVisibility } from "./retained-space";
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowUp, Check, ClipboardCheck, ListTodo, MessageSquare, RotateCcw, StickyNote, X } from "lucide-react";
@@ -25,6 +26,7 @@ const rowsFor = (text: string, max: number) => Math.min(max, Math.max(1, text.sp
 
 export function Thread({ g, room, task: header, call, close, name, who }: { g: RoomGroup; room: RoomSummary; task: TaskHeader; call: RoomCall; close: () => void; name: (id: string) => string; who: Who }) {
   const visible = useSpaceVisibility();
+  const thread = useCouncilThread(g.id, room.id, header.id, visible);
   const [rows, setRows] = useState<{ t: number; by: string; kind: string; text: string }[]>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,7 +66,7 @@ export function Thread({ g, room, task: header, call, close, name, who }: { g: R
     finally { setBusy(false); }
   };
   const finished = task.status === "done" || task.status === "cancelled";
-  return <aside className="room-thread" aria-label={task.id}>
+  return <aside ref={thread} className="room-thread" aria-label={task.id}>
     <header>
       <button type="button" className="icon-button" aria-label={t("返回任务列表", "Back to tasks")} onClick={close}><ArrowLeft /></button>
       <span className="room-chip room-mono">{task.id}</span>

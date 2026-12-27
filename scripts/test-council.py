@@ -81,6 +81,154 @@ class Council(unittest.TestCase):
         self.ui()
         return packets
 
+    def sync_groups(self, stamp=10):
+        packets = []
+        for n in "ABC":
+            links = [p for k,p in self.links.items() if n in ("A",k)]
+            name = "Host" if n=="A" else "Writing team"
+            peers = [{"name":p["name"],"group":p["target"],"role":"Writer","activity":"idle","description":""}
+                     for p in links] if n=="A" else []
+            cfg = dict(name="",liaison=None,councilLiaison=self.groups[n][2],targets={},issuedAt=stamp,council=peers,
+                       councilAccess=dict(host=n=="A",name=name,contact=self.groups[n][2],links=links))
+            self.configs[n] = cfg
+            packets += self.app(n,"bridge_sync",cfg).get("councilPackets",[])
+        return packets
+
+    def idle(self):
+        self.links, self.configs = {}, {}
+        for n in "BC":
+            self.links[n] = dict(host=self.groups["A"][1],hostName="Host",hostContact=self.groups["A"][2],
+                target=self.groups[n][1],name="Writing team",liaison=self.groups[n][2],machine="local",
+                roomId="",lead=None,due=None,online=True,grant="group-"+n,evidence=None)
+        old=self.app("C","room_open",{"goal":"PRIVATE","lead":self.groups["C"][3]})["room"]
+        self.app("C","room_state",dict(roomId=old["id"],state="closed"))
+        self.sync_groups()
+        data = dict(op="start",topic="Priorities",groups=[self.groups[n][1] for n in "BC"],
+                    hours=20,deadline=int(time.time())+1800)
+        self.app("A","council_ui",dict(data, groups=["Writing team"]),False)
+        self.m=self.app("A","council_ui",data)
+
+    def test_idle_closed_unlisted_same_name_groups(self):
+        self.idle()
+        self.assertEqual(len(self.m["projects"]),2)
+        keys={p["group"]:k for k,p in self.m["projects"].items()}
+        self.assertEqual(set(keys),{self.groups[n][1] for n in "BC"})
+        team=self.agent("A","team")["result"]
+        self.assertEqual({p["group"] for p in team["council"]},set(keys))
+        self.assertEqual(team["bridges"],[])
+        self.agent("A","send","--to","@B","--text","ordinary",succeeds=False)
+        self.assertEqual(self.sync_groups(),[])
+        before={p:p.read_bytes() for p in (self.folder("C")/"room").rglob("*.json")}
+        self.ui("invite",reviewed=True)
+        invitations=self.sync_groups()
+        self.assertEqual(len(invitations),2)
+        for pkt in invitations:
+            self.deliver(pkt)
+        for n in "BC":
+            self.cli(n,"show",who=3,ok=False)
+            self.cli(n,"represent")
+            self.cli(n,"submit",dict(self.statement(n),evidence=[]))
+        for pkt in self.sync_groups():
+            self.deliver(pkt)
+        proposal=self.card(B=15,C=5)
+        proposal["allocations"]={keys[self.groups[n][1]]:v for n,v in proposal["allocations"].items()}
+        self.cli("A","propose",proposal)
+        self.ui()
+        self.ui("accept")
+        actions=self.sync_groups()
+        self.assertEqual(len(actions),3)
+        for pkt in actions:
+            self.assertFalse(pkt["body"]["source"]["task"])
+            self.assertFalse(pkt["body"]["source"]["roomId"])
+            self.deliver(pkt)
+            self.deliver(pkt,ack=False)
+        self.assertFalse((self.folder("B")/"room/room.json").exists())
+        self.assertEqual(before,{p:p.read_bytes() for p in (self.folder("C")/"room").rglob("*.json")})
+        self.assertNotIn("Private to C",json.dumps(self.cli("B","show")))
+        self.assertNotIn("PRIVATE",json.dumps(self.cli("A","show")))
+        new=self.app("B","room_open",{"goal":"Later work","lead":self.groups["B"][3]})["room"]
+        self.links["B"].update(roomId=new["id"],lead=new["lead"])
+        self.sync_groups()
+        self.assertEqual(len(self.cli("B","show")["actions"]),2)
+        for step in ("received","running","verified"):
+            self.cli("B","receipt",dict(action="a1",version=1,status=step))
+            for pkt in self.sync_groups():
+                self.deliver(pkt)
+        self.assertEqual(next(d for d in self.ui()["deliveries"] if d["name"]==keys[self.groups["B"][1]])["status"],"verified")
+
+    def test_idle_scope_revocation_rejects_inflight(self):
+        self.idle()
+        self.ui("invite",reviewed=True)
+        b=next(p for p in self.sync_groups() if p["to"]==self.groups["B"][1])
+        previous=self.configs["B"]
+        del self.links["B"]
+        self.sync_groups(11)
+        self.app("B","bridge_sync",previous,False)
+        self.deliver(b,ok=False)
+        self.assertEqual([p["status"] for p in self.ui()["projects"].values()].count("revoked"),1)
+
+    def test_unappointed_contacts_rejected(self):
+        self.idle()
+        self.ui("cancel")
+        request=dict(op="start",topic="Not allowed",groups=[self.groups["B"][1]],hours=2,deadline=int(time.time())+500)
+        cfg=self.configs["A"]
+        cfg["councilLiaison"]=None
+        self.app("A","bridge_sync",cfg)
+        self.assertIn("没有对接人",self.app("A","council_ui",request,False))
+        cfg["councilLiaison"]=self.groups["A"][2]
+        self.links["B"]["fallback"]=self.groups["B"][2]
+        self.app("A","bridge_sync",cfg)
+        self.assertIn("没有对接人",self.app("A","council_ui",request,False))
+
+    def test_refresh_before_legacy_helper_can_replace_grants(self):
+        self.idle()
+        folder = self.folder("A")
+        script = folder / "council.py"
+        access = folder / "council/access.json"
+        before = access.read_bytes()
+        script.write_text("# Happiest Tied helper version: 2\n" + script.read_text().split("\n", 1)[1])
+        self.app("A", "bridge_sync", self.configs["A"], False)
+        self.app("A", "council_ui", {"op":"list"}, False)
+        self.assertEqual(access.read_bytes(), before)
+        self.assertEqual(self.app("A", "read", {})["councilRevision"], 2)
+        self.app("A", "upgrade", SOURCE)
+        self.app("A", "bridge_sync", self.configs["A"])
+        self.assertEqual(self.ui()["state"], "preview")
+
+    def test_legacy_liaison_blocked_on_both_sides(self):
+        self.propose()
+        self.ui("accept")
+        arrived,late=[p for p in self.sync() if p["pair"]["name"]=="B"]
+        self.deliver(arrived)
+        path=self.folder("B")/"council"/self.m["id"]/"record.json"
+        # Reproduce the 0.4.18 access file, even if the same member is now selected explicitly.
+        for n in "AB":
+            access=self.folder(n)/"council"/"access.json"
+            data=json.loads(access.read_bytes())
+            data["links"][self.groups["B"][1]]["fallback"]=self.groups["B"][2]
+            access.write_text(json.dumps(data))
+        self.deliver(late,ok=False)
+        self.sync()
+        self.assertTrue(self.ui()["projects"]["B"]["needsLiaison"])
+        self.assertTrue(any(a.get("warning")=="reviewDelivered" for a in self.m["deliveries"]))
+        self.assertEqual(len(json.loads(path.read_bytes())["actions"]),1)
+        self.deliver(late,ok=False)
+        self.cli("B","receipt",dict(action="a1",version=1,status="received"),ok=False)
+
+    def test_legacy_host_cannot_resume_collecting(self):
+        self.seed()
+        self.invite()
+        self.cli("B","represent")
+        for n in "ABC":
+            access=self.folder(n)/"council"/"access.json"
+            data=json.loads(access.read_bytes())
+            for link in data["links"].values():
+                link["hostFallback"]=self.groups["A"][2]
+            access.write_text(json.dumps(data))
+        self.sync()
+        self.cli("B","submit",self.statement("B"),who=3,ok=False)
+        self.assertTrue(all(p.get("needsLiaison") for p in self.ui()["projects"].values()))
+
     def test_preview_only(self):
         self.seed()
         self.assertEqual(self.m["state"],"preview")

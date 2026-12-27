@@ -12,24 +12,28 @@ import {
   type Proposal,
 } from "./council-meetings";
 import { resolveAction } from "./council-todos";
-import { topology } from "./council";
+import { councilName, topology } from "./council";
 import { roomsData, type OrgModel } from "./rooms-data";
 import type { OverviewSource } from "./overview-data";
 import type { TodosController } from "./todos-controller";
 import type { Decision } from "./decisions";
 import { Dialog } from "./dialog";
 import { SelectField } from "./select-field";
-import { Body, Limits, short, stamp, stateName, type Selection } from "./council-parts";
+import { Body, Limits, stamp, stateName, type Selection } from "./council-parts";
+import { roundTag } from "./council-source";
 import { Compose, InvitePreview } from "./council-invite";
 import { DecisionCard } from "./council-decision";
 import { Participants } from "./council-participants";
 import { ReceiptList } from "./council-actions";
+import { CouncilSteps } from "./council-steps";
+import { targetCouncilInbox, targetCouncilTask } from "./council-task-target";
 import { Schedule } from "./council-plan";
 import { uiText as t } from "./ui-language";
 import "./council-meeting.css";
 
 export type CouncilOptions = OverviewSource & {
   active: boolean;
+  group?: (id: string, tab: "external" | "inbox") => void;
   todo: TodosController;
   openRoom?: (id: string, roomId?: string) => void;
   endpointOf: (group: OverviewSource["ties"][number]) => Omit<CouncilEndpoint, "group"> | undefined;
@@ -48,7 +52,7 @@ export function useCouncil(options: CouncilOptions) {
   const host =
     model?.coordinator ??
     (configured && options.active && !route
-      ? topology(options.ties, (g) => options.assignments?.[g.members[0]?.key]?.space).coordinator
+      ? topology(options.ties, (g) => options.assignments?.[g.members[0]?.key]?.space).coordinatorGroup
       : undefined);
   const group = host && options.ties.find((g) => g.id === host.id);
   const resolved = group && options.endpointOf(group);
@@ -110,7 +114,7 @@ export function useCouncil(options: CouncilOptions) {
       return {
         key: token,
         token,
-        name: title + " · " + host?.name + (m.version ? " · V" + m.version : ""),
+        name: title + " · " + (group ? councilName(group) : "") + (m.version ? " · V" + m.version : ""),
         label: stateName(m.state),
         text: m.topic,
         click: () => open(m.id),
@@ -132,13 +136,15 @@ export function useCouncil(options: CouncilOptions) {
         listError={list?.error}
         loading={!list}
         openRoom={options.openRoom}
+        options={options}
+        appoint={id => options.group?.(id,"external")}
       />
     ) : (
       <Dialog title={title} busy={false} close={close}>
         <div className="cm-body">
           {t(
-            "请检查全局协调组、对接人和连接状态。公开组名必须唯一。",
-            "Check your global coordinator, liaison and connection. Public group names must be unique."
+            "请在 Tied 设置中指定一个全局协调组，并检查机器连接。",
+            "Select one global coordinator in Tied settings and check the machine connection."
           )}
         </div>
       </Dialog>
@@ -154,13 +160,15 @@ type Props = {
   rows: MeetingRow[];
   todo: TodosController;
   openRoom?: CouncilOptions["openRoom"];
+  options: CouncilOptions;
+  appoint: (id:string) => void;
   listError?: string;
   loading: boolean;
   close: () => void;
   go: (r: Route) => void;
   refresh: () => Promise<void>;
 };
-function CouncilDialog({ endpoint, model, route, rows, todo, openRoom, listError, loading, close, go, refresh }: Props) {
+function CouncilDialog({ options, endpoint, model, route, rows, todo, openRoom, appoint, listError, loading, close, go, refresh }: Props) {
   const [record, set] = useState<Meeting>();
   // Reading the evidence tab should not discard uncommitted allocations.
   // Consent flags stay local to the decision card and must be checked again.
@@ -257,15 +265,25 @@ function CouncilDialog({ endpoint, model, route, rows, todo, openRoom, listError
     void request(async () => {
       const current = await councilCall(endpoint, { op: "show", id: ref.meeting });
       const original = resolveAction(ref, current);
-      if (!original || !openRoom) {
+      if (!original || (original.roomId ? !openRoom : !options.group)) {
         fail(traceError);
         return;
       }
-      close();
-      openRoom(original.group, original.roomId);
+      if (original.roomId) {
+        targetCouncilTask(ref);
+        close();
+        openRoom!(original.group, original.roomId);
+      } else {
+        const item = current.deliveries.find(d => d.source.group === original.group && d.source.action === ref.action);
+        if (!item || item.status === "pending") return fail(t("行动尚未确认送达。","Delivery has not been confirmed."));
+        targetCouncilInbox(item);
+        close();
+        options.group!(original.group, "inbox");
+      }
     });
   const preview = m?.state === "preview";
-  const props = m && { meeting: m, disabled: busy || stale || !!m.readOnly, model, act: change };
+  const missing = Object.entries(m?.projects ?? {}).filter(([,p])=>p.needsLiaison);
+  const props = m && { meeting: m, disabled: busy || stale || !!m.readOnly || !host.liaison, model, act: change };
   const heading = route.selected
     ? t("发起负责人会议", "New council meeting")
     : preview
@@ -319,14 +337,14 @@ function CouncilDialog({ endpoint, model, route, rows, todo, openRoom, listError
           </small>
         </Body>
       )
-    ) : route.selected ? (
-      <Compose model={model} selected={route.selected} create={(input) => change({ op: "start", ...input })} busy={busy} back={home} />
+    ) : route.selected && host.liaison ? (
+      <Compose source={options} appoint={appoint} model={model} selected={route.selected} create={(input) => change({ op: "start", ...input })} busy={busy} back={home} />
     ) : route.id ? (
       <Body>{busy ? t("正在读取会议…", "Loading meeting…") : t("无法查看会议。", "Meeting unavailable.")}</Body>
     ) : (
       <Body
         footer={
-          <button className="primary" onClick={() => go({ host: host.id, selected: [] })}>
+          <button className="primary" disabled={!host.liaison} onClick={() => go({ host: host.id, selected: [] })}>
             <Plus />
             {t("发起负责人会议", "New meeting")}
           </button>
@@ -370,11 +388,13 @@ function CouncilDialog({ endpoint, model, route, rows, todo, openRoom, listError
                 )}
               </h2>
               <small title={m?.id}>
-                @{host.name} · {owner || (!m ? host.liaisonRole : "")}
-                {m && " · " + short(m.id)}
-                {m?.version ? " · V" + m.version : ""}
+                {["@" + host.name, owner || (!m && host.liaisonRole), m && roundTag(m.id), m?.version ? "V" + m.version : "", m && stamp(m.expires) + t(" 到期", " expiry")].filter(Boolean).join(" · ")}
               </small>
             </div>
+            {m && size > 1 && view !== "plan" && <SelectField
+              label={t("版本", "Version")} disabled={busy} value={m.version}
+              options={Array.from({ length: size }, (_, i) => ({ value: size - i, label: "V" + (size - i) }))}
+              onChange={(v) => read(+v, "decision")} />}
             {!!route.id && view !== "plan" && !busy && (
               <button className="icon-button" title={t("重新载入", "Reload")} onClick={() => read()}>
                 <RefreshCw />
@@ -389,32 +409,15 @@ function CouncilDialog({ endpoint, model, route, rows, todo, openRoom, listError
               <X />
             </button>
           </header>
-          {m && !preview && view !== "plan" && (
-            <nav>
-              {(["discussion", "decision", "actions"] as const).map(
-                (tab) =>
-                  ((tab === "discussion" && !m.readOnly) ||
-                    (tab === "decision" && m.card) ||
-                    (tab === "actions" && m.state === "accepted" && !m.readOnly)) && (
-                    <button key={tab} disabled={busy} aria-pressed={view === tab} onClick={() => select(tab)}>
-                      {{ discussion: t("意见", "Input"), decision: t("决策", "Decision"), actions: t("行动", "Actions") }[tab]}
-                    </button>
-                  )
-              )}
-              {view === "decision" && size > 1 && (
-                <SelectField
-                  label={t("版本", "Version")}
-                  disabled={busy}
-                  value={m.version}
-                  options={Array.from({ length: size }, (_, i) => ({ value: size - i, label: "V" + (size - i) }))}
-                  onChange={(v) => read(+v, "decision")}
-                />
-              )}
-              <small>
-                {stamp(m.expires)} {t("到期", "expiry")}
-              </small>
-            </nav>
-          )}
+          {(m || route.selected) && <CouncilSteps meeting={m} page={view} change={select}
+            disabled={busy || stale || !host.liaison} />}
+          {!host.liaison && <p className="warn" role="status">
+            {t("协调组没有对接人。","The coordinator has no liaison. ")}
+            <button type="button" className="text-button" onClick={()=>appoint(host.id)}>{t("设置对接人后可主持会议","Set a liaison to host meetings")}</button>
+          </p>}
+          {!!missing.length && <p className="warn" role="status">
+            {t("需要设置对接人","Liaison required")} · {missing.map(([name])=>name).join("、")}{t("。原邀请已停用，请核对已送达的行动，设置后重新邀请。", ". Review delivered actions and send a new invitation after setup.")}
+          </p>}
           {busy && <p role="status">{t("正在处理…", "Working…")}</p>}
           {stale && (
             <p className="warn" role="alert">
@@ -432,7 +435,7 @@ function CouncilDialog({ endpoint, model, route, rows, todo, openRoom, listError
           {route.ref && m && (
             <p>
               {t("日程来源", "Plan source")} · {m.deliveries.find((d) => d.source.group === route.ref!.group)?.name} ·{" "}
-              {short(route.ref.roomId)} · {route.ref.task} · {route.ref.action}
+              {route.ref.roomId ? roundTag(route.ref.roomId) + " · " + route.ref.task : t("组收件箱决议", "Group inbox decision")} · {route.ref.action}
             </p>
           )}
         </div>

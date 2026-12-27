@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 22
+# Happiest Tied helper version: 24
 import hashlib
 import json
 import os
@@ -103,7 +103,7 @@ def council_lines(folder, session, command):
     except (ValueError, OSError, TypeError, AttributeError):
         pass
     return ["Council meetings are separate from project tasks." + notice + " Check invitations and your own drafts with: "
-            + command + " council list --json. The liaison confirms one representative with council represent --id ID. "
+            + command + " council list --json. Only the designated group liaison can confirm one representative with council represent --id ID. "
             "Use council guide for JSON formats. Only the user can approve invitations and decisions."]
 
 
