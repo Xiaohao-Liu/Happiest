@@ -37,9 +37,19 @@ export function useTiedRooms(options: Options) {
     const group = ties.find(({ id }) => id === groupId);
     const endpoint = group && tiedEndpoint(group, assignments, profiles, connected, useMacRelay);
     if (!endpoint) throw new Error("找不到 Tied 组所在的机器。");
+    if (operation === "coord_archive_view") {
+      return tiedSettingsExchange<never>(endpoint.machine, endpoint.machineId, groupId, operation, payload, androidClient || endpoint.throughMac);
+    }
     const previous = current.current.inboxes[groupId]?.room?.id;
     const update = (updates.current.get(groupId) ?? 0) + 1;
     if (operation !== "room_view") updates.current.set(groupId, update);
+    const answer = payload as { action?: string; ask?: string; roomId?: string };
+    if (operation === "room_answer" && answer.action === "accept" && answer.roomId === previous) {
+      let card = current.current.inboxes[groupId]?.room?.asks.find(a => a.id === answer.ask);
+      if (card?.short) card = (await tiedSettingsExchange<{card: typeof card}>(endpoint.machine, endpoint.machineId, groupId,
+        "room_view", { roomId: previous, ask: answer.ask }, endpoint.throughMac)).card;
+      if (card?.kind === "confirm" && card.body.startsWith("Happiest · coord\n")) payload = { ...payload, coordCard: card.body };
+    }
     const result = await tiedSettingsExchange<{ room?: RoomSummary | null }>(endpoint.machine, endpoint.machineId, groupId, operation, payload, endpoint.throughMac);
     const room = result && "room" in result ? validRoom(result.room) : undefined;
     if (operation !== "room_view" && room && updates.current.get(groupId) === update && current.current.ties.some(t => t.id === groupId && t.members[0]?.key === group?.members[0]?.key)) {

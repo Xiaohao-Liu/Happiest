@@ -64,7 +64,7 @@ function segments(path) {
 }
 /** Two vertical runs of different kinds of line on the same x with overlapping spans would read as one line. */
 function assertOwnLanes(edges) {
-  const runs = edges.filter(edge => ["bridge", "coordination", "meeting"].includes(edge.kind)).flatMap(edge =>
+  const runs = edges.filter(edge => ["bridge", "coordination"].includes(edge.kind)).flatMap(edge =>
     segments(edge.path).filter(seg => seg.x1 === seg.x2 && seg.y1 !== seg.y2).map(seg => ({ kind: edge.kind, id: edge.id, x: seg.x1,
       lo: Math.min(seg.y1, seg.y2), hi: Math.max(seg.y1, seg.y2) })));
   for (const a of runs) for (const b of runs)
@@ -173,43 +173,28 @@ test("a liaison between siblings is reached from its open side, or through the g
   assert.deepEqual(bridge(m2), { to: key, side: "left", key }, "a liaison flanked on both sides is reached through its group card");
 });
 
-test("a meeting lane never runs along a bridge lane between neighbouring sub-columns", () => {
+test("a bridge between neighbouring sub-columns keeps its own lane", () => {
   const s = fixture(3, 4), [a, b] = s.ties, [m0, m1, m2] = a.members.map(member => member.key);
   for (const session of s.sessions()) session.space = "s0";
   b.external.targets = [a.id];
   // a's liaison m2 has m1 on its left, so the bridge from b comes in along the lane right of a's sub-column.
   a.routes = [{ from: m0, to: m1 }, { from: m0, to: m2 }];
   a.external.liaison = m2;
-  const layout = orgLayout(roomsData(s, 1001), everything, [{ id: "Q", groups: [{ id: "g1", state: "joined" }, { id: "g2", state: "invited" }] }], 100);
+  const layout = orgLayout(roomsData(s, 1001), everything, 100);
   assert.equal(layout.columns.length, 1, "one space, wrapped into a sub-column per group");
   const bridge = layout.edges.find(edge => edge.kind === "bridge"), target = layout.nodes.find(node => node.id === bridge.to);
   assert.equal(ends(bridge.path).end[0], target.x + target.width, "the bridge enters from the right");
   assertOwnLanes(layout.edges);
 });
 
-test("live meetings sit side by side; each joins its groups on its own bus and lane, keeping reply states", () => {
+test("lead meetings are the coordinator's own room: the chart has no meeting nodes or lines", () => {
   const s = fixture(3, 2);
   s.ties[0].council = { scope: { mode: "groups", ids: ["g1", "g2"] } };
-  const model = roomsData(s, 1001);
-  const layout = orgLayout(model, () => false, [
-    { id: "Q1", groups: [{ id: "g1", state: "joined" }, { id: "g2", state: "offline" }, { id: "missing", state: "absent" }] },
-    { id: "Q2", groups: [{ id: "g1", state: "declined" }] },
-  ]);
-  const venues = layout.nodes.filter(node => node.kind === "meeting");
-  const coordinator = layout.nodes.find(node => node.kind === "coordinator");
-  assert.deepEqual(venues.map(node => node.id), ["meeting:Q1", "meeting:Q2"]);
-  assert.ok(venues.every(node => node.y === coordinator.y) && venues[0].x > coordinator.x + coordinator.width && venues[1].x >= venues[0].x + venues[0].width);
-  const joins = id => layout.edges.filter(edge => edge.kind === "meeting" && edge.from === "meeting:" + id);
-  assert.deepEqual(joins("Q1").map(edge => edge.state), ["joined", "offline"], "a group without a card on the chart gets no line");
-  assert.deepEqual(joins("Q2").map(edge => edge.state), ["declined"]);
-  for (const edge of [...joins("Q1"), ...joins("Q2")]) assert.ok(touches(ends(edge.path).end, layout.nodes.find(node => node.id === edge.to)));
-  // Both meetings reach g1, on different buses and lanes.
-  const [a, b] = [joins("Q1")[0], joins("Q2")[0]].map(edge => segments(edge.path));
-  assert.notEqual(a.find(seg => seg.y1 === seg.y2).y1, b.find(seg => seg.y1 === seg.y2).y1);
-  assert.notEqual(a.filter(seg => seg.x1 === seg.x2)[1].x1, b.filter(seg => seg.x1 === seg.x2)[1].x1);
+  const layout = orgLayout(roomsData(s, 1001), () => false);
+  assert.equal(layout.nodes.filter(node => node.kind === "coordinator").length, 1);
+  assert.deepEqual([...new Set(layout.nodes.map(node => node.kind))].sort(), ["coordinator", "group", "user"]);
+  assert.deepEqual([...new Set(layout.edges.map(edge => edge.kind))].sort(), ["coordination", "space", "tree"]);
   assertSeparate(layout.nodes);
-  const none = orgLayout(roomsData(fixture(3, 2), 1001), () => false, []);
-  assert.equal(none.nodes.filter(node => node.kind === "meeting").length, 0);
 });
 
 test("50 groups and 300 members: three open by default, every member reachable, no overlaps", () => {
@@ -230,12 +215,10 @@ test("50 groups and 300 members: three open by default, every member reachable, 
   assert.equal(members.length, 300);
   assert.equal(new Set(all.nodes.map(node => node.id)).size, all.nodes.length);
   assertSeparate(all.nodes);
-  // A meeting over every seventh group shares no lane with the bridges, even between sub-columns of one space.
-  const meeting = { id: "Q", groups: model.rows.filter((_, i) => i % 7 === 3).map(row => ({ id: row.id, state: "invited" })) };
+  // Bridges keep their own lanes, even between sub-columns of one space.
   for (const i of [0, 10, 20, 30]) model.links.push({ kind: "bridge", from: "g" + i, to: "g" + (i + 5) });
-  const busy = orgLayout(model, byDefault, [meeting]);
+  const busy = orgLayout(model, byDefault);
   assert.ok(busy.columns.some(column => column.width > 400), "some space wraps into sub-columns");
-  assert.equal(busy.edges.filter(edge => edge.kind === "meeting" && edge.from === "meeting:Q").length, meeting.groups.length);
   assertOwnLanes(busy.edges);
   assertSeparate(busy.nodes);
   for (const node of all.nodes) assert.ok(node.x >= 0 && node.y >= 0 && node.x + node.width <= all.width + 0.5 && node.y + node.height <= all.height + 0.5);

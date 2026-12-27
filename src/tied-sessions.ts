@@ -5,6 +5,7 @@ export type TiedRoute = { from: string; to: string };
 export type TiedExternal = { name: string; description: string; liaison: string; targets: string[] };
 export type ContactScope = { mode: "all" | "trusted" | "spaces" | "groups"; ids: string[] };
 export type CouncilSettings = {
+  terminal?: boolean;
   scope?: ContactScope;
   trusted?: boolean;
   share?: { grant: string; text: string; updatedAt: number };
@@ -12,8 +13,9 @@ export type CouncilSettings = {
 
 function readCouncil(value: unknown): CouncilSettings | undefined {
   if (!value || typeof value !== "object") return;
-  const { scope, share, trusted } = value as CouncilSettings;
+  const { scope, share, trusted, terminal } = value as CouncilSettings;
   const result: CouncilSettings = {};
+  if (terminal === false) result.terminal = false;
   if (trusted === true) result.trusted = true;
   if (scope && ["all", "trusted", "spaces", "groups"].includes(scope.mode) && Array.isArray(scope.ids) && scope.ids.length <= 256 &&
       scope.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 128) &&

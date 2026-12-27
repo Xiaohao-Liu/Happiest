@@ -1,6 +1,6 @@
 import { inboxReceipt, clearInboxReceipt } from "./council-task-target";
 import { Copy, Link2, Pencil, Plus, Unlink } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { initialMonitor, MonitorFields, ProjectMemoryEditor, type MonitorConfig, type ProjectMemory } from "./tied-monitor";
 import type { Agent, AgentAvailability } from "./agents";
 import { parseTags } from "./preferences";
@@ -65,17 +65,6 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   const memory = inbox?.projectMemory;
   const [tab, setTab] = useState(initialTab);
   useEffect(() => setTab(initialTab), [initialTab]);
-  const externalPage = useRef<HTMLDivElement>(null);
-  const focusLiaison = () => {
-    const control = externalPage.current?.querySelector<HTMLButtonElement>(".tied-liaison .select-trigger");
-    control?.focus({preventScroll:true});
-    control?.scrollIntoView({block:"nearest"});
-  };
-  useEffect(() => {
-    if (initialTab !== "external" || tab !== "external") return;
-    const frame = requestAnimationFrame(focusLiaison);
-    return () => cancelAnimationFrame(frame);
-  }, [initialTab, tab]);
   const [draft, setDraft, draftEdited] = useTiedField(group.members);
   const [autoMode, setAutoMode, autoModeEdited] = useTiedField(group.autoMode !== false);
   const [external, setExternal, externalEdited] = useTiedField(group.external ?? emptyExternal);
@@ -221,8 +210,8 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
         </section>
         {memberRequests?.collaboration}
       </div>
-      <div ref={externalPage} className="settings-content tied-settings-content" hidden={tab !== "external"}>
-        <TiedExternalSettings council={councilOptions && <CouncilFields group={{...group,members:draft}} focusLiaison={focusLiaison} value={council}
+      <div className="settings-content tied-settings-content" hidden={tab !== "external"}>
+        <TiedExternalSettings council={councilOptions && <CouncilFields group={{...group,members:draft}} value={council}
           change={value => { setCouncil(value); setExternalError(""); }} options={councilOptions} external={external} />} draft={external} change={(value) => { setExternal(value); setExternalError(""); }}
           peers={peers} members={draft.map(({ key, role }) => ({ key, title: role || [...members, ...candidates].find((item) => item.key === key)?.title || uiText("成员", "Member") }))} />
       </div>

@@ -1,9 +1,10 @@
-// Production hook and dialogs, private RPC fixture. No workspace or network credentials.
+// Old lead meetings, read-only: the production records hook and dialog with a private RPC fixture. No workspace or
+// network credentials.
 import { useState } from "react";
 import { TiedSettings } from "../../src/tied-settings";
 import { createRoot } from "react-dom/client";
 import { useOverview } from "../../src/overview";
-import { useCouncil } from "../../src/council-meeting-view";
+import { useCouncilRecords } from "../../src/council-records";
 import { setUiLanguage, uiText as t } from "../../src/ui-language";
 import { MeetingLink } from "../../src/council-source";
 import "../../src/style.css";
@@ -89,7 +90,7 @@ const m = {
   id: uid(50),
   topic,
   owner: sessions[0].id,
-  state: "decision",
+  state: "accepted",
   rev: 4,
   version: 1,
   hours: 30,
@@ -150,7 +151,6 @@ for (const i of [1, 2, 3]) {
     ],
   };
 }
-const seed = structuredClone(m);
 window.calls = [];
 function accept() {
   m.state = "accepted";
@@ -182,6 +182,13 @@ function accept() {
   });
   m.todos = [m.deliveries[1]];
 }
+accept();
+// An old meeting that was still waiting for a decision when the flow was retired.
+const unfinished = { ...structuredClone(m), id: uid(51), state: "decision", deliveries: [], todos: [],
+  topic: t("评审周期是否顺延一周？", "Should the review cycle move by a week?") };
+const meetings = [m, unfinished];
+window.calls = [];
+window.forbidden = [];
 window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
   if (cmd === "todos_action") {
     const job = args.action.request;
@@ -194,49 +201,21 @@ window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
   const req = (args.request?.args || args).payload;
   if (!req) return;
   window.calls.push(req);
-  if (req.op === "list") return { meetings: [structuredClone(m)] };
-  if (req.op === "show") return structuredClone(req.cardVersion === 1 && m.version > 1 ? { ...seed, readOnly: true, rev: m.rev } : m);
-  if (req.op !== "start" && (req.rev !== m.rev || req.version !== m.version)) throw Error("Stale");
-  if (req.op === "start") {
-    Object.assign(m, {
-      state: "preview",
-      version: 0,
-      used: 0,
-      topic: req.topic,
-      hours: req.hours,
-      card: undefined,
-      projects: Object.fromEntries(
-        req.groups.map((id, index) => {
-          const i = ids.indexOf(id);
-          const room = inboxes[id].room;
-          return [names[i], { ...project(i, "preview"), roomId: room?.state === "open" ? room.id : "",
-            lead: room?.state === "open" ? room.lead : null, online: index !== 2 }];
-        })
-      ),
-    });
-  } else if (req.op === "edit") {
-    m.version++;
-    Object.assign(m.card, {
-      ...req,
-      version: m.version,
-      below: Object.keys(req.allocations).filter((k) => req.allocations[k].hours < m.card.allocations[k].opinion.minimum),
-      allocations: Object.fromEntries(Object.entries(req.allocations).map(([k, v]) => [k, { ...m.card.allocations[k], ...v }])),
-    });
-  } else if (req.op === "accept") accept();
-  else if (req.op === "retry_action")
-    delete m.deliveries.find((d) => d.source.group === req.group && d.action.id === req.action).error;
-  else m.state = { reject: "rejected", invite: "collecting", cancel: "cancelled", return: "returned" }[req.op];
-  m.rev++;
-  return structuredClone(m);
+  if (req.op === "list") return { meetings: structuredClone(meetings) };
+  const target = meetings.find(item => item.id === req.id);
+  if (req.op === "show") return structuredClone(target);
+  if (req.op !== "retry_action") { window.forbidden.push(req.op); throw Error("Unknown Council operation."); }
+  if (req.rev !== target.rev || req.version !== target.version) throw Error("Stale");
+  delete target.deliveries.find((d) => d.source.group === req.group && d.action.id === req.action).error;
+  target.rev++;
+  return structuredClone(target);
 };
 window.record = m;
-window.withReceipts = () => {
-  accept();
-  for (const d of m.deliveries.filter(d=>d.name==="KBL")) {
-    d.source.roomId = "";
-    d.source.task = "";
-  }
-};
+// KBL had no open room: its actions went to the group inbox.
+for (const d of m.deliveries.filter(d=>d.name==="KBL")) {
+  d.source.roomId = "";
+  d.source.task = "";
+}
 const opts = {
   endpointOf: () => ({ machineId: "local", machine: {}, throughMac: layout !== "desktop" }),
   sessions: () => sessions,
@@ -295,20 +274,12 @@ function Overview() {
   );
 }
 function App() {
-  const c = useCouncil(opts);
+  const c = useCouncilRecords(opts);
   window.control = c;
   return (
     <main className={layout === "desktop" ? "app" : "app mobile-workbench layout-" + layout}>
       <div style={{ position: "absolute", left: "46%", top: "50%" }}>
-        {c.button}
-        <button id="launch" onClick={() => c.start([1, 2, 3].map((i) => ({ id: ids[i], roomId: uid(20 + i) })))}>
-          +
-        </button>
-        {c.decisions.map((d) => (
-          <button id="need" key={d.key} onClick={d.click}>
-            {d.label}
-          </button>
-        ))}
+        <button id="records" data-count={c.count} onClick={c.open}>{c.count}</button>
         {plans.content.items
           .filter((i) => i.source)
           .map((i) => (
@@ -321,24 +292,7 @@ function App() {
 }
 const root = createRoot(document.getElementById("root"));
 root.render(<App />);
-window.mountOverview = (idle = false, unappointed = false, mode = "") => {
-  if (idle) {
-    sessions.forEach((s,i) => { s.space = i === 2 ? "P2" : "P1"; });
-    opts.spaces = [{id:"P1",name:"Papers"},{id:"P2",name:"ML"}];
-    ties[0].council.scope = {mode:"all",ids:[]};
-    for (const group of ties) {
-      group.tags = [group.external.name];
-      group.external = { ...group.external,name:"",targets:[] };
-      if (group === ties[4]) group.external.liaison = "";
-    }
-    if(unappointed) ties[0].external.liaison = "";
-    m.projects.Archive = {group:ids[4],status:"revoked",needsLiaison:true};
-    if (mode === "none") delete ties[0].council.scope;
-    if (mode === "few") ties[0].council.scope = {mode:"groups",ids:ids.slice(1,5)};
-    sessions[6].offline=true;
-    delete inboxes[ids[2]].room;
-    inboxes[ids[3]].room.state = "closed";
-    Object.assign(m.projects.KBL, {roomId:"", lead:null});
-  }
+window.mountOverview = (mode = "") => {
+  if (mode === "none") delete ties[0].council.scope;
   root.render(<Overview />);
 };

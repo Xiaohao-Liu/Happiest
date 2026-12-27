@@ -1,5 +1,4 @@
-import { meetingRound } from "./rooms-data";
-import { useCouncil, type CouncilOptions } from "./council-meeting-view";
+import { useCouncilRecords, type RecordsOptions } from "./council-records";
 import { Workflow, Send, ListChecks, DoorOpen } from "lucide-react";
 import { RoomCardView } from "./tied-room-cards";
 import { type RoomCall } from "./tied-room";
@@ -43,7 +42,7 @@ export function OverviewButton({ active, selected, select }: { active: boolean; 
 }
 
 type View = "all" | "board" | "outbox" | "accept" | "rooms" | Metric;
-type Options = OverviewSource & Pick<CouncilOptions, "endpointOf"> & {
+type Options = OverviewSource & Pick<RecordsOptions, "endpointOf"> & {
   controls: Controls;
   resources: Resources; active: boolean; focus?: () => void; refresh: Refresh;
   visible: boolean; rail: boolean; compact: boolean; native: boolean;
@@ -149,7 +148,7 @@ export function useOverview(options: Options) {
     const tab = layout.current?.parentElement?.querySelector<HTMLElement>(".ov-tab-scroll [aria-pressed=true]");
     if (tab) tab.parentElement!.scrollLeft = tab.offsetLeft - (tab.parentElement!.clientWidth - tab.offsetWidth) / 2;
   }, [view, scope, query, options.visible]);
-  const council = useCouncil(options);
+  const council = useCouncilRecords(options);
   const meetingControls = { councilPanel: council.panel, openCouncilSource: council.source };
   if (!options.visible) return { ...meetingControls, index: undefined, content: undefined };
   const { spaces, todo, group, open, compact, rail, back } = options;
@@ -173,7 +172,8 @@ export function useOverview(options: Options) {
   const working = visible.filter(m => m.running);
   const tasks = projects.flatMap(g => g.todo.map(card => ({ g, card })));
   const completed = projects.flatMap(g => g.done.map(card => ({ g, card }))).sort((a, b) => b.card.last - a.card.last);
-  const deciding: Decision[] = council.decisions.filter(d => matches(d.name, d.label, d.text));
+  // Room decision cards, the lead meeting's action cards among them; filled below and counted as "to decide".
+  const deciding: Decision[] = [];
   const decisions: Decision[] = [
     ...deciding,
     ...projects.filter(g => g.pending).map(g => ({ key: g.id, project: g, groupId: g.id, token: decisionTokens(g, options), label: t("Tied 收件箱", "Tied inbox"), name: g.name,
@@ -272,7 +272,6 @@ export function useOverview(options: Options) {
       <h2>{title}</h2>
       {activeScope && <button className="ov-scope" onClick={() => setScope("")}>{activeScope.name}<X /></button>}
       <time>{today}</time>
-      {council.button}
       <RefreshButton refresh={async () => {
         const [result] = await Promise.all([options.refresh(), refreshLimits.current?.(), council.refresh()]);
         return result;
@@ -299,7 +298,7 @@ export function useOverview(options: Options) {
         {view === "outbox" && <Outbox members={visible} controls={controls} open={open} />}
         {view === "accept" && <Acceptance members={members} controls={controls} open={open} />}
         {view === "rooms" && <RoomsView source={options} now={now}
-          meeting={rows => council.start(rows.map(row => ({id: row.id, roomId: meetingRound(row)})))} meetings={council.meetings} openMeeting={council.open} scope={scope} setScope={setScope} query={query} ui={rooms}
+          records={{ count: council.count, open: council.open }} scope={scope} setScope={setScope} query={query} ui={rooms}
           act={{ openRoom: options.openRoom, open, settings: group, needsMe: () => choose("attention") }} />}
         {overview && !!(visible.length || projects.length) && <>
           <Metrics projects={projects} working={working.length} attention={waiting} open={tasks.length}

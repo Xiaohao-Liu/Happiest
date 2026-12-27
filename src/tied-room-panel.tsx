@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Activity, ChevronRight, CircleCheck, DoorOpen, Eye, Gauge, ListTodo, Pause, Play, Power, Settings2, ShieldCheck, Sparkles, StickyNote, Timer, TriangleAlert, X, Zap } from "lucide-react";
 import type { Agent } from "./agents";
 import { Dialog } from "./dialog";
@@ -18,10 +18,11 @@ import { RoomOpen } from "./tied-room-open";
 import { BudgetEditor, Composer, Feed, flagName, statusName, Thread } from "./tied-room-view";
 import { relative } from "./tied-board";
 import { pollWhileVisible } from "./activity-state";
+import { CoordPlace, coordPlace, isMeeting, MeetingChart, MeetingReceipt, MeetingText, readNotes, useLeads } from "./meeting-room";
 import { uiText as t } from "./ui-language";
 
 type Session = { id: string; agent: Agent; activity?: string; exited?: boolean };
-type Lookup<S extends Session> = { sessions: S[]; keyOf: (session: S) => string; titleOf: (session: S) => string };
+type Lookup<S extends Session> = { sessions: S[]; keyOf: (session: S) => string; titleOf: (session: S) => string; place?: (group: TiedGroup) => { machine?: string; spaceName?: string } };
 
 export const roomName = (group: TiedGroup) => group.external?.name || group.tags[0] || "Tied";
 
@@ -59,11 +60,14 @@ const tabIcon = { tasks: ListTodo, feed: Activity, notes: StickyNote, settings: 
 
 /** The room beside the terminal: an org chart of the members, the decisions waiting for the user, then tasks,
  * activity, whiteboard and settings. On a phone it opens as a sheet. */
-export function RoomPanel<S extends Session>({ group, lookup, inbox, call, current, open, close, panelRef, visible = true, historical = false }: {
+export function RoomPanel<S extends Session>({ group, lookup, inbox, call, current, open, close, panelRef, visible = true, historical = false, groups = [], openRoom }: {
   group: TiedGroup; lookup: Lookup<S>; inbox?: TiedInbox; call: RoomCall; current?: string | null; open: (key: string) => void; close: () => void;
-  panelRef: RefObject<HTMLElement | null>; visible?: boolean; historical?: boolean;
+  panelRef: RefObject<HTMLElement | null>; visible?: boolean; historical?: boolean; groups?: TiedGroup[]; openRoom?: (id: string, roomId?: string) => void;
 }) {
   const g = roomGroup(group, lookup);
+  // The coordinator group's Room is the lead meeting: leads of the groups in reach appear as members.
+  const meeting = isMeeting(group);
+  const leads = useLeads(meeting ? groups : [], group, lookup as never);
   const room = inbox?.room;
   const [tab, setTab] = useState<Tab>("tasks");
   const [selected, select] = useState<string>();
@@ -133,9 +137,12 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
     finally { setBusy(false); }
   };
   const closed = room?.state === "closed";
+  const render = meeting ? (text: string, by: string) => <MeetingText text={text} by={by} leads={leads} room={room} open={open} openRoom={openRoom}
+    notes={() => { select(undefined); setTab("notes"); }} /> : undefined;
   const pending = pendingCards(room);
   const waiting = roomDecisions(room);
-  const running = g.members.filter(item => nodeStatus(room, item.session.id, item.session) === "running").length;
+  const running = meeting ? leads.filter(lead => lead.state.state === "running").length
+    : g.members.filter(item => nodeStatus(room, item.session.id, item.session) === "running").length;
   const { tasks, notice } = useRoomIndex(g.id, room, call, visible && !reopen);
   const task = tasks.find((item) => item.id === selected);
   const hours = room ? Math.round(room.usage.openSeconds / 360) / 10 : 0;
@@ -146,7 +153,8 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
   const open_ = tasks.filter((item) => item.status !== "done" && item.status !== "cancelled").length ?? 0;
   const header = (dismiss: boolean) => <header className="room-panel-head">
     <span className="room-panel-mark" data-state={room?.state}><DoorOpen aria-hidden="true" /></span>
-    <div>{dismiss && <strong>Room · {g.name}</strong>}<span className="room-state" data-state={room?.state ?? "none"}><i aria-hidden="true" />{stateLabel}</span></div>
+    <div>{dismiss ? <strong>Room · {g.name}{meeting && <em className="room-meeting-badge">{t("负责人会议", "Lead meeting")}</em>}</strong>
+      : meeting && <em className="room-meeting-badge">{t("负责人会议", "Lead meeting")}</em>}<span className="room-state" data-state={room?.state ?? "none"}><i aria-hidden="true" />{stateLabel}</span></div>
     {room && !closed && (room.state === "open"
       ? <button type="button" className="icon-button" disabled={busy} aria-label={t("暂停 Room", "Pause room")} title={t("暂停：不再唤醒成员", "Pause: stop waking members")} onClick={() => void state("paused")}><Pause /></button>
       : <button type="button" className="icon-button" disabled={busy} aria-label={t("继续 Room", "Resume room")} title={t("继续", "Resume")} onClick={() => void state("open")}><Play /></button>)}
@@ -162,6 +170,8 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
         <button type="button" className="room-brief-item" data-tone="warn" data-active={room.needs.length > 0 || undefined} disabled={!room.needs.length}
           onClick={() => reveal(() => panelRef.current?.querySelector<HTMLElement>(".room-need"))}>{t("告警", "Alerts")}<b>{room.needs.length}</b></button>
         <span className="room-brief-item" data-tone="run" data-active={running > 0 || undefined}>{t("运行中", "Running")}<b>{running}</b></span>
+        {meeting && <button type="button" className="room-brief-item" data-tone="read" onClick={() => { select(undefined); setTab("notes"); reveal(() => panelRef.current?.querySelector<HTMLElement>(".room-tabs")); }}
+          title={t("协调组每次读取各组活动都记在白板上", "Each read of a group's activity is logged on the whiteboard")}>{t("读取记录", "Reads")}<b>{readNotes(room)}</b></button>}
         <span className="room-brief-budget" data-warn={room.warn || undefined}>
           <span role="meter" aria-label={t("唤醒预算", "Wake budget")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share(room.usage.wakes, room.budget.wakes))}
             title={t("唤醒预算", "Wake budget")}><Zap aria-hidden="true" />{room.usage.wakes}{room.budget.wakes ? "/" + room.budget.wakes : ""}</span>
@@ -171,11 +181,16 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
         </span>
       </div>
     </div>}
-    <RoomCanvas g={g} room={room} current={current} open={open} now={now} compact={short ? !shortChart : compact} setCompact={value => { if (short) { setShortChart(!value); if (!value) setComposeOpen(false); } else collapse(value); }}
-      user={showDecisions} />
+    {(() => {
+      const chartCompact = short ? !shortChart : compact;
+      const setChartCompact = (value: boolean) => { if (short) { setShortChart(!value); if (!value) setComposeOpen(false); } else collapse(value); };
+      return meeting ? <MeetingChart g={g} room={room} leads={leads} current={current} open={open} user={showDecisions} pending={pending.length + (room?.hiddenAsks ?? 0)}
+        compact={chartCompact} setCompact={setChartCompact} />
+        : <RoomCanvas g={g} room={room} current={current} open={open} now={now} compact={chartCompact} setCompact={setChartCompact} user={showDecisions} />;
+    })()}
     <div className="room-panel-scroll">
       {error && <p role="alert">{error}</p>}
-      {!room || reopen ? (canOpen ? <RoomOpen g={g} coordination={inbox?.coordination} call={call} close={reopen ? () => setReopen(false) : undefined} />
+      {!room || reopen ? (canOpen ? <RoomOpen g={g} coordination={inbox?.coordination} call={call} close={reopen ? () => setReopen(false) : undefined} meeting={meeting} />
         : <p className="room-empty">{g.members.length < 2 ? t("Room 至少需要两名成员。", "A room needs at least two members.") : t("在 Mac 上开启这个组的 Room。", "Open this group's room on the Mac.")}</p>)
         : <>
         {room.needs.map((need, index) => <p key={index} className="room-need"><TriangleAlert aria-hidden="true" /><span>
@@ -184,11 +199,13 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
             : name(need.member) + " · " + flagName(need.kind)}</span></p>)}
         <section ref={decisions} tabIndex={-1} className="room-decisions" aria-label={t("等你决定", "Your decisions")}>
           <h3>{t("等你决定", "Your decisions")}{pending.length > 0 && <small>{pending.length + (room.hiddenAsks ?? 0)}</small>}</h3>
-          {pending.map((card) => <RoomCardView roomId={room.id} key={card.id} group={g.id} card={card} call={call} name={name} readOnly={closed} />)}
+          <CoordPlace.Provider value={meeting ? coordPlace(group, lookup as never) : undefined}>
+            {pending.map((card) => <RoomCardView roomId={room.id} key={card.id} group={g.id} card={card} call={call} name={name} readOnly={closed} />)}
+          </CoordPlace.Provider>
           {!!room.hiddenAsks && <small className="room-quiet">{t(`还有 ${room.hiddenAsks} 张卡片，处理上面的之后显示。`, `${room.hiddenAsks} more cards appear after these are settled.`)}</small>}
           {!pending.length && <p className="room-calm"><CircleCheck aria-hidden="true" />{closed ? t("房间已关闭。", "The room is closed.") : t("没有要你决定的事，成员在内部协作。", "Nothing for you to decide; members are working it out.")}</p>}
         </section>
-        {task ? <Thread key={task.id} g={g} room={room} task={task} call={call} close={() => select(undefined)} name={name} who={who} /> : <>
+        {task ? <Thread key={task.id} g={g} room={room} task={task} call={call} close={() => select(undefined)} name={name} who={who} render={render} /> : <>
           <nav className="room-tabs" aria-label={t("Room 内容", "Room content")}>
             {(["tasks", "feed", "notes", "settings"] as const).map((key) => {
               const Icon = tabIcon[key];
@@ -198,14 +215,16 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
               </button>;
             })}
           </nav>
-          {tab === "tasks" && <div className="room-task-list">{notice}{taskTree(tasks).map(({ task: item, depth }) =>
-            <button key={item.id} type="button" className="room-task-row" data-depth={depth || undefined} data-status={item.status}
+          {tab === "tasks" && <div className="room-task-list">{notice}{taskTree(tasks).map(({ task: item, depth }) => <Fragment key={item.id}>
+            <button type="button" className="room-task-row" data-depth={depth || undefined} data-status={item.status}
               style={{ "--depth": depth } as CSSProperties} onClick={() => select(item.id)}>
               <TaskMark status={item.status} name={statusName(item.status)} />
               <span className="room-task-title"><span className="room-mono">{item.id}</span>{item.title}</span>
               {item.assignee && <span className="room-task-who">{who(item.assignee)}<small>{name(item.assignee)}</small></span>}
-            </button>)}</div>}
-          {tab === "feed" && <Feed rows={room.activity} name={name} who={who} openTask={select} now={now} />}
+            </button>
+            {meeting && <div style={{ "--depth": depth } as CSSProperties}><MeetingReceipt task={room.tasks.find(full => full.id === item.id) ?? item} room={room} host={g.id} groups={groups} call={call} openRoom={openRoom} /></div>}
+          </Fragment>)}</div>}
+          {tab === "feed" && <Feed rows={room.activity} name={name} who={who} openTask={select} now={now} render={render} />}
           {tab === "notes" && <RoomNotes key={room.notesBefore} group={g.id} room={room} call={call} name={name} who={who} now={now} />}
           {tab === "settings" && <div className="room-settings">
             {!!room.deliverables.length && <RoomDeliveries group={g.id} room={room} call={call} />}

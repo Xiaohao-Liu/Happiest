@@ -2319,12 +2319,12 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const inspectedSession = requestedSession && (sessions.find((session) => sessionKey(session) === sessionKey(requestedSession)) ?? requestedSession);
   const canDockInspector = !nativeChrome && !androidClient && wideLayout && (!mobileClient || mobileLayout === "hd");
   const docked = Boolean(inspector && (nativeChrome || (inspectedSession && inspectorDocked && canDockInspector)));
-  const roomLookup = { sessions, keyOf: sessionKey, titleOf };
   const councilInfo = (g: TiedGroup) => {
     const entry = spaces.assignments[g.members[0]?.key];
     const machine = profiles.find(p => endpointId(p) === entry?.session.machineId);
     return { title: entry?.session.title, spaceName: displaySpaces.find(s => s.id === entry?.space)?.name, machine: machine && machineName(machine) };
   };
+  const roomLookup = { sessions, keyOf: sessionKey, titleOf, place: councilInfo };
   const saveCouncil = (g: TiedGroup) => storeTiedSettings(g, true);
   const roomPanel = useRoomPanel(ties, tiedInboxes, roomLookup, openSidebarActivity, JSON.stringify([spaces.active, highlightedKey]));
   const currentTie = currentSession ? tiedByKey.get(sessionKey(currentSession)) : undefined;
@@ -2347,7 +2347,14 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const useMacTiedRelay = mobileClient && syncPaired && macTerminalAccess !== false;
   const { refreshInboxes, roomReads } = useTiedInboxes({ useMacRelay: useMacTiedRelay, ties, assignments: spaces.assignments, connectedProfiles, tiedSettingsId, tiedInboxes, tiedInboxRevision, currentListings, setTiedInboxes });
   const roomCall = useTiedRooms({ ties, assignments: spaces.assignments, profiles, connected: connectedProfiles, useMacRelay: useMacTiedRelay, inboxes: tiedInboxes, setInboxes: setTiedInboxes, revision: tiedInboxRevision, listings, scheduler: nativeChrome });
-  const bridge = useTiedBridge({ groups: ties, inboxes: tiedInboxes, assignments: spaces.assignments, connected: connectedProfiles, profiles, listings,
+  const bridge = useTiedBridge({ coord: {
+    info: councilInfo, read: id => roomReads.get(id), todos: () => todos.content?.items ?? [],
+    refresh: refreshMachine, inboxes: refreshInboxes,
+    remove: group => storeTiedSettings({ ...group, members: [] }, true),
+    adopt: (group, members, space) => updateSpaces(current => current.ties?.some(t => t.id === group.id) ? current : {
+      ...current, ties: [...(current.ties ?? []), group], assignments: placeSessions(current, members, space),
+    }),
+  }, groups: ties, inboxes: tiedInboxes, assignments: spaces.assignments, connected: connectedProfiles, profiles, listings,
     enabled: nativeChrome || mobileClient && syncPaired, macOffline: mobileClient && syncConnection === "offline", relay: nativeChrome, phone: mobileClient,
     lookupKey: (key) => mobileClient && syncMacProfileId ? remapSessionKey(key, "local", syncMacProfileId) : key });
   const requestsFor = (group: TiedGroup) => {
@@ -4449,7 +4456,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         tell: (key, text) => stageIntoSession(key, text, experimentStagedMessage()) }} />
       {overleaf.chooser && <OverleafChooser key={overleaf.chooser} controller={overleaf} openSettings={() => { overleaf.close(); setSettingsTab("plugins"); }} />}
       <RetainedSpaceViews space={spaces.active} spaces={spaceIds}>{overleafMode && <OverleafPdf model={overleafWorkspace} />}</RetainedSpaceViews>
-      <RoomPanels groups={ties} rounds={roomPanel.rounds} active={roomTie?.id} lookup={roomLookup} inboxes={tiedInboxes} call={roomCall} current={currentSession && sessionKey(currentSession)}
+      <RoomPanels groups={ties} rounds={roomPanel.rounds} active={roomTie?.id} lookup={roomLookup} inboxes={tiedInboxes} call={roomCall} current={currentSession && sessionKey(currentSession)} openRoom={(id, roomId) => showRoom(id, false, roomId)}
         artifactSource={group => {
           const endpoint = endpointOf(group);
           if (!endpoint) return;

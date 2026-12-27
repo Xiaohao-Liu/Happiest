@@ -1328,6 +1328,66 @@ async fn council_install_and_preview_in_isolated_home() {
     local.tied_exchange(&host,"setup",json!({"members":{&owner:"Lead",&other:"Review"}})).await.unwrap();
     let installed = std::path::PathBuf::from(home).join(".local/share/happiest/tied").join(&host);
     assert!(installed.join("council.py").exists());
+    let opened = local.tied_exchange(&host, "room_open", json!({"goal":"Test","lead":owner})).await.unwrap();
+    let round = &opened["room"]["id"];
+    let config = json!({"name":"","targets":{},"issuedAt":1,"coord":{"grants":{&target:"scope"},
+        "updates":[{"id":target,"name":"B","roomId":"","lead":member,"grant":"scope","members":[{"id":member}]}]}});
+    local.tied_exchange(&host,"bridge_sync",config.clone()).await.unwrap();
+    for verified in [false,true] {
+        let proposed = std::process::Command::new("python3").arg(installed.join("exchange.approval.py"))
+            .args(["--as",&owner,"coord","open-room","--group",&target,"--goal","Test","--json"]).output().unwrap();
+        assert!(proposed.status.success(), "{}", String::from_utf8_lossy(&proposed.stderr));
+        let data:serde_json::Value = serde_json::from_slice(&proposed.stdout).unwrap();
+        let ask = &data["result"]["ask"];
+        let view = local.tied_exchange(&host,"room_view",json!({"roomId":round,"ask":ask})).await.unwrap();
+        let mut answer = json!({"roomId":round,"ask":ask,"action":"accept"});
+        if verified { answer["coordCard"] = view["card"]["body"].clone(); }
+        local.tied_exchange(&host,"room_answer",answer).await.unwrap();
+        let poll = local.tied_exchange(&host,"bridge_sync",config.clone()).await.unwrap();
+        let jobs = poll["coord"]["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(),usize::from(verified));
+        if verified { assert_eq!(&jobs[0]["ask"],ask); }
+    }
+    // A confirmed dissolve must survive physical deletion of the target.
+    let peer = format!("claude-{}", id());
+    local.tied_exchange(&target,"setup",json!({"members":{&member:"Test",&peer:"Reviewer"}})).await.unwrap();
+    let first=local.tied_exchange(&target,"room_open",json!({"lead":member,"goal":"Old round"})).await.unwrap();
+    local.tied_exchange(&target,"room_state",json!({"roomId":first["room"]["id"],"state":"closed"})).await.unwrap();
+    let second=local.tied_exchange(&target,"room_open",json!({"lead":member,"goal":"Final round"})).await.unwrap();
+    let target_room=&second["room"]["id"];
+    local.tied_exchange(&target,"room_user",json!({"roomId":target_room,"kind":"say","task":"T-1","text":"Keep this comment"})).await.unwrap();
+    let helper=installed.parent().unwrap().join(&target).join("exchange.approval.py");
+    assert!(std::process::Command::new("python3").arg(&helper).args(["--as",&member,"ask","--task","T-1","--kind","confirm","--title","Retain decision"]).output().unwrap().status.success());
+    let mut config=config;
+    config["coord"]["updates"][0]["roomId"]=target_room.clone();
+    local.tied_exchange(&host,"bridge_sync",config.clone()).await.unwrap();
+    let proposed=std::process::Command::new("python3").arg(installed.join("exchange.approval.py"))
+        .args(["--as",&owner,"coord","propose-end","--group",&target,"--why","Finished","--json"]).output().unwrap();
+    let data:serde_json::Value=serde_json::from_slice(&proposed.stdout).unwrap();
+    let ask=&data["result"]["ask"];
+    let card=local.tied_exchange(&host,"room_view",json!({"roomId":round,"ask":ask})).await.unwrap();
+    local.tied_exchange(&host,"room_answer",json!({"roomId":round,"ask":ask,"action":"accept","coordCard":card["card"]["body"]})).await.unwrap();
+    let poll=local.tied_exchange(&host,"bridge_sync",config).await.unwrap();
+    let job=poll["coord"]["jobs"].as_array().unwrap().iter().find(|job|job["op"]=="propose-end").unwrap();
+    let args=json!({"host":host,"round":round,"job":job,"memberIds":[member,peer]});
+    let mut bad=args.clone();
+    bad["job"]["params"]=json!({"mutated":true});
+    assert!(local.tied_exchange(&target,"coord_dissolve",bad).await.is_err());
+    let receipt=local.tied_exchange(&target,"coord_dissolve",args.clone()).await.unwrap();
+    assert_eq!(local.tied_exchange(&target,"coord_dissolve",args).await.unwrap(),receipt);
+    assert!(!helper.parent().unwrap().join("room").exists());
+    std::fs::remove_dir_all(helper.parent().unwrap()).unwrap();
+    let mut lookup=json!({"archive":receipt["archive"],"round":round,"task":job["task"],"id":job["id"]});
+    let history=local.tied_exchange(&host,"coord_archive_view",lookup.clone()).await.unwrap();
+    assert_eq!(history["rounds"],json!(["Final round","Old round"]));
+    assert!(history.to_string().contains("Keep this comment") && history.to_string().contains("Retain decision"));
+    let file=installed.parent().unwrap().parent().unwrap().join("room-archives").join(format!("{}.json",receipt["archive"].as_str().unwrap()));
+    assert!(file.metadata().unwrap().permissions().readonly());
+    lookup["index"]=json!(1);
+    let previous=local.tied_exchange(&host,"coord_archive_view",lookup.clone()).await.unwrap();
+    assert_eq!(previous["meta"]["goal"],"Old round");
+    lookup["task"]=json!("T-999");
+    assert!(local.tied_exchange(&host,"coord_archive_view",lookup).await.is_err());
     let pair = json!({"host":host,"hostName":"Host","hostContact":owner,"target":target,
         "name":"Peer","machine":"local","liaison":member,"grant":"auth","roomId":room,"lead":member,"online":true});
     let sync = json!({"name":"Host","liaison":owner,"issuedAt":1,"councilAccess":{"host":true,"links":[pair]},
@@ -1344,4 +1404,51 @@ async fn council_install_and_preview_in_isolated_home() {
     let sent = local.tied_exchange(&host,"bridge_sync",sync).await.unwrap();
     assert_eq!(sent["councilPackets"][0]["to"],target);
     assert!(local.tied_exchange(&host,"council_import",sent["councilPackets"][0].clone()).await.is_err());
+}
+
+#[tokio::test]
+#[ignore = "isolated fake Claude PTY and coordinator relay"]
+async fn coordinator_resumes_without_attaching_or_writing() {
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::var_os("HAPPIEST_COORD_TEST").is_none() {
+        let temp = tempfile::Builder::new().prefix("coord-").tempdir_in("/tmp").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["coordinator_resumes_without_attaching_or_writing","--ignored","--nocapture"])
+            .env_clear().env("HOME",temp.path()).env("TMUX_TMPDIR",temp.path())
+            .env("HAPPIEST_COORD_TEST","1").env("PATH","/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+            .env("SHELL","/bin/sh").env("LANG","en_US.UTF-8").status().unwrap();
+        assert!(status.success());
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert_eq!(std::env::var_os("TMUX_TMPDIR").unwrap(), home.as_os_str());
+    let bin = home.join(".local/bin/claude");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, r#"#!/bin/sh
+case "$1" in --help|--version) exit 0;; esac
+test -t 0 || exit 1
+stty raw -echo
+echo "$*" >> "$HOME/launches"
+exec dd bs=1 count=1 of="$HOME/input" 2>/dev/null
+"#).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let machine = Machine::local();
+    assert_eq!(machine.capture("command -v claude".into()).await.unwrap().trim(),bin.to_str().unwrap());
+    let history = Uuid::new_v4().to_string();
+    let id = format!("claude-{}",Uuid::new_v4());
+    for _ in 0..2 {
+        machine.resume_exited_session(&id,Some(SavedAgentSession {
+            agent_session_id: Some(history.clone()),cwd:home.to_string_lossy().into_owned()
+        })).await.unwrap();
+        for _ in 0..40 {
+            if home.join("input").exists() { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let listing = machine.sessions().await.unwrap();
+        let item = listing.sessions.iter().find(|item| item.id == id).unwrap();
+        assert!(!item.attached && !item.exited);
+    }
+    assert_eq!(std::fs::read_to_string(home.join("launches")).unwrap().trim(),format!("--resume {history}"));
+    assert!(std::fs::read(home.join("input")).unwrap().is_empty());
+    machine.end_session(&id).await.unwrap();
 }

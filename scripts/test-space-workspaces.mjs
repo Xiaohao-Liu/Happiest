@@ -142,17 +142,15 @@ try {
   await wait(()=>read("JSON.parse(localStorage.getItem('happiest.spaces')).ties.find(t=>t.id==='tied-0')?.council?.scope?.mode==='all'"));
   await click('.rooms-mode button:first-child');
   await wait(()=>read("!!document.querySelector('.rooms-host-start')"));
+  // The lead meeting is the coordinator's own room: the button opens its panel, marked as the lead meeting, and
+  // starting a round is the room's own form. Nothing is sent until the user starts it.
   await click('.rooms-host-start');
-  await wait(()=>read("!!document.querySelector('.cm-invitee .cm-fix')"));
-  await read("[...document.querySelectorAll('.cm-invitee')].find(e=>e.innerText.includes('移动工作台')).querySelector('.cm-fix').click()");
-  await click('.cm-setup .select-trigger');
-  await read("[...document.querySelectorAll('.cm-setup li')].find(e=>e.textContent.includes('Android')).click()");
-  await wait(()=>read("document.querySelector('.cm-invitee [aria-label=移动工作台]')?.checked"));
-  await wait(()=>read("JSON.parse(localStorage.getItem('happiest.spaces')).ties.find(t=>t.id==='tied-2')?.external?.liaison===spaceFixture.keys[4]"));
-  await check("!spaceFixture.calls.some(c=>c.args.operation==='council_ui' && ['start','invite'].includes(c.args.payload?.op))","setup alone never sends an invitation");
+  await wait(()=>read("[...document.querySelectorAll('.room-panel .room-meeting-badge')].some(e=>e.getClientRects().length)"));
+  await wait(()=>read("[...document.querySelectorAll('.room-open[data-meeting]')].some(e=>e.getClientRects().length)"));
+  await check("!spaceFixture.calls.some(c=>c.args.operation==='council_ui' && ['start','invite'].includes(c.args.payload?.op)) && !spaceFixture.calls.some(c=>c.args.operation==='room_open')","opening the meeting sends no invitation and opens no round by itself");
   await screenshot('room-council-workbench');
   if(errors.length)throw Error(errors.join('\n'));
-  console.log('PASS: workbench coordinator and liaison selection persisted, invitee auto-selected, nothing sent.');
+  console.log('PASS: workbench coordinator persisted; the meeting entry opens the coordinator room with the meeting form and sends nothing.');
   // Tied Room: the Overview tab and inline decision cards, the Mac scheduler's guarded wakes and the phone feed.
   await cdp('Page.navigate',{url:warmUrl+'&overview&room'});
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='tied_room_claim')"));

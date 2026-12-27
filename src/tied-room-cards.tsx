@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, CircleCheck, Columns2, EyeOff, ListChecks, MessageCircleQuestion, Scale, Split, X, type LucideIcon } from "lucide-react";
 import type { RoomCall, RoomCard } from "./tied-room";
 import { uiText as t } from "./ui-language";
+import { coordAction, CoordCard } from "./meeting-room";
 
 const kindName: Record<RoomCard["kind"], [string, string]> = {
   confirm: ["确认", "Confirm"], choose: ["选择", "Choose"], questions: ["问答", "Questions"],
@@ -49,7 +50,11 @@ export function RoomCardView(props: CardProps) {
     call<{ card?: RoomCard }>(group, "room_view", { roomId, ask: card.id }).then(result => { if (live && result.card) setFull(result.card); }).catch(() => undefined);
     return () => { live = false; };
   }, [group, roomId, card.id, card.short, call]);
-  return <CardBody {...props} card={full && full.state === card.state ? full : card} />;
+  const shown = full && full.state === card.state ? full : card;
+  // A coordinator's downward action carries its exact body; the Mac executes only that body after this confirmation.
+  const action = coordAction(shown);
+  if (action) return <CoordCard action={action} card={shown} group={group} roomId={roomId} call={call} readOnly={props.readOnly} />;
+  return <CardBody {...props} card={shown} />;
 }
 
 function CardBody({ group, roomId, card, call, name, readOnly }: CardProps) {

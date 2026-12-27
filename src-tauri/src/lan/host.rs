@@ -504,7 +504,7 @@ impl HostShared {
     }
 
     async fn tied_settings(&self, group: &str, operation: &str, mut payload: serde_json::Value) -> Reply {
-        if !matches!(operation, "read" | "ensure" | "setup" | "disable" | "hosts_save" | "hosts_probe" |
+        if !matches!(operation, "coord_archive_view" | "read" | "ensure" | "setup" | "disable" | "hosts_save" | "hosts_probe" |
             "hosts_discover" | "hosts_registered" | "hosts_trust" | "memory_refresh" | "memory_save" | "memory_undo" | "coordinate" | "council_ui")
             && !crate::tied_room::PHONE_OPERATIONS.contains(&operation) {
             return Err("无效的 Tied 设置操作。".into());
@@ -528,6 +528,9 @@ impl HostShared {
             crate::machine_groups::augment_tied_read(profiles.as_array().map_or(&[], Vec::as_slice), id, operation, &mut payload);
             anchor.session.machine_id.clone()
         };
+        if operation == "coord_archive_view" {
+            return Ok(crate::ssh::coord_archive::view(uuid::Uuid::parse_str(group).map_err(|_|"无效的 Tied 组。")?, &payload)?);
+        }
         if let Some(fields) = payload.as_object_mut() { fields.remove("observed"); }
         crate::machine_for(&self.machines, &machine_id)?.tied_exchange(group, operation, payload).await
     }

@@ -253,7 +253,7 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 .room-strip-tools { flex: none; padding-inline-end: 6px; }
 /* The strip fades out before the expand button rather than cutting a name at its edge; the end padding lets the last
  * node scroll fully clear of the fade. */
-.room-strip { padding-inline-end: 18px; mask-image: linear-gradient(to right, black calc(100% - 18px), transparent); }
+.room-strip { padding-inline-end: 30px; mask-image: linear-gradient(to right, black calc(100% - 30px), transparent); }
 
 /* Avatars: an agent logo, or a mark for you, the watchdog, Monitor or the room; the dot shows the member's status. */
 .room-avatar {

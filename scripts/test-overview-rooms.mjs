@@ -1,6 +1,6 @@
 // Overview → Rooms in headless Chrome with seeded data (scripts/fixtures/overview-rooms-harness.tsx), then the same view
 // inside the real app. Checks test-plan P0 cases that a browser can show: the list and org chart for S0, filters, search,
-// shared selection, same-name groups, offline machines, the phone outline, and P0-16 (50 groups, 300 members) with
+// same-name groups, offline machines, the phone outline, and P0-16 (50 groups, 300 members) with
 // open, expand and zoom timings. The chart must stay still when idle, keep members of collapsed groups out of the DOM
 // and leave the chart's DOM alone while zooming. Screenshots go to dist-mobile/reviews/council-room-t11 or $HAPPIEST_ROOMS_SHOTS.
 // node scripts/test-overview-rooms.mjs [--json path]
@@ -106,11 +106,19 @@ try {
   await shot('rooms-list-zh-dark');
   await click('.rooms-row .compact', '打开房间');
   check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['a', 'a2a2c0de-0000-4000-8000-000000000002']), 'open room goes to A/R2 by id');
+  // The lead meeting is the coordinator's own room: the launcher opens it (the start form when no round is open).
+  await click('.rooms-bar .rooms-launch', '开启负责人会议');
+  check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['p', null]), 'launcher opens the coordinator room: ' + JSON.stringify((await calls()).room.at(-1)));
+  await click('.rooms-coordinator .rooms-host-start', '开启负责人会议');
+  check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['p', null]), 'coordinator card opens the same room');
+  check((await texts('.rooms-coordinator'))[0]?.includes('疑似密钥自动遮蔽，每次读取留记录'), 'coordinator card states the read scope');
+  check(await count('.rooms input[type=checkbox], .rooms-selection, .rooms-meeting, .rooms-records') === 0, 'no selection, meeting banner or records entry without records');
+  check(!(await read('document.body.innerText')).match(/邀请|批量检查对接人|设置对接人后可/), 'no invitation or liaison gate');
 
   await click('.rooms-mode button', '组织架构');
   await wait(() => read("document.querySelectorAll('.org-group').length >= 6"), 'org chart');
   await sleep(200);
-  check((await texts('.org-user'))[0]?.includes('3 项（3 张房间决策卡）'), 'you: 3 decisions: ' + (await texts('.org-user'))[0]);
+  check((await texts('.org-user'))[0]?.includes('3 项待决定'), 'you: 3 decisions: ' + (await texts('.org-user'))[0]);
   check((await texts('.org-group[data-kind=coordinator] .org-group-name'))[0] === 'Profiler', 'coordinator node');
   check(JSON.stringify(await texts('.org-column span')) === JSON.stringify(['论文2', '实验3']), 'space columns: ' + (await texts('.org-column span')).join(', '));
   // Role, then its tags: "Review 负责 · 对接".
@@ -124,7 +132,7 @@ try {
     'edges: 3 bridges (P→A, P→C, A→C), 2 coordination lines and A\'s off-tree route: ' + kinds.join(','));
   check((await fits()).length === 0, 'nothing clipped (zh dark): ' + (await fits()).join(', '));
   // The legend's samples are drawn by the canvas's own rules.
-  const key = await read(`['tree', 'bridge', 'coordination', 'meeting'].map(kind => { const a = document.querySelector('.org-key path[data-kind=' + kind + ']');
+  const key = await read(`['tree', 'bridge', 'coordination'].map(kind => { const a = document.querySelector('.org-key path[data-kind=' + kind + ']');
     const b = document.querySelector('.org-edges path[data-kind=' + kind + ']:not(.org-hit)') ?? a; const s = e => { const c = getComputedStyle(e); return [c.stroke, c.strokeDasharray, c.strokeWidth].join('/'); };
     return kind + ':' + (a && s(a) === s(b)); })`);
   check(key.every(item => item.endsWith('true')), 'legend matches the canvas: ' + key.join(', '));
@@ -157,21 +165,8 @@ try {
     observer.disconnect(); return { changes, tip: document.querySelector('.org-tip')?.textContent ?? '' }; })()`);
   check(hovered.changes === 0 && hovered.tip, `hovering changed the chart's DOM ${hovered.changes} times`);
 
-  // P0-02: shared selection survives switching views and filters, and lists its real targets.
-  await click('.rooms-mode button', '列表');
-  for (const name of ['FusionA', 'KBL']) await read(`[...document.querySelectorAll('.rooms-row')].find(e => e.textContent.includes(${q(name)})).querySelector('input').click()`);
-  await sleep(100);
-  await click('.rooms-mode button', '组织架构');
-  await sleep(150);
-  check(JSON.stringify(await texts('.org-group[data-selected] .org-group-name')) === JSON.stringify(['FusionA', 'KBL']), 'selection is shared with the chart');
-  await click('.rooms-chips button', '暂停');
-  await sleep(150);
-  const chips = await texts('.rooms-chip');
-  check(chips.length === 2 && chips.every(text => text.includes('不在当前筛选中')), 'hidden selections stay listed: ' + chips.join(' / '));
-  check((await texts('.rooms-selection strong'))[0] === '已选 2 个项目组', 'selection count');
-  await shot('org-chart-paused-with-selection');
-  await click('.rooms-chips button', '当前');
-  await click('.rooms-selection .text-button', '清空');
+  // The chart has no selection or meeting nodes: a lead meeting is the coordinator's room.
+  check(await count('.org-chart input[type=checkbox], .org-meeting, .org-legend [data-kind=meeting]') === 0, 'no selection or meeting in the chart');
   await click('.rooms-mode button', '列表');
   const search = async text => { await read(`(() => { const input = document.querySelector('.rooms-search input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, ${q(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); })()`); await sleep(150); return texts('.rooms-row-title strong'); };
   check(JSON.stringify(await search('Fusion Gap')) === JSON.stringify(['FusionA', 'FusionB']), 'search Fusion Gap → A, B');
@@ -208,86 +203,20 @@ try {
   await sleep(200);
   check(await count('.org-group[data-kind=coordinator]') === 0 && await count('.org-group') === 6, 'without a coordinator P is an ordinary group and the chart still draws');
 
-  // Lead meetings (P1 hookup): one node per live meeting, lines by group and round, reply states and representatives.
-  await open('seed=s0&meeting');
-  check(await count('.rooms-meeting') === 2, 'list: a banner per live meeting');
-  // R-02: Needs me counts items like the "you" node: 3 room cards (A has 1, B has 2) and the meeting waiting for you (M2's
-  // invitation preview); it lists only that meeting, and each row shows its own count.
-  check((await texts('.rooms-chips button')).find(text => text.startsWith('待我决策')) === '待我决策4', 'Needs me counts 3 cards and 1 meeting: ' + (await texts('.rooms-chips button')).join('|'));
-  await click('.rooms-chips button', '待我决策');
-  check(await count('.rooms-meeting') === 1 && (await texts('.rooms-meeting'))[0]?.includes('评审排期') && (await texts('.rooms-meeting'))[0]?.includes('待决策 1'), 'Needs me lists only the meeting waiting for you: ' + (await texts('.rooms-meeting')).join('|'));
-  check((await texts('.rooms-row')).map(text => text.match(/待决策 (\d+)/)?.[1]).join() === '1,2', 'each row shows its own items: ' + (await texts('.rooms-row')).map(text => text.match(/待决策 \d+/)?.[0]).join());
-  await shot('rooms-needs-me-zh-dark');
-  await click('.rooms-chips button', '当前');
-  check((await texts('.rooms-meeting'))[0]?.includes('收集意见') && (await texts('.rooms-meeting'))[0]?.includes('受邀 4 组 · 已代表 1 · 已提交 1')
-    && (await texts('.rooms-meeting'))[0]?.includes('缺席 1 · 已拒绝 1'), 'meeting banner: ' + (await texts('.rooms-meeting'))[0]);
-  check((await texts('.rooms-meeting'))[1]?.includes('1 组不在图上'), 'an invitation to an old round is not drawn: ' + (await texts('.rooms-meeting'))[1]);
-  check((await texts('.rooms-row .org-seat'))[0] === '会议 · 已代表（代表 Liaison-A）', 'row A seat: ' + (await texts('.rooms-row .org-seat')).join('|'));
-  await shot('rooms-list-meeting-zh-dark');
-  await click('.rooms-meeting .compact', '打开会议');
-  check(JSON.stringify((await calls()).meeting) === '["m1"]', 'list: open meeting by id');
-  await read(`document.querySelector('.rooms-row input[type=checkbox]').click()`);
-  await click('.rooms-selection .compact', '发起负责人会议');
-  check(JSON.stringify((await calls()).start.at(-1)) === JSON.stringify([['a', 'a2a2c0de-0000-4000-8000-000000000002']]), 'start meeting passes group and round: ' + JSON.stringify((await calls()).start));
-  await read(`document.querySelector('.rooms-selection .text-button').click()`);
-  await click('.rooms-mode button', '组织架构');
-  await wait(() => read("document.querySelectorAll('.org-meeting').length === 2"), 'meeting nodes');
-  await sleep(200);
-  const joins = await read(`[...document.querySelectorAll('.org-edges path[data-kind=meeting]:not(.org-hit)')].map(p => [p.dataset.state ?? '', p.getAttribute('d').startsWith('M') ? 1 : 0])`);
-  check(JSON.stringify(joins.map(j => j[0]).sort()) === JSON.stringify(['', '', 'absent', 'declined', 'joined', 'preview', 'submitted'].sort()),
-    'meeting lines: two from you, M1 → A, C, B, D and M2 → C only: ' + joins.map(j => j[0]).join(','));
-  check(JSON.stringify(await read(`[...document.querySelectorAll('.org-group[data-meeting]')].map(e => e.querySelector('.org-group-name').textContent + ':' + e.dataset.meeting).sort()`))
-    === JSON.stringify(['FusionA:joined', 'FusionB:declined', 'KBL:submitted', 'ModelCollapse:absent']), 'group cards carry their reply');
-  check(JSON.stringify((await members()).filter(text => text.includes('会议代表')).sort()) === JSON.stringify(['Liaison-A 对接 会议代表', 'Review 负责 · 对接 会议代表'])
-    && await count('.org-member[data-rep]') === 2,
-    'confirmed representatives are marked: ' + (await texts('.org-member[data-rep] .room-node-text')).join(','));
-  check((await fits()).length === 0, 'nothing clipped with meetings: ' + (await fits()).join(', '));
-  check((await texts('.org-meeting'))[1]?.includes('预览，未发出邀请'), 'preview meeting: ' + (await texts('.org-meeting'))[1]);
-  // T-4 IX-04: a meeting waiting for you (the preview to send; M1 is still collecting) counts on the "you" node with its own part.
-  check((await texts('.org-user'))[0]?.includes('4 项（3 张房间决策卡 · 1 场会议）'), 'you counts the preview meeting: ' + (await texts('.org-user'))[0]);
-  check(await read("!!document.querySelector('.org-user[data-pending]')"), 'you node is marked while anything waits');
-  // pointerover renders at continuous priority, so wait for the note rather than a fixed frame.
-  const tipOf = target => read(`(async () => { const e = ${target}; e.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-    for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 16)); const tip = document.querySelector('.org-tip')?.textContent; if (tip && e.closest('[data-tip]').dataset.tip && tip) return tip; } })()`);
-  const youTip = await tipOf(`document.querySelector('.org-user')`);
-  check(youTip?.includes('待决定 4 项（3 张房间决策卡 · 1 场会议）') && youTip.includes('每张算 1 项'), 'you tip explains how items count: ' + youTip);
-  await read(`document.querySelector('.org-canvas').dispatchEvent(new PointerEvent('pointerleave'))`);
-  const meetingTip = await tipOf(`document.querySelector('.org-meeting')`);
-  check(meetingTip?.includes('下周时间分配') && meetingTip.includes('受邀 4 组'), 'meeting node tip: ' + meetingTip);
-  await read(`document.querySelector('.org-canvas').dispatchEvent(new PointerEvent('pointerleave'))`);
-  const joinTip = await tipOf(`[...document.querySelectorAll('.org-hit')].find(p => p.dataset.tip.startsWith('meeting:meeting:m1>a'))`);
-  check(joinTip?.includes('FusionA') && joinTip.includes('已代表') && joinTip.includes('代表 Liaison-A'), 'meeting line tip: ' + joinTip);
-  const placed = await read(`[...document.querySelectorAll('.org-meeting, .org-group, .org-member, .org-user')].map(e => e.getBoundingClientRect().toJSON())`);
-  check(placed.every((a, i) => placed.every((b, j) => i >= j || a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)), 'meeting nodes overlap other cards');
-  await shot('org-chart-meeting-zh-dark');
-  await click('.org-meeting', '下周时间分配');
-  check(JSON.stringify((await calls()).meeting) === '["m1","m1"]', 'chart: clicking the meeting node opens it');
-  await open('seed=s0&meeting&lang=en&theme=light');
-  await click('.rooms-mode button', 'Org chart');
-  await wait(() => read("document.querySelectorAll('.org-meeting').length === 2"), 'meeting nodes (en)');
-  await sleep(200);
-  check((await texts('.org-meeting'))[0]?.includes('Collecting input') && (await texts('.org-group .org-seat')).includes('Meeting · Represented'), 'English meeting labels');
-  check((await texts('.org-user'))[0]?.includes('4 items (3 room cards · 1 meeting)'), 'English you node with a meeting: ' + (await texts('.org-user'))[0]);
-  await shot('org-chart-meeting-en-light');
-  await open('seed=s0&meeting', 390, 844, true);
-  await click('.rooms-mode button', '组织架构');
-  await wait(() => read("!!document.querySelector('.org-outline')"), 'phone outline with meetings');
-  check(await count('.org-outline-meeting') === 2, 'phone: a row per meeting');
-  check((await texts('.org-outline-you'))[0]?.includes('4 项（3 张房间决策卡 · 1 场会议）'), 'phone: you counts the meeting: ' + (await texts('.org-outline-you'))[0]);
-  check((await texts('.org-outline-links [data-kind=meeting]'))[0] === '会议「下周时间分配」· 已代表', 'phone: group seat: ' + (await texts('.org-outline-links [data-kind=meeting]'))[0]);
-  check((await texts('.org-outline-member em[data-kind=rep]')).length === 2, 'phone: representatives marked');
-  const phoneOverflow = await read('document.documentElement.scrollWidth - document.documentElement.clientWidth');
-  check(phoneOverflow <= 0, `phone outline with meetings overflows by ${phoneOverflow}px`);
-  await shot('phone-org-meeting');
-  await click('.org-outline-meeting button', '评审排期');
-  check((await calls()).meeting.at(-1) === 'm2', 'phone: open the preview meeting');
+  // Records of meetings held with the old invitation flow sit on the coordinator card, read-only.
+  await open('seed=s0&records');
+  check((await texts('.rooms-coordinator .rooms-records'))[0] === '旧会议记录（2）', 'records entry on the coordinator card: ' + (await texts('.rooms-coordinator .rooms-records')).join('|'));
+  await click('.rooms-coordinator .rooms-records');
+  check((await calls()).records.length === 1, 'records entry opens the records');
+  check((await texts('.rooms-chips button')).find(text => text.startsWith('待我决策')) === '待我决策3', 'old meetings add nothing to decide');
+  await shot('rooms-list-records-zh-dark');
 
   // English and light theme, desktop and phone.
   await open('seed=s0&lang=en&theme=light');
   await shot('rooms-list-en-light');
   await click('.rooms-mode button', 'Org chart');
   await sleep(250);
-  check((await texts('.org-user'))[0]?.includes('3 items (3 room cards)'), 'English you node: ' + (await texts('.org-user'))[0]);
+  check((await texts('.org-user'))[0]?.includes('3 to decide'), 'English you node: ' + (await texts('.org-user'))[0]);
   check((await fits()).length === 0, 'nothing clipped (en light): ' + (await fits()).join(', '));
   await shot('org-chart-en-light');
   for (const [params, name] of [['seed=s0', 'phone-org-zh-dark'], ['seed=s0&lang=en&theme=light', 'phone-org-en-light']]) {
@@ -303,6 +232,12 @@ try {
   await open('seed=s0', 390, 844, true);
   const buttons = await read(`[...document.querySelectorAll('.rooms-coordinator .rooms-actions .compact')].map(e => Math.round(e.getBoundingClientRect().top))`);
   check(buttons.length >= 2 && buttons.every(top => top === buttons[0]), 'phone: the coordinator buttons share a row: ' + buttons.join(','));
+  // M-01: each row's sync time and buttons wrap under its text and stay inside the screen.
+  const clipped = await read(`[...document.querySelectorAll('.rooms-row')].flatMap(row => [row, ...row.querySelectorAll('.rooms-row-side > *')])
+    .filter(e => e.getBoundingClientRect().right > innerWidth + 0.5 || e.scrollWidth > e.clientWidth + 1).map(e => e.className || e.tagName)`);
+  check(clipped.length === 0, 'phone rows clip at the right edge: ' + clipped.join(', '));
+  const sides = await read(`[...document.querySelectorAll('.rooms-row')].map(row => row.querySelector('.rooms-row-side').getBoundingClientRect().top >= row.querySelector('.rooms-row-info').getBoundingClientRect().bottom - 1)`);
+  check(sides.length > 0 && sides.every(Boolean), 'phone: sync time and actions sit under the row text');
   await shot('phone-list-zh-dark');
   await open('seed=s0', 360, 480, true);
   await click('.rooms-mode button', '组织架构');
@@ -320,7 +255,7 @@ try {
   check(await count('.org-group') === 50, '50 group cards');
   const open3 = [...new Set(await read(`[...document.querySelectorAll('.org-member')].map(e => e.dataset.key)`))].map(key => JSON.parse(key)[1]);
   check(JSON.stringify(open3) === JSON.stringify(['G01', 'G25', 'G50']), 'default: only G01, G25, G50 open: ' + open3.join(','));
-  check((await texts('.org-user'))[0]?.includes('2 项（2 张房间决策卡）'), 'you: 2 decisions');
+  check((await texts('.org-user'))[0]?.includes('2 项待决定'), 'you: 2 decisions');
   await shot('org-chart-50-groups');
   const zoom = await read(`(async () => {
     const element = document.querySelector('.org-canvas'), layer = element.querySelector('.room-canvas-layer'), box = element.getBoundingClientRect();
@@ -396,4 +331,4 @@ report.failures = failures;
 report.screenshots = shots;
 if (jsonPath) await writeFile(jsonPath, JSON.stringify(report, null, 2));
 if (failures.length) { console.error('FAIL:\n' + failures.join('\n')); process.exit(1); }
-console.log('PASS: Rooms list, org chart, filters, selection, same-name, offline, phone outline and 50-group timings. Screenshots: ' + shots);
+console.log('PASS: Rooms list, org chart, filters, records entry, same-name, offline, phone outline and 50-group timings. Screenshots: ' + shots);

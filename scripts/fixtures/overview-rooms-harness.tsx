@@ -1,7 +1,7 @@
 // Headless page for Overview → Rooms with seeded data (scripts/test-overview-rooms.mjs). Renders the real RoomsView in
 // the overview's layout. ?seed=s0 is test-plan S0 (P, A–E); ?seed=50 is P0-16 (5 spaces × 10 groups × 6 members).
 // ?offline=R takes machine R offline after a good read at 09:00; ?nocoord drops the coordinator; ?phone narrows it.
-// ?meeting adds two live lead meetings (council rows as src/council-meetings.ts returns them).
+// ?records adds two read-only records of meetings held with the old invitation flow.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { RoomsView, useRoomsState } from "../../src/overview-rooms";
@@ -86,26 +86,14 @@ if (query.get("seed") === "50") {
 if (query.has("samename")) for (const tie of ties) if (tie.id === "a" || tie.id === "b") delete (tie as { external?: unknown }).external;
 const source: OverviewSource = { spaces: spaces as never, ties, inboxes, queue: [], roomReads, sessions: () => sessions };
 const R = (prefix: string, n: number) => `${prefix}c0de-0000-4000-8000-00000000000${n}`;
-// M1 collects input: A represented by its liaison, C submitted, B declined, D absent. M2 is a preview: C, plus D's previous
-// round, which must not reach D's current card.
-const meetings = query.has("meeting") ? [
-  { id: "m1", topic: "下周时间分配", state: "collecting", projects: {
-    FusionA: { group: "a", roomId: R("a2a2", 2), status: "represented", role: "Liaison-A" },
-    KBL: { group: "c", roomId: R("c3c3", 3), status: "submitted", role: "Review" },
-    FusionB: { group: "b", roomId: R("b7b7", 7), status: "declined" },
-    ModelCollapse: { group: "d", roomId: R("d4d4", 4), status: "absent" } } },
-  { id: "m2", topic: "评审排期", state: "preview", projects: {
-    KBL: { group: "c", roomId: R("c3c3", 3), status: "preview" },
-    ModelCollapse: { group: "d", roomId: R("d0d0", 0), status: "invited" } } },
-] as never : undefined;
-const calls = (window as never as { __rooms: Record<string, unknown[]> }).__rooms = { room: [], member: [], settings: [], you: [], meeting: [], start: [] };
+const calls = (window as never as { __rooms: Record<string, unknown[]> }).__rooms = { room: [], member: [], settings: [], you: [], records: [] };
 function Harness() {
   const ui = useRoomsState();
   const [scope, setScope] = useState("");
   return <div className="ov-body" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
     <div className="ov-layout" data-view="rooms"><div className="ov-feed">
-      <RoomsView source={source} now={now} scope={scope} setScope={setScope} query="" ui={ui} meetings={meetings}
-        openMeeting={id => calls.meeting.push(id)} meeting={rows => calls.start.push(rows.map(row => [row.id, row.roomId]))}
+      <RoomsView source={source} now={now} scope={scope} setScope={setScope} query="" ui={ui}
+        records={query.has("records") ? { count: 2, open: () => calls.records.push(1) } : undefined}
         act={{ openRoom: (id, roomId) => calls.room.push([id, roomId]), open: key => calls.member.push(key), settings: id => calls.settings.push(id), needsMe: () => calls.you.push(1) }} />
     </div></div>
   </div>;

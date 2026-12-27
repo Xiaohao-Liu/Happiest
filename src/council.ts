@@ -119,19 +119,3 @@ export function saveCouncilGroup(groups: TiedGroup[], edited: TiedGroup, spaceOf
     return { ...g, council: { ...g.council, share: undefined } };
   });
 }
-
-// Scope edits never grant ordinary sends. A space rule cannot express a single
-// exception. Its confirmation lists the conversion to a per-group scope.
-export function addMeetingContact(groups: TiedGroup[], host: string, target: string,
-  spaceOf: (group: TiedGroup) => string | undefined) {
-  const net = topology(groups, spaceOf);
-  const group = net.coordinatorGroup, peer = net.byId.get(target);
-  const scope = group?.council?.scope;
-  if (!group || !scope || !peer || !net.coordinator || host !== group.id || host === target ||
-    !net.contacts.has(target) || net.projects.has(target) || scope.mode === "all") return;
-  if (scope.mode === "trusted") return { ...peer, council: { ...peer.council, trusted: true } };
-  const current = scope.mode === "groups" ? scope.ids : [...net.projects.keys(), ...net.missing.keys()];
-  if (current.length >= 256) return;
-  return { ...group, council: { ...group.council, scope: { mode: "groups" as const, ids: [...current, target] } } };
-}
-

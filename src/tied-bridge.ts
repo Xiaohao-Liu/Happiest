@@ -1,3 +1,4 @@
+import { coordinate, coordinationPacket, coordinatorSnapshot, publishCoordinator, refreshRound, type CoordReply, type CoordinatorRuntime } from "./coordinator";
 import { meetingGrants, permittedPacket, type CouncilPacket } from "./council-meetings";
 import type { TiedInbox } from "./tied-exchange";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,39 +12,39 @@ import { bridgeGrant, councilDirectory, topology } from "./council";
 export { bridgePeer, type BridgePeer } from "./council";
 
 export type BridgeCounts = { sent: number; completed: number; received: number };
-type Snapshot = { pending: Record<string, TiedMessage[]>; counts: Record<string, BridgeCounts> };
+type Snapshot = { coordinator?: ReturnType<typeof coordinatorSnapshot>; pending: Record<string, TiedMessage[]>; counts: Record<string, BridgeCounts> };
 const empty: Snapshot = { pending: {}, counts: {} };
 type Assignments = Record<string, { space: string; session: { id: string; machineId: string; title?: string | null } }>;
 type History = { id: string; to: string; grant: string; chain: string[]; header: string; deliveredAt: number;
   previousToken?: string; backgroundAtDelivery?: boolean; sawBusy?: boolean; completed?: boolean; notified?: boolean };
-type Reply = { councilPackets?: CouncilPacket[]; pending: Array<TiedMessage & { to: string; grant: string; chain: string[] }>; history: History[]; received: number };
+type Reply = { coord?:CoordReply; councilPackets?: CouncilPacket[]; pending: Array<TiedMessage & { to: string; grant: string; chain: string[] }>; history: History[]; received: number };
 function coarse(session?: Session) {
   if (!session || session.exited || session.activitySource !== "cli") return "offline";
   if (session.activity === "running" || session.activity === "waiting") return session.activity;
   return session.activity === "idle" || session.activity === "background" ? "idle" : "offline";
 }
 
-export function useTiedBridge({ groups, inboxes, assignments, connected, profiles, listings, relay, phone, enabled, lookupKey, macOffline }: {
-  groups: TiedGroup[]; inboxes: Record<string,TiedInbox>; assignments: Assignments; connected: Profile[]; profiles: Profile[];
+export function useTiedBridge({ coord, groups, inboxes, assignments, connected, profiles, listings, relay, phone, enabled, lookupKey, macOffline }: {
+  coord?:CoordinatorRuntime; groups: TiedGroup[]; inboxes: Record<string,TiedInbox>; assignments: Assignments; connected: Profile[]; profiles: Profile[];
   listings: Record<string, SessionListing>; relay: boolean; phone: boolean; enabled: boolean; lookupKey: (key: string) => string; macOffline: boolean;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
-  const latest = useRef({ groups, inboxes, assignments, connected, profiles, listings, snapshot });
-  latest.current = { groups, inboxes, assignments, connected, profiles, listings, snapshot };
+  const latest = useRef({ groups, inboxes, assignments, connected, profiles, listings, snapshot, coord });
+  latest.current = { groups, inboxes, assignments, connected, profiles, listings, snapshot, coord };
   const revision = useRef(0);
   const lastIssued = useRef(0);
   const bridgeConfig = JSON.stringify(groups.map(({ id, members, external, council, tags }) =>
     [id, members, external, council, assignments[members[0]?.key]?.space,
       !external?.name && (tags?.[0] || assignments[members[0]?.key]?.session.title)]));
   const net = useMemo(() => topology(groups, g => assignments[g.members[0]?.key]?.space), [bridgeConfig]);
-  const rounds = net.coordinator && JSON.stringify([net.coordinator.id, ...net.projects.keys()].map(id => {
+  const rounds = net.coordinatorGroup && JSON.stringify([net.coordinatorGroup.id, ...net.projects.keys()].map(id => {
     const room = inboxes[id]?.room;
     return [id, !!inboxes[id], inboxes[id]?.readFailed, room?.id, room?.lead, room?.state, room?.deliverables];
   }));
   const ready = connected.map(endpointId).sort().join("\n");
   useEffect(() => {
-    if (!enabled) { setSnapshot(empty); return; }
-    if (macOffline) return;
+    if (!enabled) { setSnapshot(empty); publishCoordinator({}); return; }
+    if (macOffline) { publishCoordinator({}); return; }
     let live = true;
     let busy = false;
     let issuedAt = 0;
@@ -61,11 +62,12 @@ export function useTiedBridge({ groups, inboxes, assignments, connected, profile
           issuedAt = Math.max(Date.now(), lastIssued.current + 1);
           lastIssued.current = issuedAt;
         }
-        const current = await (ownsRelay ? reconcile(latest.current, issuedAt, () => live)
+        const current = await (ownsRelay ? reconcile(latest.current, issuedAt, () => live, () => ({ ...latest.current, coord: latest.current.coord! }))
           : phone ? invoke<Snapshot | null>("lan_phone_call", { request: { op: "read_tied_bridges" } })
             : invoke<Snapshot | null>("tied_read_bridges"));
         if (live && revision.current === before) {
           const next = current?.pending && current.counts ? current : empty;
+          if (!ownsRelay) publishCoordinator(next.coordinator ?? {});
           setSnapshot((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
           if (ownsRelay) await invoke("tied_publish_bridges", { snapshot: next });
         }
@@ -73,8 +75,10 @@ export function useTiedBridge({ groups, inboxes, assignments, connected, profile
       finally { busy = false; }
     }
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 8_000);
-    return () => { live = false; clearInterval(timer); };
+    const visible = () => { if (!document.hidden) void refresh(); };
+    const timer = window.setInterval(visible, 8_000);
+    document.addEventListener("visibilitychange",visible);
+    return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange",visible); };
   }, [relay, phone, enabled, bridgeConfig, macOffline, ready, rounds]);
 
   function replace(group: string, id: string, next?: TiedMessage) {
@@ -125,9 +129,9 @@ export function useTiedBridge({ groups, inboxes, assignments, connected, profile
   return { pending, counts: snapshot.counts, replace, action, relayFiles, sameRoute };
 }
 
-export async function reconcile({ groups, inboxes, assignments, connected, listings, snapshot }: {
-  groups: TiedGroup[]; inboxes: Record<string,TiedInbox>; assignments: Assignments; connected: Profile[]; listings: Record<string, SessionListing>; snapshot: Snapshot;
-}, issuedAt: number, active: () => boolean): Promise<Snapshot> {
+export async function reconcile({ coord, groups, inboxes, assignments, connected, listings, snapshot }: {
+  coord?:CoordinatorRuntime; groups: TiedGroup[]; inboxes: Record<string,TiedInbox>; assignments: Assignments; connected: Profile[]; listings: Record<string, SessionListing>; snapshot: Snapshot;
+}, issuedAt: number, active: () => boolean, latest?: () => import("./coordinator").CoordinatorContext): Promise<Snapshot> {
   const net = topology(groups, g => assignments[g.members[0]?.key]?.space,
     g => ({title: assignments[g.members[0]?.key]?.session.title}));
   const { peers } = net;
@@ -152,6 +156,13 @@ export async function reconcile({ groups, inboxes, assignments, connected, listi
     const next = [...known].join(",");
     if ((localStorage.getItem(cleanupKey) || "") !== next) localStorage.setItem(cleanupKey,next);
   };
+  const host = net.coordinatorGroup;
+  const ctx = coord && {groups,inboxes,assignments,connected,listings,coord,latest};
+  if (ctx && (!host || inboxes[host.id]?.room?.state !== "open")) publishCoordinator({});
+  if (host && ctx) {
+    known.add(host.id);
+    if (locate(host) && active()) refreshRound(ctx,host,active);
+  }
   for (const id of access.keys()) known.add(id);
   remember();
   const packets = new Map<string,CouncilPacket[]>();
@@ -173,7 +184,10 @@ export async function reconcile({ groups, inboxes, assignments, connected, listi
     }));
     const perform = <T,>(operation: TiedBridgeOperation, payload: object) =>
       tiedExchange<T>(source.machine, source.machineId, group.id, operation, payload);
+    const packet = ctx && host===group ? await coordinationPacket(ctx,group) : undefined;
+    if (!active()) return;
     const reply = await perform<Reply>("bridge_sync", {
+      coord: packet?.data ?? null,
       issuedAt, councilAccess: access.get(group.id),
       councilLiaison: self && net.contacts.has(group.id) ? assignments[self.liaison]?.session.id ?? null : null,
       councilCoordinator: net.coordinatorGroup?.id === group.id,
@@ -186,7 +200,11 @@ export async function reconcile({ groups, inboxes, assignments, connected, listi
         activity: item.online ? coarse(item.recipient) : "offline",
       }])),
     });
-    if (!access.has(group.id) && active()) known.delete(group.id);
+    if (ctx && packet && reply.coord && active()) {
+      packet.accept(reply.coord);
+      await coordinate(ctx.latest?.() ?? ctx,group,reply.coord,(operation,args)=>tiedExchange(source.machine,source.machineId,group.id,operation,args),active);
+    }
+    if (!access.has(group.id) && host!==group && active()) known.delete(group.id);
     packets.set(group.id, reply.councilPackets ?? []);
     output.pending[group.id] = reply.pending.flatMap((request) => {
       const link = links.get(request.to);
@@ -242,5 +260,6 @@ export async function reconcile({ groups, inboxes, assignments, connected, listi
     bytes += new TextEncoder().encode(JSON.stringify(request)).length + 300;
     if (bytes > 150_000) output.pending[group] = output.pending[group].filter(({ id }) => id !== request.id);
   }
+  if (ctx && host) output.coordinator = coordinatorSnapshot();
   return output;
 }

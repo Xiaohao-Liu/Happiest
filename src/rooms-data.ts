@@ -17,7 +17,7 @@ export type RoomRow = {
   liaison?: string; liaisonRole?: string; total?: number; done?: number; blocked?: number; blocker?: string; pending: number;
   next?: { title: string; due?: string }; syncedAt?: number; offline: boolean; stale: boolean; failed: boolean;
   monitor: "unknown" | "stale" | "ok"; latest?: string; members: OrgMember[]; routes?: [string, string][];
-  noCoordinator?: boolean; hostNeedsLiaison?: boolean; inScope?: boolean; coordinator: boolean; expanded: boolean; historical: boolean; room?: RoomSummary;
+  coordinator: boolean; expanded: boolean; historical: boolean; room?: RoomSummary;
 };
 export type OrgLink = { kind: "bridge" | "coordination"; from: string; to: string; fromMember?: string; toMember?: string };
 export type OrgModel = {
@@ -35,9 +35,6 @@ export function nextDelivery(items: RoomDelivery[]) {
     .sort((a,b) => a.order - b.order)[0];
   return first && { title: first.title, ...(first.due ? { due: first.due } : {}) };
 }
-
-// Closed rounds are read-only history. New invitations address the group.
-export const meetingRound = (row: RoomRow) => row.state === "open" || row.state === "paused" ? row.roomId ?? "" : "";
 
 export type ReadState = { syncedAt?: number; readFailed?: boolean };
 export function inboxReadState(previous: ReadState | undefined, page: TiedInbox | undefined, now: number): ReadState {
@@ -106,7 +103,7 @@ export function roomsData(source: OverviewSource, now: number, filter: RoomsFilt
         blocker: round?.blocker || tasks.find(t => t.status === "blocked")?.title,
         pending: roomDecisions(room),
         next: room && nextDelivery(room.deliverables ?? []), syncedAt, offline, stale, failed, monitor,
-        latest: room?.activity.at(-1)?.text, members, routes, noCoordinator: !net.coordinatorGroup, hostNeedsLiaison: !!net.coordinatorGroup && !net.coordinator, inScope: net.coordinatorGroup && net.projects.has(id), coordinator: net.coordinatorGroup?.id === id, expanded: false, historical, room,
+        latest: room?.activity.at(-1)?.text, members, routes, coordinator: net.coordinatorGroup?.id === id, expanded: false, historical, room,
       };
       if (matches(row, group.tags)) groups.push(row);
     }

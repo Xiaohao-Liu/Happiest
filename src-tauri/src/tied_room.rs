@@ -8,11 +8,11 @@ use tauri::State;
 use uuid::Uuid;
 
 const OPERATIONS: &[&str] = &[
-    "room_open", "room_state", "room_settings", "room_user", "room_answer", "room_view",
+    "coord_retry", "room_open", "room_state", "room_settings", "room_user", "room_answer", "room_view",
     "room_wake_begin", "room_wake_finish", "room_wake_release", "room_import", "room_queue",
 ];
 /// The phone may read and decide; only the Mac schedules wakes.
-pub(crate) const PHONE_OPERATIONS: &[&str] = &["room_state", "room_user", "room_answer", "room_view"];
+pub(crate) const PHONE_OPERATIONS: &[&str] = &["coord_retry", "room_state", "room_user", "room_answer", "room_view"];
 
 pub(crate) fn is_operation(operation: &str) -> bool {
     OPERATIONS.contains(&operation)

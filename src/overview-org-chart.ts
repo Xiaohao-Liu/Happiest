@@ -1,28 +1,23 @@
 import { card, chartLayout, elbow, userNode } from "./tied-room-chart";
 import type { OrgLink, RoomRow } from "./rooms-data";
 
-/** Global org chart for the Rooms view. You sit on top; the optional coordinator group and a meeting in progress sit
- * on the next level; project groups follow in one framed column per space, and an expanded group shows its members
+/** Global org chart for the Rooms view. You sit on top; the optional coordinator group sits on the next level; project groups follow in one framed column per space, and an expanded group shows its members
  * with the Room chart's own layout (chartLayout). Pure and positional: it runs only when the groups, their routes or
  * the expanded set change, so panning, zooming and hovering never lay the chart out again. Collapsed groups get no
  * member nodes at all. */
 
 export const orgSize = {
-  user: { width: 232, height: 44 }, coordinator: { width: 300, height: 124 }, meeting: { width: 264, height: 124 },
+  user: { width: 232, height: 44 }, coordinator: { width: 300, height: 124 },
   group: { width: 260, height: 124 }, level: 56, header: 34, gap: 16, column: 36, pad: 30, sub: 52,
   /** Spacing of parallel vertical lanes beside a sub-column, and of the horizontal rails under the tree bus. */
   lane: 7, rail: 5,
 };
 
-/** How an invited group stands in a lead meeting (from the council's participation status). */
-export type OrgReply = "preview" | "invited" | "joined" | "submitted" | "absent" | "declined" | "offline" | "revoked";
-/** A live lead meeting: its id and the invited groups that have a card on this chart (by group id). */
-export type OrgMeeting = { id: string; groups: { id: string; state: OrgReply }[] };
 type Box = { x: number; y: number; width: number; height: number };
-export type OrgNodeKind = "user" | "coordinator" | "meeting" | "group" | "member";
+export type OrgNodeKind = "user" | "coordinator" | "group" | "member";
 /** `key` is the row key (machine, group, round); `member` the session id of a member node. */
 export type OrgNode = Box & { id: string; kind: OrgNodeKind; key?: string; member?: string; lead?: boolean; expanded?: boolean };
-export type OrgEdgeKind = "space" | "tree" | "cross" | "bridge" | "coordination" | "meeting";
+export type OrgEdgeKind = "space" | "tree" | "cross" | "bridge" | "coordination";
 export type OrgEdge = { id: string; kind: OrgEdgeKind; from: string; to: string; path: string; state?: string };
 export type OrgColumn = Box & { id: string; name: string; count: number };
 export type OrgLayout = { nodes: OrgNode[]; edges: OrgEdge[]; columns: OrgColumn[]; width: number; height: number };
@@ -46,22 +41,21 @@ export function shiftPath(path: string, dx: number, dy: number) {
   });
 }
 
-/** `expanded` decides per group; a group without members never expands. `meetings` are the live lead meetings.
+/** `expanded` decides per group; a group without members never expands.
  * Each space column wraps its groups into sub-columns of at most `rows` groups, filled top to bottom. The wrap that
  * brings the whole chart closest to `aspect` (width / height) wins, so a few large groups sit side by side and many
  * small ones stack. */
-export function orgLayout<G extends Group>(model: OrgInput<G>, expanded: (group: G) => boolean, meetings: readonly OrgMeeting[] = [], aspect = 1.6): OrgLayout {
+export function orgLayout<G extends Group>(model: OrgInput<G>, expanded: (group: G) => boolean, aspect = 1.6): OrgLayout {
   const S = orgSize;
   const nodes: OrgNode[] = [], edges: OrgEdge[] = [], columns: OrgColumn[] = [];
-  const second = !!(model.coordinator || meetings.length);
+  const second = !!model.coordinator;
   const levelY = S.user.height + S.level;
   const bus = (second ? levelY + S.coordinator.height : S.user.height) + S.level / 2;
-  // Rails under the tree bus, S.rail apart: coordination (0), bridges (1–4) and meetings (5–7), then the columns.
+  // Rails under the tree bus, S.rail apart: coordination (0) and bridges (1–4), then the columns.
   const rail = (n: number) => bus + 8 + n * S.rail;
-  const headerY = rail(7) + 13;
-  // Meetings sit side by side right of centre, the coordinator left of it.
-  const venues = meetings.length * S.meeting.width + Math.max(0, meetings.length - 1) * S.gap;
-  const half = S.level / 2 + Math.max(model.coordinator ? S.coordinator.width : 0, venues);
+  const headerY = rail(4) + 13;
+  // The coordinator sits left of centre, under the tree's elbow.
+  const half = S.level / 2 + (model.coordinator ? S.coordinator.width : 0);
   const top = Math.max(second ? half * 2 : 0, S.user.width);
   type Block = { group: G; sub?: ReturnType<typeof chartLayout>; width: number; height: number };
   const spaces = model.spaces.filter(space => space.groups.length).map(space => ({ space, blocks: space.groups.map((group): Block => {
@@ -107,15 +101,10 @@ export function orgLayout<G extends Group>(model: OrgInput<G>, expanded: (group:
     edges.push({ id: "tree:" + node.id, kind: "tree", from: orgUser, to: node.id,
       path: elbow(cx, S.user.height, node.x + node.width / 2, node.y, S.user.height + S.level / 2) });
   }
-  meetings.forEach((meeting, index) => {
-    const node = add({ id: "meeting:" + meeting.id, kind: "meeting", x: cx + S.level / 2 + index * (S.meeting.width + S.gap), y: levelY, ...S.meeting });
-    edges.push({ id: "tree:" + node.id, kind: "meeting", from: orgUser, to: node.id,
-      path: elbow(cx, S.user.height, node.x + node.width / 2, node.y, S.user.height + S.level / 2) });
-  });
   // Lanes run in the gaps beside each sub-column, S.lane apart. Right: coordination, bridges out, bridges in. Left: bridges
-  // in, bridges out, meetings (three, 2 px apart). S.sub and S.pad keep both sides apart and inside the space's frame.
+  // in, bridges out. S.sub and S.pad keep both sides apart and inside the space's frame.
   // Orthogonal routes never cut through another group's card.
-  type Lanes = { coordinate: number; out: number; inRight: number; in: number; outLeft: number; meet: number };
+  type Lanes = { coordinate: number; out: number; inRight: number; in: number; outLeft: number };
   type Entry = Lanes & { group: G; sub?: Block["sub"]; node: OrgNode; members: OrgNode[] };
   const byGroup = new Map<string, Entry>();
   for (const { column, subs } of placed) {
@@ -129,7 +118,7 @@ export function orgLayout<G extends Group>(model: OrgInput<G>, expanded: (group:
         const node = add({ id: group.key, kind: "group", key: group.key, expanded: !!sub, x: left + (subWidth - S.group.width) / 2, y, ...S.group });
         const right = left + subWidth, L = S.lane;
         const entry: Entry = { group, sub, node, members: [], coordinate: right + L, out: right + 2 * L, inRight: right + 3 * L,
-          in: left - L, outLeft: left - 2 * L, meet: left - 3 * L };
+          in: left - L, outLeft: left - 2 * L };
         byGroup.set(group.id, entry);
         if (sub) {
           // The chart's user node becomes this group's card: same centre, its bottom on the card's bottom.
@@ -199,18 +188,6 @@ export function orgLayout<G extends Group>(model: OrgInput<G>, expanded: (group:
     }
     edges.push({ id: "bridge:" + link.from + ">" + link.to, kind: "bridge", from: a.id, to: b.id, path: head + tail });
   }
-  meetings.forEach((meeting, index) => {
-    const venue = at.get("meeting:" + meeting.id)!;
-    // Each meeting has its own bus and lane, three apart before they repeat. Groups join along the gap left of their sub-column.
-    const lane = (index % 3) * 2, level = rail(5 + index % 3);
-    for (const invited of meeting.groups) {
-      const target = byGroup.get(invited.id);
-      if (!target) continue;
-      const midY = target.node.y + S.group.height / 2;
-      edges.push({ id: "meeting:" + venue.id + ">" + invited.id, kind: "meeting", from: venue.id, to: target.node.id, state: invited.state,
-        path: `M${round(venue.x + venue.width / 2)},${round(venue.y + venue.height)}V${round(level)}H${round(target.meet - lane)}V${round(midY)}H${round(target.node.x)}` });
-    }
-  });
   const height = Math.max(...nodes.map(node => node.y + node.height), ...columns.map(column => column.y + column.height));
   return { nodes, edges, columns, width, height };
 }

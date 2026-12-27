@@ -687,3 +687,20 @@ Android ARM64 compilation validates the content-URI save and FileProvider extern
 - `node scripts/test-space-workspaces.mjs` 从实际工作台的 Rooms 入口指定协调组，再为未开任务的组选择对接人。直接检查隔离工作区的持久化结果、自动勾选和没有发送邀请。`node scripts/test-overview-rooms.mjs` 另测组织架构、同名、离线、筛选、中文和英文及 50 组数据。
 - `node scripts/test-tied-room-ui.mjs` 在真实面板中验证同号任务跨组、跨轮次均不跳转，匹配后只定位一次。未接入接收逻辑时测试超时。接入后从面板顶部跳转，曾经能选中任务但标题仍在决策卡下方。回归直接测量标题与面板滚动区位置，测试脚本不代替产品滚到目标。
 - `node --test scripts/council-meetings.test.mjs` 检查三种限定范围修复、普通发送授权和步骤计数。`node scripts/test-idle-performance.mjs` 检查静置时的持续动画和布局开销。会议 UI 使用现有轮询，跳转只在本窗口处理一次。
+
+### 协调组 Room 的活动读取与下派（2026-12-27）
+
+在 macOS 27.3.1 arm64、Python 3.12.1、tmux 3.8 上实测 Happiest Tied helper 25。`python3 scripts/test-coordinator-pty.py` 在临时 HOME 的 PTY 中运行安装后的 `exchange.approval.py --as MEMBER coord … --json`。`groups` 返回目录，`show --group ID` 返回脱敏摘要，`tail --group ID --member ID --lines 20` 返回请求号。隔离 tmux 的实测见 `python3 scripts/test-coordinator.py`。第一次请求后，Mac 在下一次中转中代读，发送者再次执行同一条命令取结果。默认 200 行，最多 500 行、60000 字节，每成员每分钟一次。白板只记来源、时间、成员和行数。每组的 `council.terminal=false` 拒绝读取，Mac 移除授权后清除挂起结果，无法同步时旧授权最多留存 30 秒。规则脱敏无法保证识别所有自定义格式。
+
+同一 PTY 验证了 `assign --group ID --title T --accept A --body B`、`open-room --group ID --goal G`、`propose-end --group ID --why W` 和 `propose-group --name N --members codex:Dev claude:Audit --why W`。每次只产生一张 confirm 卡，未接受时没有下派。新组沿用协调组首个会话的机器、目录和空间，成员使用 `codex:角色`、`claude:角色` 或 `agy:角色`。经协调组确认的解散自 helper 26 起先保留只读 Room 归档，再执行 disable。普通手动解散的行为不变。Mac 用组、轮次、卡片号及原文摘要绑定本机接受操作，返回的动作还须匹配批准的参数。新建会话的回执不确定时，先检查会话，不自动再次启动。
+
+- `node --test scripts/coordinator.test.mjs scripts/council-relay.test.mjs` 覆盖无对接人、离线恢复、成员变更、撤权、只发变化项、普通发送授权不变和新建组回执丢失。
+- `cargo test --lib council_install_and_preview_in_isolated_home` 通过真实 Machine 入口核对只有本机逐卡接受的请求能送出。`cargo test --lib coordinator_resumes_without_attaching_or_writing -- --ignored` 在子进程独立 HOME 和 TMUX_TMPDIR 中使用模拟 Claude，重复续接只启动一次，PTY 输入保持为空，tmux 无客户端附着。
+
+
+### 协调组确认解散与归档（2026-12-27）
+
+- macOS 27.3.1 arm64、Python 3.12.1、tmux 3.8。`python3 scripts/test-coordinator-pty.py` 用独立 HOME 和 PTY 实测 helper 26 的 `coord guide --json` 及全部 7 条业务命令。guide 给出 `[来源: 组名 · 成员 · 时间]`、`[source: group name · member · time]` 与 `[redacted]` 的原样保留规则。
+- 仅已批准的 `propose-end` 调用 `coord_dissolve`。目标机器读取当前轮与留存历史轮，在离开机器前做脱敏。Mac 将快照原子写入 `~/.local/share/happiest/room-archives/<UUID>.json`，设为只读并同步落盘。目标机器在成员锁内再次校验成员、轮次和未脱敏记录的版本摘要才执行 disable。记录超过 24 MiB、出现链接或校验失败则保留组，不能自动退回普通解散。快照存档只包含记录，不读取或打包交付文件本身。
+- 从协调组 Room → 对应解散任务 → 查看只读归档，按轮次和页浏览。`coord_archive_view` 校验协调组、轮次、任务和动作 ID，配对手机通过 Mac 读。`cargo test --lib council_install_and_preview_in_isolated_home` 实测变更拦截、重试回执、物理删除源目录后的历史轮/线程/决策卡读取、错任务拒绝和文件只读权限。`node scripts/test-meeting-room-ui.mjs` 通过真实 Room 任务入口检查中英文、深浅主题及只读控件。
+

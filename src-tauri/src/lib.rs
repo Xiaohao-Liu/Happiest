@@ -526,6 +526,9 @@ async fn tied_exchange(
     operation: String,
     mut payload: serde_json::Value,
 ) -> Result<serde_json::Value, SshError> {
+    if operation == "coord_archive_view" {
+        return ssh::coord_archive::view(uuid::Uuid::parse_str(&group).map_err(|_|"无效的 Tied 组。")?, &payload);
+    }
     if operation == "bridge_relay" {
         return state.machine(&machine_id)?.relay_tied(&group, payload, &state.machines, &machine_id).await;
     }

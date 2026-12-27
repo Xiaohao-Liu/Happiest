@@ -13,9 +13,9 @@ import { ArtifactSource, type RoomSource } from "./room-artifacts";
 type Session = { id: string; agent: Agent; activity?: string; exited?: boolean };
 
 /** Visited groups retain their DOM/drafts; a new Room round remounts only that group's content. */
-export function RoomPanels<S extends Session>({ groups, active, rounds = {}, lookup, inboxes, call, current, open, close, panelRef, artifactSource }: {
-  artifactSource?: (group: TiedGroup) => RoomSource | undefined;
-  rounds?: Record<string, string | undefined>; groups: TiedGroup[]; active?: string; lookup: { sessions: S[]; keyOf: (session: S) => string; titleOf: (session: S) => string };
+export function RoomPanels<S extends Session>({ groups, active, rounds = {}, lookup, inboxes, call, current, open, close, panelRef, artifactSource, openRoom }: {
+  artifactSource?: (group: TiedGroup) => RoomSource | undefined; openRoom?: (id: string, roomId?: string) => void;
+  rounds?: Record<string, string | undefined>; groups: TiedGroup[]; active?: string; lookup: { sessions: S[]; keyOf: (session: S) => string; titleOf: (session: S) => string; place?: (group: TiedGroup) => { machine?: string; spaceName?: string } };
   inboxes: Record<string, TiedInbox>; call: RoomCall; current?: string | null; open: (key: string) => void;
   close: (id?: string) => void; panelRef: RefObject<HTMLElement | null>;
 }) {
@@ -33,7 +33,7 @@ export function RoomPanels<S extends Session>({ groups, active, rounds = {}, loo
     const group = groups.find(group => group.id === id);
     return group ? [<SpaceVisibility key={id + ":" + (view.round ?? "unopened")} value={!archive && id === active}>
       <ArtifactSource.Provider value={artifactSource?.(group)}>
-        <RoomPanel group={group} historical={!!rounds[id] && view.inbox?.room?.state === "closed"} lookup={lookup} inbox={view.inbox} call={call} current={current} open={open}
+        <RoomPanel group={group} groups={groups} openRoom={openRoom} historical={!!rounds[id] && view.inbox?.room?.state === "closed"} lookup={lookup} inbox={view.inbox} call={call} current={current} open={open}
           visible={!archive && id === active} close={() => close(id)} panelRef={view.ref} />
       </ArtifactSource.Provider>
     </SpaceVisibility>] : [];

@@ -154,21 +154,19 @@ test("R-02: with several cards in one room the you node, Needs me, the chip, eac
   Object.assign(s.inboxes.g0.room,{asks:[{id:"A-1",state:"pending"},{id:"A-2",state:"pending"},{id:"A-3",state:"answered"}],hiddenAsks:1});
   s.inboxes.g2.room.asks=[{id:"B-1",state:"pending"}];
   Object.assign(s.inboxes.g1.room,{state:"closed",asks:[{id:"C-1",state:"pending"}],hiddenAsks:4});
-  const meetings=[{phase:"preview"},{phase:"collecting"},{phase:"decision"},{phase:"done"}];
   const current=roomsData(s,1001), pendingOnly=roomsData(s,1001,{state:"pending"});
-  const chip=decisionTally(pendingOnly.rows,meetings), you=decisionTally([{pending:current.pending}],meetings);
-  assert.deepEqual(chip,{cards:4,meetings:2,total:6});
+  const chip=decisionTally(pendingOnly.rows), you=decisionTally([{pending:current.pending}]);
+  assert.deepEqual(chip,{cards:4,total:4});
   assert.deepEqual(you,chip);
-  // The old chip counted rooms, not items: 2 rooms + 2 meetings.
-  assert.equal(pendingOnly.rows.length+chip.meetings,4);
+  // The old chip counted rooms, not items.
+  assert.equal(pendingOnly.rows.length,2);
   // Each row and each Room capsule show the room's own items; a closed room asks nothing.
   assert.deepEqual(roomsData(s,1001,{state:"all"}).rows.map(r=>[r.id,r.pending]),[["g0",3],["g1",0],["g2",1]]);
   for(const g of s.ties) assert.equal(roomDecisions(s.inboxes[g.id].room),{g0:3,g1:0,g2:1}[g.id]);
   // Needs me lists the shown cards and one entry for the held-back ones that counts as many.
   const listed=s.ties.map(g=>roomDecisionCards(s.inboxes[g.id].room)).reduce((n,{cards,held})=>n+cards.length+held,0);
-  assert.equal(listed+meetings.filter(m=>m.phase==="preview"||m.phase==="decision").length,chip.total);
-  assert.equal(decisionText(chip,zh=>zh),"6 项（4 张房间决策卡 · 2 场会议）");
-  assert.equal(decisionText(chip,(zh,en)=>en),"6 items (4 room cards · 2 meetings)");
-  assert.equal(decisionText({cards:1,meetings:0,total:1},(zh,en)=>en),"1 item (1 room card)");
-  assert.equal(decisionText({cards:0,meetings:0,total:0},zh=>zh),"暂无待决定");
+  assert.equal(listed,chip.total);
+  assert.equal(decisionText(chip,zh=>zh),"4 项待决定");
+  assert.equal(decisionText(chip,(zh,en)=>en),"4 to decide");
+  assert.equal(decisionText({cards:0,total:0},zh=>zh),"暂无待决定");
 });

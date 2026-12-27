@@ -44,7 +44,7 @@ export type RoomGroup = {
   members: { role: string; session: { id: string; key: string; title: string; agent: Agent; activity?: string; exited?: boolean } }[];
 };
 export type RoomOperation = "room_open" | "room_state" | "room_settings" | "room_user" | "room_answer" | "room_view" | "room_import"
-  | "room_queue" | "room_wake_begin" | "room_wake_finish" | "room_wake_release";
+  | "room_queue" | "room_wake_begin" | "room_wake_finish" | "room_wake_release" | "coord_retry" | "coord_archive_view";
 export type RoomCall = <T = { room?: RoomSummary | null }>(group: string, operation: RoomOperation, payload: object) => Promise<T>;
 export type WakeOutcome = "submitted" | "filled" | "attached" | "readonly" | "busy";
 

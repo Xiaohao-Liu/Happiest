@@ -1,6 +1,5 @@
 import { bridgeGrant, splitKey, shareGrant, type Topology } from "./council";
 import { nextDelivery } from "./rooms-data";
-import { bridgeRiskParts } from "./tied-bridge-risk";
 import { tiedSettingsExchange, type TiedInbox } from "./tied-exchange";
 import type { Profile } from "./machines";
 
@@ -41,30 +40,15 @@ export type MeetingRow = Omit<Required<MeetingInput>, "groups"> & {
 };
 export type Meeting = MeetingRow & { card?: Decision; deliveries: Delivery[]; todos: Delivery[] };
 export type CouncilEndpoint = { machine?: Profile; machineId: string; group: string; throughMac: boolean };
-export type Operation = (
-  { op: "retry_action"; group: string; action: string } |
-  { op: "invite"; reviewed: true; riskConfirmed?: boolean } | { op: "accept"; confirmBelow?: boolean; riskConfirmed?: boolean }
-  | { op: "reject" | "cancel" | "return" | "retry" } | ({ op: "edit" } & Proposal));
+/** Old meetings are read-only; the one write left is retrying a single failed delivery. */
+export type Operation = { op: "retry_action"; group: string; action: string };
 type Mutation = { id: string; rev: number; version: number } & Operation;
-type Request = { op: "list" } | { op: "show"; id: string; cardVersion?: number } | ({ op: "start" } & MeetingInput) | Mutation;
+type Request = { op: "list" } | { op: "show"; id: string; cardVersion?: number } | Mutation;
 
 export function councilCall<T extends Request>(endpoint: CouncilEndpoint, request: T) {
   const { machine, machineId, group, throughMac } = endpoint;
   return tiedSettingsExchange<T extends { op: "list" } ? { meetings: MeetingRow[] } : Meeting>(
     machine, machineId, group, "council_ui", request, throughMac);
-}
-
-export function meetingRisks(meeting: Meeting) {
-  const text = meeting.card ? JSON.stringify(meeting.card.allocations) : meeting.topic;
-  const risks = bridgeRiskParts(text);
-  // The meeting helper also flags short credentials and bare HTTP URLs. Always
-  // expose a review control when it will require riskConfirmed.
-  const extra = /\b(?:token|password|api[_-]?key|secret)\s*[:=]|\b(?:sk-|ghp_|bearer\s)|PRIVATE KEY|(?:\d{1,3}\.){3}\d{1,3}|(?:^|\s)(?:~?[/\\]|[a-z]:\\)|https?:\/\/|localhost/gi;
-  for (const hit of text.matchAll(extra)) {
-    const start = hit.index, end = start + hit[0].length;
-    if (!risks.some(r => start < r.end && end > r.start)) risks.push({start, end});
-  }
-  return { text, risks };
 }
 
 // Bind both ends of the one-way invitation to the same workspace grant. No
@@ -115,13 +99,3 @@ export function permittedPacket(access: Map<string,CouncilAccess>, source: strin
     (groupOnly || pair.roomId === link.roomId && pair.lead === link.lead) &&
     pair.liaison === link.liaison;
 }
-
-export function meetingProgress(m?: MeetingRow & Partial<Pick<Meeting,"deliveries">>) {
-  const entries = Object.values(m?.projects ?? {});
-  const deliveries = m?.deliveries ?? [];
-  const step = !m || m.state === "preview" || m.state === "cancelled" ? 1
-    : m.state === "accepted" ? 4 : m.state === "decision" || (m.state !== "returned" && m.version > 0) ? 3 : 2;
-  return { step, submitted: entries.filter(p => p.status === "submitted").length, total: entries.length,
-    delivered: deliveries.filter(row => row.status !== "pending").length, actions: deliveries.length };
-}
-

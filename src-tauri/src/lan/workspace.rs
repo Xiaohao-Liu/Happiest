@@ -129,6 +129,8 @@ pub struct TiedGroup {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CouncilSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     scope: Option<ContactScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trusted: Option<bool>,
@@ -698,9 +700,10 @@ mod tied_sync_tests {
     fn council_fields_round_trip_without_broadening_access() {
         let mut raw = serde_json::to_value(state()).unwrap();
         let scope = json!({"mode":"spaces","ids":["work"]});
-        raw["ties"][0]["council"] = json!({"scope":scope});
+        raw["ties"][0]["council"] = json!({"scope":scope,"terminal":false});
         let shared: SharedSpaces = serde_json::from_value(raw.clone()).unwrap();
         assert!(shared.valid());
+        assert_eq!(serde_json::to_value(&shared).unwrap()["ties"][0]["council"]["terminal"], false);
         assert_eq!(serde_json::to_value(shared).unwrap()["ties"][0]["council"]["scope"], scope);
         raw["ties"][0]["council"] = json!({"scope":{"mode":"all","ids":[]}});
         let all: SharedSpaces = serde_json::from_value(raw.clone()).unwrap();

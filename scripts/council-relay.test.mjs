@@ -97,4 +97,41 @@ test("relay requires explicit liaisons without public names, survives reloading 
   assert.ok(project().revoked);
   await sync();
   assert.ok(!calls.some(c=>c.group===peer.id));
+
+  // New flow: neither side has a liaison. Never grant an ordinary send route.
+  delete host.external;
+  const owner = assignments[host.members[0].key].session.id;
+  const mid = assignments[peer.members[0].key].session.machineId;
+  inboxes[host.id]=app(host.id,"room_open",{goal:"Coordinator",lead:owner});
+  inboxes[peer.id]=app(peer.id,"read",{});
+  const listings = {local:{sessions:[{id:owner}]}, [mid]:{sessions:[{id:lead,activity:"running"}]}};
+  const coord={info:()=>({}),todos:()=>[],read:()=>({syncedAt:1}),refresh:async id=>listings[id],inboxes:async()=>0};
+  const run=async connected=>{
+    await module.exports.reconcile({groups:[host,peer],inboxes,assignments,connected,listings,coord,
+      snapshot:{pending:{},counts:{}}},issuedAt++,()=>true);
+    assert.deepEqual(failures,[]);
+  };
+  const cli=(...args)=>JSON.parse(execFileSync("python3",[join(folder(host.id),"exchange.approval.py"),
+    "--as",owner,"coord",...args,"--json"],{env:{...process.env,HOME:home,TMUX_TMPDIR:home},stdio:"pipe"})).result;
+  await run([local,remote]);
+  const row=cli("show","--group",peer.id);
+  assert.equal(row.lead,lead);
+  assert.equal(row.state,"running");
+  const p=cli("assign","--group",peer.id,"--title","Review","--accept","Report");
+  const room=id=>app(id,"read",{}).room;
+  await run([local,remote]);
+  assert.equal(room(peer.id).tasks.length,1);
+  app(host.id,"room_answer",{roomId:inboxes[host.id].room.id,ask:p.ask,action:"accept"});
+  await run([local]);
+  assert.match(room(host.id).tasks.at(-1).note,/排队中/);
+  await run([local,remote]);
+  await run([local,remote]);
+  assert.equal(room(peer.id).tasks.length,2);
+  assert.equal(room(peer.id).tasks.at(-1).assignee,lead);
+  assert.match(room(host.id).tasks.at(-1).note,/已送达/);
+  host.council.scope={mode:"groups",ids:[]};
+  await run([local,remote]);
+  assert.throws(()=>cli("show","--group",peer.id));
+  assert.deepEqual(JSON.parse(readFileSync(join(folder(host.id),"bridges.json"))).targets,{});
+
 });

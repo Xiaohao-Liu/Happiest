@@ -18,29 +18,6 @@ export function roomState(row: RoomRow): { text: string; tone: Tone } {
 }
 
 /** Visible in the same location in the list, chart and phone outline. */
-export function participationIssue(row: RoomRow) {
-  if (row.historical) return { text: t("历史轮次（只读）· 请选择当前组", "History · read-only. Select the current group") };
-  if (!row.liaison) return { setup: true, kind: "contact", text: row.coordinator
-    ? t("设置对接人后可主持会议", "Set a liaison to host meetings")
-    : t("设置对接人后可参会 · 一键去设置", "Liaison needed · Set up") };
-  if (row.coordinator) return;
-  if (row.offline) {
-    const at = row.syncedAt && clock(row.syncedAt, Math.floor(Date.now() / 1000));
-    return { text: [row.machine + t(" 离线", " offline"), at ? t("缓存 ", "Cached ") + at : t("无缓存", "No cache"),
-      t("将跳过", "Will skip")].join(" · ") };
-  }
-  if (row.failed) return { text: t("读取失败，请刷新", "Read failed · refresh") };
-  if (row.state === "unknown") return { text: t("等待同步", "Awaiting sync") };
-  if (row.noCoordinator) return { setup: true, kind: "host", text: t("未指定协调组 · 选择协调组", "No coordinator · Choose") };
-  if (row.hostNeedsLiaison) return { setup: true, kind: "host", text: t("协调组缺少对接人 · 去设置", "Set coordinator liaison") };
-  if (row.inScope === false) return { setup: true, kind: "scope", text: t("未在协调范围 · 加入范围", "Out of scope · Include") };
-}
-
-export function idleMeetingText(role: string) {
-  return t(`未开 Room · 由对接人 ${role} 代表参会（决议发到组收件箱，不新建房间任务）`,
-    `No open Room · ${role} represents the group. Decisions go to its inbox without creating tasks.`);
-}
-
 /** Wall-clock time of the last successful read: today as 09:00, earlier as 12-26 09:00. */
 export function clock(at: number, now: number) {
   const date = new Date(at * 1000), today = new Date(now * 1000);

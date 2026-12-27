@@ -1,0 +1,8 @@
+.coord-archive-open { align-self: flex-start; }
+.coord-archive { display: flex; flex-direction: column; min-height: 0; gap: 12px; padding: 16px; font-size: 13px; overflow-wrap: anywhere; }
+.coord-archive-list { max-height: min(60dvh, 560px); overflow: auto; line-height: 1.55; }
+.coord-archive article { border-top: 1px solid var(--edge); padding: 10px 0; margin-top: 8px; }
+.coord-archive small, .coord-archive summary { display: block; font-size: 11px; color: var(--muted); }
+.coord-archive summary { cursor: pointer; display: list-item; }
+.coord-archive p, .coord-archive pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.coord-archive footer { display: flex; align-items: center; justify-content: space-between; }

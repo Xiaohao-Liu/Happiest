@@ -1,4 +1,5 @@
-// Exercise the real Council hook, decisions, version selector and isolated Todos helper. Only the meeting IPC is seeded.
+// Old lead meetings are read-only records: the real records hook and dialog, the isolated Todos helper and the Rooms entry.
+// Only the meeting IPC is seeded; it rejects every write except a single retry.
 import { build } from "esbuild";
 import { spawn, execFileSync } from "node:child_process";
 import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -161,7 +162,7 @@ try {
     });
     await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: phone });
     await cdp("Page.navigate", { url: "file://" + root + "/index.html?" + new URLSearchParams({ language, theme, layout }) });
-    await wait("!!document.querySelector('#need') && document.readyState==='complete'", "Needs me " + errors);
+    await wait("document.querySelector('#records')?.dataset.count==='2' && document.readyState==='complete'", "records loaded " + errors);
   }
   const visible = (selector) => wait(`!!document.querySelector(` + JSON.stringify(selector) + `)`, selector);
   const setInput = (selector, value) =>
@@ -174,446 +175,157 @@ try {
         `);
     field.dispatchEvent(new Event('input',{bubbles:true}))})()`
     );
-  const disabled = () => read("document.querySelector('.cm-foot .primary').disabled");
   const snap = async (name) => {
     await sleep(100);
     await shoot(name, width, height);
-    const result =
-      await read(`(()=>{const box=document.querySelector('dialog'), body=box.querySelector('.cm-body'), f=box.querySelector('.cm-foot');
-      const inside=[...box.querySelectorAll('.cm-grid,.cm-row,.cm-foot,.cm-edit-time,header,nav,.cm-body,.cm-shell,.cm-top')];
+    const result = await read(`(()=>{const box=document.querySelector('dialog'), body=box.querySelector('.cm-body'), f=box.querySelector('.cm-foot');
+      const inside=[...box.querySelectorAll('.cm-row,.cm-foot,.cm-edit-time,header,nav,.cm-body,.cm-shell,.cm-top')];
       return {wide:inside.filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.scrollWidth,e.clientWidth]),fits:box.getBoundingClientRect().bottom<=innerHeight+1&&(!f||f.getBoundingClientRect().bottom<=innerHeight+1)&&body.clientHeight>30,
         animations:document.getAnimations().filter(a=>a.effect?.getTiming().iterations===Infinity).length}})()`);
     assert.deepEqual(result, { wide: [], fits: true, animations: 0 }, name + " " + JSON.stringify(result));
   };
-  const heading = () => read("document.querySelector('.cm-shell').innerText");
+  const dialog = () => read("document.querySelector('dialog[open]').innerText");
   const primary = () => click(".cm-foot .primary");
-  const invite = async () => {
-    await click("#launch");
-    await visible(".cm-body textarea");
-    await setInput(".cm-body textarea", "下周如何分配写作与实验时间？周五前完成论文初稿，复核时段不可压缩。");
-    await primary();
-    await visible(".cm-topic");
-    assert.equal(await read("calls.filter(c=>c.op==='invite').length"), 0);
+  // Nothing in a record can invite, collect input, edit or decide.
+  const readOnly = async (label) => {
+    assert.deepEqual(await read(`(()=>{const box=document.querySelector('dialog[open]');
+      return {fields:box.querySelectorAll('.cm-body textarea,.cm-body input[type=number],.cm-top .select-trigger').length,
+        buttons:[...box.querySelectorAll('button')].map(b=>b.textContent.trim()).filter(t=>/邀请|接受|拒绝|退回|修改方案|保存为|Invite|Accept|Reject|Return|Edit proposal|Save as/.test(t))}})()`),
+      { fields: 0, buttons: [] }, label);
   };
   await boot();
-  await invite();
-  await snap("01-preview-zh-dark");
-  await clickText(".cm-foot button", "取消邀请");
+  await click("#records");
   await visible(".cm-open");
-  assert.equal(await read("calls.filter(c=>c.op==='invite').length"), 0);
-  await click(".cm-top .icon-button:last-child");
-  await invite();
-  await primary();
-  await visible(".cm-list details");
-  assert.equal(await read("calls.filter(c=>c.op==='invite'&&c.reviewed).length"), 1);
-  await boot();
-  await click("#need");
-  await visible(".cm-total");
-  assert.equal(await read("document.querySelectorAll('.cm-steps > *').length"),5);
-  assert.equal(await read("document.querySelector('.cm-steps [aria-current=step]')?.dataset.step"),"3");
-  await snap("02-decision-zh-dark");
-  assert.match(await heading(), /40 h[^]*26 h[^]*10 h[^]*30 \/ 30 h/);
-  await click('.cm-steps button[data-step="2"]');
-  await visible(".cm-limits");
-  for (const word of ["缺席", "离线", "已拒绝", "已提交"]) assert.ok((await heading()).includes(word));
-  await snap("03-discussion-zh-dark");
-  await clickText(".cm-top nav button", "决策");
-  await click('[aria-label="KBL 增加一小时"]');
-  assert.ok(await disabled());
-  assert.match(await heading(), /超额 1 h/);
-  await snap("04-excess-zh-dark");
-  await clickText(".cm-top nav button", "意见");
-  await clickText(".cm-top nav button", "决策");
-  assert.match(await heading(), /超额 1 h/);
-  await click('[aria-label="KBL 减少一小时"]');
-  assert.equal(await disabled(), false);
-  await setInput('input[aria-label="FusionA 分配小时"]', "12");
-  assert.ok(await disabled());
-  await click(".cm-options button");
-  assert.equal(await disabled(), false);
-  await clickText(".cm-foot button", "放弃修改");
-  await click('[aria-label="FusionA 减少一小时"]');
-  await primary();
-  await wait("record.version===2", "V2");
-  await visible(".cm-top .select-trigger");
-  assert.equal(await read('calls.filter(c=>c.op==="accept").length'), 0);
-  await click(".cm-top .select-trigger");
-  await clickText(".select-options li", "V1");
-  await wait("document.querySelector('.cm-state').textContent.includes('只读')", "old version");
-  assert.equal(await read("document.querySelectorAll('.cm-foot,.cm-spinner').length"), 0);
-  await click(".cm-top .select-trigger");
-  await clickText(".select-options li", "V2");
-  await visible(".cm-foot .primary");
-  await primary();
+  assert.match(await dialog(), /旧会议记录/);
+  assert.match(await dialog(), /旧流程 · 只读/);
+  assert.match(await dialog(), /邀请流程已停用/);
+  assert.match(await read("document.querySelectorAll('.cm-open')[1].innerText"), /未完成 · 已停用/);
+  await snap("01-records-zh-dark");
+  // An accepted meeting opens on its receipts.
+  await clickText(".cm-open", "30");
   await visible(".cm-badges");
-  await snap("05-receipts-zh-dark");
+  await readOnly("receipts");
+  await snap("02-receipts-zh-dark");
   await read("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copyOnly=text}}})");
   await clickText(".cm-badges button", "复制指令");
   await wait("window.copyOnly?.includes('完成方法章节')", "copied one instruction");
-  assert.equal(await read("calls.filter(c=>c.op==='retry_action').length"),0);
+  assert.equal(await read("calls.filter(c=>c.op==='retry_action').length"), 0);
   await clickText(".cm-badges button", "重试");
-  assert.deepEqual(await read("calls.filter(c=>c.op==='retry_action').map(c=>[c.action,c.group])"), [
-    ["a1", await read("record.projects.FusionA.group")],
-  ]);
+  await wait("calls.some(c=>c.op==='retry_action')", "retry sent");
+  assert.deepEqual(await read("calls.filter(c=>c.op==='retry_action').map(c=>[c.action,c.group])"), [["a1", await read("record.projects.FusionA.group")]]);
+  await wait("![...document.querySelectorAll('.cm-badges button')].some(b=>b.textContent.includes('重试'))", "retry cleared");
+  // The decision as it was accepted, without controls.
+  await clickText(".cm-top nav button", "决策卡");
+  await wait("document.querySelector('.cm-body').innerText.includes('优先完成论文初稿')", "decision shown");
+  assert.match(await dialog(), /留出两小时统一图表/);
+  assert.match(await dialog(), /完成方法章节/);
+  await readOnly("decision");
+  await snap("03-decision-zh-dark");
+  // The Todos draft from the meeting still merges through the real helper.
+  await clickText(".cm-top nav button", "行动回执");
+  await visible(".cm-badges");
   await primary();
   await visible(".cm-edit-time");
   await setInput(".cm-slot input:not([type=date])", "13:00-14:00");
   await click(".cm-edit-time button");
-  await clickText(".cm-slot summary", "核对引文");
-  await setInput('[aria-label="核对引文 时间"]', "11:00-12:00");
-  await click("details[open] .cm-edit-time button");
-  await clickText(".cm-slot summary", "旧版汇报");
-  await click("details[open] .danger-text");
-  await primary();
-  await visible(".cm-list");
-  await snap("06-plan-zh-dark");
-  for (const word of ["新增", "改期", "移除"]) assert.ok((await heading()).includes(word));
-  const changed = structuredClone(before.content);
-  changed.items[1].time = "12:00-13:00";
-  changed.plans[0].items[0].time = "15:00-16:00";
-  tool(["write", "--base", before.revision, "--json"], changed);
-  await primary();
-  await wait("document.body.innerText.includes('未保存')", "stale save");
-  await primary();
-  await visible(".cm-body input[type=radio]");
-  await snap("07-conflict-zh-dark");
-  assert.ok(await disabled());
-  await clickText(".cm-check", "11:00-12:00");
-  await primary();
-  await visible(".cm-slot");
-  await primary();
-  await visible(".cm-list");
-  await primary();
+  await snap("04-plan-zh-dark");
+  for (let i = 0; i < 4 && !(await read("document.body.innerText.includes('日程已保存')")); i++) {
+    await primary();
+    await sleep(250);
+  }
   await wait("document.body.innerText.includes('日程已保存')", "saved");
   const stored = tool(["show", "--json"]).result;
   assert.deepEqual(stored.content.items.map((i) => i.id).slice(0, 2), ["keep", "review"]);
-  assert.equal(stored.content.items[1].time, "11:00-12:00");
-  assert.equal(stored.content.plans[0].items[0].time, "15:00-16:00");
+  assert.ok(stored.content.items.some((i) => i.id === "remove"), "unrelated items stay");
   assert.deepEqual(stored.done, ["keep"]);
-  assert.equal(stored.content.items.length, 3);
-  const ref = stored.content.items[2].source;
-  assert.equal(ref.version, 2);
-  await click(".cm-top .icon-button:last-child");
+  const ref = stored.content.items.find((i) => i.source)?.source;
+  assert.ok(ref, "the scheduled item keeps its source");
+  // Back from the Todos item to the action it came from.
+  await click(".cm-top header .icon-button:last-child");
   await read("control.source(" + JSON.stringify(ref) + ")");
   await visible(".cm-badges");
+  assert.match(await dialog(), /日程来源/);
+  await read("window.link = undefined");
   await clickText(".cm-row .text-button", "打开 FusionA 房间 T-3");
   assert.deepEqual(await read("link"), [ref.group, ref.roomId]);
+  // An unfinished meeting says it will not continue and offers nothing to do.
+  await click("#records");
+  await visible(".cm-open");
+  await clickText(".cm-open", "评审周期");
+  await wait("document.querySelector('.cm-body')?.innerText.includes('不会再继续')", "unfinished note");
+  await readOnly("unfinished");
+  assert.deepEqual(await read("forbidden"), []);
+  assert.equal(await read("calls.filter(c=>['start','invite','accept','edit','return','reject','cancel'].includes(c.op)).length"), 0);
   for (const [layout, language, theme, w, h, shot] of [
-    ["desktop", "en", "light", 1120, 980, "08-decision-en-light"],
-    ["phone", "zh", "light", 390, 844, "09-decision-phone-zh-light"],
-    ["phone", "en", "dark", 360, 480, "10-decision-short-en-dark"],
-    ["hd", "en", "light", 900, 620, "11-decision-hd-en-light"],
+    ["desktop", "en", "light", 1120, 980, "05-receipts-en-light"],
+    ["phone", "zh", "light", 390, 844, "06-receipts-phone-zh-light"],
+    ["phone", "en", "dark", 360, 640, "07-receipts-phone-en-dark"],
   ]) {
     await boot(layout, language, theme, w, h);
-    await click("#need");
-    await visible(".cm-total");
-    // S-02: rounds read like the Rooms list (#21aa), never as 8-character hashes.
-    assert.doesNotMatch(await read("document.querySelector('dialog[open]').innerText"), /\b[0-9a-f]{8}\b/, "no 8-character round hash in " + shot);
+    await click("#records");
+    await visible(".cm-open");
+    await read("document.querySelector('.cm-open').click()");
+    await visible(".cm-badges");
+    assert.doesNotMatch(await dialog(), /\b[0-9a-f]{8}\b/, "no 8-character round hash in " + shot);
     await snap(shot);
   }
-  await boot("phone", "zh", "dark", 390, 844);
-  await invite();
-  await snap("12-preview-phone-zh-dark");
-  await boot("desktop", "en", "light");
-  await invite();
-  await snap("13-preview-en-light");
-  await boot();
-  await click("#need");
-  await visible(".cm-total");
-  await clickText(".cm-foot button", "退回补充");
-  await wait("record.state==='returned'", "returned");
-  await clickText(".cm-foot button", "拒绝");
-  await clickText(".cm-foot button", "确认拒绝");
-  await wait("record.state==='rejected'", "rejected");
-  assert.equal(await read("calls.filter(c=>c.op==='accept').length"), 0);
-  await boot();
-  await read('record.hours=25;record.topic=record.topic.replace("30","25")');
-  await click("#need");
-  await visible(".cm-total");
-  await setInput('input[aria-label="FusionA 分配小时"]', "13");
-  await setInput('input[aria-label="KBL 分配小时"]', "4");
-  await click(".cm-options button");
-  await primary();
-  await visible(".cm-check.warn input");
-  assert.ok(await disabled());
-  assert.match(await heading(), /最低需求超出预算/);
-  await snap("14-below-minimum-zh-dark");
-  await click(".cm-check.warn input");
-  assert.equal(await disabled(), false);
-  await primary();
-  await wait("record.state==='accepted'", "accepted tradeoff");
-  assert.equal(await read("calls.filter(c=>c.op==='accept'&&c.confirmBelow).length"), 1);
-  await boot("desktop", "zh", "dark", 1390, 930);
-  await read("mountOverview()");
-  await visible(".ov-alert > button");
-  await click(".ov-alert > button");
-  await visible(".cm-total");
-  await click(".cm-top .icon-button:last-child");
-  await click('[data-view="rooms"]');
-  await visible(".rooms-row-main");
-  await click('[aria-label="选择 FusionA"]');
-  await click('[aria-label="选择 KBL"]');
-  await clickText(".rooms-selection button", "发起负责人会议");
-  await visible(".cm-body textarea");
-  assert.equal(await read("document.querySelectorAll('.cm-body input:checked').length"), 2);
-  await snap("15-selected-rounds-zh-dark");
-  await setInput(".cm-body textarea", "如何协调 /private/example 下的项目？");
-  await primary();
-  await visible(".cm-topic");
-  assert.ok(await disabled());
-  await click(".cm-note input");
-  assert.equal(await disabled(), false);
-  await read("record.rev++");
-  await primary();
-  await wait("document.body.innerText.includes('Stale')", "stale invitation");
-  assert.equal(await read("record.state"), "preview");
-  await boot();
-  await click("#need");
-  await visible(".cm-total");
-  await read("record.rev++; record.projects.FusionA.changed=true; control.refresh()");
-  await wait("!!document.querySelector('.cm-top [role=alert]')", "reload before changing version");
-  assert.ok(await disabled());
-  await click(".cm-top [role=alert] button");
-  await wait("document.querySelector('.cm-foot .primary').textContent.includes('V2')", "new decision after date change");
-  assert.equal(await read("calls.filter(c=>c.op==='accept').length"), 0);
-  await boot("desktop","zh","light",1550,1050);
-  await read("mountOverview(true)");
-  await visible(".ov-alert > button");
-  await click('[data-view="rooms"]');
-  await visible(".rooms-row-main");
-  await click('[aria-label="选择 FusionA"]');
-  await click('[aria-label="选择 KBL"]');
-  assert.equal(await read("document.querySelector('[aria-label=\"选择 Archive\"]').disabled"),true);
-  assert.match(await read("document.querySelector('.rooms-list').innerText"),/设置对接人后可参会/);
-  assert.equal(await read("document.querySelectorAll('.rooms-row input:checked').length"),2);
-  assert.match(await read("document.querySelector('.rooms-list').innerText"),/空闲 · 未开任务/);
-  await sleep(150);
-  await shoot("16-idle-selected", width, height);
-  await clickText(".rooms-mode button","组织架构");
-  await visible(".org-group[data-selected] .org-seat");
-  await sleep(350);
-  assert.equal(await read("document.querySelectorAll('.org-group[data-selected]').length"),2);
-  assert.ok(await read("[...document.querySelectorAll('.org-group[data-selected]')].some(e=>e.innerText.includes('KBL')&&e.innerText.includes('空闲')&&!!e.querySelector('.org-seat'))"));
-  await shoot("17-idle-chart",width,height);
-  await clickText(".rooms-selection button","发起负责人会议");
-  await visible(".cm-body textarea");
-  assert.equal(await read("document.querySelectorAll('.cm-body input:checked').length"),2);
-  await setInput(".cm-body textarea","下周写作和实验各留多少时间？");
-  assert.equal(await disabled(), false);
-  await snap("18-idle-compose");
-  await primary();
-  await visible(".cm-topic");
-  assert.equal(await disabled(), false);
-  assert.equal(await read("record.projects.KBL.roomId"),"");
-  await snap("19-idle-preview");
-  await clickText(".cm-foot button","取消邀请");
-  await visible(".cm-open");
-  await click(".cm-top .icon-button:last-child");
-  await clickText(".rooms-mode button","列表");
-  await clickText(".rooms-selection button","清空");
-  await clickText(".rooms-chips button","已结束");
-  await visible('[aria-label="选择 Review"]');
-  await click('[aria-label="选择 Review"]');
-  await clickText(".rooms-selection button","发起负责人会议");
-  await visible(".cm-body textarea");
-  await setInput(".cm-body textarea","如何复核？");
-  assert.equal(await disabled(),false);
-  await primary();
-  await visible(".cm-topic");
-  assert.equal(await disabled(),false);
-  assert.equal(await read("record.projects.Review.roomId"),"");
-  await snap("20-closed-preview");
-
-  async function contactView(phone=false, noHost=false) {
-    await boot(phone?"phone":"desktop","zh",phone?"light":"dark",phone?412:1420,phone?890:940);
-    await read("mountOverview(true,"+noHost+")");
-    await visible('[data-view="rooms"]');
-    await click('[data-view="rooms"]');
-    await visible(".rooms-row .rooms-appoint");
-    await sleep(150);
-  }
-  const focused = "document.activeElement?.matches('.tied-liaison .select-trigger')";
-  await contactView();
-  await click(".rooms-row .rooms-appoint");
-  await wait(focused,"direct focus on the group's liaison control");
-  await shoot("21-project-settings",width,height);
-  await click(".tied-liaison .select-trigger");
-  await visible(".tied-liaison .select-menu:popover-open li");
-  await clickText(".tied-liaison .select-menu li","Alpha");
-  await click(".tied-settings-footer button[type=submit]");
-  await wait("!!window.savedContact","save a liaison without a public name");
-  assert.equal(await read("savedContact.external.name"),"");
-  assert.equal(await read("savedContact.external.liaison===savedContact.members[0].key"),true);
-  await wait("!document.querySelector('[aria-label=\"选择 Archive\"]').disabled","newly appointed group selectable");
-  await wait("document.querySelector('[aria-label=\"选择 Archive\"]').checked","saved from list selects the group");
-  assert.match(await read("document.querySelector('.rooms-launch').textContent"),/（1）/);
-  await contactView(false,true);
-  await visible(".rooms-coordinator .rooms-appoint");
-  assert.equal(await read("document.querySelectorAll('.rooms-row input:enabled').length"),0);
-  await shoot("22-coordinator-missing",width,height);
-  await click(".rooms-coordinator .rooms-appoint");
-  await wait(focused,"coordinator liaison focused");
-  await visible(".council-appoint");
-  await shoot("23-coordinator-settings",width,height);
-  await click(".council-appoint");
-  assert.ok(await read(focused));
-  await contactView(false,true);
-  await click('[aria-label="负责人会议"]');
-  await visible(".cm-top .warn button");
-  assert.equal(await disabled(),true);
-  await shoot("28-coordinator-blocked",width,height);
-  await click(".cm-top .warn button");
-  await wait(focused,"meeting dialog opens coordinator liaison settings");
-  await contactView(true);
-  await read("document.querySelector('.rooms-row .rooms-appoint').scrollIntoView({block:'center'})");
-  await sleep(180);
-  await shoot("27-phone-list",width,height);
-  await clickText(".rooms-mode button","组织架构");
-  await visible(".org-outline-info .rooms-appoint");
-  await wait(`(() => {
-    const button = document.querySelector('.org-outline-info .rooms-appoint');
-    button.scrollIntoView({block:'center',behavior:'instant'});
-    const r = button.getBoundingClientRect();
-    return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === button;
-  })()`,"phone outline setup action reachable");
-  await sleep(180);
-  const point = await read(`(() => {
-    const r = document.querySelector('.org-outline-info .rooms-appoint').getBoundingClientRect();
-    return {x:r.x+r.width/2,y:r.y+r.height/2};
-  })()`);
-  assert.ok(point.y > 0 && point.y < height, JSON.stringify(point));
-  // Capture the scrolled viewport. A document clip at (0, 0) can move the
-  // mobile viewport back to its origin before the pointer reaches its target.
-  await writeFile(join(artifacts,"24-phone-contact.png"), Buffer.from(
-    (await cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
-  assert.ok(await read(`document.elementFromPoint(${point.x},${point.y}).matches('.org-outline-info .rooms-appoint')`));
-  for (const type of ["mousePressed","mouseReleased"])
-    await cdp("Input.dispatchMouseEvent",{...point,type,button:"left",clickCount:1});
-  await wait(focused,"phone liaison focused");
-  await shoot("25-phone-settings",width,height);
-  await contactView();
-  await clickText(".rooms-mode button","组织架构");
-  await visible(".org-group .rooms-appoint");
-  await click(".org-group .rooms-appoint");
-  await wait(focused,"graph liaison focused");
-  await click(".tied-settings-footer button[type=button]");
-  await clickText(".rooms-mode button","列表");
-  await clickText(".rooms-meeting button","打开会议");
-  await wait("document.querySelector('.cm-top')?.innerText.includes('需要设置对接人')","legacy invitation warning");
-  await shoot("26-legacy-review",width,height);
-  const entry = async (mode, layout="desktop",language="zh",theme="light") => {
-    await boot(layout,language,theme,layout==="phone"?390:1440,layout==="phone"?844:1030);
-    await read("mountOverview(true,false,"+JSON.stringify(mode)+")");
+  console.log("PASS: old meetings are read-only records: receipts with a single retry and copy, the accepted decision, the real Todos merge and trace, unfinished meetings stopped; zh/en, dark/light, phone.");
+  // Rooms: the entry is the coordinator's room; the records sit on the coordinator card. No selection or invitation.
+  const entry = async (mode, layout = "desktop", language = "zh", theme = "light") => {
+    await boot(layout, language, theme, layout === "phone" ? 390 : 1440, layout === "phone" ? 844 : 1030);
+    await read("mountOverview(" + JSON.stringify(mode) + ")");
     await visible('[data-view="rooms"]');
     await click('[data-view="rooms"]');
     await visible(".rooms-launch");
     await sleep(130);
   };
-  const viewport = async name => {
+  const viewport = async (name) => {
     await sleep(100);
-    await writeFile(join(artifacts,name+".png"), Buffer.from(
-      (await cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
+    await writeFile(join(artifacts, name + ".png"), Buffer.from((await cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })).data, "base64"));
+  };
+  const gone = async (label) => {
+    const text = await read("document.body.innerText");
+    for (const word of ["邀请所选组", "批量检查对接人", "设置对接人后可参会", "设置对接人后可主持", "第 1 步", "可直接参加负责人会议", "Invite selected", "Check liaisons"])
+      assert.ok(!text.includes(word), label + ": " + word);
+    assert.equal(await read("document.querySelectorAll('.rooms input[type=checkbox], .rooms-selection, .org-meeting, .org-outline-meeting, .rooms-meeting').length"), 0, label);
   };
   await entry("none");
   await visible(".rooms-guide");
-  await viewport("29-guide");
+  await gone("guide");
   await click(".rooms-guide button");
   await click(".cm-setup .select-trigger");
-  await clickText(".cm-setup .select-options li","Council");
+  await clickText(".cm-setup .select-options li", "Council");
   await click(".dialog-actions .primary");
-  await wait("!document.querySelector('.rooms-guide') && !!document.querySelector('.rooms-host-start')","coordinator selected");
+  await wait("!document.querySelector('.rooms-guide') && !!document.querySelector('.rooms-host-start')", "coordinator selected");
+  await entry("");
+  await gone("list");
+  await visible(".rooms-records");
+  assert.match(await read("document.querySelector('.rooms-records').innerText"), /旧会议记录（2）/);
+  await viewport("08-rooms-zh-light");
+  await read("window.link = undefined");
   await click(".rooms-host-start");
-  await visible(".cm-body textarea");
-  assert.equal(await read("document.querySelectorAll('.cm-invitees input:checked').length"),0);
-  await entry("few","desktop","zh","dark");
-  assert.match(await read("document.querySelector('.rooms-list').innerText"),/未开 Room · 已设对接人 Research，可直接参加负责人会议/);
-  // S-06: the idle card names its liaison once.
-  assert.equal(await read("[...document.querySelectorAll('.rooms-row')].filter(e=>e.innerText.includes('已设对接人 Research')).map(e=>e.querySelector('.rooms-meta').innerText.includes('对接人')).join()"), "false");
-  await viewport("30-launcher");
-  await click(".rooms-bar .rooms-launch");
-  await visible(".cm-body textarea");
-  await setInput(".cm-body textarea","下一轮论文如何安排？");
-  assert.match(await heading(),/未在协调范围/);
-  assert.match(await heading(),/Mac 6 离线 · 缓存 .*将跳过/);
-  assert.match(await heading(),/未开 Room · 由对接人 Research/);
-  // S-02: invitees with distinct names need no round tag.
-  assert.equal(await read("document.querySelectorAll('.cm-invitees .cm-round').length"), 0);
-  await snap("31-invite-issues");
-  await clickText(".cm-invitee button","一键去设置");
-  await visible(".cm-setup .cm-pick-contact");
-  await click(".cm-setup .select-trigger");
-  await clickText(".cm-setup .select-options li","Alpha");
-  await wait("document.querySelector('.cm-invitee [aria-label=Archive]').checked","repaired contact selected");
-  await clickText(".cm-invitee button","加入范围");
-  await visible(".cm-setup");
-  await click("dialog:has(.cm-setup) .dialog-actions .primary");
-  await wait("document.querySelector('.cm-invitee [aria-label=Relay]').checked","scope repaired");
-  assert.equal(await read("document.querySelector('.cm-body textarea').value"),"下一轮论文如何安排？");
-  assert.equal(await read("document.querySelectorAll('.cm-invitees input:checked').length"),2);
-  await snap("32-repaired");
-  await entry("few");
-  await click(".rooms-check");
-  await visible(".cm-contact-item");
-  // S-05: the liaison picker looks like a field and the footer is set off from the list, clear of the dialog's edge.
-  assert.equal(await read(`(()=>{const d=document.querySelector('dialog:has(.cm-setup)'),f=d.querySelector('.cm-setup-footer'),b=f.querySelector('button').getBoundingClientRect(),
-    tr=getComputedStyle(d.querySelector('.cm-pick-contact .select-trigger'));return [d.getBoundingClientRect().bottom-b.bottom>=8,getComputedStyle(f).borderTopWidth!=='0px',tr.borderTopColor!==getComputedStyle(d).backgroundColor,getComputedStyle(f.querySelector('button')).borderTopStyle!=='none'].join()})()`), "true,true,true,true");
-  await viewport("33-batch");
-  await click("dialog:has(.cm-setup) .dialog-actions button");
-  await clickText(".rooms-actions button","协调设置");
-  await visible(".cm-group-setup");
-  assert.match(await read("document.querySelector('.cm-group-setup').innerText"),/FusionA · Papers · Mac 1/);
-  await viewport("34-scope-settings");
-  await clickText(".cm-group-setup button","去设置");
-  await click(".cm-group-setup .cm-pick-contact .select-trigger");
-  await clickText(".cm-group-setup .select-options li","Alpha");
-  await wait("window.savedContact?.tags[0]==='Archive'","batch update peer");
-  await entry("few","phone");
-  const dockVisible = "(()=>{const e=document.querySelector('.rooms-dock');if(!e)return false;const r=e.getBoundingClientRect();return r.bottom<=innerHeight+1&&r.top>=innerHeight-115&&e.scrollWidth<=e.clientWidth+1})()";
-  await wait(dockVisible,"phone default dock");
-  await viewport("35-phone-default");
-  await clickText(".rooms-chips button","已结束");
-  await wait(dockVisible, "short phone list keeps the dock near the bottom");
-  await viewport("42-phone-short-list");
-  await clickText(".rooms-chips button","当前");
-  await cdp("Emulation.setDeviceMetricsOverride", {width:844,height:390,deviceScaleFactor:1,mobile:true});
-  await sleep(120);
-  await wait(dockVisible, "phone in landscape retains the dock");
-  await viewport("43-phone-landscape");
-  await cdp("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await wait(dockVisible, "phone back in portrait");
-  await click('[aria-label="选择 FusionA"]');
-  await clickText(".rooms-mode button","组织架构");
-  await visible(".org-outline-info .rooms-appoint");
-  await read("document.querySelector('.org-outline-info .rooms-appoint').scrollIntoView({block:'center',behavior:'instant'})");
-  await wait(dockVisible,"phone dock retained after selection");
-  await viewport("36-phone-selected");
-  await click(".rooms-dock .rooms-launch");
-  await visible(".cm-body textarea");
-  assert.equal(await read("document.querySelectorAll('.cm-invitees input:checked').length"),1);
-  await snap("37-phone-invite");
-  await entry("few","desktop","en","light");
-  await viewport("38-launcher-en");
-  await click(".rooms-launch");
-  await visible(".cm-body textarea");
-  await snap("39-invite-en");
-  await entry("few");
-  await read("withReceipts()");
-  await clickText(".rooms-meeting button","打开会议");
-  await visible(".cm-badges");
-  assert.match(await heading(),/打开 KBL 收件箱/);
-  await snap("40-destinations");
-  await clickText(".cm-row button","打开 KBL 收件箱");
-  await visible(".cm-group-receipt");
-  assert.match(await read("document.querySelector('.cm-group-receipt').innerText"),/导出指标对照表/);
-  assert.equal(await read("window.link"),undefined);
-  await viewport("41-group-inbox");
-  // S-03: a decision without a room is a group inbox decision.
-  assert.doesNotMatch(await read("document.body.innerText"), /(^|[^各])组行动/);
-  console.log("PASS: coordinator, launcher, batch checks, scope and liaison changes keep draft and auto-select, sticky phone controls and group receipt.");
+  await wait("Array.isArray(window.link)", "coordinator room opened");
+  assert.equal(await read("!!document.querySelector('dialog[open] .cm-shell')"), false, "the meeting button opens no dialog");
+  await click(".rooms-records");
+  await visible(".cm-open");
+  await viewport("09-rooms-records-zh-light");
+  await click(".cm-top header .icon-button:last-child");
+  await click('.rooms-mode button:last-child');
+  await visible(".org-chart");
+  await gone("org chart");
+  assert.equal(await read("document.querySelectorAll('.org-legend [data-kind=meeting]').length"), 0);
+  await viewport("10-org-zh-light");
+  await entry("", "phone", "en", "dark");
+  await gone("phone");
+  await visible(".rooms-dock .rooms-launch");
+  await viewport("11-rooms-phone-en-dark");
+  // Coordination settings: no liaison gate and no batch check.
+  await read("document.querySelector('.rooms-coordinator .rooms-actions button:last-child').click()");
+  await wait("document.body.innerText.includes('负责人会议就是这个组的 Room') || document.body.innerText.includes(\"The lead meeting is this group's Room\")", "settings note");
+  await gone("settings");
+  await viewport("12-settings-en-dark");
   assert.deepEqual(errors, []);
-  console.log(
-    "PASS: review/cancel, invitations, participant states, allocation limits, edits, old versions, receipts, targeted retry, real Todos merge and trace, reject, desktop/phone/HD."
-  );
+  console.log("PASS: Rooms has no selection, invitation, liaison gate or meeting banner; the coordinator card opens the room and the past records; settings drop the liaison gate.");
 } catch (e) {
   const state = await fetch(
     "http://127.0.0.1:" + (await readFile(root + "/profile/DevToolsActivePort", "utf8")).split("\n")[0] + "/json"

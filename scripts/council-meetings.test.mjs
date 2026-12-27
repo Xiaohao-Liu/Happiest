@@ -13,7 +13,7 @@ const calls=[];
 new Function("module","exports","require","navigator",outputFiles[0].text)(module,module.exports,
   id=>id==="@tauri-apps/api/core" ? {invoke:(op,params)=>calls.push([op,params])}:createRequire(import.meta.url)(id),
   {userAgent:"",platform:""});
-const {meetingGrants,permittedPacket,topology,councilCall,meetingRisks,scheduleAction,resolveAction,councilPlan}=module.exports;
+const {meetingGrants,permittedPacket,topology,councilCall,scheduleAction,resolveAction,councilPlan}=module.exports;
 const project=(id,host=false)=>{
   const liaison=JSON.stringify([host?"local":"remote",id+"-liaison"]);
   return {id,members:[{key:liaison,role:"Contact"}],external:{name:id,liaison,description:"",targets:host?["B","C"]:[]},
@@ -46,13 +46,11 @@ test("Council exchange needs scope but not a bridge; a receipt is not a reverse 
   assert.ok(!permittedPacket(grants(),"A",msg));
 });
 
-test("Risk review, phone relay and writer identity are explicit at the app boundary",()=>{
+test("Phone relay and writer identity are explicit at the app boundary",()=>{
   calls.length=0;
   councilCall({throughMac:true,group:"A"},{op:"show",id:"Q"});
   assert.equal(calls[0][1].request.op,"tied_settings");
   assert.equal(calls[0][1].request.args.operation,"council_ui");
-  assert.ok(meetingRisks({topic:"Check /private/path and 10.0.0.1"}).risks.length>=2);
-  assert.ok(meetingRisks({topic:"Review https://example or token=x"}).risks.length);
   councilPlan({throughMac:true,machineId:"remote",writerKey:"W"},{op:"preview",base:"S10",proposed:{}});
   assert.equal(calls[1][1].action.writerKey,"W");
   assert.equal(calls[1][1].paired,true);
@@ -113,34 +111,5 @@ test("all scope requires appointed liaisons even with a room lead, without grant
   assert.equal(permittedPacket(meetingGrants(net,boxes,()=>false),"A",msg),false);
   groups[0].council.scope={mode:"groups",ids:["D"]};
   assert.equal(permittedPacket(meetingGrants(topology(groups,()=>"work"),boxes,()=>true),"A",msg),false);
-});
-
-test("a scope repair grants only the requested group, preserving ordinary routes", () => {
-  const { addMeetingContact } = module.exports;
-  const [host, b, c, d] = [project("A",true), project("B"), project("C"), project("D")];
-  const groups = [host,b,c,d];
-  const space = g => g.id === "B" ? "one" : "two";
-  for (const scope of [{mode:"groups", ids:["B"]}, {mode:"spaces",ids:["one"]}, {mode:"trusted",ids:[]}]) {
-    host.council.scope=scope;
-    b.council.trusted=true;
-    const changed=addMeetingContact(groups,host.id,"C",space);
-    const net=topology(groups.map(g=>g.id===changed.id?changed:g),space);
-    assert.deepEqual([...net.projects.keys()],["B","C"]);
-    assert.deepEqual(net.routes.get("A").map(g=>g.id),["B","C"]);
-    assert.equal(host.council.scope,scope);
-    assert.equal(addMeetingContact(groups,"X","C",space),undefined);
-    assert.equal(addMeetingContact(groups,"A","A",space),undefined);
-  }
-});
-
-test("meeting steps separate actual submissions, receipts and unsent actions", () => {
-  const { meetingProgress } = module.exports;
-  const projects = Object.fromEntries(["submitted","incomplete","offline","revoked","declined","absent"].map(status=>[status,{status}]));
-  const m={projects,state:"collecting",deliveries:[]};
-  assert.deepEqual(meetingProgress(m),{step:2,submitted:1,total:6,delivered:0,actions:0});
-  assert.equal(meetingProgress({...m,state:"returned",version:2}).step,2);
-  assert.equal(meetingProgress({...m,state:"decision"}).step,3);
-  const actions = [{status:"pending",error:"deliveryUnconfirmed"},{status:"verified"},{status:"delivered"}];
-  assert.deepEqual(meetingProgress({...m,state:"accepted",deliveries:actions}),{step:4,submitted:1,total:6,delivered:2,actions:3});
 });
 

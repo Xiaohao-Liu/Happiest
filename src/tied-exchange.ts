@@ -28,7 +28,7 @@ export type TiedRegistration = { members: Record<string, string>; routes: { from
 type TiedPage = TiedInbox & { roomReadFailed?: boolean; initialized?: boolean; version?: number; cursor?: string };
 export type MemoryOperation = "memory_refresh" | "memory_save" | "memory_undo";
 export type TiedBridgeOperation = `bridge_${"sync" | "relay" | "ack" | "release" | "reject" | "finish" | "receive" | "progress"}`;
-type TiedOperation = "council_ui" | "council_ack" | "council_import" | "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "request_claim" | "request_worktree" | "request_stage" | "request_release" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation | import("./tied-room").RoomOperation;
+type TiedOperation = "coord_dissolve" | "coord_capture" | "coord_execute" | "coord_result" | "council_ui" | "council_ack" | "council_import" | "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "request_claim" | "request_worktree" | "request_stage" | "request_release" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation | import("./tied-room").RoomOperation;
 export type TiedObservation = ["running" | "waiting" | "idle" | "background" | "offline", string?];
 
 export function tiedExchange<T = Record<string, unknown>>(machine: Profile, machineId: string, group: string,
