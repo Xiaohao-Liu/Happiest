@@ -36,15 +36,15 @@ class TodosTest(unittest.TestCase):
         path = self.root / "todos.json"
         previous = path.read_bytes()
         with patch.object(todos.os, "replace", side_effect=OSError("disk failed")), self.assertRaises(OSError):
-            todos.write({**self.board, "items": []})
+            todos.write({**self.board, "items": []}, todos.show()["revision"])
         self.assertEqual(path.read_bytes(), previous)
         self.assertEqual(list(self.root.glob(".happiest-*")), [])
 
     def test_checkmarks_survive_rewrite(self):
         todos.write(self.board)
         todos.check("a", True)
-        self.assertEqual(todos.write({**self.board, "items": []})["done"], [])
-        self.assertEqual(todos.write(self.board)["done"], ["a"])
+        self.assertEqual(todos.write({**self.board, "items": []}, todos.show()["revision"])["done"], [])
+        self.assertEqual(todos.write(self.board, todos.show()["revision"])["done"], ["a"])
         self.assertEqual(todos.check("a", False)["done"], [])
 
     def test_dated_plans_and_legacy_writes_preserve_other_days(self):
@@ -56,7 +56,7 @@ class TodosTest(unittest.TestCase):
         self.assertEqual(todos.check("b", True)["done"], ["b"])
         self.assertEqual(todos.write(self.board)["content"], plan)
         legacy_update = {**self.board, "date": tomorrow["date"], "items": tomorrow["items"]}
-        migrated = todos.write(legacy_update)
+        migrated = todos.write(legacy_update, todos.show()["revision"])
         self.assertEqual(migrated["content"]["plans"], [week_two])
         self.assertEqual(migrated["done"], ["b"])
 

@@ -1,5 +1,34 @@
 # Happiest 软件开发文档
 
+## 性能预算
+
+所有界面，包括 Council Room 的 Rooms 列表和组织架构，都要满足下列预算。`node scripts/test-idle-performance.mjs` 在无头 Chromium 中用种子数据检查它，`--report-only` 只输出数字。
+
+- 静止时（没有状态变化和用户操作）不运行动画，也不跑逐帧 `requestAnimationFrame`。状态变化的动画播放一到四次后停止，基础样式就是静止状态。例如 Room 运行中成员的脉冲环基础不透明度为 0，播完即消失。唯一保留的循环是加载转圈 `.spinner`，它只在请求进行中显示，窗口失焦时暂停。
+- 动画写在 `@media (prefers-reduced-motion: no-preference)` 里。优先只动 `transform` 和 `opacity`。`stroke-dashoffset`、`box-shadow`、颜色等属性每帧都要重新计算样式和绘制，只能短暂播放。
+- 窗口失焦或隐藏时（`html[data-idle]`）不重绘。界面轮询用 `pollWhileVisible`：隐藏时停止，失焦时间隔放大 6 倍，回到前台立即刷新，频率不高于现有。Room 唤醒、Tied 自动批准与投递、跨组中继、投递锁等后台调度不受此限，窗口隐藏时它们直接返回或只做必要的 IPC。不要在 `:root[data-idle]` 下写通配选择器：它会让获得焦点的终端每次光标闪烁都重算整页样式。
+- 终端：Android 上只有可见的终端持有 WebGL 上下文，隐藏时释放并立即 `loseContext`。聚焦的光标在输入、输出或获得焦点后闪烁 10 秒，之后显示为实心光标（与 GTK 的光标闪烁超时一致）。
+- 组织架构等图形界面：布局只在数据变化时计算，SVG 只渲染一次，平移缩放只改外层 `transform`，悬停不触发整图重渲染，折叠的组不渲染成员，不可见的视图不轮询、不重渲染。
+
+检查共九个场景：三个空间各开一个运行中的终端并让当前终端获得焦点，窗口失焦，窗口隐藏，Room 面板，Tied 连线画布，减少动态效果下的连线画布，总览，Android 会话列表，以及 Android 三个空间各开一个 WebGL 终端。每个场景先等动画播完（终端 12 秒，其余 7 秒），再静置 9 秒采样，采样期至少包含一次轮询。失败条件是：静置后仍有动画在运行；`requestAnimationFrame` 每秒超过 2 次；存活的终端 WebGL 上下文多于可见终端；失焦或隐藏时每秒样式重算超过 1 次；场景打开时没有播放应有的状态变化动画；减少动态效果下仍有动画。浏览器用 SwiftShader 渲染，合成开销体现为 GPU 进程的 CPU 占用。这个数字不能直接换算成 Mac 的 GPU 使用率，但能看出合成工作量的相对变化。
+
+2026-12-27 在 macOS 27.3.1 arm64 的 chrome-headless-shell 中测得下列结果。桌面窗口 1280 × 900，Android 为 412 × 860。表中「动画」是静置后仍在运行的动画数，括号内是其中无限循环的个数；「CPU」依次是渲染进程和 GPU 进程占单核的百分比。
+
+| 场景 | 动画 | 样式重算/秒 | 主线程 ms/秒 | CPU 渲染 / GPU | 终端 WebGL / 可见终端 |
+| --- | --- | --- | --- | --- | --- |
+| 终端获得焦点、静置阅读 | 1 (1) → 0 | 120.2 → 0 | 56.8 → 0.6 | 9.3% / 4.1% → 0.1% / 0.2% | — |
+| 窗口失焦、终端有焦点 | 0 → 0 | 2.1 → 0 | 2.2 → 2.0 | 0.9% / 0.3% → 0.9% / 0.2% | — |
+| 窗口隐藏、终端有焦点 | 0 → 0 | 2.1 → 0 | 1.0 → 0.4 | 0.2% / 0.4% → 0.1% / 0.2% | — |
+| Room 面板 | 3 (3) → 0 | 119.3 → 0.2 | 49.2 → 2.8 | 9.7% / 422% → 0.8% / 1.3% | — |
+| Tied 连线画布 | 1 (1) → 0 | 119.2 → 0.2 | 31.5 → 6.4 | 7.4% / 553% → 1.9% / 0.1% | — |
+| 总览 | 0 → 0 | 0 → 0 | 3.3 → 1.5 | 0.4% / 0% → 0.1% / 0% | — |
+| Android 会话列表 | 5 (5) → 0 | 7.9 → 0 | 13.4 → 5.1 | 8.9% / 12% → 1.5% / 0.2% | — |
+| Android 三个空间的终端 | 0 → 0 | 0 → 0 | 1.5 → 1.7 | 0.1% / 0.2% → 0.2% / 0.4% | 6 / 1 → 1 / 1 |
+
+修复前的主要来源依次是：Tied 连线和 Room 最近通信连线的 `stroke-dashoffset` 流动、Room 状态点的 `box-shadow` 呼吸和运行中成员的脉冲环、手机和 HD 布局侧栏的运行中转圈与等待提示（桌面原生窗口已在 0.3.5 限制为播放两次），聚焦终端的 xterm 光标闪烁（每秒触发约 120 次样式重算），以及 `:root[data-idle] *` 通配暂停规则。失焦和隐藏两行的「修复前」是终端有焦点时的读数；终端没有焦点时修复前后都约为每秒 0.1 次。逐项撤回修复（连线和状态点改回无限循环、手机转圈改回无限循环、光标一直闪烁、隐藏终端保留 WebGL、恢复通配规则）后，检查都会在对应场景失败。窗口隐藏时仍在运行的定时器都是上面列出的后台调度，每秒约 1.5 次回调。原始数据保存在本机的 profiling 草稿目录（未纳入仓库）。没有在真实的 Mac 窗口上测量 GPU：这需要在隔离显示器上运行调试版，本机没有可用的隔离显示器，也不能在用户桌面上打开测试窗口。
+
+Rooms 组织架构另由 `node scripts/test-overview-rooms.mjs` 检查：在无头 Chromium 中渲染种子数据（测试计划的 S0 和 P0-16），并把截图写到 `dist-mobile/reviews/council-room-t11/`。2026-12-27 在 50 组、300 名成员下连跑五次：从点「组织架构」到第二帧 27–46 ms；连续 60 次捏合缩放每次处理不超过 0.3 ms，帧间隔 p95 为 9.7–16.2 ms，最大 15.7–16.9 ms，即无头 Chromium 的帧节拍；缩放和平移期间图内 DOM 改动 0 次，悬停 24 个卡片和连线也是 0 次；「全部展开」到 300 名成员 53–70 ms，适应窗口 12–16 ms；手机缩进列表打开 17–33 ms。纯布局（`scripts/overview-org-chart.test.mjs`）默认 0.2–0.4 ms，全部展开 2–2.5 ms。真实应用的静置场景 `rooms-org` 已加入上面的检查：0 动画、0 样式重算、GPU 进程 0%。这些数字来自 Chromium，不等于 Mac 上 WKWebView 或 Android 真机的表现，真机尚未测量。
+
 ## 0.4.9 Monitor 整理连线、Room 界面与概览横滑
 
 - 整理连线：tied-monitor.py 的 coordinate 新增 `routes` 和 `routes_clear`。`routes` 要求 Monitor 已启用、至少两名成员，420 秒内已有进行中的请求时拒绝；它写入 routes-proposal.json（`pending`），用 queue 的 routes_ticket 启动 worker，worker 调 propose_routes，用 safe_model_output 让模型返回 `{"routes":[{"from","to","why"}],"summary","roles"}`。checked_routes 校验 1–64 条连线、成员必须存在、不能自连、去重、DFS 拒绝环路，角色只保留给当前没有角色的成员。结果在锁内且请求仍是最新时写回。coordination() 返回 routesProposal，coordinate 保存前把它从状态里取出，不写进 coordination.json；关闭 Monitor 时删除建议。BOARD_REVISION 升到 20（ssh.rs 与 tied-exchange.py），helper 头版本 20，已有组在下次读取时升级。
@@ -23,9 +52,9 @@
 - Agent 命令挂在原有 CLI 上：room、task new|take|say|set|show、note、ask（含 --withdraw）；Room 开启时 send 变成按成员对计数的讨论，跨组 @ 和 --forward 仍走审批。连线用与 exchange 相同的 permits；反向信息只有完成和阻塞通知。协作说明在 Room 开启时替换审批相关的几行。
 - 唤醒调度只在 Mac：src/tied-room-host.ts 每 6 秒由认领到 tied_room_claim 的窗口对开启的 Room 调用 room_queue，再按 room_wake_begin → tied_room_wake → room_wake_finish/room_wake_release 处理，同一时刻只写一个终端。tied_room_wake 复用 stage_ready_tied 的元数据与校验和检查，粘贴确认后 0.35 秒、且不在复制模式时才发送回车；用户正在查看的终端只填入，只读接管直接拒绝。明确拒绝按 5 秒起指数退避，tmux 没有回执时记为“结果待核实”并提示检查终端。额度低于房间设定比例的成员暂停唤醒。
 - 这是对“回车留给用户”规则的一处有意例外，来自用户确认的方案：唤醒包仅在 CLI 空闲、输入框为空、未被查看且非只读时提交。其余 Tied 投递、设计批注和审批仍只填入。
-- 续跑：提交后记录完成令牌，令牌变化或先运行后空闲即视为一轮结束；该成员此后没有任务、留言、笔记、卡片或讨论时自动续跑，最多两次后标记“连续无进展”。看门狗在全部成员空闲、无排队、根任务未完成且静止 90 秒后按状态指纹运行一次，先做规则核验，Monitor 启用时再让小模型复核；模型输出只接受 ok、wait、reopen、ask 四种结论，其余记入 rejected。
+- 续跑：提交后记录完成令牌。令牌变化（Stop 钩子）后至少两次观察为空闲且空闲满 10 秒，或见过运行后连续三次观察为空闲且满 30 秒，或提交已过 600 秒，才视为一轮结束；单次空闲采样不算。结束时若有进展、仍在排队、或成员没有可推进的任务（全部完成，或只剩有未完成 blockedBy 的阻塞、有待答卡的待审、有未完成复核任务的待审），就不续跑；否则 15 秒后再复查一次进展才发续跑，最多两次后标记“连续无进展”。排队中的续跑在成员此后有进展时撤回，不计次数。看门狗在全部成员空闲、无排队、根任务未完成且静止 90 秒后按状态指纹运行一次，先做规则核验，Monitor 启用时再让小模型复核；模型输出只接受 ok、wait、reopen、ask 四种结论，其余记入 rejected。
 - 手机：tied_settings 的白名单加入 room_view、room_answer、room_user、room_state，唤醒相关操作只在 Mac。Mac 把待决定的卡片放进工作区快照的 roomAsks；Android 后台拉取后比对 room-notified.json，把新卡写入 room-notify.json，由 WorkspaceSyncJob.kt 发通知。配对后的第一次拉取只记录不推送。Android 13 以上在出现 Room 时请求一次通知权限，清单加入 POST_NOTIFICATIONS。
-- 测试：scripts/test-tied-room.py（22 项，隔离 HOME，模拟 claude CLI 作看门狗模型）覆盖连线、领取冲突、唤醒表与合并、暂停与补发、回执与重复认领、等待守卫、续跑上限与标记清除、看门狗指纹去重与权限、预算暂停、来回上限、六种决策卡状态机、Monitor 补卡、工作流转任务、成员移除、大房间摘要限长和升级。逐项删去对应守卫后相应测试都会失败。scripts/tied-room.test.mjs 覆盖调度候选、退避、额度、模板与任务树。Rust 新增 tied_room 单元测试和两个隔离 tmux 测试：room_wake_submits_only_into_an_empty_idle_composer 和 room_runs_end_to_end_with_fake_members（三名原始模式假成员走完指派、讨论、完成通知、草稿拦截和用户验收）。scripts/test-tied-room-ui.mjs 与 scripts/test-space-workspaces.mjs 检查 Room 页、等我处理、调度退避和手机推送数据。
+- 测试：scripts/test-tied-room.py（35 项，隔离 HOME，模拟 claude CLI 作看门狗模型）覆盖连线、领取冲突、唤醒表与合并、暂停与补发、回执与重复认领、等待守卫、续跑上限与标记清除、看门狗指纹去重与权限、预算暂停、来回上限、六种决策卡状态机、Monitor 补卡（空问题、陈述句、列表项、截断句和已用 ask 的轮次不补卡，补卡不改任务状态，可忽略）、续跑的轮次判定与进展复查、父任务不阻止完成（--blocks 仍阻止，确认卡列出未结束子任务）、--parent none 与 task set --parent 的权限和防环、工作流转任务、成员移除、大房间摘要限长和升级。逐项删去对应守卫后相应测试都会失败。scripts/tied-room.test.mjs 覆盖调度候选、退避、额度、模板与任务树。Rust 新增 tied_room 单元测试和两个隔离 tmux 测试：room_wake_submits_only_into_an_empty_idle_composer 和 room_runs_end_to_end_with_fake_members（三名原始模式假成员走完指派、讨论、完成通知、草稿拦截和用户验收）。scripts/test-tied-room-ui.mjs 与 scripts/test-space-workspaces.mjs 检查 Room 页、等我处理、调度退避和手机推送数据。
 - Room 摘要随组读取一起返回，控制在 96 KiB 内（exchange 输出上限 256 KiB）：依次截短活动和白板、去掉已处理卡片、缩短卡片和任务文本，仍超出时只保留前面的待决定卡片并返回 hiddenAsks。列表长度不变，按序号回答依然有效；缩短过的卡片带 short，界面打开时通过 room_view 取全文。
 - 2026-12-26 在 macOS ARM64、tmux 3.8 上用独立 TMUX_TMPDIR 运行以上 tmux 测试，没有向用户会话投递，没有使用新的 CLI 参数。看门狗沿用 Monitor 已记录的 claude -p / codex exec 调用。
 
@@ -228,6 +257,14 @@ GHOSTTY_VT_MACOS=/path/to/ghostty-vt.xcframework/macos-arm64_x86_64 node scripts
 两种写入计时的调度开销不同。实验未覆盖 DOM、窗口合成、输入法、选区、tmux 网络和整帧呈现，不能据此推算用户看到的切换加速比。原型不随应用打包。真实桌面仍使用 xterm.js。
 
 ## 工程检查与 CLI 实测
+
+2026-12-27，Council Room P1 使用 Tied helper 22，独立会议模块修订 1。macOS 27.3.1 arm64、Python 3.12.1，运行 `python3 scripts/test-council-pty.py`。临时 HOME、真实 PTY 和安装后的 `exchange.approval.py --as MEMBER --json council` 验证了 guide、start、list、show、represent、submit、follow、propose、receipt。Agent 裁决被拒绝。测试应用确认后，两个隔离组各自收到 2 和 1 条行动，按 received、running、verified 逐步回执。未使用用户项目、真实跨机器邀请或真实日程。接口、权限、时序与前端接入见 [Council P1 交接](docs/council-meetings.md)。
+
+2026-12-27 在 macOS 27.3.1 arm64、Python 3.12.1 的临时 HOME 和独立 PTY 中运行安装后的 Tied helper 21（Room 修订 6）。用 `exchange.approval.py --as <测试成员> --json team` 分别读取授权与撤销后的数据。授权时 `result.council` 只含一条获准的公开资料、粗粒度状态和带时间的议题摘要，`bridges` 为空。撤销后再次读取，`council` 消失。未发真实任务。Mac 复用现有 `bridge_sync` 同步，机器失联或中转停止时，协调目录自上次续期起最多可读 30 秒。该期限只作用于新增的协调目录。
+
+Rooms 数据接口为 `roomsData(source, now, filter)`，时间用 Unix 秒，范围是当前 Mac 工作区。组 ID 定位组，行键由机器、组和轮次组成。当前轮次与最多五轮历史分开，`room_view` 按元数据匹配历史轮次，`snapshot: true` 通过 `archiveRoom` 返回只读快照。历史快照不进入调度器。写留言和回答卡片均携带当前轮次 ID，旧客户端缺少 ID 时需更新后重试。读取时间与离线快照只在本次运行中保留。交付物兼容旧字符串，结构化项按 `order` 排序，`due` 为可选的本地日历日期，跳过已完成、已取消的条目。前端保存时附上编辑前的列表，写入端在组锁内检查。
+
+验证入口包括 `scripts/rooms-data.test.mjs`、`scripts/test-tied-room.py`、`scripts/test-tied-bridge.py`、`scripts/test-tied-room-ui.mjs`，以及 Rust 的 `lan::workspace::tied_sync_tests` 和隔离 `TMUX_TMPDIR` 下的 `ssh::tests::room_`。大组数据测试只测聚合、计数和可达性，图的绘制与手势耗时需单独测量。
 
 2026-12-20 在 macOS 的隔离 tmux 3.8a PTY 启动 codex-cli 0.179.0 和 Claude Code 2.1.353。二者均停在目录信任界面，未确认或提交。只读观察已有空闲输入框，Codex 的前台进程可能显示 bash，提示符带额外颜色重置，Claude Code 可能显示版本号，提示符后带不换行空格和暗色建议。用独立 TMUX_TMPDIR、原始模式 PTY 和模拟这些输入框的进程测试 stage_ready_tied，逐字节核对中文多行内容和括号粘贴边界，确认没有回车。测试也覆盖已有草稿、普通 shell、运行中及等待确认的拒绝路径。
 
@@ -477,6 +514,8 @@ CLI 对话历史由远端 CLI 保存，终端画面由 tmux 维持。应用侧�
 
 ## Todos CLI 实测
 
+2026-12-27，macOS 27.3.1 arm64、Python 3.12.1，`scripts/test-council-pty.py` 在临时 HOME 和 PTY 运行 happiest-todos v2 的 `preview FILE --json`、`write --base REVISION FILE --json`、`merge --base REVISION --original OLD FILE --json`、`show --json`。旧版本写入失败，重新合并后保留会议来源。已有计划的替换写入需带 show 的 result.revision，首次建立可不传。revision 只代表内容，文档格式仍为 version 2。勾选单独保存。
+
 2026-12-07，macOS ARM64，隔离 PTY 与临时工作目录。
 
 | CLI | 版本 | 实测选项与结果 |
@@ -621,3 +660,47 @@ macOS ARM64、Python 3.12.1，隔离 HOME 与 TMUX_TMPDIR，在 PTY 中实测 ex
 On macOS ARM64, Room and the file browser now use the same FilePreviewPanel. `audit-ui-interactions.mjs --artifacts --toolbar --round` passes 72 checks; the old Room UI fails the four toolbar checks. This exercises the real frontend with a seeded transport, including cancellation, failures, single-flight clicks, busy Esc, refresh and relay context. Native paired testing uses isolated HOME/TMUX_TMPDIR and an installed Room helper; it downloads a 25,231,367-byte synthetic file over bounded frames while the preview path refuses that size. Origin and registration failures are tested for both paths. Stream-size validation has a failing isolated mutation and passing production tests. No user terminal received input.
 
 Android ARM64 compilation validates the content-URI save and FileProvider external-open implementations. The APK contains FsPlugin, FileOpenPlugin and the provider resource. The initial mobile error-conversion compilation failure was corrected before both final builds. System chooser, external applications and provider behavior still require real-device acceptance; headless tests simulate those acknowledgements. Logs and screenshots: `dist-mobile/reviews/room-artifacts-0.4.14/verification/` and `toolbar-final/`. No new coding-agent CLI options were introduced.
+
+### 0.4.18 负责人会议与组级行动
+
+2026-12-27，macOS 27.3.1 arm64，Python 3.12.1，Tied helper 23、Council 修订 2、Room 修订 6。`python3 scripts/test-council-pty.py` 在临时 HOME 和独立 PTY 中执行安装后的 `exchange.approval.py --as MEMBER --json council`。实测通过邀请、确认代表、提交意见、补问、提案、三条行动与回执，Agent 自行裁决被拒绝。Todos v2 预览、版本化写入、拒绝过期修改、合并与来源核对通过。同一 PTY 脚本还用新建的三组临时目录测试两个重名项目。CLI 拒绝模糊名称，按 `team --json` 给出的组 ID 成功邀请空闲组与已结束上一轮的组，两组首位成员均能确认代表并提交意见。没有增加命令行选项。
+
+配对预览测试 `paired_room_preview_checks_registration_and_origin` 需要把 HOME 与 TMUX_TMPDIR 设为同一个新建的 `/tmp/happiest-room-files.XXXXXX` 目录。旧测试固定替换修订 3，在修订 6 上无法生成旧版。改为校验并替换首行版本号后，在独立测试进程中确认修订 2 拒绝预览，读取升级后才允许查看已登记文件。错误组、错误轮次、未登记文件和符号链接仍被拒绝。
+
+`python3 scripts/test-council.py` 隔离每组的 HOME。测试故意让两个未设置公开资料的组同名，分别保留无轮次和已结束轮次。按名称邀请被拒绝，按组 ID 邀请可完成决策和行动回执。收件前后比较任务文件，保留空白来源字段，再开启新轮次，检验此前草稿仍可追溯。普通跨组发送、越权代答和迟到授权仍被拒绝。`node --test scripts/council-relay.test.mjs` 调用实际 Mac 中转函数，用临时目录里的 Python helper 代替网络运输，覆盖自动收发人变化、冷启动和收窄范围时机器离线后重连。修复前未读到收件箱会误撤权，修复后只将身份匹配的旧授权保留为离线，不能用临时推断的首位成员替换原收发人。
+
+`scripts/test-council-ui.mjs` 的第 16 至 20 张截图覆盖多选空闲组、组织架构中的会议、发起会议、邀请预览和最近一轮已结束的组。会议 IPC 使用固定数据，实际授权与任务文件检查由隔离测试负责。截图和回归日志在 `dist-mobile/reviews/council-reach-0418/`。
+
+### 负责人会议仅使用已指定的对接人
+
+2026-12-27，macOS 27.3.1 arm64，Python 3.12.1，Tied helper 24、Council 修订 3、Room 修订 6。此前 0.4.18 测得的首位成员代收规则到此为止。应用版本留给统一集成。
+
+- `python3 scripts/test-council-pty.py` 在临时 HOME 的独立 PTY 运行已安装的 `exchange.approval.py --as MEMBER --json council`。验证无公开名的空闲组与上一轮已结束的组均可按 ID 受邀，对接人确认代表后提交意见。移除其中一组对接人后，按该组 ID 或重名组名调用 `council start` 均被拒绝，另一个组不会误收。移除协调组对接人后发起会议也被拒绝，三次错误均包含「该组没有对接人」。未增加 CLI 选项。
+- `node --test scripts/council-meetings.test.mjs scripts/council-relay.test.mjs scripts/rooms-data.test.mjs` 检查缺失、失效、撤销对接人及离线重连。真实中转连接隔离 Python helper，核对会议授权和普通发送路由分离。`python3 scripts/test-council.py` 覆盖修订 2 旧授权、同步早于脚本升级、阻止迟到行动和提交意见、保留已送达行动。旧版红灯包括无对接人仍可选、协调组仍可发起、旧授权仍收下迟到行动。升级测试另外复现了首次同步先于读取时旧脚本被调用。
+- `scripts/test-council-ui.mjs` 通过真实组件操作 Rooms、组织架构、会议弹窗和 Tied 设置。校验禁选原因、跳转后焦点、留空公开名保存以及协调组缺少对接人时的按钮状态。会议 IPC 使用固定数据，手机和 HD 使用无头浏览器布局。验收目录为 `dist-mobile/reviews/council-liaison-t3/`。
+
+### 负责人会议的发起、反馈与回查
+
+2026-12-27，macOS 27.3.1 arm64、Node 23.11、Python 3.12.1。沿用现有会议 RPC 与 CLI 参数。本轮 UI 在后台的 Chromium 中运行，桌面、手机与 HD 均用隔离数据。入口与布局截图见 `dist-mobile/reviews/council-launcher-t5/`。
+
+- `node scripts/test-council-ui.mjs` 使用真实 React 组件、受控会议数据和隔离的 Todos 工具。覆盖未选组发起、补设对接人、加入范围、保留草稿、批量检查、单条重试和只复制、组行动去向。旧入口只能数到 0 个步骤，预期为 5 个。手机短列表、长列表和横竖屏来回切换都测量底栏矩形。短列表曾把操作贴在最后一条卡片下，现保持在屏幕下沿。
+- `node scripts/test-space-workspaces.mjs` 从实际工作台的 Rooms 入口指定协调组，再为未开任务的组选择对接人。直接检查隔离工作区的持久化结果、自动勾选和没有发送邀请。`node scripts/test-overview-rooms.mjs` 另测组织架构、同名、离线、筛选、中文和英文及 50 组数据。
+- `node scripts/test-tied-room-ui.mjs` 在真实面板中验证同号任务跨组、跨轮次均不跳转，匹配后只定位一次。未接入接收逻辑时测试超时。接入后从面板顶部跳转，曾经能选中任务但标题仍在决策卡下方。回归直接测量标题与面板滚动区位置，测试脚本不代替产品滚到目标。
+- `node --test scripts/council-meetings.test.mjs` 检查三种限定范围修复、普通发送授权和步骤计数。`node scripts/test-idle-performance.mjs` 检查静置时的持续动画和布局开销。会议 UI 使用现有轮询，跳转只在本窗口处理一次。
+
+### 协调组 Room 的活动读取与下派（2026-12-27）
+
+在 macOS 27.3.1 arm64、Python 3.12.1、tmux 3.8 上实测 Happiest Tied helper 25。`python3 scripts/test-coordinator-pty.py` 在临时 HOME 的 PTY 中运行安装后的 `exchange.approval.py --as MEMBER coord … --json`。`groups` 返回目录，`show --group ID` 返回脱敏摘要，`tail --group ID --member ID --lines 20` 返回请求号。隔离 tmux 的实测见 `python3 scripts/test-coordinator.py`。第一次请求后，Mac 在下一次中转中代读，发送者再次执行同一条命令取结果。默认 200 行，最多 500 行、60000 字节，每成员每分钟一次。白板只记来源、时间、成员和行数。每组的 `council.terminal=false` 拒绝读取，Mac 移除授权后清除挂起结果，无法同步时旧授权最多留存 30 秒。规则脱敏无法保证识别所有自定义格式。
+
+同一 PTY 验证了 `assign --group ID --title T --accept A --body B`、`open-room --group ID --goal G`、`propose-end --group ID --why W` 和 `propose-group --name N --members codex:Dev claude:Audit --why W`。每次只产生一张 confirm 卡，未接受时没有下派。新组沿用协调组首个会话的机器、目录和空间，成员使用 `codex:角色`、`claude:角色` 或 `agy:角色`。经协调组确认的解散自 helper 26 起先保留只读 Room 归档，再执行 disable。普通手动解散的行为不变。Mac 用组、轮次、卡片号及原文摘要绑定本机接受操作，返回的动作还须匹配批准的参数。新建会话的回执不确定时，先检查会话，不自动再次启动。
+
+- `node --test scripts/coordinator.test.mjs scripts/council-relay.test.mjs` 覆盖无对接人、离线恢复、成员变更、撤权、只发变化项、普通发送授权不变和新建组回执丢失。
+- `cargo test --lib council_install_and_preview_in_isolated_home` 通过真实 Machine 入口核对只有本机逐卡接受的请求能送出。`cargo test --lib coordinator_resumes_without_attaching_or_writing -- --ignored` 在子进程独立 HOME 和 TMUX_TMPDIR 中使用模拟 Claude，重复续接只启动一次，PTY 输入保持为空，tmux 无客户端附着。
+
+
+### 协调组确认解散与归档（2026-12-27）
+
+- macOS 27.3.1 arm64、Python 3.12.1、tmux 3.8。`python3 scripts/test-coordinator-pty.py` 用独立 HOME 和 PTY 实测 helper 26 的 `coord guide --json` 及全部 7 条业务命令。guide 给出 `[来源: 组名 · 成员 · 时间]`、`[source: group name · member · time]` 与 `[redacted]` 的原样保留规则。
+- 仅已批准的 `propose-end` 调用 `coord_dissolve`。目标机器读取当前轮与留存历史轮，在离开机器前做脱敏。Mac 将快照原子写入 `~/.local/share/happiest/room-archives/<UUID>.json`，设为只读并同步落盘。目标机器在成员锁内再次校验成员、轮次和未脱敏记录的版本摘要才执行 disable。记录超过 24 MiB、出现链接或校验失败则保留组，不能自动退回普通解散。快照存档只包含记录，不读取或打包交付文件本身。
+- 从协调组 Room → 对应解散任务 → 查看只读归档，按轮次和页浏览。`coord_archive_view` 校验协调组、轮次、任务和动作 ID，配对手机通过 Mac 读。`cargo test --lib council_install_and_preview_in_isolated_home` 实测变更拦截、重试回执、物理删除源目录后的历史轮/线程/决策卡读取、错任务拒绝和文件只读权限。`node scripts/test-meeting-room-ui.mjs` 通过真实 Room 任务入口检查中英文、深浅主题及只读控件。
+

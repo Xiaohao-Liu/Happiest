@@ -121,6 +121,57 @@ pub struct TiedGroup {
     pub(crate) routes: Option<Vec<crate::ssh::TiedRoute>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external: Option<TiedExternal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    council: Option<CouncilSettings>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CouncilSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<ContactScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trusted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    share: Option<SharedTopic>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ContactScope {
+    mode: String,
+    ids: Vec<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SharedTopic {
+    text: String,
+    updated_at: u64,
+    grant: String,
+}
+
+#[cfg(desktop)]
+impl CouncilSettings {
+    fn valid(&self, group: &str) -> bool {
+        if let Some(scope) = &self.scope {
+            if scope.ids.len() > 256 || !match scope.mode.as_str() {
+                "all" | "trusted" => scope.ids.is_empty(),
+                "spaces" => scope.ids.iter().all(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)),
+                "groups" => scope.ids.iter().all(|id| id != group && uuid::Uuid::parse_str(id).is_ok()),
+                _ => false,
+            } {
+                return false;
+            }
+        }
+        self.share.as_ref().is_none_or(|share| {
+            share.updated_at > 0 && share.updated_at <= 9_007_199_254_740_991
+                && !share.text.trim().is_empty() && share.text.chars().count() <= 360 && !share.text.chars().any(char::is_control)
+                && !share.grant.is_empty() && share.grant.len() <= 2048 && !share.grant.chars().any(char::is_control)
+        })
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -304,6 +355,7 @@ impl SharedSpaces {
                 || !(2..=24).contains(&tie.members.len())
                 || tie.routes.as_ref().is_some_and(|routes| routes.len() > 276
                     || !crate::ssh::valid_tied_routes(routes, tie.members.iter().map(|member| member.key.as_str())))
+                || tie.council.as_ref().is_some_and(|settings| !settings.valid(&tie.id))
                 || tie.external.as_ref().is_some_and(|external| external.name.chars().count() > 32
                     || !external.name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
                     || external.description.chars().count() > 80 || external.description.chars().any(char::is_control)
@@ -637,11 +689,33 @@ mod tied_sync_tests {
         }
         spaces.ties.push(TiedGroup {
             id: GROUP.to_owned(), tags: vec!["Latent".to_owned()], pinned: false,
-            members, auto_mode: None, routes: None, external: None,
+            members, auto_mode: None, routes: None, external: None, council: None,
         });
         spaces.tie_edits.insert(GROUP.to_owned(), 10);
         assert!(spaces.valid());
         spaces
+    }
+
+    #[test]
+    fn council_fields_round_trip_without_broadening_access() {
+        let mut raw = serde_json::to_value(state()).unwrap();
+        let scope = json!({"mode":"spaces","ids":["work"]});
+        raw["ties"][0]["council"] = json!({"scope":scope,"terminal":false});
+        let shared: SharedSpaces = serde_json::from_value(raw.clone()).unwrap();
+        assert!(shared.valid());
+        assert_eq!(serde_json::to_value(&shared).unwrap()["ties"][0]["council"]["terminal"], false);
+        assert_eq!(serde_json::to_value(shared).unwrap()["ties"][0]["council"]["scope"], scope);
+        raw["ties"][0]["council"] = json!({"scope":{"mode":"all","ids":[]}});
+        let all: SharedSpaces = serde_json::from_value(raw.clone()).unwrap();
+        assert!(all.valid());
+        for invalid in [json!({"scope":{"mode":"all","ids":["work"]}}),
+                        json!({"scope":{"mode":"trusted","ids":["work"]}}),
+                        json!({"scope":{"mode":"groups","ids":["bad"]}}),
+                        json!({"share":{"text":"private\nnotes","updatedAt":3,"grant":"x"}}),
+                        json!({"share":{"text":"x","updatedAt":0,"grant":"x"}})] {
+            raw["ties"][0]["council"] = invalid;
+            assert!(!serde_json::from_value::<SharedSpaces>(raw.clone()).is_ok_and(|s| s.valid()));
+        }
     }
 
     #[test]

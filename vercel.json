@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "SITE_URL=https://happiest-two.vercel.app/ node site/build.mjs && if [ \"$VERCEL\" = 1 ]; then rm -rf site/capture site/.vercel site/.gitignore site/.vercelignore site/build.mjs site/build.test.mjs site/README.md; fi",
+  "outputDirectory": "site"
+}

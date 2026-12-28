@@ -1,3 +1,4 @@
+import { inboxReceipt, clearInboxReceipt } from "./council-task-target";
 import { Copy, Link2, Pencil, Plus, Unlink } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { initialMonitor, MonitorFields, ProjectMemoryEditor, type MonitorConfig, type ProjectMemory } from "./tied-monitor";
@@ -13,6 +14,8 @@ import { mergeTiedTags, validBridgeName, type TiedGroup, type TiedRoute } from "
 import { tiedBrief, type MemoryOperation, type TiedInbox, type TiedMessage } from "./tied-exchange";
 import { TiedHosts, tiedHostIssues, type HostAction } from "./tied-hosts";
 import { RelayFiles, BridgeRisk, emptyExternal, TiedExternalSettings } from "./tied-external";
+import { CouncilFields, type CouncilOptions } from "./tied-council";
+import type { CouncilSettings } from "./tied-sessions";
 import type { BridgePeer } from "./tied-bridge";
 import { uiText } from "./ui-language";
 
@@ -29,7 +32,8 @@ function useTiedField<T>(current: T): [T, (value: T) => void, boolean] {
   return [local ? local.value : current, (value) => setLocal(JSON.stringify(value) === saved ? undefined : { value }), !!local];
 }
 
-export function TiedSettings({ group, members, candidates, close, save, inbox, pending, busy, error, onResolve, initialTab, otherInboxes, openInbox, agents, onMemory, onOrganize, onHosts, peers, groupNames, memberRequests }: {
+export function TiedSettings({ group, members, candidates, close, save, inbox, pending, busy, error, onResolve, initialTab, otherInboxes, openInbox, agents, onMemory, onOrganize, onHosts, peers, groupNames, memberRequests, councilOptions }: {
+  councilOptions?: CouncilOptions;
   group: TiedGroup;
   members: Option[];
   candidates: Option[];
@@ -53,6 +57,8 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   /** Spawn and retire requests for the inbox, and who may make them, for the collaboration tab. */
   memberRequests?: { inbox: ReactNode; collaboration: ReactNode; count: number };
 }) {
+  const [receipt] = useState(() => initialTab === "inbox" ? inboxReceipt(group.id) : undefined);
+  useEffect(() => { if (receipt) clearInboxReceipt(receipt); }, [receipt]);
   const [relays, selectFiles] = useState<Record<string, string[]>>({});
   const [monitor, setMonitor] = useState<MonitorConfig>();
   const monitorValue = monitor ?? inbox?.monitor ?? initialMonitor(agents, false);
@@ -62,6 +68,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   const [draft, setDraft, draftEdited] = useTiedField(group.members);
   const [autoMode, setAutoMode, autoModeEdited] = useTiedField(group.autoMode !== false);
   const [external, setExternal, externalEdited] = useTiedField(group.external ?? emptyExternal);
+  const [council, setCouncil, councilEdited] = useTiedField<CouncilSettings>(group.council ?? {});
   const [externalError, setExternalError] = useState("");
   const [routes, setRoutes, routesEdited] = useTiedField<TiedRoute[] | undefined>(group.routes);
   const [previewing, setPreviewing] = useState(true);
@@ -117,7 +124,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
     setAdding(false);
   }
 
-  const dirty = draftEdited || autoModeEdited || externalEdited || routesEdited || tagsEdited ||
+  const dirty = councilEdited || draftEdited || autoModeEdited || externalEdited || routesEdited || tagsEdited ||
     (!!monitor && JSON.stringify(monitor) !== JSON.stringify(inbox?.monitor ?? initialMonitor(agents, false)));
   const [discard, setDiscard] = useState<{ leave: () => void }>();
   const [saving, setSaving] = useState(false);
@@ -133,14 +140,14 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
     const name = external.name.trim();
     const changedExternal = JSON.stringify(external) !== JSON.stringify(group.external ?? emptyExternal);
     if (changedExternal && ((name && (!validBridgeName(name) || groupNames.includes(name.toLowerCase()))) ||
-      (!name && (external.targets.length || external.liaison)))) {
+      (!name && external.targets.length))) {
       setExternalError(uiText("请填写唯一组名，最多 32 个字母、数字、短横线或下划线。", "Enter a unique group name using up to 32 letters, numbers, hyphens or underscores."));
       setTab("external");
       return;
     }
     const hasExternal = !!group.external || !!(name || external.description || external.liaison || external.targets.length);
     setSaving(true);
-    void save({ ...group, autoMode: autoMode ? undefined : false, routes, members: draft.map((member) => ({ ...member, role: member.role.trim() })), tags: parseTags(tags),
+    void save({ ...group, council: councilEdited ? council : group.council, autoMode: autoMode ? undefined : false, routes, members: draft.map((member) => ({ ...member, role: member.role.trim() })), tags: parseTags(tags),
       external: hasExternal ? { ...external, name, description: external.description.trim(),
         liaison: draft.some(({ key }) => key === external.liaison) ? external.liaison : "" } : undefined }, monitor)
       .finally(() => setSaving(false));
@@ -204,7 +211,8 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
         {memberRequests?.collaboration}
       </div>
       <div className="settings-content tied-settings-content" hidden={tab !== "external"}>
-        <TiedExternalSettings draft={external} change={(value) => { setExternal(value); setExternalError(""); }}
+        <TiedExternalSettings council={councilOptions && <CouncilFields group={{...group,members:draft}} value={council}
+          change={value => { setCouncil(value); setExternalError(""); }} options={councilOptions} external={external} />} draft={external} change={(value) => { setExternal(value); setExternalError(""); }}
           peers={peers} members={draft.map(({ key, role }) => ({ key, title: role || [...members, ...candidates].find((item) => item.key === key)?.title || uiText("成员", "Member") }))} />
       </div>
       <div className="settings-content tied-settings-content" hidden={tab !== "hosts"}>
@@ -228,6 +236,13 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
         </section>
       </div>
       <div className="settings-content tied-settings-content" hidden={tab !== "inbox"}>
+        {receipt && <section className="cm-group-receipt">
+          <h3>{uiText("负责人会议 · 组收件箱决议", "Council meeting · Group inbox decision")} · V{receipt.source.version}</h3>
+          <article className="tied-inbox-row"><strong>{receipt.name} · {receipt.source.representative}</strong>
+            <p>{receipt.action.text}</p>
+            <small>{uiText("已送达组收件箱，未新建房间任务。","Delivered to the group inbox. No Room task was created.")}</small>
+          </article>
+        </section>}
         {otherInboxes.length > 0 && <section aria-label={uiText("其他待审批组", "Other groups awaiting approval")}>
           <h3>{uiText("其他待审批组", "Other groups awaiting approval")}</h3>
           {otherInboxes.map((item) => <button type="button" className="settings-row tied-inbox-switch" key={item.id}
@@ -283,7 +298,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
             </div>
           </article>)}
         </section>}
-        {!queued.length && !staged.length && !memberRequests?.count && <p className="tied-settings-note">{inbox
+        {!receipt && !queued.length && !staged.length && !memberRequests?.count && <p className="tied-settings-note">{inbox
           ? uiText("收件箱为空。", "The inbox is empty.")
           : uiText("等待 Tied 组所在的机器提供收件箱。", "Waiting for the Tied group’s machine.")}</p>}
 

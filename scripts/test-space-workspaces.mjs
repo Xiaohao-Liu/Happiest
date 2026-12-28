@@ -129,6 +129,28 @@ try {
   await check("!spaceFixture.staged && !spaceFixture.finished && !spaceFixture.approval.receipt && spaceFixture.attempts<=5 && !!document.querySelector('.tied-inbox-row .primary')","persistent refusal releases the request without duplicate writes");
   if(errors.length)throw Error(errors.join('\n'));
   console.log('PASS: manual Tied approval, transient refusal, blocked input and ambiguous delivery.');
+  // Council setup through the workbench wiring and persisted workspace, without sending an invitation.
+  await cdp('Page.navigate',{url:warmUrl+'&overview&room&relay&language=zh&theme=light'});
+  await wait(()=>read("!!document.querySelector('.overview-button') && !!document.querySelector('.session-row[data-session-key]')"));
+  await click('.overview-button');
+  await click('.ov-index [data-view=rooms]');
+  await wait(()=>read("!!document.querySelector('.rooms-guide button')"));
+  await click('.rooms-guide button');
+  await click('.cm-setup .select-trigger');
+  await read("[...document.querySelectorAll('.cm-setup li')].find(e=>e.textContent.includes('Origin')).click()");
+  await click('dialog:has(.cm-setup) .dialog-actions .primary');
+  await wait(()=>read("JSON.parse(localStorage.getItem('happiest.spaces')).ties.find(t=>t.id==='tied-0')?.council?.scope?.mode==='all'"));
+  await click('.rooms-mode button:first-child');
+  await wait(()=>read("!!document.querySelector('.rooms-host-start')"));
+  // The lead meeting is the coordinator's own room: the button opens its panel, marked as the lead meeting, and
+  // starting a round is the room's own form. Nothing is sent until the user starts it.
+  await click('.rooms-host-start');
+  await wait(()=>read("[...document.querySelectorAll('.room-panel .room-meeting-badge')].some(e=>e.getClientRects().length)"));
+  await wait(()=>read("[...document.querySelectorAll('.room-open[data-meeting]')].some(e=>e.getClientRects().length)"));
+  await check("!spaceFixture.calls.some(c=>c.args.operation==='council_ui' && ['start','invite'].includes(c.args.payload?.op)) && !spaceFixture.calls.some(c=>c.args.operation==='room_open')","opening the meeting sends no invitation and opens no round by itself");
+  await screenshot('room-council-workbench');
+  if(errors.length)throw Error(errors.join('\n'));
+  console.log('PASS: workbench coordinator persisted; the meeting entry opens the coordinator room with the meeting form and sends nothing.');
   // Tied Room: the Overview tab and inline decision cards, the Mac scheduler's guarded wakes and the phone feed.
   await cdp('Page.navigate',{url:warmUrl+'&overview&room'});
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='tied_room_claim')"));
@@ -148,7 +170,7 @@ try {
   // The answer wakes its creator right away instead of on the next six-second poll.
   await wait(()=>read("spaceFixture.calls.filter(c=>c.args.operation==='room_queue').length>"+queued));
   await check("performance.now()-spaceFixture.answeredAt<1500","an answer runs the scheduler at once");
-  await check("JSON.stringify(spaceFixture.calls.find(c=>c.args.operation==='room_answer').args.payload)===JSON.stringify({ask:'A-1',action:'answer',note:'',choice:1,text:''})","the recommended choice is answered from Needs me");
+  await check("JSON.stringify(spaceFixture.calls.find(c=>c.args.operation==='room_answer').args.payload)===JSON.stringify({roomId:'room-1',ask:'A-1',action:'answer',note:'',choice:1,text:''})","the recommended choice is answered from Needs me");
   await wait(()=>read("!document.querySelector('.ov-attention .room-card')"));
   // Room lives beside the terminal: Needs me opens it with the lead's session; a node switches the terminal.
   await read("spaceFixture.overviewData['tied-1'].room.asks.push({...spaceFixture.overviewData['tied-1'].room.asks[0],id:'A-2',state:'pending',title:'是否补做消融实验？'})");
@@ -170,6 +192,109 @@ try {
   await check("!document.querySelector('.app').classList.contains('with-inspector')","the room hides for sessions outside the group");
   if(errors.length)throw Error(errors.join('\n'));
   console.log('PASS: Tied Room panel beside the terminal, inline decision, prompt wake, guarded wake with backoff and phone feed.');
+  // Room entries (T-4 IX-01): every expanded Tied group has a labelled Room capsule, faded until a room opens; the terminal
+  // header reads "Room · N" and shrinks to the door icon in a narrow terminal; a member's menu opens the group's room;
+  // Rooms and the org chart are one click away in the sidebar's More menu and in the command bar.
+  for (const [language, theme] of [['zh','dark'],['en','light']]) {
+    const zh = language === 'zh';
+    await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+    await cdp('Page.navigate',{url:warmUrl+'&overview&room&language='+language+'&theme='+theme});
+    await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+    const pills = "[...document.querySelectorAll('.tied-session-block:not([data-folded])')].filter(b=>b.getClientRects().length).map(b=>{const p=b.querySelector('.tied-group-footer .room-pill');return p&&{text:p.textContent,state:p.dataset.state,pending:!!p.dataset.pending,label:p.getAttribute('aria-label'),width:p.getBoundingClientRect().width}})";
+    const idle = await read(pills);
+    if(!idle.length || idle.some(p=>!p || p.text!=='Room' || p.state!=='none' || p.width<36 || !p.label.includes(zh?'未开启':'not open'))) throw Error('every expanded group shows a faded Room capsule: '+JSON.stringify(idle));
+    await space(zh?'研究':'研究');
+    await wait(()=>read("[...document.querySelectorAll('.tied-group-footer .room-pill')].some(p=>p.getClientRects().length&&p.dataset.state==='open')"));
+    const live = (await read(pills)).find(p=>p?.state==='open');
+    if(!live.pending || live.text!=='Room1' || !live.label.includes(zh?'1 项待决定':'1 to decide')) throw Error('an open room with a card reads Room · 1: '+JSON.stringify(live));
+    await check("getComputedStyle(document.querySelector('.tied-group-footer .room-pill[data-state=open] .room-button-count'),'::before').content.includes('·')","the count reads Room · 1");
+    await read("[...document.querySelectorAll('.session-row[data-session-key]')].find(b=>b.dataset.sessionKey.includes(spaceFixture.ids[2])&&b.getClientRects().length).click()");
+    await wait(()=>read("!!document.querySelector('.terminal-actions .room-header-button')"));
+    await check("(()=>{const p=document.querySelector('.terminal-actions .room-header-button');return p.textContent==='Room1'&&p.getBoundingClientRect().width>50&&getComputedStyle(p.querySelector('.room-pill-text')).display!=='none'&&getComputedStyle(p.querySelector('svg')).display==='none'})()","the terminal header shows a labelled Room capsule");
+    // Where the header title's visible text ends (its box stretches to the buttons).
+    const textRight = `const textRight=el=>{let r=el.getBoundingClientRect().left;const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),g=document.createRange();
+      for(let n=w.nextNode();n;n=w.nextNode()){if(!n.data.trim())continue;g.selectNodeContents(n);const b=g.getBoundingClientRect();if(b.width)r=Math.max(r,Math.min(b.right,n.parentElement.getBoundingClientRect().right));}return r;};`;
+    // R-01: a wide terminal keeps the full Todos island between the title text and the buttons.
+    const wideIsland = `(()=>{${textRight}const i=document.querySelector('.todos-island'),h=[...document.querySelectorAll('.workspace > .terminal-header')].find(e=>e.getClientRects().length);if(!i)return 'no island';
+      const r=i.getBoundingClientRect(),from=textRight(h.querySelector('.terminal-title')),to=h.querySelector('.terminal-actions').getBoundingClientRect().left;
+      return !i.dataset.fit&&getComputedStyle(i).visibility!=='hidden'&&r.left>=from&&r.right<=to?'ok':JSON.stringify({fit:i.dataset.fit,vis:getComputedStyle(i).visibility,left:r.left,right:r.right,from,to,style:i.getAttribute('style'),label:i.querySelector('.todos-island-copy')?.getAttribute('style')})})()`;
+    let wide; for (let i=0;i<50&&(wide=await read(wideIsland))!=='ok';i++) await sleep(60);
+    if (wide !== 'ok') throw Error('R-01 a wide terminal hides or squeezes the Todos island: '+wide);
+    // S-01: beside Monitor and the Room capsule the active group's name keeps a readable width; Monitor is an icon.
+    const nameRoom = await read("(()=>{const b=document.querySelector('.tied-session-block[data-active-tie]');const m=b.querySelector('.tied-group-meta');return {tags:b.querySelector('.tied-group-tags')?.getBoundingClientRect().width??-1,machine:m.querySelector('.tied-group-machine').getBoundingClientRect().width,monitor:!m.querySelector('.tied-monitor-time')?'none':!!m.querySelector('.tied-monitor-time svg')&&!m.querySelector('.tied-monitor-time').textContent.trim()}})()");
+    if (!(nameRoom.machine >= 18 && (nameRoom.tags < 0 || nameRoom.tags >= 40) && nameRoom.monitor)) throw Error('S-01 group name squeezed: '+JSON.stringify(nameRoom));
+    await screenshot(`room-entry-${language}-${theme}`);
+    // The member's menu doubles as the group's menu: its first item opens the room panel.
+    await read("(()=>{const row=[...document.querySelectorAll('.session-row[data-session-key]')].find(b=>b.dataset.sessionKey.includes(spaceFixture.ids[3])&&b.getClientRects().length);row.parentElement.querySelector('.session-more').click()})()");
+    await wait(()=>read("!!document.querySelector('.session-action-menu:popover-open')"));
+    await check(`document.querySelector('.session-action-menu:popover-open button').textContent.trim()===${JSON.stringify(zh?'打开 Room 面板':'Open room panel')}`,"Open room panel heads the group menu");
+    await screenshot(`room-entry-menu-${language}-${theme}`);
+    await read("document.querySelector('.session-action-menu:popover-open button').click()");
+    await wait(()=>read("!!document.querySelector('.room-panel:not([hidden]) .room-brief')"));
+    await check("document.querySelector('.terminal-actions .room-header-button').getAttribute('aria-pressed')==='true'","the header capsule shows the open panel");
+    // With the room beside it the terminal gets narrow: the capsule becomes the door icon with a badge.
+    await cdp('Emulation.setDeviceMetricsOverride',{width:960,height:900,deviceScaleFactor:1,mobile:false});
+    await wait(()=>read("(()=>{const w=[...document.querySelectorAll('.workspace')].find(e=>e.getClientRects().length).getBoundingClientRect().width;return w>0&&w<480})()"));
+    await check("(()=>{const p=document.querySelector('.terminal-actions .room-header-button');return getComputedStyle(p.querySelector('.room-pill-text')).display==='none'&&getComputedStyle(p.querySelector('svg')).display!=='none'&&getComputedStyle(p.querySelector('.room-button-count')).position==='absolute'&&p.getBoundingClientRect().width<=30})()","a narrow terminal keeps the icon and the count");
+    // R-01: the Todos island over the header leaves the title, the Room icon and the buttons clear. The control checks
+    // that the full island cannot fit between the title and the buttons here, so it must shrink or hide.
+    const islandClear = `(()=>{${textRight}const i=document.querySelector('.todos-island');if(!i)return 'no island';const h=[...document.querySelectorAll('.workspace > .terminal-header')].find(e=>e.getClientRects().length);
+      const boxes=[...h.querySelectorAll('.terminal-actions > *, .workspace-heading h2')].map(e=>e.getBoundingClientRect()).filter(b=>b.width);
+      const hits=r=>boxes.some(b=>b.left<r.right&&b.right>r.left&&b.top<r.bottom&&b.bottom>r.top);
+      const label=parseFloat(i.querySelector('.todos-island-copy').style.getPropertyValue('--todos-time-width'))+36,r0=i.getBoundingClientRect();
+      const from=textRight(h.querySelector('.terminal-title')),to=h.querySelector('.terminal-actions').getBoundingClientRect().left;
+      if(!(to-from<label))return 'control: the full island fits between the title and the buttons ('+[from,to,label]+')';if(getComputedStyle(i).visibility==='hidden')return 'hidden';
+      const p=document.querySelector('.terminal-actions .room-header-button').getBoundingClientRect();
+      if(hits(r0)||!document.elementFromPoint(p.left+p.width/2,p.top+p.height/2)?.closest('.room-header-button'))return 'covers';return i.dataset.fit||'full'})()`;
+    const narrowIsland = await read(islandClear);
+    if (!['dot','hidden'].includes(narrowIsland)) throw Error('R-01 Todos island in a narrow terminal: '+narrowIsland);
+    await screenshot(`room-entry-narrow-${language}-${theme}`);
+    // Between narrow and wide the island shrinks to its dot, still clear of the title and the buttons.
+    for (const width of [1000,1040,1080,1120,1160,1200,1240]) {
+      await cdp('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+      await sleep(250);
+      const fit = await read(islandClear);
+      if (fit === 'covers') throw Error('R-01 Todos island covers the header at '+width+'px');
+      if (fit === 'dot') { await screenshot(`room-entry-dot-${language}-${theme}`); console.log('R-01 dot island at', width, language, theme); break; }
+    }
+    await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+    await wait(()=>read("(()=>{const e=document.querySelector('.todos-island');if(getComputedStyle(e).visibility==='hidden')return true;const i=e.getBoundingClientRect();return [...[...document.querySelectorAll('.workspace > .terminal-header')].find(e=>e.getClientRects().length).querySelectorAll(':is(.terminal-actions > *, .workspace-heading h2)')].every(e=>{const b=e.getBoundingClientRect();return !b.width||b.right<=i.left||b.left>=i.right})})()"));
+    // Command bar: Rooms and the org chart plus each group's room.
+    if(!await read("[...document.querySelectorAll('.command-entry')].some(e=>e.getClientRects().length)")) await click('.toolbar-more');
+    await click('.command-entry');
+    await wait(()=>read("!!document.querySelector('.desktop-palette[open]')"));
+    await check(`[...document.querySelectorAll('.desktop-palette [role=option]')].some(o=>o.textContent.includes(${JSON.stringify(zh?'Rooms 与组织架构':'Rooms and org chart')}))&&[...document.querySelectorAll('.desktop-palette [role=option]')].some(o=>o.textContent.includes(${JSON.stringify(zh?'打开 Room 面板 · 论文修订':'Open room panel · 论文修订')}))`,"the command bar offers Rooms and each group's room");
+    await read(`[...document.querySelectorAll('.desktop-palette [role=option]')].find(o=>o.textContent.includes(${JSON.stringify(zh?'Rooms 与组织架构':'Rooms and org chart')})).click()`);
+    await wait(()=>read("!!document.querySelector('.overview-workspace .rooms[data-mode=org]')"));
+    // Sidebar More menu, from a workspace Space.
+    await space(zh?'开发':'开发');
+    await wait(()=>read("!document.querySelector('.overview-workspace')"));
+    await click('.toolbar-more');
+    await read(`[...document.querySelectorAll('.tools-panel .toolbar-item')].find(b=>b.textContent.includes(${JSON.stringify(zh?'Rooms 与组织架构':'Rooms and org chart')})).click()`);
+    await wait(()=>read("!!document.querySelector('.overview-workspace .rooms[data-mode=org]') && document.querySelector('.ov-index [data-view=rooms]')?.getAttribute('aria-pressed')==='true'"));
+    await screenshot(`room-entry-rooms-${language}-${theme}`);
+    if(errors.length)throw Error(errors.join('\n'));
+  }
+  // Phone: the same capsule in the shared sidebar, with a touch-sized target; it opens the room sheet with the avatar strip.
+  await cdp('Network.setUserAgentOverride',{platform:'Linux armv8l',userAgent:'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36'});
+  await cdp('Emulation.setDeviceMetricsOverride',{width:400,height:820,deviceScaleFactor:1,mobile:true});
+  for (const [language, theme] of [['zh','dark'],['en','light']]) {
+    await cdp('Page.navigate',{url:warmUrl+'&overview&room&layout=phone&studio&language='+language+'&theme='+theme});
+    await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+    await space('研究');
+    await wait(()=>read("[...document.querySelectorAll('.tied-group-footer .room-pill')].some(p=>p.getClientRects().length&&p.dataset.state==='open')"));
+    const phonePill = await read("(()=>{const p=[...document.querySelectorAll('.tied-group-footer .room-pill')].find(p=>p.dataset.state==='open');const r=p.getBoundingClientRect();return {text:p.textContent,height:r.height,right:r.right,width:innerWidth}})()");
+    if(phonePill.text!=='Room1'||phonePill.height<28||phonePill.right>phonePill.width) throw Error('the phone sidebar shows a touch-sized Room capsule: '+JSON.stringify(phonePill));
+    await screenshot(`room-entry-phone-${language}-${theme}`);
+    await read("[...document.querySelectorAll('.tied-group-footer .room-pill')].find(p=>p.dataset.state==='open').click()");
+    await wait(()=>read("!!document.querySelector('dialog[open] .room-sheet .room-brief') && document.querySelectorAll('dialog[open] .room-sheet .room-strip-node').length===2"));
+    await check("document.querySelector('dialog[open] .room-sheet .room-decisions > .room-card').getBoundingClientRect().top<innerHeight","the first decision card is on the first screen");
+    await screenshot(`room-entry-phone-sheet-${language}-${theme}`);
+    if(errors.length)throw Error(errors.join('\n'));
+  }
+  await cdp('Network.setUserAgentOverride',{platform:'MacIntel',userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  console.log('PASS: Room capsules in the sidebar and terminal header, the group menu, the narrow header, the Rooms entries and the phone sidebar.');
   await cdp('Page.navigate',{url:warmUrl+'&overview&approval&autoReview'});
   await wait(()=>read("!!document.querySelector('.tied-approval-entry')"));
   await click('.overview-button');

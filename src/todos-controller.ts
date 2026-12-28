@@ -251,7 +251,7 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
   const position = todoPosition(todayPlan?.items ?? emptyItems, done, clock(now));
 
   return {
-    shared: phone ? synced : undefined,
+    shared: phone ? synced : undefined, snapshot,
     settings, setSettings, availability, refreshModels, sessions, writer, content, done, position, now, today, setPreviewDate, updatedAt: snapshot?.updatedAt ?? 0,
     notice, failure: failure || watchFailure, watchFailure, reconnect: () => setReconnect((value) => value + 1), working,
     modelFailure: associations.failure, matches: associations.matches, updateReason, requestUpdate,

@@ -13,7 +13,7 @@ from pathlib import Path
 FILES = Path(__file__).resolve().parents[1] / "src-tauri/src/ssh"
 EXCHANGE = Path(os.environ.get("HAPPIEST_BRIDGE_TEST_HELPER", FILES / "tied-exchange.py"))
 SOURCE = {name: (FILES / filename).read_text() for name, filename in [
-    ("source", "tied-exchange.py"), ("context", "tied-context.py"), ("board", "tied-monitor.py"), ("room", "tied-room.py")
+    ("source", "tied-exchange.py"), ("context", "tied-context.py"), ("board", "tied-monitor.py"), ("room", "tied-room.py"), ("councilSource", "tied-council.py")
 ]}
 if EXCHANGE != FILES / "tied-exchange.py":
     SOURCE["source"] = EXCHANGE.read_text()
@@ -56,6 +56,39 @@ class BridgeTest(unittest.TestCase):
     def agent(self, name, *args, succeeds=True, index=2):
         member = self.groups[name][index]
         return self.call(name, [self.folder(name) / "exchange.approval.py", "--as", member, "--json", *args], succeeds=succeeds)
+
+    def test_council_directory_is_scoped_and_revocable(self):
+        config = {"name": "A", "liaison": self.groups["A"][2], "targets": {}}
+        card = {"name": "B", "description": "public", "role": "Lead", "activity": "idle",
+                "summary": {"text":"shared", "updatedAt":123}}
+        self.app("A", "bridge_sync", {**config, "council":[{**card, "tasks":["private"], "session":"hidden"}]})
+        directory = self.agent("A","team")["result"]["council"]
+        self.assertEqual(directory, [card])
+        self.assertNotIn("private", (self.folder("A") / "bridges.json").read_text())
+        self.assertFalse(self.agent("A","send","--to","@B","--text","test", succeeds=False)["ok"])
+        directory_file = self.folder("A") / "bridges.json"
+        expired = {**json.loads(directory_file.read_text()), "expiresAt": 1}
+        directory_file.write_text(json.dumps(expired))
+        self.assertFalse(self.agent("A","team")["result"].get("council"))
+        self.app("A","bridge_sync", {**config, "issuedAt": 12})
+        self.app("A","bridge_sync", {**config, "issuedAt": 11, "council":[card]}, succeeds=False)
+        self.assertFalse(self.agent("A","team")["result"].get("council"))
+
+    def test_revocation_precedes_first_delayed_grant(self):
+        config = {"name": "A", "liaison": self.groups["A"][2], "targets": {}}
+        card = {"name": "B", "description": "public", "role": "Lead", "activity": "idle"}
+        # Both baseline and revocation have identical empty directories.
+        for stamp in [10, 12]:
+            self.app("A", "bridge_sync", {**config, "issuedAt": stamp})
+        self.app("A", "bridge_sync", {**config, "issuedAt": 11, "council": [card]}, succeeds=False)
+        self.assertFalse(self.agent("A","team")["result"].get("council"))
+
+    def test_council_directory_is_not_truncated_by_small_json_reader(self):
+        config = {"name": "A", "liaison": self.groups["A"][2], "targets": {}}
+        cards = [{"name": "Group" + str(n), "description": "x"*80, "role": "Research"*10, "activity":"idle",
+                  "summary":{"text":"测"*360, "updatedAt":123}} for n in range(127)]
+        self.app("A","bridge_sync",{**config, "council":cards})
+        self.assertEqual(len(self.agent("A","team")["result"]["council"]),127)
 
     def test_workflow_revision_membership_and_gate(self):
         _, _, member, other = self.groups["A"]
@@ -269,8 +302,9 @@ class BridgeTest(unittest.TestCase):
         old = self.folder("A") / "exchange.approval.py"
         old.write_text("# Happiest Tied helper version: 10\n")
         self.assertEqual(self.app("A", "read", {})["version"], 10)
-        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 20)
-        self.assertIn("helper version: 20", old.read_text())
+        self.assertEqual(self.app("A", "upgrade", SOURCE)["version"], 26)
+        self.assertIn("helper version: 26", old.read_text())
+        self.assertTrue((self.folder("A") / "council.py").is_file())
 
 
 if __name__ == "__main__":

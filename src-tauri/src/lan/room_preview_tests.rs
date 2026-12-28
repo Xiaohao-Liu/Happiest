@@ -33,7 +33,11 @@ async fn paired_room_preview_checks_registration_and_origin() {
     let item: RoomArtifact = serde_json::from_value(registration.clone()).unwrap();
     let helper = folder.join("room.py");
     let installed = std::fs::read_to_string(&helper).unwrap();
-    std::fs::write(&helper, installed.replacen("version: 3", "version: 2", 1)).unwrap();
+    let (header, body) = installed.split_once('\n').unwrap();
+    let prefix = "# Happiest Tied helper version: ";
+    let revision = header.strip_prefix(prefix).unwrap().parse::<u64>().unwrap();
+    assert!(revision > 2, "the installed Room helper must be newer than the legacy fixture");
+    std::fs::write(&helper, format!("{prefix}2\n{body}")).unwrap();
     assert!(item.read(&machine).await.is_err());
     machine.tied_exchange(&group, "read", json!({})).await.unwrap();
     assert_eq!(std::fs::read_to_string(&helper).unwrap(), installed);

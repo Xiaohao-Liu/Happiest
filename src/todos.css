@@ -16,6 +16,10 @@
   white-space: nowrap;
 }
 .todos-island, button.todos-island:hover:not(:disabled) { background: var(--todos-bg); }
+/* A narrow terminal header keeps its title and buttons clear: the island shrinks to its dot, or hides. */
+.todos-island[data-fit="dot"] { width: 32px; padding: 0; justify-content: center; }
+.todos-island[data-fit="dot"] .todos-island-copy { position: absolute; visibility: hidden; pointer-events: none; }
+.todos-island[data-fit="hidden"] { visibility: hidden; }
 .todos-island-copy { position: relative; min-width: 0; width: var(--todos-time-width, auto); }
 .todos-island-summary { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 640; }
 .todos-island-title { position: absolute; inset: 0; opacity: 0; transform: translateY(3px); }

@@ -1,0 +1,131 @@
+/* Lead meeting: the coordinator group's Room. Theme tokens only; nothing animates at rest. */
+.room-meeting-badge {
+  flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 6px;
+  background: var(--room-tint); color: var(--accent); font-size: 10.5px; font-style: normal; font-weight: 620; white-space: nowrap;
+}
+.room-panel-head .room-meeting-badge { justify-self: start; width: fit-content; }
+.room-panel-head strong .room-meeting-badge { margin-inline-start: 6px; vertical-align: 1px; }
+
+/* Org chart: you, the host, then one card per lead. Static grid rather than the pan-and-zoom tree. */
+.room-panel .meeting-chart {
+  display: grid; justify-items: center; gap: 10px; block-size: auto; max-block-size: 46vh; padding: 12px 12px 14px; overflow: auto;
+  cursor: default; touch-action: auto;
+}
+.room-panel .meeting-chart .room-canvas-tools { flex-direction: row; }
+.room-panel .meeting-chart > button.meeting-you { position: relative; min-height: 34px; padding: 0 14px; }
+.room-panel .meeting-chart > :is(.meeting-you, .meeting-host)::after {
+  content: ""; position: absolute; top: 100%; left: 50%; width: 1px; height: 10px; background: var(--edge-strong);
+}
+.room-panel button.meeting-host {
+  position: relative; display: flex; align-items: center; gap: 9px; width: min(420px, 100%); min-height: 52px; padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--edge)); border-radius: 13px; background: var(--surface);
+  color: var(--fg); text-align: start; font: inherit;
+}
+.room-panel button.meeting-host:hover { border-color: var(--accent); background: var(--surface); }
+.room-panel button.meeting-host[aria-current=true] { box-shadow: var(--room-ring); }
+.room-panel button.meeting-host .room-node-text small { white-space: normal; }
+.meeting-leads {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; width: 100%;
+  padding-top: 10px; border-top: 1px solid var(--edge);
+}
+.meeting-lead {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface);
+}
+.meeting-lead[aria-current=true] { border-color: var(--accent); box-shadow: var(--room-ring); }
+.meeting-lead:is([data-tone=offline]) { border-style: dashed; background: transparent; }
+.meeting-lead:is([data-tone=unrecoverable]) { border-color: var(--danger-edge); }
+.meeting-lead:is([data-tone=waiting]) { border-color: var(--warning-edge); }
+.room-panel button.meeting-lead-open {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; min-height: 0; padding: 0;
+  border: 0; background: transparent; color: var(--fg); text-align: start; font: inherit;
+}
+.room-panel button.meeting-lead-open:hover:not(:disabled) { background: transparent; }
+.room-panel button.meeting-lead-open:disabled { cursor: default; opacity: 1; }
+.meeting-lead-open strong { min-width: 0; overflow: hidden; font-size: 12.5px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+.meeting-lead-open small { grid-column: 1 / -1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.meeting-state {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 9px;
+  background: var(--online-bg); color: var(--online); font-size: 10px; font-weight: 600; white-space: nowrap;
+}
+.meeting-state[data-tone=running] { background: var(--room-tint); color: var(--accent); }
+.meeting-state:is([data-tone=recovering], [data-tone=offline]) { background: var(--wash); color: var(--muted); }
+.meeting-state[data-tone=waiting] { background: var(--warning-bg); color: var(--warning); }
+.meeting-state[data-tone=unrecoverable] { background: var(--danger-bg); color: var(--danger); }
+.meeting-lead-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 6px; min-height: 22px; }
+/* A reason or cache time may take up to three lines, so "Cached 15:20" and "Missing conversation ID…" read whole; the full text is also the tooltip. */
+.meeting-lead-foot small { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--muted); font-size: 10.5px; line-height: 1.35;
+  overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+/* The note grows first; the fix button wraps under a long note and keeps to the right. */
+.meeting-lead-foot small { flex: 1 1 120px; }
+.meeting-lead-foot .meeting-fix { flex: none; margin-inline-start: auto; }
+.meeting-lead[data-tone=idle] .meeting-lead-foot small, .meeting-lead[data-tone=restored] .meeting-lead-foot small { color: var(--online); }
+.meeting-lead[data-tone=waiting] .meeting-lead-foot small { color: var(--warning); }
+.meeting-lead[data-tone=unrecoverable] .meeting-lead-foot small { color: var(--danger); }
+.room-panel button.room-ghost.meeting-fix { flex: none; min-height: 22px; padding: 0 7px; border: 1px solid var(--edge); color: var(--fg); }
+.meeting-empty { grid-column: 1 / -1; margin: 0; text-align: center; }
+.room-panel button.meeting-strip-lead[data-tone=offline] { border-style: dashed; opacity: .7; }
+.room-panel button.meeting-strip-lead[data-tone=unrecoverable] { border-color: var(--danger-edge); }
+.room-panel button.meeting-strip-lead[data-tone=waiting] { border-color: var(--warning-edge); }
+.room-panel button.room-strip-node[data-host] { border-color: color-mix(in srgb, var(--accent) 45%, var(--edge)); }
+
+/* Action cards. */
+.meeting-kind[data-tone=danger] { background: var(--danger-bg); color: var(--danger); }
+.meeting-kind[data-tone=structure] { background: var(--warning-bg); color: var(--warning); }
+.room-chip.meeting-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.room-panel, .ov-body .co) .meeting-card[data-tone=danger][data-state=pending] { border-color: var(--danger-edge); }
+:is(.room-panel, .ov-body .co) .meeting-card[data-tone=danger][data-state=pending]::before { background: var(--danger); }
+:is(.room-panel, .ov-body .co) .meeting-card[data-tone=structure][data-state=pending] { border-style: dashed; border-color: var(--warning-edge); }
+:is(.room-panel, .ov-body .co) .meeting-card p.meeting-accept { color: var(--muted); }
+.meeting-accept b { color: var(--fg); font-weight: 600; }
+.meeting-risk { display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--danger-edge); border-radius: 10px; background: var(--danger-bg); color: var(--danger); }
+.meeting-risk[data-tone=structure] { border-color: var(--warning-edge); border-style: dashed; background: var(--warning-bg); color: var(--warning); }
+.meeting-risk > svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.meeting-risk > div { display: grid; gap: 2px; min-width: 0; }
+:is(.room-panel, .ov-body .co) .meeting-risk p { color: inherit; font-size: 12px; }
+.meeting-tick span { font-size: 12px; font-weight: 560; }
+.meeting-where { margin-inline-end: auto; color: var(--muted); font-size: 11px; }
+/* On a phone the note takes its own line and the two buttons sit side by side under it. */
+@media (max-width: 640px) { .meeting-where { flex-basis: 100%; } }
+:is(.room-panel, .ov-body .co) button.room-primary.meeting-danger { background: var(--danger); color: var(--dialog); box-shadow: none; }
+:is(.room-panel, .ov-body .co) button.room-primary.meeting-danger:hover:not(:disabled) { background: var(--danger); color: var(--dialog); filter: brightness(1.08); }
+
+/* Receipts under meeting tasks. */
+.meeting-receipt {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: -2px 0 4px calc(28px + var(--depth, 0) * 14px);
+  color: var(--muted); font-size: 11px;
+}
+.meeting-receipt-label { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--wash); }
+.meeting-receipt[data-status=delivered] .meeting-receipt-label { background: var(--online-bg); color: var(--online); }
+.meeting-receipt[data-status=queued] .meeting-receipt-label { background: var(--warning-bg); color: var(--warning); }
+.meeting-receipt[data-status=failed] .meeting-receipt-label { background: var(--danger-bg); color: var(--danger); }
+.meeting-receipt small[role=alert] { color: var(--danger); }
+
+/* Sources and masking in the coordinator's messages. */
+.meeting-readbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; padding: 5px 8px; border-radius: 8px;
+  background: var(--wash); color: var(--muted); font-size: 11px; line-height: 1.45; white-space: normal;
+}
+.meeting-readbar > svg { flex: none; width: 12px; height: 12px; color: var(--online); }
+.room-panel .meeting-readbar button.room-link { padding: 0; font-size: 11px; }
+.meeting-text { white-space: pre-wrap; }
+.room-panel button.meeting-source {
+  display: inline-flex; align-items: center; gap: 3px; min-height: 0; height: 19px; margin: 0 2px; padding: 0 6px; vertical-align: 1px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--edge)); border-radius: 9px; background: var(--room-tint);
+  color: var(--accent); font-size: 10.5px; font-weight: 560;
+}
+.room-panel button.meeting-source[aria-expanded=true] { border-color: var(--accent); }
+.room-panel button.meeting-source svg { width: 10px; height: 10px; }
+.meeting-masked {
+  display: inline-flex; align-items: center; gap: 3px; padding: 0 5px; border-radius: 5px; background: var(--warning-bg);
+  color: var(--warning); font-size: 10.5px; font-weight: 560; vertical-align: 1px;
+}
+.meeting-masked svg { width: 10px; height: 10px; }
+.meeting-source-detail {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--edge);
+  border-radius: 8px; background: var(--input); white-space: normal;
+}
+.meeting-source-detail small { margin-inline-end: auto; color: var(--muted); font-size: 11px; }
+.room-panel .meeting-chart > button.meeting-you {
+  display: inline-flex; align-items: center; border: 1px dashed color-mix(in srgb, var(--accent) 50%, var(--edge)); color: var(--fg); font: inherit;
+}
+.room-panel .meeting-chart > button.meeting-you[data-pending] { border-style: solid; border-color: var(--warning); }

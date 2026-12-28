@@ -2,6 +2,8 @@
 mod experiments;
 pub(crate) mod agent_activity;
 mod archives;
+mod coord_approval;
+pub(crate) mod coord_archive;
 mod git_tools;
 pub mod agent_settings;
 mod agy_input;
@@ -1280,14 +1282,22 @@ impl Machine {
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
         const ROOM: &str = include_str!("ssh/tied-room.py");
-        const VERSION: u64 = 20;
+        const COUNCIL: &str = include_str!("ssh/tied-council.py");
+        const VERSION: u64 = 26;
         const BOARD_REVISION: u64 = 20;
-        const ROOM_REVISION: u64 = 3;
+        const ROOM_REVISION: u64 = 6;
+        const COUNCIL_REVISION: u64 = 3;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),
             "codex": include_str!("ssh/agent_activity/codex-hook.py"),
         });
         let group = Uuid::parse_str(group).map_err(|_| "无效的 Tied 组。")?;
+        if operation == "coord_dissolve" {
+            return coord_archive::dissolve(self, SOURCE, group, &payload).await;
+        }
+        if operation == "coord_archive_view" {
+            return coord_archive::view(group, &payload);
+        }
         let cursor = |key: &str| payload[key].as_str().and_then(|id| Uuid::parse_str(id).ok());
         let args = match operation {
             "setup" | "ensure" => {
@@ -1326,10 +1336,30 @@ impl Machine {
                 };
                 let seed = payload["seed"].as_str().filter(|member| members.contains_key(*member));
                 serde_json::json!({"members": members, "source": SOURCE, "context": CONTEXT,
-                    "board": BOARD, "room": ROOM, "hooks": hooks(), "routes": routes, "monitor": monitor, "seed": seed, "briefings": true})
+                    "board": BOARD, "room": ROOM, "councilSource": COUNCIL, "hooks": hooks(), "routes": routes, "monitor": monitor, "seed": seed, "briefings": true})
+            }
+            "council_ui" | "council_import" | "council_ack" => {
+                let op = payload["op"].as_str().unwrap_or("");
+                if !payload.is_object() || payload.to_string().len() > 120 * 1024
+                    || (operation == "council_ui" && (!matches!(op, "list" | "start" | "show" | "invite" | "cancel"
+                        | "edit" | "accept" | "return" | "reject" | "retry" | "retry_action") || (!matches!(op, "list" | "start") && cursor("id").is_none())))
+                    || (operation == "council_import" && cursor("to") != Some(group))
+                    || (operation == "council_ack" && payload["packet"]["from"].as_str() != Some(&group.to_string()))
+                {
+                    return Err("无效的会议请求。".into());
+                }
+                payload
+            }
+            "coord_capture" | "coord_execute" | "coord_result" | "coord_retry" => {
+                if cursor("id").is_none() || payload.to_string().len() > 150 * 1024 {
+                    return Err("无效的协调组请求。".into());
+                }
+                payload
             }
             "bridge_sync" => {
-                if !payload["targets"].is_object() || payload.to_string().len() > 32 * 1024 {
+                if !payload["targets"].is_object() || payload["targets"].to_string().len() > 32 * 1024
+                    || payload.get("council").is_some_and(|rows| !rows.as_array().is_some_and(|a| a.len() <= 256))
+                    || payload.to_string().len() > 640 * 1024 {
                     return Err("无效的 Tied 桥接配置。".into());
                 }
                 payload
@@ -1347,7 +1377,7 @@ impl Machine {
                 let role = payload["role"].as_str().filter(|role| role.len() <= 320 && !role.chars().any(char::is_control))
                     .ok_or("无效的 Tied 角色。")?;
                 let mut args = serde_json::json!({"peer": peer, "member": member, "role": role, "source": SOURCE,
-                    "context": CONTEXT, "board": BOARD, "room": ROOM, "hooks": hooks()});
+                    "context": CONTEXT, "board": BOARD, "room": ROOM, "councilSource": COUNCIL, "hooks": hooks()});
                 if !payload["routeFrom"].is_null() {
                     args["routeFrom"] = session("routeFrom")?.into();
                 }
@@ -1552,16 +1582,19 @@ impl Machine {
         // Host operations test ssh connections or log in once with a password. Stay under the 30 s phone relay limit.
         let timeout = if operation.starts_with("hosts_") || args.get("groupHosts").is_some() { Duration::from_secs(28) } else { SSH_TIMEOUT };
         let mut result = self.run_tied_helper(SOURCE, group, operation, &args, timeout).await?;
+        coord_approval::applied(group, operation, &args, &mut result)?;
         if operation == "read" && result["initialized"] == true
             && (result["version"].as_u64().is_some_and(|version| version < VERSION)
                 || result["boardRevision"].as_u64().is_some_and(|version| version < BOARD_REVISION)
-                || result["roomRevision"].as_u64().is_some_and(|version| version < ROOM_REVISION))
+                || result["roomRevision"].as_u64().is_some_and(|version| version < ROOM_REVISION)
+                || result["councilRevision"].as_u64().is_some_and(|version| version < COUNCIL_REVISION))
         {
             let mut upgrade = args;
             upgrade["source"] = SOURCE.into();
             upgrade["context"] = CONTEXT.into();
             upgrade["board"] = BOARD.into();
             upgrade["room"] = ROOM.into();
+            upgrade["councilSource"] = COUNCIL.into();
             upgrade["hooks"] = hooks();
             result = self.run_tied_helper(SOURCE, group, "upgrade", &upgrade, SSH_TIMEOUT).await?;
         }
@@ -1625,7 +1658,7 @@ impl Machine {
             shell_quote(source),
         );
         let input = payload.to_string();
-        let limit = if operation == "bridge_export" { 6 * 1024 * 1024 } else { 262_144 };
+        let limit = if operation == "coord_snapshot" { 40 * 1024 * 1024 } else if operation == "bridge_export" { 6 * 1024 * 1024 } else { 262_144 };
         let output = if self.0.is_some() {
             let ssh = self.execution().await?;
             Self::capture_bounded(&ssh, command, timeout, Some(input.as_bytes()), limit).await?

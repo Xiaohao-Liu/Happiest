@@ -2,7 +2,7 @@ import { uiText } from "./ui-language";
 import { SessionDirectoryCopy, SessionIdCopy } from "./session-id-copy";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 import type { Agent } from "./agents";
-import { Archive, ArrowRightLeft, Bell, BellOff, Ellipsis, Mail, Pencil, Repeat2, Pin, PinOff, Trash2 } from "lucide-react";
+import { Archive, ArrowRightLeft, Bell, BellOff, DoorOpen, Ellipsis, Mail, Pencil, Repeat2, Pin, PinOff, Trash2 } from "lucide-react";
 import { useId, useRef, type MouseEvent } from "react";
 
 type Props = {
@@ -22,9 +22,11 @@ type Props = {
   onUnread?: () => void;
   onMute?: () => void;
   muted?: boolean;
+  /** A Tied member's menu doubles as its group's menu and opens the group's room panel first. */
+  onRoom?: () => void;
 };
 
-export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied, disabled, onPin, onEdit, onRotate, onEnd, onArchive, onMove, onUnread, onMute, muted }: Props) {
+export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied, disabled, onPin, onEdit, onRotate, onEnd, onArchive, onMove, onUnread, onMute, muted, onRoom }: Props) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
 
@@ -58,6 +60,7 @@ export function SessionActions({ title, cwd, agent, agentSessionId, pinned, tied
         title={uiText("会话操作", "Session actions")} popoverTarget={id} disabled={disabled} onClick={place}
         onContextMenu={(event) => { if (!disabled) { event.preventDefault(); place(event); menu.current?.showPopover(); } }}><Ellipsis /></button>
       <div id={id} ref={menu} onToggle={fit} popover="auto" className="session-action-menu" role="group" aria-label={uiText("会话操作", "Session actions")}>
+        {onRoom && <button type="button" onClick={() => choose(onRoom)}><DoorOpen aria-hidden="true" />{uiText("打开 Room 面板", "Open room panel")}</button>}
         <button type="button" onClick={() => choose(onPin)}>
           {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}{pinned ? uiText("取消置顶", "Unpin") : tied ? uiText("置顶 Tied 组", "Pin tied group") : uiText("置顶会话", "Pin session")}
         </button>

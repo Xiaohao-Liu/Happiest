@@ -139,7 +139,8 @@ export function nodeStatus(room: RoomSummary | undefined, id: string, session?: 
   if (member?.flag && member.flag !== "attached" && member.flag !== "busy") return "attention";
   if (session.activity === "waiting") return "input";
   if (session.activity === "running" || session.activity === "background") return "running";
-  if (room?.asks.some((item) => item.state === "pending" && item.createdBy === id)) return "decision";
+  // Only a member's own card means it waits on the user; Monitor's guesses from its replies do not.
+  if (room?.asks.some((item) => item.state === "pending" && item.createdBy === id && item.source !== "monitor")) return "decision";
   if (member?.staged) return "waking";
   if (member?.waking) return "queued";
   if (room?.tasks.find((task) => task.id === member?.task)?.status === "blocked") return "blocked";

@@ -17,11 +17,13 @@
     e.stopPropagation();
     parent.scrollBy(0, e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1));
   }, { capture: true, passive: false });
+  const realSpaceItems = ".space-switcher button.space-item:not(:has(.overview-icon))";
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (fn) => { for (let i = 0; i < 200; i++) { const v = fn(); if (v) return v; await sleep(40); } };
   (async () => {
     await until(() => document.querySelector(".session-row[data-session-key]"));
-    const spaces = () => [...document.querySelectorAll(".space-switcher button.space-item")];
+    // The switcher also lists Overview first; the demo only visits real Spaces.
+    const spaces = () => [...document.querySelectorAll(realSpaceItems)];
     for (let i = spaces().length - 1; i >= 0; i--) {
       spaces()[i].click();
       const row = await until(() => [...document.querySelectorAll(".session-row[data-session-key]")]
@@ -61,7 +63,7 @@
     for (;;) {
       await sleep(1400);
       if (!playing || document.hidden) continue;
-      const count = document.querySelectorAll(".space-switcher button.space-item").length;
+      const count = document.querySelectorAll(realSpaceItems).length;
       // Forward through every Space, then back to the first.
       await swipe(step % (2 * (count - 1)) < count - 1 ? 1 : -1);
       step++;

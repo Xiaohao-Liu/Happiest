@@ -1,6 +1,7 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { pollWhileVisible } from "./activity-state";
 import { endpointId, type Profile, type SessionListing } from "./machines";
+import { inboxReadState, type ReadState } from "./rooms-data";
 import { keepUnchanged } from "./polling-value";
 import { readTiedInbox, type TiedInbox, type TiedObservation, type TiedRegistration } from "./tied-exchange";
 import type { TiedGroup } from "./tied-sessions";
@@ -27,6 +28,8 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
     const throughMac = !machine && useMacRelay;
     return machineId && registration && (machine || throughMac) ? [{ machine, machineId, id: group.id, registration, throughMac }] : [];
   }));
+  // Keep timestamps out of inbox equality: a successful unchanged poll must not repaint the workbench.
+  const roomReads = useRef(new Map<string, ReadState>());
   const request = useRef<() => Promise<number>>(async () => 0);
   // The open settings refresh every two seconds while duties or Monitor's route draft are being written.
   const edited = tiedSettingsId ? tiedInboxes[tiedSettingsId] : undefined;
@@ -36,6 +39,8 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
     let mounted = true;
     let inFlight: Promise<number> | undefined;
     const targets = JSON.parse(exchangeTargets) as { machine?: Profile; machineId: string; id: string; registration: TiedRegistration; throughMac: boolean }[];
+    const currentIds = new Set(ties.map(group => group.id));
+    for (const id of roomReads.current.keys()) if (!currentIds.has(id)) roomReads.current.delete(id);
     if (targets.length === 0) { request.current = async () => ties.length; return; }
     function refresh(editedOnly = false) {
       if (!mounted || inFlight || document.visibilityState !== "visible") return;
@@ -58,13 +63,29 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
             }
           }
         }
-        return [id, await readTiedInbox(machine, machineId, id, registration, id === tiedSettingsId, observed, throughMac)] as const;
-      }));
-      if (mounted && revision === tiedInboxRevision.current) setTiedInboxes((current) => keepUnchanged(current, {
-        ...current, ...Object.fromEntries(inboxes.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])),
+        const page = await readTiedInbox(machine, machineId, id, registration, id === tiedSettingsId, observed, throughMac);
+        return [id, page, Math.floor(Date.now() / 1000)] as const;
       }));
       if (!mounted || revision !== tiedInboxRevision.current) return ties.length;
-      return ties.length - inboxes.filter(result => result.status === "fulfilled").length;
+      inboxes.forEach((result, index) => {
+        const id = requested[index].id;
+        const success = result.status === "fulfilled" && !result.value[1].readFailed ? result.value : undefined;
+        roomReads.current.set(id, inboxReadState(roomReads.current.get(id), success?.[1], success?.[2] ?? 0));
+      });
+      setTiedInboxes(current => {
+        const next = { ...current };
+        for (const [index, result] of inboxes.entries()) {
+          if (result.status !== "fulfilled") {
+            const id = requested[index].id;
+            if (current[id]) next[id] = { ...current[id], readFailed: true };
+            continue;
+          }
+          const [id, page] = result.value;
+          next[id] = page.readFailed ? { ...page, room: current[id]?.room } : page;
+        }
+        return keepUnchanged(current, next);
+      });
+      return ties.length - inboxes.filter(result => result.status === "fulfilled" && !result.value[1].readFailed).length;
     }
     request.current = async () => {
       if (inFlight) await inFlight;
@@ -74,5 +95,5 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
     const stopProgress = dutiesUpdating ? pollWhileVisible(() => refresh(true), 2_000) : undefined;
     return () => { mounted = false; stop(); stopProgress?.(); };
   }, [exchangeTargets, tiedSettingsId, dutiesUpdating, ties.length]);
-  return () => request.current();
+  return { refreshInboxes: () => request.current(), roomReads: roomReads.current };
 }

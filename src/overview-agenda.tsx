@@ -1,3 +1,4 @@
+import { MeetingLink, type OpenMeeting } from "./council-source";
 import { ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronLeft, ChevronRight, LoaderCircle, RotateCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { instructionLine } from "./overview-data";
@@ -9,6 +10,7 @@ import type { TiedGroup } from "./tied-sessions";
 
 export type Composer = { text: string; sent?: () => void; fill?: (value: string) => void };
 type Props = {
+  meeting?: OpenMeeting;
   children: ReactNode; todo: TodosController; ties: TiedGroup[]; settings: () => void;
   composer: Composer; open: (key: string) => void;
 };
@@ -117,6 +119,7 @@ export function Agenda(props: Props) {
                 <time>{item.time}</time><strong>{item.title}</strong>
               </button>
               {show && <div className="ov-steps">
+                {item.source && props.meeting && <MeetingLink source={item.source} open={props.meeting} />}
                 {item.actions?.map((action, i) => {
                   const key = item.id + ":" + (action.id ? "id:" + action.id : i);
                   return <p key={key}>{action.text}

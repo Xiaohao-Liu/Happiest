@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 3
+# Happiest Tied helper version: 6
 """Tied Room: members of a Tied group work through shared tasks without per-message approval.
 
 Runs on the group's machine next to exchange.py and is called under the exchange's membership lock.
@@ -8,6 +8,7 @@ the task watchdog. Only the ideas are reused. Happiest on the Mac schedules wake
 between calls except the watchdog check that the exchange starts when the room is quiet.
 """
 import argparse
+import datetime
 import difflib
 import fcntl
 import hashlib
@@ -25,7 +26,7 @@ import unicodedata
 import uuid
 from urllib.parse import urlsplit
 
-REVISION = 3
+REVISION = 6
 SESSION = re.compile(r"(?:claude|codex|agy)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TASK_ID = re.compile(r"T-[1-9][0-9]{0,3}")
 ASK_ID = re.compile(r"A-[1-9][0-9]{0,3}")
@@ -42,6 +43,10 @@ MAX_ASKS = 200
 MAX_QUEUE = 60
 PACKET_LIMIT = 2400
 LIVENESS_LIMIT = 2
+SETTLE_AFTER_STOP = 10  # idle seconds after a Stop before a woken turn counts as over
+SETTLE_IDLE = 30        # idle seconds, over at least IDLE_SAMPLES observations, without a Stop
+IDLE_SAMPLES = 3
+RECHECK_SECONDS = 15    # a nudge waits this long and checks for progress once more
 DEFAULT_PING_PONG = 6
 QUIET_SECONDS = 90
 DEFAULT_BUDGET = {"wakes": 80, "hours": 12, "warn": 0.8, "quotaFloor": 10}
@@ -180,9 +185,9 @@ def checked_artifact(value):
 class Room:
     """One room per Tied group, stored in <group>/room/. Callers hold the membership lock."""
 
-    def __init__(self, root, members, routes, now=None):
+    def __init__(self, root, members, routes, now=None, directory=None):
         self.root, self.members, self.routes = Path(root), members, routes
-        self.dir = self.root / "room"
+        self.dir = directory or self.root / "room"
         self.t = now or stamp()
         self.meta = read_json(self.dir / "room.json")
         self.queues = read_json(self.dir / "queues.json", {}) or {}
@@ -295,7 +300,7 @@ class Room:
     # Activity of a member since a time, used by liveness ------------------------------------------------
     def progressed(self, member, since):
         return any(row.get("by") == member and row.get("t", 0) >= since and row.get("kind") in (
-            "task", "status", "comment", "note", "ask", "message", "take", "artifact", "withdraw")
+            "task", "status", "comment", "note", "ask", "message", "take", "artifact", "withdraw", "parent")
                    for row in read_lines(self.dir / "activity.jsonl", 400))
 
     # Tasks -------------------------------------------------------------------------------------------
@@ -317,6 +322,25 @@ class Room:
 
     def children(self, task_id):
         return [task for task in self.tasks() if task.get("parent") == task_id]
+
+    def open_descendants(self, task_id):
+        """Unfinished tasks below a task, nearest first. A parent says why a task exists; it does not wait on them."""
+        below = {}
+        for task in self.tasks():
+            below.setdefault(task.get("parent"), []).append(task)
+        found, frontier, seen = [], [task_id], {task_id}
+        while frontier:
+            for task in below.get(frontier.pop(0), []):
+                if task["id"] not in seen:
+                    seen.add(task["id"])
+                    frontier.append(task["id"])
+                    if task["status"] in OPEN:
+                        found.append(task)
+        return found
+
+    def list_tasks(self, tasks, limit=8):
+        shown = "、".join(f"{task['id']} {compact(task['title'], 40)}（{STATUS_ZH[task['status']]}）" for task in tasks[:limit])
+        return shown + (f" 等 {len(tasks)} 项" if len(tasks) > limit else "")
 
     def pending_asks(self, task_id=None):
         return [card for card in self.asks() if card["state"] == "pending" and (task_id is None or card.get("task") == task_id)]
@@ -348,8 +372,12 @@ class Room:
         if status == "done" and guard and (root or task.get("gate")):
             # The room goal and gated workflow steps are accepted only by the user.
             status = "in_review"
+            body, pending = note or "、".join(artifacts), self.open_descendants(identifier)
+            if pending:
+                reminder = f"提醒：仍有未结束的子任务：{self.list_tasks(pending)}。它们不影响这次确认，确认前可以先看一下。"
+                body = (compact(body, 2390 - len(reminder)) + "\n\n" if body else "") + reminder
             self.create_card(by, "confirm", identifier, "确认房间目标已完成" if root else f"验收 {identifier}：{task['title']}",
-                             body=note or "、".join(artifacts), then="wake", source="room", gate=identifier)
+                             body=body[:2400], then="wake", source="room", gate=identifier)
         previous = task["status"]
         task["status"] = status
         if blocked_by:
@@ -436,10 +464,10 @@ class Room:
             if accept and EVIDENCE_NOTE.search(accept) and not note:
                 raise RoomError("guard_done", f"The acceptance criteria of {identifier} ask for verification evidence.",
                                 "Describe the test, screenshot or check in --note.")
+            # Only blockers (--blocked-by, or a subtask created with --blocks) hold up completion; open subtasks do not.
             open_blockers = [item for item in task.get("blockedBy", []) if (self.task(item) or {}).get("status") not in FINISHED]
-            open_children = [child["id"] for child in self.children(identifier) if child["status"] not in FINISHED]
-            if open_blockers or open_children:
-                raise RoomError("guard_done", f"{identifier} still waits on " + ", ".join(open_blockers + open_children) + ".",
+            if open_blockers:
+                raise RoomError("guard_done", f"{identifier} still waits on " + ", ".join(open_blockers) + ".",
                                 "Finish or cancel those tasks first.")
 
     # Decision cards ----------------------------------------------------------------------------------
@@ -484,13 +512,32 @@ class Room:
                 "notify": notify, "pair": pair, "state": "pending", "response": None, "createdAt": self.t, "resolvedAt": None}
         self.save_ask(card)
         task = self.task(task_id)
-        if task and task["status"] in ("todo", "in_progress", "blocked") and source in ("agent", "monitor"):
+        # Only a member's own card puts its task in review. Monitor's guess from prose leaves the member working.
+        if task and task["status"] in ("todo", "in_progress", "blocked") and source == "agent":
             task["status"] = "in_review"
             self.save_task(task)
             self.thread(task_id, by, "status", f"进入待审：等待决策卡 {identifier}", status="in_review")
         if task_id:
             self.thread(task_id, by, "ask", f"决策卡 {identifier}：{card['title']}", ask=identifier)
         self.log(by, "ask", f"{identifier} {card['title']}", ask=identifier, task=task_id)
+        return card
+
+    def dismiss(self, card):
+        """The user ignores a card Monitor raised from prose. A task that such a card had put in review goes back to
+        work and its member is woken; otherwise the member only gets a note."""
+        transition(card, "dismiss", "user", {})
+        card["resolvedAt"] = self.t
+        self.save_ask(card)
+        task = self.task(card.get("task"))
+        before = task and task["status"]
+        if task:
+            self.thread(task["id"], "user", "decision", f"决策卡 {card['id']}：已忽略", ask=card["id"])
+        self.log("user", "decision", f"{card['id']} 已忽略", ask=card["id"], task=card.get("task"))
+        self.settle_review(task)
+        resumed = before == "in_review" and task["status"] == "in_progress"
+        self.emit(card["createdBy"], "decision" if resumed else "reminder",
+                  f"用户忽略了 Monitor 补建的决策卡 {card['id']}" + (f"，请继续推进 {task['id']}。" if resumed else "，不需要处理。"),
+                  "user", task=card.get("task"), ask=card["id"], wake=resumed)
         return card
 
     def settle_review(self, task):
@@ -666,6 +713,11 @@ def transition(card, action, actor, payload):
             raise RoomError("not_allowed", "Only the room expires cards.", "Leave expiry to Happiest.")
         card["state"], card["response"] = "expired", {"reason": compact(payload.get("reason"), 200)}
         return card
+    if action == "dismiss":
+        if actor != "user" or card.get("source") != "monitor":
+            raise RoomError("not_allowed", "Only cards Monitor raised can be ignored.", "Answer or reject the card.")
+        card["state"], card["response"] = "withdrawn", {"reason": "用户已忽略", "dismissed": True}
+        return card
     if action == "withdraw":
         if actor != card.get("createdBy") or actor in ("user", "watchdog", "room", "monitor"):
             raise RoomError("not_allowed", "Only the agent that raised a card can withdraw it.", "Ask its creator.")
@@ -823,7 +875,8 @@ def register(actions, json_flag):
     new.add_argument("--to", required=True, help="Member ID, or your own ID")
     new.add_argument("--accept", required=True, help="Acceptance criteria")
     new.add_argument("--body", default="")
-    new.add_argument("--parent")
+    new.add_argument("--parent", help="T-n, or none for a standalone task; default T-1, the room goal. "
+                                      "A parent says why the task exists and never holds up its completion")
     new.add_argument("--blocks", help="Make this task wait on the new one")
     take = steps.add_parser("take", help="Check out a task before working on it")
     take.add_argument("task")
@@ -832,7 +885,8 @@ def register(actions, json_flag):
     say.add_argument("--text", required=True)
     status = steps.add_parser("set", help="Change a task's status")
     status.add_argument("task")
-    status.add_argument("--status", required=True, choices=("in_progress", "in_review", "blocked", "done", "cancelled"))
+    status.add_argument("--status", choices=("in_progress", "in_review", "blocked", "done", "cancelled"))
+    status.add_argument("--parent", help="Move the task under T-n, or none to make it standalone (its creator or assignee)")
     status.add_argument("--note", default="")
     status.add_argument("--artifact", action="append", default=[])
     status.add_argument("--blocked-by", action="append", default=[])
@@ -967,9 +1021,10 @@ def dispatch(room, sender, args, command):
         if to != sender and not permits(room.members, room.routes, sender, to):
             raise RoomError("invalid_recipient", f"You cannot assign tasks to {to}.",
                             "Assign only along your routes (run team). Report upward by finishing or blocking your task.")
-        parent = args.parent or "T-1"
-        if not room.task(parent) or room.task(parent)["status"] == "cancelled":
-            raise RoomError("invalid_task", f"Parent {parent} is unavailable.", "Name an existing task.")
+        # Without --parent a task goes under the room goal; --parent none makes it standalone.
+        parent = "T-1" if args.parent is None else None if args.parent.strip().lower() == "none" else args.parent
+        if parent and (not room.task(parent) or room.task(parent)["status"] == "cancelled"):
+            raise RoomError("invalid_task", f"Parent {parent} is unavailable.", "Name an existing task, or none for a standalone task.")
         blocks = room.task(args.blocks) if args.blocks else None
         if args.blocks and (not blocks or blocks["status"] in FINISHED or sender not in (blocks.get("assignee"), blocks.get("createdBy"))):
             raise RoomError("invalid_task", f"You cannot make {args.blocks} wait.", "Use --blocks only with your own open tasks.")
@@ -1027,19 +1082,70 @@ def dispatch(room, sender, args, command):
             room.emit(assignee, "comment", f"{room.name(sender)} 在 {task['id']} 留言：{text}", sender, task=task["id"])
         return {"id": task["id"], "status": "commented", "next": "Continue your work."}, [task["id"] + " · commented"]
     if step == "set":
-        if task.get("assignee") != sender and not (args.status == "cancelled" and task.get("createdBy") == sender):
-            raise RoomError("not_assignee", f"{task['id']} is not your task.", "Change only tasks assigned to you.")
-        if args.status == "cancelled" and task["id"] == "T-1":
-            raise RoomError("not_allowed", "Only the user closes the room goal.", "Raise a decision card instead.")
-        try:
-            room.set_status(task, args.status, sender, note=args.note, artifacts=args.artifact, blocked_by=args.blocked_by,
-                            review_by=args.review_by)
-        except ValueError as error:
-            raise RoomError("invalid_task", str(error), "Shorten the note to 2400 characters.")
+        if args.status is None and args.parent is None:
+            raise RoomError("usage", "Pass --status, --parent or both.", "task set T-n --status STATUS, or task set T-n --parent T-n|none.")
+        before = task.get("parent")
+        after = parent_target(room, sender, task, args.parent) if args.parent is not None else before
+        if args.status is not None:
+            if task.get("assignee") != sender and not (args.status == "cancelled" and task.get("createdBy") == sender):
+                raise RoomError("not_assignee", f"{task['id']} is not your task.", "Change only tasks assigned to you.")
+            if args.status == "cancelled" and task["id"] == "T-1":
+                raise RoomError("not_allowed", "Only the user closes the room goal.", "Raise a decision card instead.")
+        # The move is saved together with the status change, so a refused status leaves the parent as it was.
+        task["parent"] = after
+        if args.status is not None:
+            try:
+                room.set_status(task, args.status, sender, note=args.note, artifacts=args.artifact, blocked_by=args.blocked_by,
+                                review_by=args.review_by)
+            except ValueError as error:
+                raise RoomError("invalid_task", str(error), "Shorten the note to 2400 characters.")
+        elif after != before:
+            room.save_task(task)
+        lines = []
+        if after != before:
+            text = f"父任务 {before or '无'} → {after or '无（独立任务）'}"
+            room.thread(task["id"], sender, "system", text)
+            room.log(sender, "parent", f"{task['id']} {text}", task=task["id"])
+            lines.append(f"{task['id']} · parent {after or 'none'}")
         status = task["status"]
-        hint = "The user accepts this in Happiest." if status == "in_review" and args.status == "done" else "Continue with your next task."
-        return {"id": task["id"], "status": status, "next": hint}, [task["id"] + " · " + status]
+        result = {"id": task["id"], "status": status, "parent": after,
+                  "next": "The user accepts this in Happiest." if status == "in_review" and args.status == "done" else "Continue with your next task."}
+        if args.status == "done":
+            pending = room.open_descendants(task["id"])
+            if pending:
+                result["openChildren"] = [item["id"] for item in pending]
+                result["next"] += (f" Subtasks still open: {', '.join(result['openChildren'])}. They do not block this task; "
+                                   "tell their assignees if they are no longer needed, or move unrelated ones with task set T-n --parent none.")
+                lines.append(f"仍有未结束的子任务：{room.list_tasks(pending)}")
+        if args.status is not None:
+            lines.insert(0, task["id"] + " · " + status)
+        return result, lines
     raise RoomError("usage", "Unknown task command.", "Run task --help.")
+
+
+def parent_target(room, sender, task, value):
+    """Where task set --parent may move a task: its creator or assignee moves it under the goal, under its own task or
+    a task of a member it can assign to along its routes, or makes it standalone with none. Never into its own subtree."""
+    if task["id"] == "T-1":
+        raise RoomError("not_allowed", "The room goal has no parent.", "Move other tasks instead.")
+    if sender not in (task.get("assignee"), task.get("createdBy")):
+        raise RoomError("not_allowed", f"You cannot move {task['id']}.", "Only its creator or assignee changes its parent.")
+    if value.strip().lower() == "none":
+        return None
+    parent = room.task(value)
+    if not parent or parent["status"] == "cancelled":
+        raise RoomError("invalid_parent", f"Parent {value} is unavailable.", "Name an existing task that is not cancelled, or none.")
+    seen, above = set(), parent
+    while above and above["id"] not in seen:
+        if above["id"] == task["id"]:
+            raise RoomError("invalid_parent", f"{parent['id']} is {task['id']} or one of its subtasks.", "Pick a task outside its subtree, or none.")
+        seen.add(above["id"])
+        above = room.task(above.get("parent"))
+    owner = parent.get("assignee")
+    if parent["id"] != "T-1" and sender not in (owner, parent.get("createdBy")) and not (owner and permits(room.members, room.routes, sender, owner)):
+        raise RoomError("not_allowed", f"You cannot put tasks under {parent['id']}.",
+                        "Use T-1, one of your own tasks, a task of a member you assign to, or none.")
+    return parent["id"]
 
 
 def public_task(task):
@@ -1075,10 +1181,54 @@ def checked_list(value, limit, size, field):
     return [checked_text(item, size, field) for item in value if isinstance(item, str) and item.strip()]
 
 
+def deliveries(items):
+    """Strings are legacy, unordered pending items. Keep them intact for existing rooms."""
+    if not isinstance(items, list) or len(items) > 12:
+        raise ValueError("Invalid deliverables.")
+    result = []
+    for index, item in enumerate(items):
+        if isinstance(item, str):
+            result.append(checked_text(item, 300, "deliverable"))
+            continue
+        if not isinstance(item, dict):
+            raise ValueError("Invalid deliverable.")
+        order, status = item.get("order", index), item.get("status", "pending")
+        if type(order) is not int or not 0 <= order < 10000 or status not in ("pending", "in_progress", "done", "cancelled"):
+            raise ValueError("Invalid deliverable status or order.")
+        row = {"title": checked_text(item.get("title"), 300, "deliverable"), "order": order, "status": status}
+        due = item.get("due")
+        if due:
+            if not isinstance(due, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", due):
+                raise ValueError("Invalid delivery date.")
+            row["due"] = datetime.date.fromisoformat(due).isoformat()
+        result.append(row)
+    return result
+
+
+def archived_rounds(root):
+    # Never use a supplied id as a path. Only read metadata for the retained rounds.
+    folder = Path(root) / "room-archive"
+    if not folder.is_dir():
+        return
+    for directory in sorted(folder.iterdir(), reverse=True)[:5]:
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        meta = read_json(directory / "room.json", {})
+        if isinstance(meta, dict) and meta.get("state") == "closed" and meta.get("id"):
+            yield directory, meta
+
+
+def task_counts(tasks):
+    blocked = [item for item in tasks if item["status"] == "blocked"]
+    return {"taskCount": len(tasks), "doneCount": sum(item["status"] == "done" for item in tasks),
+            "blockedCount": len(blocked), "blocker": compact(blocked[0].get("note") or blocked[0]["title"], 160) if blocked else None}
+
+
 def archive(room):
     if room.dir.is_dir():
         target = room.root / "room-archive" / f"{room.meta.get('closedAt') or room.t}-{uuid.uuid4().hex[:6]}"
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        atomic_json(room.dir / "room.json", {**room.meta, **task_counts(room.tasks())})
         os.replace(room.dir, target)
         archives = sorted((room.root / "room-archive").iterdir())
         for old in archives[:-5]:
@@ -1110,7 +1260,7 @@ def open_room(root, members, routes, payload):
     if template is not None and not (isinstance(template, str) and re.fullmatch(r"[a-z0-9-]{1,32}", template)):
         raise ValueError("Invalid template.")
     room.meta = {"version": 1, "id": str(uuid.uuid4()), "state": "open", "goal": goal,
-                 "deliverables": checked_list(payload.get("deliverables", []), 12, 300, "deliverable"),
+                 "deliverables": deliveries(payload.get("deliverables", [])),
                  "charter": checked_list(payload.get("charter", DEFAULT_CHARTER), 16, 200, "charter item"),
                  "budget": checked_budget(payload.get("budget", DEFAULT_BUDGET)),
                  "usage": {"wakes": 0, "openSeconds": 0, "since": room.t, "warned": False},
@@ -1189,6 +1339,14 @@ def app(root, members, routes, action, payload):
     room = Room(root, members, routes)
     if not room.exists:
         raise ValueError("This group has no room.")
+    if action == "room_view" and payload.get("roomId") and payload["roomId"] != room.meta["id"]:
+        for directory, meta in archived_rounds(root):
+            if meta["id"] == payload["roomId"]:
+                archived = Room(root, members, routes, directory=directory)
+                if payload.get("snapshot") is True:
+                    return {"archiveRoom": summary(root, members, routes, archived)}
+                return view(archived, payload)
+        raise ValueError("This Room round is no longer available.")
     try:
         result = app_action(room, action, payload)
     finally:
@@ -1201,6 +1359,8 @@ def app(root, members, routes, action, payload):
 
 
 def app_action(room, action, payload):
+    if (action in ("room_user", "room_answer") or "roomId" in payload) and payload.get("roomId") != room.meta["id"]:
+        raise ValueError("The Room has changed. Reopen its tasks.")
     if action == "room_state":
         state = payload.get("state")
         if room.state == "closed":
@@ -1233,7 +1393,9 @@ def app_action(room, action, payload):
         if "goal" in payload:
             room.meta["goal"] = checked_text(payload["goal"], 1200, "goal")
         if "deliverables" in payload:
-            room.meta["deliverables"] = checked_list(payload["deliverables"], 12, 300, "deliverable")
+            if "expectedDeliverables" in payload and payload["expectedDeliverables"] != room.meta.get("deliverables", []):
+                raise ValueError("Deliverables changed. Reopen the editor and review the current list.")
+            room.meta["deliverables"] = deliveries(payload["deliverables"])
         if "charter" in payload:
             room.meta["charter"] = checked_list(payload["charter"], 16, 200, "charter item")
         if "budget" in payload:
@@ -1301,7 +1463,10 @@ def app_action(room, action, payload):
         card = room.ask(payload.get("ask"))
         if not card:
             raise ValueError("Unknown decision card.")
-        room.resolve(card, payload.get("action"), "user", payload)
+        if payload.get("action") == "dismiss":
+            room.dismiss(card)
+        else:
+            room.resolve(card, payload.get("action"), "user", payload)
         return None
     if action == "room_view":
         return view(room, payload)
@@ -1352,7 +1517,7 @@ def note_page(path, before=None, count=20):
 
 
 def view(room, payload):
-    if any(key in payload for key in ("roomId", "task", "artifact", "taskIndex", "notes")) and payload.get("roomId") != room.meta["id"]:
+    if any(key in payload for key in ("roomId", "task", "artifact", "taskIndex", "notes", "ask")) and payload.get("roomId") != room.meta["id"]:
         raise ValueError("The Room has changed. Reopen its tasks.")
     if "artifact" in payload:
         path = payload["artifact"]
@@ -1509,8 +1674,34 @@ def observe(root, members, routes, observed, board=None):
         room.commit()
 
 
+def actionable(room, member):
+    """Whether a member has work it can move on its own: an open task that is not only waiting on unfinished blockers,
+    an open review task or the user's answer to a card."""
+    for task in my_tasks(room, member):
+        if task["status"] in ("todo", "in_progress"):
+            return True
+        unfinished = lambda identifier: identifier and (room.task(identifier) or {}).get("status") not in FINISHED
+        waiting = room.pending_asks(task["id"]) or (task["status"] == "blocked" and any(map(unfinished, task.get("blockedBy", [])))) \
+            or (task["status"] == "in_review" and unfinished(task.get("reviewBy")))
+        if not waiting:
+            return True
+    return False
+
+
 def liveness(room, observed):
-    """After a submitted wake ends with no task change, comment, note, card or message, continue at most twice."""
+    """After a submitted wake ends with no task change, comment, note, card or message, continue at most twice.
+    A turn ends on a Stop (the completion token changed) followed by a short idle, or on a longer steady idle; idle
+    samples between tool calls or while thinking do not end it. The nudge waits one more look and checks for progress
+    again before it is sent, and members that are finished or only waiting are left alone. A queued nudge is dropped
+    once the member makes progress after it."""
+    for member in room.members:
+        queue = room.queues.get(member) or {}
+        events = queue.get("events") or []
+        if not queue.get("staged") and any(event["kind"] == "continue" for event in events):
+            kept = [event for event in events if event["kind"] != "continue" or not room.progressed(member, event.get("since", event["t"]))]
+            if len(kept) != len(events):
+                queue["events"] = kept
+                room.dirty.add("queues")
     for member, (state, token) in ((key, (value + [None])[:2]) for key, value in observed.items() if key in room.members):
         queue = room.queues.get(member) or {}
         flag = queue.get("flag")
@@ -1522,34 +1713,82 @@ def liveness(room, observed):
         awaiting = queue.get("awaiting")
         if not awaiting:
             continue
+        room.dirty.add("queues")
         if state in ("running", "waiting"):
-            if not awaiting.get("sawRunning"):
-                awaiting["sawRunning"] = True
-                room.dirty.add("queues")
+            awaiting.update(sawRunning=True, idleSince=None, idleSamples=0, check=None)
             continue
         if state not in ("idle", "background"):
             continue
-        ended = ((token and awaiting.get("token") and token != awaiting["token"]) or awaiting.get("sawRunning")
-                 or room.t - awaiting.get("at", room.t) > 600)
+        if not awaiting.get("idleSince"):
+            awaiting.update(idleSince=room.t, idleSamples=0)
+        awaiting["idleSamples"] = awaiting.get("idleSamples", 0) + 1
+        idle_for = room.t - awaiting["idleSince"]
+        stopped = bool(token and awaiting.get("token") and token != awaiting["token"])
+        ended = (stopped and awaiting["idleSamples"] >= 2 and idle_for >= SETTLE_AFTER_STOP) or (
+            awaiting.get("sawRunning") and awaiting["idleSamples"] >= IDLE_SAMPLES and idle_for >= SETTLE_IDLE) or (
+            room.t - awaiting.get("at", room.t) > 600)
         if not ended:
             continue
-        queue["awaiting"] = None
-        room.dirty.add("queues")
-        if room.progressed(member, awaiting["at"]) or room.waiting(member):
+        if room.progressed(member, awaiting["at"]) or room.waiting(member) or not actionable(room, member):
+            queue["awaiting"] = None
             continue
+        # Look once more a little later: updates can land just after the turn ends.
+        if not awaiting.get("check"):
+            awaiting["check"] = room.t
+            continue
+        if room.t - awaiting["check"] < RECHECK_SECONDS:
+            continue
+        queue["awaiting"] = None
         continues = awaiting.get("continues", 0)
         if continues < LIVENESS_LIMIT:
             room.emit(member, "continue", "上一轮没有更新任务、发言或登记产出。请更新任务状态（task set）或用 task say 说明下一步。",
                       "room", task=room.current_task(member))
-            room.queues[member]["events"][-1]["continues"] = continues + 1
+            room.queues[member]["events"][-1].update(continues=continues + 1, since=awaiting["at"])
             room.log("room", "continue", f"{room.name(member)} 没有进展，自动续跑第 {continues + 1} 次", member=member)
         else:
-            queue.update(flag="stalled", flagAt=room.t)
+            # Progress made after the quiet round's wake clears the flag.
+            queue.update(flag="stalled", flagAt=awaiting["at"])
             room.log("room", "stalled", f"{room.name(member)} 连续 {LIVENESS_LIMIT + 1} 轮没有进展，交给用户处理", member=member)
 
 
+# A question Monitor picked from a reply is only worth a card when it says something. These patterns catch lead-ins
+# cut off before the question, and CLI prompts or option menus that only the terminal can answer.
+LEAD_IN = re.compile(r"(?:请|麻烦|需要|想|我想|我需要)?(?:你|您)?(?:先|帮我)?(?:确认|选择|回答|决定|看看|说明|告诉我|澄清|问)(?:一下)?"
+                     r"(?:你|您)?的?(?:意图|需求|选择|想法|意见|偏好|方向|以下|下面|几件事|几个问题|一个问题|问题)?|问题|"
+                     r"(?:please\s+)?(?:confirm|choose|select|clarify|answer|decide|let me know)(?:\s+(?:your|the|one|an?|which|this|these|"
+                     r"following|intent|choice|option|preference|below|questions?))*|questions?", re.I)
+TERMINAL_PROMPT = re.compile(r"\((?:y/n|yes/no)\)|\[(?:y/n|yes/no)\]|press enter|esc to (?:cancel|interrupt|exit)|^[❯>›]\s*\d+[.)]|"
+                             r"^\d+[.)]\s*(?:yes|no|是|否)\b|do you want to (?:proceed|continue|make this edit|create|run|allow)|"
+                             r"allow (?:once|always|this)|don'?t ask again", re.I)
+
+
+LIST_ITEM = re.compile(r"^(?:[-*•·+]|\d{1,2}[.)、]|[a-zA-Z][.)])\s*")
+PAIRS = (('"', '"'), ("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("(", ")"), ("（", "）"), ("`", "`"))
+
+
+def substantive_question(text):
+    """False for a line that is not a question with content: empty or very short, a lead-in ending in a colon, a
+    statement or list item without a question mark, a line cut off mid-sentence, or a terminal prompt or menu."""
+    raw = (text or "").strip()
+    if not raw or TERMINAL_PROMPT.search(raw) or raw.endswith(("…", "...")) or any(
+            (raw.count(left) % 2 if left == right else raw.count(left) - raw.count(right)) for left, right in PAIRS):
+        return False
+    text = LIST_ITEM.sub("", raw, count=1).strip().strip("*`\"'“”‘’「」『』 ")
+    # A question ends in a question mark, or in 吗 or 呢 when the punctuation was left out.
+    if not text or text.endswith((":", "：")) or not text.rstrip("。.!！ ").endswith(("?", "？", "吗", "呢")):
+        return False
+    bare = re.sub(r"[\s?？!！。.,，、:：;；…~～*`\"'“”‘’「」『』()（）]+", "", text)
+    if LEAD_IN.fullmatch(bare) or LEAD_IN.fullmatch(text.rstrip("?？!！。. ")):
+        return False
+    # Weigh CJK characters one each and other words one each: "选哪个？" (3) is too thin, "要不要换数据集？" is not.
+    cjk = sum(1 for char in bare if unicodedata.east_asian_width(char) in ("W", "F"))
+    words = len(re.findall(r"[^\W_]+", re.sub(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]", " ", text)))
+    return cjk + words >= 4
+
+
 def monitor_fallback(room, board):
-    """A member asked the user in prose: turn it into a card and remind the member to use ask next time."""
+    """A member asked the user in prose: turn it into a card and remind the member to use ask next time. The card does
+    not change the task or make the member wait. A question without content gets no card, only a note to the member."""
     cards = room.meta.setdefault("monitorCards", {})
     for row in board.get("members", []) if isinstance(board, dict) else []:
         member, question, since = row.get("id"), row.get("question"), row.get("decisionSince") or 0
@@ -1558,17 +1797,27 @@ def monitor_fallback(room, board):
         key = f"{member}:{since}"
         if key in cards:
             continue
-        if any(card["createdBy"] == member and card["createdAt"] >= since - 5 for card in room.asks()):
+        # A reply that already raised a card with ask needs no guess. The turn began at the member's last wake, or at
+        # most half an hour before it stopped; cards Monitor raised earlier do not count.
+        start = min(max((room.queues.get(member) or {}).get("lastWakeAt") or 0, since - 1800), since - 5)
+        if any(card["createdBy"] == member and (card["createdAt"] >= since - 5 or (
+                card.get("source") == "agent" and card["createdAt"] >= start)) for card in room.asks()):
             cards[key] = None
             room.dirty.add("meta")
             continue
         task = room.current_task(member) or next((task["id"] for task in my_tasks(room, member)), None) or "T-1"
+        if not substantive_question(question):
+            cards[key] = None
+            room.dirty.add("meta")
+            room.emit(member, "reminder", f"Monitor 在你的回复里看到一句没有具体内容的提问「{compact(question, 60)}」，没有建决策卡。"
+                      "需要用户决定时，请用 ask 写清问题和选项；否则继续推进任务。", "monitor", task=task, wake=False)
+            continue
         card = room.create_card(member, "questions", task, f"{room.name(member)} 的提问", questions=[compact(question, 400)],
                                 then="wake", source="monitor")
         cards[key] = card["id"]
         room.dirty.add("meta")
-        room.emit(member, "reminder", f"你在正文里向用户提问，Monitor 已补为决策卡 {card['id']}。以后请用 ask 提问。",
-                  "monitor", task=task, ask=card["id"], wake=False)
+        room.emit(member, "reminder", f"你在正文里向用户提问，Monitor 已补为决策卡 {card['id']}。任务状态不变，"
+                  "先继续不依赖这个回答的部分，用户回答后会唤醒你。以后请用 ask 提问。", "monitor", task=task, ask=card["id"], wake=False)
 
 
 def fingerprint(room):
@@ -1804,12 +2053,13 @@ def membership(root, members, routes):
 
 
 # Summary and context -----------------------------------------------------------------------------------
-def summary(root, members, routes):
-    room = Room(root, members, routes)
+def summary(root, members, routes, archived=None):
+    room = archived or Room(root, members, routes)
     if not room.exists:
         return None
-    expire_wake_leases(room)
-    room.commit()
+    if not archived:
+        expire_wake_leases(room)
+        room.commit()
     tasks = room.tasks()
     cards = room.asks()
     pending = [public_card(card) for card in cards if card["state"] == "pending"]
@@ -1837,11 +2087,14 @@ def summary(root, members, routes):
     result = {key: room.meta.get(key) for key in ("id", "state", "goal", "deliverables", "charter", "budget", "lead", "pingPong",
                                                   "template", "pauseReason", "openedAt", "closedAt")}
     notes = read_lines(room.dir / "notes.jsonl", 31)
-    result.update(version=1, usage=usage, warn=warn, tasks=[public_task(task) for task in tasks], taskCount=len(tasks),
+    result.update(version=1, usage=usage, warn=warn, tasks=[public_task(task) for task in tasks], **task_counts(tasks),
                   asks=pending + resolved, activity=read_lines(room.dir / "activity.jsonl", 80),
                   notes=notes[-30:], members=people,
                   pairs=[{"key": key, **value} for key, value in room.pairs.items() if value.get("count") or value.get("paused")],
                   watchdog={key: watchdog.get(key) for key in ("status", "at", "actions", "error")}, needs=needs)
+    if not archived:
+        keys = ("id", "state", "goal", "lead", "openedAt", "closedAt", "taskCount", "doneCount", "blockedCount", "blocker")
+        result["history"] = [{k: meta[k] for k in keys if k in meta} for _, meta in archived_rounds(root)]
     result = bounded(result)
     if len(notes) > len(result["notes"]):
         _, result["notesBefore"] = note_page(room.dir / "notes.jsonl", count=len(result["notes"]))
@@ -1898,9 +2151,13 @@ def context_lines(folder, session, command):
         "Goal: " + compact(meta.get("goal"), 300),
         "Work is task-centered and needs no per-message approval. Happiest wakes you with a [Tied Room · 唤醒] packet when "
         "something concerns you. Start with: " + command + " room",
-        "Tasks: " + command + " task new --title T --to MEMBER --accept CRITERIA [--parent T-1] [--blocks T-n] (only along your routes); "
+        "Tasks: " + command + " task new --title T --to MEMBER --accept CRITERIA [--parent T-n|none] [--blocks T-n] (only along your routes); "
         "task take T-n (never retry a conflict); task say T-n --text …; task show T-n; "
         "task set T-n --status in_progress|in_review|blocked|done [--note EVIDENCE] [--artifact /abs/path] [--blocked-by T-n] [--review-by T-n].",
+        "Parents: by default a new task goes under the room goal T-1; pass --parent T-n to file it under the task it serves, or "
+        "--parent none for work unrelated to the goal (for example a fix to the tools). A parent only says why a task exists and never "
+        "holds up its completion; when a task must wait, use --blocks T-n on task new or --blocked-by T-n on task set. "
+        "task set T-n --parent T-n|none moves a task you created or own (no cycles; under T-1, your own task, or a task of a member you assign to).",
         "Register each output with a separate --artifact on completion so the user can view it in Room. Use an existing absolute file path on this group's machine or an HTTPS URL. For the whiteboard use note --text ... --artifact /abs/path.",
         "Discussion: " + command + " send --to MEMBER --text … (free, along routes, limited back-and-forth). Whiteboard: note --text … (wakes nobody).",
         "Decisions for the user only through cards: " + command + " ask --task T-n --kind confirm|choose|questions|checklist|verdicts|compare "

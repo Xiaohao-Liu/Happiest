@@ -21,8 +21,13 @@ export type RoomActivity = { t: number; by: string; kind: string; text: string; 
 export type RoomMember = { queued: number; waking: boolean; staged: boolean; awaiting: boolean; flag: "stalled" | "uncertain" | "filled" | "attached" | "quota" | "readonly" | "busy" | null; task: string | null; lastWakeAt: number | null };
 export type RoomNeed = { kind: "stalled" | "uncertain" | "member"; member: string } | { kind: "budget" } | { kind: "quiet"; at: number };
 export type RoomBudget = { wakes: number | null; hours: number | null; warn: number; quotaFloor: number };
+export type RoomDelivery = string | { title: string; status: "pending" | "in_progress" | "done" | "cancelled"; order: number; due?: string };
+export type RoomHistory = {
+  id: string; state: "closed"; goal: string; lead: string | null; openedAt: number; closedAt: number;
+  taskCount?: number; doneCount?: number; blockedCount?: number; blocker?: string;
+};
 export type RoomSummary = {
-  version: 1; id: string; state: "open" | "paused" | "closed"; goal: string; deliverables: string[]; charter: string[]; budget: RoomBudget;
+  version: 1; id: string; state: "open" | "paused" | "closed"; goal: string; deliverables: RoomDelivery[]; charter: string[]; budget: RoomBudget;
   lead: string | null; pingPong: number; template: string | null; pauseReason: string | null; openedAt: number; closedAt: number | null;
   usage: { wakes: number; openSeconds: number; ratio: number }; warn: boolean; tasks: RoomTask[]; asks: RoomCard[];
   activity: RoomActivity[]; notes: { t: number; by: string; text: string; artifact: string | null }[];
@@ -30,7 +35,7 @@ export type RoomSummary = {
   watchdog: { status?: string; at?: number; actions?: { task?: string; verdict: string; comment?: string }[]; error?: string }; needs: RoomNeed[];
   /** Pending cards held back to keep the summary small; they appear as earlier ones are settled. */
   hiddenAsks?: number;
-  taskCount?: number;
+  taskCount?: number; doneCount?: number; blockedCount?: number; blocker?: string; history?: RoomHistory[];
   notesBefore?: number;
 };
 /** A Tied group as the Room panel sees it: members with their sessions, and routes keyed by session key. */
@@ -39,7 +44,7 @@ export type RoomGroup = {
   members: { role: string; session: { id: string; key: string; title: string; agent: Agent; activity?: string; exited?: boolean } }[];
 };
 export type RoomOperation = "room_open" | "room_state" | "room_settings" | "room_user" | "room_answer" | "room_view" | "room_import"
-  | "room_queue" | "room_wake_begin" | "room_wake_finish" | "room_wake_release";
+  | "room_queue" | "room_wake_begin" | "room_wake_finish" | "room_wake_release" | "coord_retry" | "coord_archive_view";
 export type RoomCall = <T = { room?: RoomSummary | null }>(group: string, operation: RoomOperation, payload: object) => Promise<T>;
 export type WakeOutcome = "submitted" | "filled" | "attached" | "readonly" | "busy";
 

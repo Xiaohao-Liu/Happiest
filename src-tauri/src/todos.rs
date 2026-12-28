@@ -12,6 +12,7 @@ use crate::{lan::LanState, AppState, SshError};
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub(crate) enum Action {
     Install,
+    Draft { writer_key: String, request: Value },
     Check { id: String, checked: bool },
     RequestUpdate { session_id: String, today: Option<String>, instruction: Option<String> },
 }
@@ -60,6 +61,15 @@ pub(crate) async fn todos_action(
 ) -> Result<Value, SshError> {
     if paired {
         return crate::lan::todos_action(&lan, action).await;
+    }
+    if let Action::Draft { writer_key, .. } = &action {
+        #[cfg(desktop)]
+        crate::lan::check_draft_writer(&lan, writer_key, &machine_id)?;
+        #[cfg(not(desktop))]
+        {
+            let _ = writer_key;
+            return Err("请先连接已配对的 Mac。".into());
+        }
     }
     state.machine(&machine_id)?.todos_action(action).await
 }

@@ -6,7 +6,7 @@ import { validRoom } from "./tied-room";
 export type TiedMessage = {
   id: string; sender: string; target: string; text: string; createdAt: number;
   receipt?: string; delivery?: string;
-  bridge?: { relayKey?: string; sourceGroup: string; targetGroup: string; targetKey: string; chain: string[]; blocked?: boolean; macOffline?: boolean };
+  bridge?: { targetName?: string; relayKey?: string; sourceGroup: string; targetGroup: string; targetKey: string; chain: string[]; blocked?: boolean; macOffline?: boolean };
 };
 export type TiedBriefingState = "loaded" | "unloaded" | "codexTrust";
 export type TiedHostStatus = "ok" | "hostkey" | "changed" | "auth" | "unreachable";
@@ -23,12 +23,12 @@ export type TiedMemberRequest = { id: string; sender: string; createdAt: number;
   | { kind: "spawn"; role: string; agent: "claude" | "codex" | "agy"; worktree: "new" | "current"; name: string | null;
       claimUntil?: number; prepared?: import("./worktrees").WorktreeRecord; createdMember?: string; memberMissing?: boolean; receipt?: string; delivery?: string }
   | { kind: "retire"; member: string });
-export type TiedInbox = { coordination?: import("./coordination").Coordination; memberRequests?: TiedMemberRequest[]; spawnPolicy?: string[]; spawned?: Record<string, string>; path: string; messages: TiedMessage[]; discoveryEnabled?: boolean; briefings?: Record<string, TiedBriefingState>; monitor?: MonitorConfig; board?: TiedBoard; projectMemory?: ProjectMemoryState; hosts?: TiedHost[]; room?: import("./tied-room").RoomSummary };
+export type TiedInbox = { syncedAt?: number; readFailed?: boolean; coordination?: import("./coordination").Coordination; memberRequests?: TiedMemberRequest[]; spawnPolicy?: string[]; spawned?: Record<string, string>; path: string; messages: TiedMessage[]; discoveryEnabled?: boolean; briefings?: Record<string, TiedBriefingState>; monitor?: MonitorConfig; board?: TiedBoard; projectMemory?: ProjectMemoryState; hosts?: TiedHost[]; room?: import("./tied-room").RoomSummary };
 export type TiedRegistration = { members: Record<string, string>; routes: { from: string; to: string }[] | null; monitor?: MonitorConfig };
-type TiedPage = TiedInbox & { initialized?: boolean; version?: number; cursor?: string };
+type TiedPage = TiedInbox & { roomReadFailed?: boolean; initialized?: boolean; version?: number; cursor?: string };
 export type MemoryOperation = "memory_refresh" | "memory_save" | "memory_undo";
 export type TiedBridgeOperation = `bridge_${"sync" | "relay" | "ack" | "release" | "reject" | "finish" | "receive" | "progress"}`;
-type TiedOperation = "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "request_claim" | "request_worktree" | "request_stage" | "request_release" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation | import("./tied-room").RoomOperation;
+type TiedOperation = "coord_dissolve" | "coord_capture" | "coord_execute" | "coord_result" | "council_ui" | "council_ack" | "council_import" | "coordinate" | "setup" | "ensure" | "read" | "disable" | "ack" | "reject" | "release" | "finish" | "request_reject" | "request_finish" | "request_claim" | "request_worktree" | "request_stage" | "request_release" | "spawn_policy" | MemoryOperation | HostOperation | TiedBridgeOperation | import("./tied-room").RoomOperation;
 export type TiedObservation = ["running" | "waiting" | "idle" | "background" | "offline", string?];
 
 export function tiedExchange<T = Record<string, unknown>>(machine: Profile, machineId: string, group: string,
@@ -55,7 +55,8 @@ export async function readTiedInbox(machine: Profile | undefined, machineId: str
     page = await exchange("ensure", registration);
   }
   if (!resultPage(page)) throw new Error("Tied inbox unavailable.");
-  const inbox: TiedInbox = { coordination: page.coordination ?? undefined, path: page.path, messages: [...page.messages], discoveryEnabled: page.discoveryEnabled,
+  const inbox: TiedInbox = { readFailed: page.roomReadFailed || (page.room != null && !validRoom(page.room)) || undefined,
+    coordination: page.coordination ?? undefined, path: page.path, messages: [...page.messages], discoveryEnabled: page.discoveryEnabled,
     briefings: page.briefings, monitor: page.monitor ?? undefined, projectMemory: page.projectMemory ?? undefined,
     hosts: Array.isArray(page.hosts) ? page.hosts : undefined,
     memberRequests: Array.isArray(page.memberRequests) ? page.memberRequests : undefined,

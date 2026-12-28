@@ -350,6 +350,11 @@ pub async fn action(action: MacTerminalAction, removals: &crate::session_removal
             serde_json::to_value(machine.stage_ready_tied(&session_id, &text).await?),
         MacTerminalAction::ArchiveWorkspace { operation, payload } =>
             Ok(machine.archive_workspace(&operation, payload).await?),
+        // Only the Mac relay creates grants or transports meeting packets.
+        // Paired phones use TiedSettings with the published group binding.
+        MacTerminalAction::TiedExchange { ref operation, .. }
+            if operation.starts_with("council_") || operation.starts_with("coord_") || operation == "bridge_sync" =>
+            return Err("请通过已同步的 Tied 组访问会议。".into()),
         MacTerminalAction::TiedExchange { group, operation, payload } =>
             Ok(machine.tied_exchange(&group, &operation, payload).await?),
         MacTerminalAction::List { background_activity } => {

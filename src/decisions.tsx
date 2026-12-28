@@ -8,7 +8,8 @@ import { shelf } from "./work-log";
 import { uiText as t } from "./ui-language";
 
 const marks = shelf<{ id: string; at: number; until: number }>("marks", 200);
-export type Decision = { key: string; label: string; name: string; text: string; click: () => void;
+/** `count` is how many items an entry stands for (a room's held-back decision cards); 1 when absent. */
+export type Decision = { key: string; label: string; name: string; text: string; click: () => void; count?: number;
   member?: OverviewMember; project?: OverviewGroup; token: string; groupId?: string; inline?: import("react").ReactNode };
 export function useDecisionMarks() { return marks.useRows(); }
 export function decisionTokens(project: OverviewGroup, source: OverviewSource) {

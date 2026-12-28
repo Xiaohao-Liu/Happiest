@@ -1,13 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useMemo } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Maximize2, Minus, Plus } from "lucide-react";
 import { activeRoutes, pendingCards, type RoomGroup, type RoomSummary } from "./tied-room";
-import { chartLayout, fitChart, nodeStatus, userNode } from "./tied-room-chart";
+import { chartLayout, nodeStatus, userNode } from "./tied-room-chart";
+import { usePanZoom } from "./pan-zoom";
 import { Avatar, nodeStatusName } from "./tied-room-controls";
 import { flagName } from "./tied-room-view";
 import { uiText as t } from "./ui-language";
-
-type View = { scale: number; x: number; y: number };
-const clamp = (scale: number) => Math.min(1.6, Math.max(0.25, scale));
 
 /** The room's org chart: the user on top, members as cards under their senders. Drag or scroll to pan, pinch or
  * use the buttons to zoom. Clicking a member shows its session in the terminal; routes that carried a task or a
@@ -24,65 +22,7 @@ export function RoomCanvas({ g, room, current, open, user, now, compact, setComp
   });
   const signature = JSON.stringify([ids, routes, room?.lead ?? null]);
   const layout = useMemo(() => chartLayout(ids, routes, room?.lead ?? null), [signature]);
-  const viewport = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>();
-  const manual = useRef(false);
-  const drag = useRef<{ x: number; y: number; view: View; moved: boolean }>(null);
-  const collapsed = useRef(compact);
-  collapsed.current = compact;
-  const fit = () => {
-    const element = viewport.current;
-    if (!element?.clientWidth) return;
-    manual.current = false;
-    setView(fitChart(layout, { width: element.clientWidth, height: element.clientHeight }, 18));
-  };
-  useEffect(() => {
-    const element = viewport.current;
-    if (!element) return;
-    const observer = new ResizeObserver(() => { if (!manual.current) fit(); });
-    observer.observe(element);
-    fit();
-    return () => observer.disconnect();
-  }, [layout]);
-  const zoom = (factor: number, cx?: number, cy?: number) => setView((previous) => {
-    const element = viewport.current;
-    if (!previous || !element) return previous;
-    manual.current = true;
-    const scale = clamp(previous.scale * factor);
-    const px = cx ?? element.clientWidth / 2, py = cy ?? element.clientHeight / 2;
-    return { scale, x: px - (px - previous.x) * (scale / previous.scale), y: py - (py - previous.y) * (scale / previous.scale) };
-  });
-  useEffect(() => {
-    const element = viewport.current;
-    if (!element) return;
-    // Pinch (ctrl + wheel) zooms toward the pointer; two-finger scroll pans. Non-passive so the panel does not scroll.
-    const wheel = (event: WheelEvent) => {
-      if (collapsed.current) return;
-      event.preventDefault();
-      const box = element.getBoundingClientRect();
-      if (event.ctrlKey || event.metaKey) zoom(Math.exp(-event.deltaY * 0.01), event.clientX - box.left, event.clientY - box.top);
-      else {
-        manual.current = true;
-        setView((previous) => previous && { ...previous, x: previous.x - event.deltaX, y: previous.y - event.deltaY });
-      }
-    };
-    element.addEventListener("wheel", wheel, { passive: false });
-    return () => element.removeEventListener("wheel", wheel);
-  }, []);
-  const down = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (compact || !view || event.button !== 0 || (event.target as Element).closest("button")) return;
-    drag.current = { x: event.clientX, y: event.clientY, view, moved: false };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const move = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = drag.current;
-    if (!start) return;
-    const dx = event.clientX - start.x, dy = event.clientY - start.y;
-    if (!start.moved && Math.hypot(dx, dy) < 4) return;
-    start.moved = true;
-    manual.current = true;
-    setView({ ...start.view, x: start.view.x + dx, y: start.view.y + dy });
-  };
+  const { viewport, layer, fit, zoom, handlers } = usePanZoom(layout, { disabled: compact });
   const active = room ? activeRoutes(room.activity, now) : new Set<string>();
   const pending = pendingCards(room).length + (room?.hiddenAsks ?? 0);
   const member = new Map(g.members.map((item) => [item.session.id, item]));
@@ -107,11 +47,8 @@ export function RoomCanvas({ g, room, current, open, user, now, compact, setComp
     </div>
     <div className="room-strip-tools">{toggle}</div>
   </div>;
-  return <div ref={viewport} className="room-canvas" data-dragging={drag.current?.moved || undefined}
-    onPointerDown={down} onPointerMove={move} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
-    onDoubleClick={(event) => { if (!(event.target as Element).closest("button")) fit(); }}
-    role="group" aria-label={t("Room 组织图", "Room org chart")}>
-    {view && <div className="room-canvas-layer" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
+  return <div ref={viewport} className="room-canvas" {...handlers} role="group" aria-label={t("Room 组织图", "Room org chart")}>
+    <div ref={layer} className="room-canvas-layer">
       <svg className="room-edges" width={layout.width} height={layout.height} aria-hidden="true">
         {layout.edges.map((edge) => <path key={edge.from + ">" + edge.to} d={edge.path}
           data-kind={edge.from === userNode ? "user" : edge.tree ? "tree" : "cross"} />)}
@@ -142,7 +79,7 @@ export function RoomCanvas({ g, room, current, open, user, now, compact, setComp
           {!!info?.queued && <span className="room-node-count" aria-label={t("待唤醒", "Queued")}>{info.queued}</span>}
         </button>;
       })}
-    </div>}
+    </div>
     <div className="room-canvas-tools">
       <button type="button" className="icon-button" aria-label={t("放大", "Zoom in")} title={t("放大", "Zoom in")} onClick={() => zoom(1.2)}><Plus /></button>
       <button type="button" className="icon-button" aria-label={t("缩小", "Zoom out")} title={t("缩小", "Zoom out")} onClick={() => zoom(1 / 1.2)}><Minus /></button>

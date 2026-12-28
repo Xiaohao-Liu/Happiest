@@ -1,6 +1,8 @@
+import { useCouncilThread } from "./council-task-target";
 import { useSpaceVisibility } from "./retained-space";
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowUp, Check, ClipboardCheck, ListTodo, MessageSquare, RotateCcw, StickyNote, X } from "lucide-react";
+import { RoomArchive } from "./coord-archive";
 import { RoomArtifacts } from "./room-artifacts";
 import type { TaskHeader } from "./room-history";
 import { roomStatusName, type RoomActivity, type RoomCall, type RoomGroup, type RoomSummary, type RoomTask } from "./tied-room";
@@ -23,8 +25,11 @@ const sendKey = (event: KeyboardEvent, send: () => void) => {
 };
 const rowsFor = (text: string, max: number) => Math.min(max, Math.max(1, text.split("\n").length));
 
-export function Thread({ g, room, task: header, call, close, name, who }: { g: RoomGroup; room: RoomSummary; task: TaskHeader; call: RoomCall; close: () => void; name: (id: string) => string; who: Who }) {
+type Render = (text: string, by: string) => ReactNode;
+
+export function Thread({ g, room, task: header, call, close, name, who, render }: { g: RoomGroup; room: RoomSummary; task: TaskHeader; call: RoomCall; close: () => void; name: (id: string) => string; who: Who; render?: Render }) {
   const visible = useSpaceVisibility();
+  const thread = useCouncilThread(g.id, room.id, header.id, visible);
   const [rows, setRows] = useState<{ t: number; by: string; kind: string; text: string }[]>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -52,19 +57,19 @@ export function Thread({ g, room, task: header, call, close, name, who }: { g: R
     if (!text.trim() || busy || !visible) return;
     setBusy(true);
     setError("");
-    try { await call(g.id, "room_user", { kind: "say", task: task.id, text: text.trim() }); setText(""); }
+    try { await call(g.id, "room_user", { roomId: room.id, kind: "say", task: task.id, text: text.trim() }); setText(""); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
   const status = async (next: string) => {
     if (!visible || busy) return;
     setBusy(true);
-    try { await call(g.id, "room_user", { kind: "status", task: task.id, status: next }); }
+    try { await call(g.id, "room_user", { roomId: room.id, kind: "status", task: task.id, status: next }); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
   const finished = task.status === "done" || task.status === "cancelled";
-  return <aside className="room-thread" aria-label={task.id}>
+  return <aside ref={thread} className="room-thread" aria-label={task.id}>
     <header>
       <button type="button" className="icon-button" aria-label={t("返回任务列表", "Back to tasks")} onClick={close}><ArrowLeft /></button>
       <span className="room-chip room-mono">{task.id}</span>
@@ -78,15 +83,16 @@ export function Thread({ g, room, task: header, call, close, name, who }: { g: R
     {task.accept && <div className="room-callout"><ClipboardCheck aria-hidden="true" /><div><small>{t("验收标准", "Acceptance")}</small><p>{task.accept}</p></div></div>}
     {readError && <div role="alert" className="room-read-error">{t("未能读取完整任务。", "Could not load the full task.")} {readError}
       <button type="button" className="room-secondary" onClick={() => retry(attempt + 1)}>{t("重试", "Retry")}</button></div>}
+    <RoomArchive group={g.id} round={room.id} task={task.id} call={call} note={task.note} />
     {task.artifacts?.length ? <RoomArtifacts group={g.id} roomId={room.id} task={task.id} paths={task.artifacts} />
-      : finished && rows && !readError && <small className="room-quiet">{t("未登记交付物。", "No registered deliverables.")}</small>}
+      : finished && rows && !readError && !task.note?.includes('"archive":') && <small className="room-quiet">{t("未登记交付物。", "No registered deliverables.")}</small>}
     {olderComments && <small className="room-quiet">{t("仅显示最近的留言。", "Only recent comments are shown.")}</small>}
     <div className="room-messages">{rows === undefined ? !readError && <small className="room-quiet">{t("正在读取…", "Loading…")}</small> : rows.map((row, index) =>
       row.kind === "status" || row.kind === "system"
         ? <p key={index} className="room-msg-system"><span>{name(row.by)} · {row.text}</span></p>
         : <div key={index} className="room-msg" data-kind={row.kind} data-own={row.by === "user" || undefined}>
           {row.by !== "user" && who(row.by)}
-          <div className="room-bubble"><small>{name(row.by)} · {new Date(row.t * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small><p>{row.text}</p></div>
+          <div className="room-bubble"><small>{name(row.by)} · {new Date(row.t * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small><p>{render ? render(row.text, row.by) : row.text}</p></div>
         </div>)}
       {rows?.length === 0 && <small className="room-quiet">{t("还没有留言。", "No comments yet.")}</small>}</div>
     {room.state !== "closed" && <>
@@ -107,12 +113,12 @@ export function Thread({ g, room, task: header, call, close, name, who }: { g: R
   </aside>;
 }
 
-export function Feed({ rows, name, who, openTask, now }: { rows: RoomActivity[]; name: (id: string) => string; who: Who; openTask: (id: string) => void; now: number }) {
+export function Feed({ rows, name, who, openTask, now, render }: { rows: RoomActivity[]; name: (id: string) => string; who: Who; openTask: (id: string) => void; now: number; render?: Render }) {
   return <ol className="room-feed">{[...rows].reverse().map((row, index) => <li key={index} data-kind={row.kind}>
     {who(row.by)}
     <div>
       <small><b>{name(row.by)}</b> · {relative(now, row.t)}</small>
-      {row.task ? <button type="button" className="room-link" onClick={() => openTask(row.task!)}>{row.text}</button> : <span>{row.text}</span>}
+      {row.task ? <button type="button" className="room-link" onClick={() => openTask(row.task!)}>{row.text}</button> : <span>{render ? render(row.text, row.by) : row.text}</span>}
     </div>
   </li>)}{!rows.length && <li className="room-quiet">{t("还没有动态。", "No activity yet.")}</li>}</ol>;
 }
@@ -139,9 +145,9 @@ export function Composer({ g, room, call, hidden = false, compact = false, expan
     setBusy(true);
     setError("");
     try {
-      if (mode === "task") await call(g.id, "room_user", { kind: "task", to, title: body.split("\n")[0]!.slice(0, 120), body, accept: withAccept ? accept.trim() : "" });
-      else if (mode === "note") await call(g.id, "room_user", { kind: "note", text: body });
-      else await call(g.id, "room_user", { kind: "say", task, text: body });
+      if (mode === "task") await call(g.id, "room_user", { roomId: room.id, kind: "task", to, title: body.split("\n")[0]!.slice(0, 120), body, accept: withAccept ? accept.trim() : "" });
+      else if (mode === "note") await call(g.id, "room_user", { roomId: room.id, kind: "note", text: body });
+      else await call(g.id, "room_user", { roomId: room.id, kind: "say", task, text: body });
       setText("");
       setAccept("");
       setWithAccept(false);
@@ -189,7 +195,7 @@ export function BudgetEditor({ g, room, call }: { g: RoomGroup; room: RoomSummar
   const save = async () => {
     setBusy(true);
     setError("");
-    try { await call(g.id, "room_settings", { budget: { ...room.budget, wakes: wakes || null, hours: hours || null } }); setSaved(true); }
+    try { await call(g.id, "room_settings", { roomId: room.id, budget: { ...room.budget, wakes: wakes || null, hours: hours || null } }); setSaved(true); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };

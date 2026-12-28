@@ -31,6 +31,8 @@
 .room-panel button.room-ghost[aria-pressed=true] { background: var(--room-tint); color: var(--accent); }
 .room-panel button.room-ghost svg { width: 13px; height: 13px; }
 .room-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.room-actions .room-dismiss { margin-inline-end: auto; }
+.room-card-hint { color: var(--muted); font-size: 11px; line-height: 1.45; }
 
 /* Decision cards. */
 :is(.room-panel, .ov-body .co) .room-card {
@@ -149,16 +151,28 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 .room-panel .icon-button svg { width: 14px; height: 14px; }
 .room-panel-summary { flex: none; display: grid; gap: 8px; padding: 0 12px 10px; }
 .room-goal { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; overflow: hidden; font-size: 13px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.room-stats { display: flex; flex-wrap: wrap; gap: 6px; }
-.room-stat {
-  position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; overflow: hidden;
-  border-radius: 999px; background: var(--wash); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap;
+/* One line above the chart: what waits for the user, alerts and running members; the budget sits on the right, secondary. */
+.room-brief { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.room-panel .room-brief-item {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 24px; padding: 0 9px; border: 1px solid transparent; border-radius: 999px;
+  background: var(--wash); color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.room-stat svg { width: 12px; height: 12px; }
-.room-stat b { color: var(--fg); font-weight: 600; }
-.room-stat i { position: absolute; inset: auto auto 0 0; height: 2px; border-radius: 1px; background: var(--accent); }
-.room-stat[data-warn] i { background: var(--warning); }
-.room-stat.room-auto { background: var(--room-tint); color: var(--accent); font-weight: 560; cursor: help; }
+.room-panel .room-brief-item b { color: var(--fg); font-weight: 650; }
+.room-panel button.room-brief-item:hover:not(:disabled) { border-color: var(--edge-strong); background: var(--wash); color: var(--fg); }
+.room-panel button.room-brief-item:disabled { opacity: 1; cursor: default; }
+.room-panel .room-brief-item[data-tone=decide][data-active] { border-color: var(--warning-edge); background: var(--warning-bg); color: var(--warning); font-weight: 600; }
+.room-panel .room-brief-item[data-tone=decide][data-active] b { color: var(--warning); }
+.room-panel .room-brief-item[data-tone=warn][data-active] { border-color: var(--danger-edge); background: var(--danger-bg); color: var(--danger); }
+.room-panel .room-brief-item[data-tone=warn][data-active] b { color: var(--danger); }
+.room-panel .room-brief-item[data-tone=run][data-active] b { color: var(--online); }
+.room-brief-budget {
+  display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; color: var(--muted); font-size: 11px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.room-brief-budget > span { display: inline-flex; align-items: center; gap: 3px; }
+.room-brief-budget svg { width: 11px; height: 11px; }
+.room-brief-budget[data-warn] { color: var(--warning); }
+.room-brief-budget .room-auto { color: var(--accent); cursor: help; }
 
 /* Org chart. */
 .room-canvas {
@@ -237,6 +251,9 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 .room-strip-user[data-pending] em { background: var(--warning); color: var(--dialog); }
 .room-strip .room-avatar { --room-dot-ring: var(--surface); }
 .room-strip-tools { flex: none; padding-inline-end: 6px; }
+/* The strip fades out before the expand button rather than cutting a name at its edge; the end padding lets the last
+ * node scroll fully clear of the fade. */
+.room-strip { padding-inline-end: 30px; mask-image: linear-gradient(to right, black calc(100% - 30px), transparent); }
 
 /* Avatars: an agent logo, or a mark for you, the watchdog, Monitor or the room; the dot shows the member's status. */
 .room-avatar {
@@ -502,28 +519,67 @@ code.room-file { justify-self: start; max-width: 100%; padding: 2px 7px; overflo
 .room-open-actions { position: sticky; bottom: -18px; z-index: 1; margin: 0 -12px -18px; padding: 12px; background: linear-gradient(to bottom, transparent, var(--room-bg) 35%); }
 .room-panel button.room-wide { flex: 1; min-height: 36px; font-size: 13px; }
 
+/* State changes animate a few times, then rest: a route that just carried a message, a member that started running,
+   a room that opened. Nothing loops while the room is still (performance budget in DEVELOPMENT.md). */
 @media (prefers-reduced-motion: no-preference) {
-  .room-edges path[data-kind=flow] { animation: room-flow 900ms linear infinite; }
+  .room-edges path[data-kind=flow] { animation: room-flow 900ms linear 4; }
   .room-node .room-avatar[data-status=running] i::after {
-    content: ""; position: absolute; inset: -5px; border: 2px solid var(--accent); border-radius: 50%; animation: room-pulse 1.8s ease-out infinite;
+    content: ""; position: absolute; inset: -5px; border: 2px solid var(--accent); border-radius: 50%; opacity: 0; animation: room-pulse 1.8s ease-out 2;
   }
-  .room-state[data-state=open] i { animation: room-live 2.4s ease-in-out infinite; }
+  .room-state[data-state=open] i { animation: room-live 2.4s ease-in-out 2; }
   @keyframes room-flow { to { stroke-dashoffset: -14; } }
   @keyframes room-pulse { from { opacity: .7; transform: scale(.6); } to { opacity: 0; transform: scale(1.5); } }
   @keyframes room-live { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--online) 6%, transparent); } }
 }
 
-/* The Room button in a Tied group and in the terminal header. */
-button.room-button { position: relative; }
-button.room-button[data-state=open], button.room-header-button[data-state=open] { color: var(--accent); }
-button.room-button[aria-pressed=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-button.room-header-button { position: relative; }
-button.room-header-button[aria-pressed=true] { color: var(--accent); background: var(--selected-bg); }
+/* The Room capsule in a Tied group and in the terminal header: "Room", a dot while the room runs, "Room · N" while
+   decisions wait. Groups without a room show it faded. Narrow places keep the door icon with a count badge. */
+button.room-pill {
+  position: relative; flex: none; gap: 5px; min-height: 24px; padding: 0 9px; border: 1px solid var(--edge); border-radius: 999px;
+  background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+button.room-pill > svg { display: none; }
+button.room-pill:is([data-state=open], [data-state=paused])::before {
+  content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--online);
+}
+button.room-pill[data-state=paused]::before { background: var(--offline); }
+button.room-pill[data-state=open] { color: var(--fg); }
+button.room-pill:is([data-state=none], [data-state=closed]) { border-style: dashed; }
+button.room-pill:hover:not(:disabled) { border-color: var(--edge-strong); background: var(--surface-hover); color: var(--fg); }
+button.room-pill[data-pending] { border-color: var(--warning-edge); background: var(--warning-bg); color: var(--warning); }
+button.room-pill[aria-pressed=true] { border-color: var(--selected-edge); background: var(--selected-bg); color: var(--accent); }
+.room-pill .room-button-count { font-weight: 650; }
+.room-pill .room-button-count::before { content: "·"; margin-inline-end: 4px; }
+/* In the sidebar the capsule is smaller and sits on the group line. */
+.tied-group-footer button.room-pill.tied-board-button { align-self: center; min-width: 0; min-height: 18px; margin-inline: 2px 1px; padding: 0 7px; font-size: 10px; }
+.tied-group-footer button.room-pill:is([data-state=none], [data-state=closed]):not([aria-pressed=true]) { opacity: .72; }
+.mobile-workbench .tied-group-footer button.room-pill.tied-board-button { min-height: 30px; padding-inline: 10px; font-size: 11px; }
+@media (pointer: coarse) { .tied-group-footer button.room-pill.tied-board-button { min-height: 30px; padding-inline: 10px; } }
 .room-button-count {
   display: inline-grid; place-items: center; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px;
   background: var(--warning); color: var(--dialog); font-size: 9.5px; font-weight: 650; line-height: 1;
 }
-.room-header-button .room-button-count { position: absolute; top: -3px; right: -4px; }
+.room-pill .room-button-count { display: inline; min-width: 0; height: auto; padding: 0; border-radius: 0; background: none; color: inherit; font-size: inherit; line-height: inherit; }
+@container terminal (max-width: 480px) {
+  .terminal-actions button.room-pill { width: 26px; min-width: 26px; padding: 0; border-color: transparent; background: transparent; }
+  .terminal-actions button.room-pill::before, .terminal-actions .room-pill-text { display: none; }
+  .terminal-actions button.room-pill > svg { display: block; }
+  .terminal-actions .room-pill .room-button-count {
+    position: absolute; top: -3px; right: -4px; display: inline-grid; place-items: center; min-width: 14px; height: 14px; padding: 0 3px;
+    border-radius: 7px; background: var(--warning); color: var(--dialog); font-size: 9.5px; line-height: 1;
+  }
+  .terminal-actions .room-pill .room-button-count::before { content: none; }
+}
+@container (max-width: 150px) {
+  .tied-group-footer button.room-pill { width: 22px; padding: 0; border-color: transparent; background: transparent; }
+  .tied-group-footer button.room-pill::before, .tied-group-footer .room-pill-text { display: none; }
+  .tied-group-footer button.room-pill > svg { display: block; width: 13px; height: 13px; }
+  .tied-group-footer .room-pill .room-button-count {
+    position: absolute; top: -4px; right: -5px; display: inline-grid; place-items: center; min-width: 13px; height: 13px; padding: 0 3px;
+    border-radius: 7px; background: var(--warning); color: var(--dialog); font-size: 9px; line-height: 1;
+  }
+  .tied-group-footer .room-pill .room-button-count::before { content: none; }
+}
 
 .room-panel[hidden] { display: none !important; }
 
@@ -542,7 +598,15 @@ dialog:has(> .room-sheet) > .dialog-header { flex: none; }
 .room-panel[data-short] .room-composer .room-compose-text { max-height: 90px; resize: none; }
 .room-panel .room-compose-toggle { justify-content: space-between; width: 100%; min-height: 40px; }
 .room-panel[data-short] .room-panel-head .icon-button { min-width: 40px; min-height: 40px; }
-.room-panel[data-short] .room-stat { height: 22px; }
+.room-panel[data-short] .room-brief-item { min-height: 22px; }
 
 .dialog.detail-drawer[open]:has(> .room-sheet) { display: flex; flex-direction: column; overflow: hidden; }
 .dialog.detail-drawer > .room-sheet { height: auto; flex: 1 1 0; min-height: 0; }
+
+.room-deliveries h4 .icon-button { margin-inline-start: auto; }
+.room-deliveries li, .room-delivery strong { overflow-wrap: anywhere; }
+.room-deliveries small { color: var(--muted); }
+.room-delivery { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto auto; gap: 4px; font-size: 12px; }
+.room-delivery > div { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: 6px; }
+.room-delivery > div .room-pick { flex: 1 1 90px; }
+.room-panel .room-delivery > div input[type=date] { flex: 1 1 124px; width: auto; }

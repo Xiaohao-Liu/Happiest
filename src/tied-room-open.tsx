@@ -10,14 +10,14 @@ const lines = (text: string) => text.split("\n").map(line => line.trim()).filter
 const templateIcon: Record<string, LucideIcon> = { "paper-company": BookOpen, "software-team": Code2 };
 
 /** Open a room for a Tied group: goal, deliverables, charter, budget and the first tasks (lead, template roles or workflow). */
-export function RoomOpen({ g, coordination, call, close }: {
-  g: RoomGroup; coordination?: Coordination; call: RoomCall; close?: () => void;
+export function RoomOpen({ g, coordination, call, close, meeting = false }: {
+  g: RoomGroup; coordination?: Coordination; call: RoomCall; close?: () => void; meeting?: boolean;
 }) {
   const members = g.members.map(m => ({ id: m.session.id, role: m.role || m.session.title || m.session.id }));
   const [templateId, setTemplateId] = useState("");
   const template = roomTemplates.find(item => item.id === templateId);
   const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [goal, setGoal] = useState(coordination?.workflow.steps.length ? "" : g.line || "");
+  const [goal, setGoal] = useState(coordination?.workflow.steps.length || meeting ? "" : g.line || "");
   const [deliverables, setDeliverables] = useState("");
   const [charter, setCharter] = useState(defaultCharter);
   const [extra, setExtra] = useState("");
@@ -59,6 +59,25 @@ export function RoomOpen({ g, coordination, call, close }: {
   const choices = [{ id: "", icon: SquareDashed, name: t("从目标开始", "Start from a goal"), roles: [t("指定负责人", "Pick a lead")] },
     ...roomTemplates.map(item => ({ id: item.id, icon: templateIcon[item.id] ?? BookOpen, name: zh ? item.name[0] : item.name[1],
       roles: item.roles.map(role => zh ? role.label[0] : role.label[1]) }))];
+  // The lead meeting is a round of the coordinator's room: the topic is the goal and the coordinator leads. No templates.
+  if (meeting) return <article className="room-open" data-meeting="">
+    <header className="room-open-head">
+      <strong>{t("开启负责人会议", "Start a lead meeting")}</strong>
+      <p>{t("协调组只读各组的最近终端输出、Room、Monitor 和 Todos（疑似密钥自动遮蔽，每次读取留记录），在留言里汇报，向下的每个动作都以决策卡交给你逐张确认。开会时会刷新各组负责人，并静默恢复可恢复的会话，不发任何指令。",
+        "The coordinator reads each group's recent terminal output, room, Monitor and Todos (likely secrets masked, every read logged), reports in comments, and brings each downward action to you as a card to confirm one by one. Starting refreshes every lead and quietly resumes sessions that can be resumed, without sending input.")}</p>
+    </header>
+    <label className="room-field"><span>{t("会议议题", "Meeting topic")}</span>
+      <textarea rows={3} value={goal} maxLength={1200} placeholder={t("例如：统筹本周论文投稿、消融实验与闲置组清理", "For example: plan this week's submission, ablations and idle groups")}
+        onChange={event => setGoal(event.target.value)} /></label>
+    <div className="room-field"><span>{t("主持", "Host")}<small>{t("读取各组活动、汇报并提出动作", "Reads activity, reports and proposes actions")}</small></span>
+      <Pick label={t("主持", "Host")} value={lead} onChange={setLead} options={people} /></div>
+    {error && <p role="alert">{error}</p>}
+    <div className="room-actions room-open-actions">
+      {close && <button type="button" className="room-secondary" disabled={busy} onClick={close}>{t("取消", "Cancel")}</button>}
+      <button type="button" className="room-primary room-wide" disabled={busy || !goal.trim() || !lead} onClick={() => void submit()}>
+        <DoorOpen />{busy ? t("正在开启…", "Starting…") : t("开启负责人会议", "Start lead meeting")}</button>
+    </div>
+  </article>;
   return <article className="room-open">
     <header className="room-open-head">
       <strong>{t("开启 Room", "Open a room")}</strong>

@@ -504,8 +504,8 @@ impl HostShared {
     }
 
     async fn tied_settings(&self, group: &str, operation: &str, mut payload: serde_json::Value) -> Reply {
-        if !matches!(operation, "read" | "ensure" | "setup" | "disable" | "hosts_save" | "hosts_probe" |
-            "hosts_discover" | "hosts_registered" | "hosts_trust" | "memory_refresh" | "memory_save" | "memory_undo" | "coordinate")
+        if !matches!(operation, "coord_archive_view" | "read" | "ensure" | "setup" | "disable" | "hosts_save" | "hosts_probe" |
+            "hosts_discover" | "hosts_registered" | "hosts_trust" | "memory_refresh" | "memory_save" | "memory_undo" | "coordinate" | "council_ui")
             && !crate::tied_room::PHONE_OPERATIONS.contains(&operation) {
             return Err("无效的 Tied 设置操作。".into());
         }
@@ -528,6 +528,9 @@ impl HostShared {
             crate::machine_groups::augment_tied_read(profiles.as_array().map_or(&[], Vec::as_slice), id, operation, &mut payload);
             anchor.session.machine_id.clone()
         };
+        if operation == "coord_archive_view" {
+            return Ok(crate::ssh::coord_archive::view(uuid::Uuid::parse_str(group).map_err(|_|"无效的 Tied 组。")?, &payload)?);
+        }
         if let Some(fields) = payload.as_object_mut() { fields.remove("observed"); }
         crate::machine_for(&self.machines, &machine_id)?.tied_exchange(group, operation, payload).await
     }
@@ -553,6 +556,9 @@ impl HostShared {
                     .ok_or("目标组已移除。")?;
                 if !source.external.as_ref().is_some_and(|external| external.targets.contains(&dest.id))
                     || !dest.external.as_ref().is_some_and(|external| request["bridge"]["targetKey"] == external.liaison
+                        && request["bridge"]["targetName"] == external.name
+                        && spaces.ties.iter().filter(|group| group.external.as_ref().is_some_and(|data|
+                            data.name.to_lowercase() == external.name.to_lowercase())).count() == 1
                         && dest.members.iter().any(|member| member.key == external.liaison)) {
                     return Err("桥接或对接人已变更。".into());
                 }
@@ -783,7 +789,14 @@ async fn handle(
             protocol::send(&mut stream, &Reply::Ok(crate::experiments::shared())).await
         }
         Request::MacTodos { action } => {
-            let reply = crate::ssh::Machine::local().todos_action(action).await;
+            let reply = if let crate::todos::Action::Draft { writer_key, .. } = &action {
+                match shared.todo_writer(writer_key) {
+                    Ok((machine, _)) => machine.todos_action(action).await,
+                    Err(error) => Err(error),
+                }
+            } else {
+                crate::ssh::Machine::local().todos_action(action).await
+            };
             protocol::send(&mut stream, &reply).await
         }
         Request::WatchMacTodos => {

@@ -70,7 +70,7 @@ export function nativeContext(button: HTMLElement) {
   const menu = document.getElementById(button.getAttribute("popovertarget") || "");
   if (!menu) { button.click(); return; }
   const symbols: Record<string, string> = { pin: "pin", "pin-off": "pin.slash", pencil: "pencil", "repeat-2": "arrow.triangle.2.circlepath",
-    "arrow-right-left": "arrow.left.arrow.right", mail: "envelope", bell: "bell", "bell-off": "bell.slash", archive: "archivebox", "trash-2": "trash" };
+    "arrow-right-left": "arrow.left.arrow.right", "door-open": "door.left.hand.open", mail: "envelope", bell: "bell", "bell-off": "bell.slash", archive: "archivebox", "trash-2": "trash" };
   const entries = Array.from(menu.querySelectorAll("button:not(:disabled)"), element => {
     const icon = Array.from(element.querySelector("svg")?.classList ?? []).find(c => c.startsWith("lucide-"));
     return action(element.textContent?.trim() || element.getAttribute("aria-label") || "…", symbols[icon?.slice(7) ?? ""] ?? "doc.on.doc", () => {
@@ -88,6 +88,8 @@ type Options<T> = {
   create?: () => void; rotate?: () => void; edit: (s: T) => void; files: (s: T) => void;
   end: (s: T) => void; forward?: () => void; split?: () => void; web?: (url: string) => void;
   settings: () => void; jump: () => void; busy: boolean; canFocus: boolean;
+  /** Rooms and org chart in the overview, and each Tied group's room panel. */
+  rooms?: () => void; groupRooms?: { title: string; open: () => void }[];
 };
 
 export function useDesktop<T extends Workspace>(options: Options<T>) {
@@ -151,6 +153,8 @@ export function useDesktop<T extends Workspace>(options: Options<T>) {
     if (options.create) entries.push(action(t("新建会话","New session"), "plus", options.create));
     entries.push(...contextual(), action(t("外观设置","Appearance"), "paintpalette", preferences),
       action(t("设置","Settings"), "gearshape", options.settings), action(t("全局跳转","Jump anywhere"), "magnifyingglass", options.jump));
+    if (options.rooms) entries.push(action(t("Rooms 与组织架构", "Rooms and org chart"), "person.3", options.rooms, t("总览", "Overview"), "room org"));
+    for (const room of options.groupRooms ?? []) entries.push(action(t("打开 Room 面板 · ", "Open room panel · ") + room.title, "door.left.hand.open", room.open, "Tied", "room"));
     const byKey = new Map(options.sessions.map(s => [sessionKey(s), s]));
     for (const s of options.sessions) entries.push(action(options.title(s), "terminal", () => options.select(s), machineName(s.machine), [s.agent, s.cwd].join(" ")));
     for (const space of options.spaces) entries.push(action(space.name, "square.grid.2x2", () => options.space(space.id), t("空间","Space")));

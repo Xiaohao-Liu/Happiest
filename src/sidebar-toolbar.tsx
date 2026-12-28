@@ -1,5 +1,5 @@
 import { useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { ChevronDown, Ellipsis, LayoutGrid, PanelLeft, PanelLeftOpen, Plus, RefreshCw, Settings, SlidersHorizontal, Terminal } from "lucide-react";
+import { ChevronDown, Ellipsis, LayoutGrid, Network, PanelLeft, PanelLeftOpen, Plus, RefreshCw, Settings, SlidersHorizontal, Terminal } from "lucide-react";
 import { interfaceScale, layoutRect } from "./workbench-scale";
 import { uiText as t } from "./ui-language";
 
@@ -19,6 +19,8 @@ type Props = {
 
 type ToolProps = {
   expand?: Command;
+  /** Opens Rooms and the org chart in the overview. */
+  rooms?: Command;
   search: ReactNode;
   extra?: ReactNode;
   actions?: ReactNode;
@@ -129,6 +131,8 @@ export function SidebarTools(props: ToolProps) {
     <div {...tools.panel} className="toolbar-panel tools-panel" role="group" aria-label={more}>
       {props.search}
       {props.actions}
+      {props.rooms && <button type="button" className="toolbar-item" onClick={props.rooms}>
+        <Network />{t("Rooms 与组织架构", "Rooms and org chart")}</button>}
       <button type="button" className="toolbar-item" disabled={!props.temporary} onClick={props.temporary}>
         <Terminal />{t("临时终端", "Temporary terminal")}</button>
       <button type="button" className="toolbar-item" disabled={!props.fleet} onClick={props.fleet}>
