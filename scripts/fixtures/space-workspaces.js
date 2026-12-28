@@ -122,7 +122,22 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener(event, id) {
   if (events.get(event) === id) events.delete(event);
   handlers.delete(id);
 }};
-window.spaceFixture = {ids, keys, tailscaleState: 'missing', tailscalePeers, archives: {}, calls: [], attachments: {}, writes: [], owners: {}, bindings: query.has("overview") ? {} : {[ids[1]]: {binding}},
+if (query.has('room') && overviewData['tied-1']) {
+  const now = Math.floor(Date.now()/1000);
+  const task = (id, title, status, assignee, parent) => ({id, title, accept: '', parent, assignee, createdBy: ids[2], status, blockedBy: [], reviewBy: null,
+    checkout: null, artifacts: [], note: '', gate: false, createdAt: now - 600, updatedAt: now - 60});
+  overviewData['tied-1'].room = {version: 1, id: 'room-1', state: 'open', goal: '完成论文修订', deliverables: [], charter: ['投稿或对外分享'],
+    budget: {wakes: 80, hours: 12, warn: 0.8, quotaFloor: 10}, lead: ids[2], pingPong: 6, template: null, pauseReason: null, openedAt: now - 3600, closedAt: null,
+    usage: {wakes: 3, openSeconds: 3600, ratio: 0.08}, warn: false,
+    tasks: [task('T-1', '完成论文修订', 'in_progress', ids[2], null), task('T-2', '统一图表编号', 'in_review', ids[3], 'T-1')],
+    asks: [{id: 'A-1', task: 'T-2', kind: 'choose', title: '图表编号按章节还是全局？', body: '', why: '', recommend: 1, options: ['按章节', '全局连续'],
+      questions: [], items: [], file: null, compare: null, then: 'wake', createdBy: ids[3], source: 'agent', gate: null, pair: null, state: 'pending',
+      response: null, createdAt: now - 30, resolvedAt: null}],
+    activity: [], notes: [], pairs: [], watchdog: {}, needs: [],
+    members: {[ids[2]]: {queued: 0, waking: false, staged: false, awaiting: false, flag: null, task: 'T-1', lastWakeAt: null},
+      [ids[3]]: {queued: 1, waking: true, staged: false, awaiting: false, flag: null, task: 'T-2', lastWakeAt: null}}};
+}
+window.spaceFixture = {ids, keys, overviewData, tailscaleState: 'missing', tailscalePeers, archives: {}, calls: [], attachments: {}, writes: [], owners: {}, bindings: query.has("overview") ? {} : {[ids[1]]: {binding}},
   emit(event, payload) { const id = events.get(event); if (id) handlers.get(id)?.({event, id, payload}); },
   data(id, text) { this.attachments[id]?.events.onmessage({kind: 'data', data: btoa(text)}); },
 };
@@ -353,6 +368,23 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         return {};
       }
     }
+    if (cmd === 'tied_room_claim') return true;
+    if (cmd === 'tied_publish_room_asks') { f.publishedAsks = args.asks; return null; }
+    if (cmd === 'tied_room_wake') { (f.roomWakes ??= []).push(args); return f.roomOutcome ?? 'submitted'; }
+    if (cmd === 'tied_exchange' && args.operation.startsWith('room_') && overviewData[args.group]?.room) {
+      const room = overviewData[args.group].room;
+      const op = args.operation, p = args.payload;
+      if (op === 'room_queue') return {room: null, state: room.state, members: {[ids[2]]: {waking: false, staged: false}, [ids[3]]: {waking: f.roomWaking ?? true, staged: false}}};
+      if (op === 'room_wake_begin') return {packet: '[Tied Room · 唤醒]\n房间目标：完成论文修订\nT-2 统一图表编号（待审，你负责）', receipt: '00000000-0000-4000-8000-0000000000aa', events: 1, room};
+      if (op === 'room_wake_finish') { f.roomWaking = false; room.usage.wakes++; return {room}; }
+      if (op === 'room_wake_release') return {room};
+      if (op === 'room_answer') {
+        const card = room.asks.find(item => item.id === p.ask);
+        Object.assign(card, {state: 'answered', response: {choice: p.choice, text: p.text, note: p.note}, resolvedAt: Math.floor(Date.now()/1000)});
+        return {room: structuredClone(room)};
+      }
+      return {room};
+    }
     if (cmd === 'tied_exchange') {
       if (args.operation === 'coordinate' && overviewData[args.group]) {
         const g = overviewData[args.group];
@@ -386,6 +418,13 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         }
         return {initialized:true,version:18,path:'/fixture/exchange.py',...overviewData[args.group],messages:f.finished?[]:[{...request}]};
       }
+      // Monitor's route draft: the test plays Monitor by writing f.organize.proposal.
+      const organized = () => ({revision:0, marks:{}, proposal:{}, history:[], memory:{}, workflow:{mode:'free',steps:[],index:0}, routesProposal:f.organize.proposal});
+      if (f.organize && args.operation === 'coordinate') {
+        f.organize.calls.push(args.payload.kind);
+        f.organize.proposal = args.payload.kind === 'routes' ? {pending:true, at:Date.now()/1000} : {};
+        return organized();
+      }
       const state = f.tiedPolicy ??= {};
       if (args.operation === 'spawn_policy') {
         await new Promise((resolve) => setTimeout(resolve, 400));
@@ -399,7 +438,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         id: 'f1e20001-0000-4000-8000-000000000001', kind: 'spawn', sender: ids[2], role: 'Review assistant', agent: 'codex',
         worktree: 'current', name: null, text: 'Review the revised draft.', createdAt: Date.now(),
       }] : [];
-      return {initialized: true, version: 15, path: '/fixture/exchange.py', ...overviewData[args.group], messages: [], memberRequests, spawnPolicy: state[args.group] ?? []};
+      return {initialized: true, version: 15, path: '/fixture/exchange.py', ...overviewData[args.group], messages: [], memberRequests, spawnPolicy: state[args.group] ?? [],
+        ...(f.organize ? {monitor:{enabled:true, provider:'claude'}, coordination:organized()} : {})};
     }
     if (cmd === 'overleaf_ui') {
       const op = args.operation;

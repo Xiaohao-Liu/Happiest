@@ -8,15 +8,15 @@ import { getUiLanguage, setUiLanguage, uiText, type UiLanguage } from "./ui-lang
 import { Channel, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  ArrowLeft, ArrowRight, Bell, BellOff, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Folder, Ghost, Info,
-  Keyboard, Link2, LayoutGrid, LoaderCircle, LogOut, PanelsTopLeft, PanelRightClose, PanelRightOpen, Pin, Plus, QrCode, RefreshCw, Server,
+  ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, Copy, Folder, Ghost, Info,
+  Keyboard, Link2, LoaderCircle, LogOut, PanelsTopLeft, PanelRightClose, PanelRightOpen, Pin, Plus, QrCode, RefreshCw, Server,
   Tag, Terminal as TerminalIcon, X,
 } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Dialog } from "./dialog";
-import { MachineGroupCreator, MachineGroupSettings } from "./machine-group-settings";
+import { MachineGroupSettings } from "./machine-group-settings";
 import { gatewayChain, agentMachine, fleetMachines, machineSessionStats, registeredHosts } from "./machine-groups";
 import { MachineOverviewDialog } from "./machine-overview-dialog";
 import { checkTailnetOffline, useTailnetOffline, withTailscaleHint } from "./tailscale-devices";
@@ -24,7 +24,8 @@ import { PendingButton } from "./async-feedback";
 import { MachineConnectionForm, type HostKey, type MachineAuth } from "./machine-connection-form";
 import { useMachineConnectionOptions, type SshChallenge } from "./machine-connection-options";
 import type { SessionFileBrowsing } from "./remote-details";
-import { machineStateLabels } from "./machine-state";
+import { MachineSettings } from "./machine-settings";
+import { SettingsDialog } from "./settings-dialog";
 import { AddContextFile, clipboardImageName, ContextFileList, ContextFilePicker, fileData, fileReference, type ContextFiles } from "./terminal-tools";
 import { TerminalContextMenu } from "./terminal-clipboard";
 import { RetainedSpaceViews, useRetainedSpaceFocus, useRetainedSpaceScroll, useSpaceState } from "./retained-space";
@@ -48,7 +49,7 @@ import { SessionIdCopy } from "./session-id-copy";
 import { useNativeSpaceKeys } from "./native-space-keys";
 import { SessionManagement } from "./session-management";
 import { SessionSearch } from "./session-search";
-import { EphemeralSessionHint, MachineRenameDialog, SessionEditDialog, SessionExitDialog } from "./session-dialogs";
+import { EphemeralSessionHint, MachineRemovalDialog, MachineRenameDialog, SessionEditDialog, SessionExitDialog } from "./session-dialogs";
 import { removeWorktree, useWorktreeDraft, WorktreeStatus, WorktreeTag, type WorktreeRemovalChoice } from "./worktree-ui";
 import { forgetReviews, InspectorTabs, ReviewButton, ReviewHost } from "./review-panel";
 import { stageAttachedDraft, stageApproval, readyRecipient, guardedAgyPaste } from "./tied-delivery";
@@ -69,6 +70,8 @@ import { initialMonitor, type MonitorConfig, type ProjectMemoryState } from "./t
 import { SessionTiedFields } from "./session-tied-fields";
 import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
+import { tiedEndpoint, useTiedRooms } from "./tied-room-host";
+import { RoomButton, RoomPanels, useRoomPanel } from "./tied-room-panel";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
 import { createAgentSession, SessionRotation, type SessionTie } from "./session-rotation";
 import { SessionAgentChoices } from "./session-agent-choices";
@@ -1981,14 +1984,19 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
   /** Fills text into a session's terminal without submitting it; the user presses Enter. */
-  async function stageIntoSession(key: string, text: string, tip = uiText("已填入终端，检查后按回车提交。", "Filled into the terminal. Review it, then press Enter.")) {
+  async function stageIntoSession(key: string, text: string, tip = uiText("已填入终端，检查后按回车提交。", "Filled into the terminal. Review it, then press Enter."),
+    verify?: () => Promise<void>) {
     await run(async () => {
       const target = sessions.find((item) => sessionKey(item) === key);
       if (!target || target.exited) throw new Error(uiText("请先恢复目标会话。", "Resume the target session first."));
-      await selectSession(target, undefined, undefined, false, true);
+      await selectSession(target, undefined, undefined, false, !verify, !verify);
       const pane = paneBank.get(sessionSpace(sharedSpacesRef.current, key)).panes.find((item) => item.active.current?.sessionKey === key);
-      if (pane) { typeInTerminal(pane); await pane.inputWait.current; }
-      const attachmentId = await track(key, text, "CLI", () => stageAttachedDraft(() => pane?.active.current?.sessionKey === key && !pane.browsing.current ? pane.active.current : null, target.id, text));
+      const original = pane?.active.current;
+      if (pane) { if (!verify) typeInTerminal(pane); await pane.inputWait.current; }
+      const attachmentId = await track(key, text, "CLI", () => stageAttachedDraft(() =>
+        pane?.active.current?.sessionKey === key && !pane.browsing.current &&
+          (!verify || (pane === focusedPaneRef.current && pane.active.current === original))
+          ? pane.active.current : null, target.id, text, verify));
       setTerminalTip({ attachmentId, text: tip });
     }, true);
   }
@@ -2310,7 +2318,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const inspectedSession = requestedSession && (sessions.find((session) => sessionKey(session) === sessionKey(requestedSession)) ?? requestedSession);
   const canDockInspector = !nativeChrome && !androidClient && wideLayout && (!mobileClient || mobileLayout === "hd");
   const docked = Boolean(inspector && (nativeChrome || (inspectedSession && inspectorDocked && canDockInspector)));
-  const withRightPanel = Boolean(webPreview || docked || overleafMode);
+  const roomLookup = { sessions, keyOf: sessionKey, titleOf };
+  const roomPanel = useRoomPanel(ties, tiedInboxes, roomLookup, openSidebarActivity, JSON.stringify([spaces.active, highlightedKey]));
+  const currentTie = currentSession ? tiedByKey.get(sessionKey(currentSession)) : undefined;
+  const roomTie = roomPanel.visible(highlightedKey, !onOverview && !overleafMode && !webPreview && !docked);
+  const withRightPanel = Boolean(webPreview || docked || overleafMode || (roomTie && !mobileClient));
   const nearbyCandidates = nearby.filter((mac) => !profiles.some((machine) => machine.host === mac.host));
   const machineInView = selected?.machine ?? temporary ?? connectedMachine;
   const workspaceMachine = machineInView && (profiles.find((machine) => endpointId(machine) === endpointId(machineInView)) ?? machineInView);
@@ -2327,6 +2339,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const tiedAnchor = editedTie && spaces.assignments[editedTie.members[0]!.key];
   const useMacTiedRelay = mobileClient && syncPaired && macTerminalAccess !== false;
   const refreshInboxes = useTiedInboxes({ useMacRelay: useMacTiedRelay, ties, assignments: spaces.assignments, connectedProfiles, tiedSettingsId, tiedInboxes, tiedInboxRevision, currentListings, setTiedInboxes });
+  const roomCall = useTiedRooms({ ties, assignments: spaces.assignments, profiles, connected: connectedProfiles, useMacRelay: useMacTiedRelay, inboxes: tiedInboxes, setInboxes: setTiedInboxes, revision: tiedInboxRevision, listings, scheduler: nativeChrome });
   const bridge = useTiedBridge({ groups: ties, assignments: spaces.assignments, connected: connectedProfiles, profiles, listings,
     enabled: nativeChrome || mobileClient && syncPaired, macOffline: mobileClient && syncConnection === "offline", relay: nativeChrome, phone: mobileClient,
     lookupKey: (key) => mobileClient && syncMacProfileId ? remapSessionKey(key, "local", syncMacProfileId) : key });
@@ -2340,16 +2353,34 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   useDiaDesign({ enabled: nativeChrome, stage: stageIntoSession, report: setError, machineOf: (key) => sessions.find((item) => sessionKey(item) === key && !item.exited)?.machineId,
     targets: sidebarDesignTargets(displaySpaces, (id) => groupsForSpace(id, { ...(spaces.views[id] ?? defaultSpaceView), tag: "" }), (item, tied) => item.exited ? null : { key: sessionKey(item), title: tied ? memberDisplayName(item) : titleOf(item), detail: machineName(item.machine), focused: sessionKey(item) === viewedKey }) });
 
-  const memberRequests = useTiedMemberRequests({ inbox: (group) => tiedInboxes[group.id], stage: stageIntoSession, endMember: confirmEndSession,
+  const memberRequests = useTiedMemberRequests({ inbox: (group) => tiedInboxes[group.id], endMember: confirmEndSession,
+    stage: (key, text, verify) => stageIntoSession(key, text, undefined, verify), reload: refreshInboxes,
+    reveal: id => setTiedSettingsId(current => current === id ? null : current),
+    allowed: (id, from, to) => {
+      const spaces = sharedSpacesRef.current;
+      const group = spaces.ties?.find(tie => tie.id === id);
+      return !!group && [from, to].every(key => group.members.some(member => member.key === key) &&
+        !archivedKey(spaces, key) && !spaces.sessionRemovals?.includes(key)) &&
+        (!group.routes || group.routes.some(route => route.from === from && route.to === to));
+    },
     onPolicySaved: (id, spawnPolicy) => { tiedInboxRevision.current++; setTiedInboxes((current) => current[id] ? { ...current, [id]: { ...current[id], spawnPolicy } } : current); },
     member: (group, id) => sessions.find((item) => item.id === id && group.members.some(({ key }) => key === sessionKey(item))),
     refresh: (session) => refreshMachine(session.machineId), agents: (machineId) => listings[machineId]?.agents,
     adopt: (group, created, role, routeFrom) => {
+      const first = group.members[0];
+      if (!first) return;
       const member = { key: sessionKey(created), role };
-      setListings((previous) => ({ ...previous, [created.machineId]: { ...previous[created.machineId], sessions: [created, ...(previous[created.machineId]?.sessions ?? [])] } }));
-      updateSpaces((current) => ({ ...current, assignments: placeSessions(current, [created], sessionSpace(current, group.members[0]!.key)),
-        ties: (current.ties ?? []).map((item) => item.id !== group.id ? item : { ...item, members: [...item.members, member],
-          routes: item.routes && routeFrom ? [...item.routes, { from: routeFrom, to: member.key }] : item.routes }) }));
+      const current = sharedSpacesRef.current;
+      if (current.sessionRemovals?.includes(member.key) || archivedKey(current, member.key) ||
+        current.ties?.some(tie => tie.members.some(item => item.key === member.key)) ||
+        !current.ties?.some(tie => tie.id === group.id)) return;
+      flushSync(() => {
+        addCreatedSession(created.machineId, created);
+        updateSpaces(state => ({ ...state, assignments: placeSessions(state, [created], sessionSpace(state, first.key)),
+          ties: (state.ties ?? []).map((item) => item.id !== group.id || item.members.some(m => m.key === member.key) ? item :
+            { ...item, members: [...item.members, member], routes: item.routes && routeFrom ?
+              [...item.routes, { from: routeFrom, to: member.key }] : item.routes }) }));
+      });
     } });
   const tiedQueue = tiedApprovalQueue(ties, requestsFor, memberRequests.list);
   const review = useTiedAuto(nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor, tiedInboxes),
@@ -2454,7 +2485,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       }} />;
   }
 
-  function detailsContent(machine: Profile, close: () => void, target?: NonNullable<typeof inspector>, session?: WorkspaceSession) {
+  function detailsContent(machine: Profile, close: () => void, target?: NonNullable<typeof inspector>, session?: WorkspaceSession, initialTab?: "files" | "forwarding") {
     const id = endpointId(machine);
     const source = { machineId: id, machineName: machineName(machine), session: session && sessionKey(session) };
     return <Suspense fallback={<p className="detail-empty">{uiText("正在打开详情…", "Opening details…")}</p>}>
@@ -2480,7 +2511,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         onForwardRenamed={nativeChrome ? (forward) => previews.setDocked((current) => current.map((preview) =>
           preview.source.machineId === id && preview.source.forward?.id === forward.id
             ? { ...preview, source: { ...preview.source, forward } } : preview)) : undefined}
-        showFiles={target?.showFiles} initialTab={target?.initialTab}
+        showFiles={target?.showFiles} initialTab={target?.initialTab ?? initialTab}
         allowForwarding={(!session || !!machine.veryHappy) && !machine.local && !machine.syncMac}
         onRenameMachine={() => startMachineRename(machine)}
         onRemoveMachine={machine.veryHappy || machine.local || machine.syncMac ? undefined : () => { setError(""); setMachineRemoval(machine); }}
@@ -2699,18 +2730,15 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     storeTiedSettings(next);
   }
 
-  function relayTiedSettings(machineId: string) {
-    return useMacTiedRelay && !connectedProfiles.some((machine) => endpointId(machine) === machineId);
-  }
+  const endpointOf = (group: TiedGroup) => tiedEndpoint(group, spaces.assignments, profiles, connectedProfiles, useMacTiedRelay);
 
   async function configureTied(group: TiedGroup, monitor?: MonitorConfig) {
     const before = ties.find((item) => item.id === group.id);
     if (!before) return;
-    const anchor = spaces.assignments[before.members[0]!.key]?.session;
-    const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
-    if (!anchor || (!machine && !useMacTiedRelay)) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
+    const endpoint = endpointOf(before);
+    if (!endpoint) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
     if (group.members.length < 2) {
-      await tiedSettingsExchange(machine, anchor.machineId, group.id, "disable", {}, relayTiedSettings(anchor.machineId));
+      await tiedSettingsExchange(endpoint.machine, endpoint.machineId, group.id, "disable", {}, endpoint.throughMac);
       tiedInboxRevision.current += 1;
       setTiedInboxes((current) => {
         const { [group.id]: removed, ...remaining } = current;
@@ -2720,7 +2748,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
     const registration = tiedRegistration(group, spaces.assignments);
     if (!registration) throw new Error(uiText("找不到 Tied 成员。", "Tied member unavailable."));
-    const configured = await tiedSettingsExchange<TiedInbox>(machine, anchor.machineId, group.id, "setup", { ...registration, monitor }, relayTiedSettings(anchor.machineId));
+    const configured = await tiedSettingsExchange<TiedInbox>(endpoint.machine, endpoint.machineId, group.id, "setup", { ...registration, monitor }, endpoint.throughMac);
     tiedInboxRevision.current += 1;
     setTiedInboxes((current) => ({ ...current, [group.id]: configured }));
   }
@@ -2742,16 +2770,15 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
   async function editTiedMemory(group: TiedGroup, action: MemoryOperation | "coordinate", payload?: object) {
     if (tiedBusy) return false;
-    const anchor = spaces.assignments[group.members[0]!.key]?.session;
-    const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
-    if (!anchor || (!machine && !useMacTiedRelay)) {
+    const endpoint = endpointOf(group);
+    if (!endpoint) {
       setTiedError(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
       return false;
     }
     setTiedBusy(true);
     setTiedError("");
     try {
-      const result = await tiedSettingsExchange<{ projectMemory: ProjectMemoryState } | Coordination>(machine, anchor.machineId, group.id, action, payload ?? {}, relayTiedSettings(anchor.machineId));
+      const result = await tiedSettingsExchange<{ projectMemory: ProjectMemoryState } | Coordination>(endpoint.machine, endpoint.machineId, group.id, action, payload ?? {}, endpoint.throughMac);
       const patch = result && "workflow" in result ? { coordination: result } : result;
       if (!patch || (action === "coordinate" ? !("coordination" in patch) : !("projectMemory" in patch))) throw new Error(uiText("无法读取 Tied 组信息。", "Tied data unavailable."));
       tiedInboxRevision.current += 1;
@@ -2765,10 +2792,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
   async function editTiedHosts(group: TiedGroup, operation: HostOperation, payload: Record<string, unknown> = {}) {
-    const anchor = spaces.assignments[group.members[0]!.key]?.session;
-    const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
-    if (!anchor || (!machine && !useMacTiedRelay)) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
-    const result = await tiedSettingsExchange<{ hosts?: TiedHost[]; candidates?: TiedHostCandidate[] }>(machine, anchor.machineId, group.id, operation, operation === "hosts_registered" ? { candidates: registeredHosts(currentProfiles.current, anchor.machineId) } : payload, relayTiedSettings(anchor.machineId));
+    const endpoint = endpointOf(group);
+    if (!endpoint) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
+    const result = await tiedSettingsExchange<{ hosts?: TiedHost[]; candidates?: TiedHostCandidate[] }>(endpoint.machine, endpoint.machineId, group.id, operation, operation === "hosts_registered" ? { candidates: registeredHosts(currentProfiles.current, endpoint.machineId) } : payload, endpoint.throughMac);
     if (Array.isArray(result.hosts)) {
       tiedInboxRevision.current += 1;
       setTiedInboxes((current) => current[group.id]
@@ -2812,7 +2838,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const resolve = async () => {
       if (!automatic) { setTiedBusy(true); setTiedError(""); }
       try {
-        const anchor = spaces.assignments[group.members[0]!.key]?.session;
+        const first = group.members[0];
+        const anchor = first && spaces.assignments[first.key]?.session;
         const machine = profiles.find((profile) => endpointId(profile) === anchor?.machineId);
         if (!anchor || (!machine && !request.bridge)) throw new Error(uiText("找不到 Tied 组所在的机器。", "The Tied group’s machine is unavailable."));
         const { machineId } = anchor;
@@ -3105,6 +3132,17 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }));
     setMoving(null);
   }
+  function showRoom(id: string, toggle = true) {
+    if (toggle && roomTie?.id === id) { roomPanel.close(id); return; }
+    if (docked) closeInspector();
+    previews.setActiveKey(null);
+    const group = ties.find(item => item.id === id);
+    const endpoint = group && endpointOf(group);
+    const room = tiedInboxes[id]?.room;
+    const detached = toggle && room && group && activeTieId !== id && (room.state === "closed" || endpoint?.throughMac ||
+      !group.members.some(member => sessions.some(s => sessionKey(s) === member.key && !s.needsConnection && !s.exited)));
+    roomPanel.show(id, highlightedKey, detached);
+  }
   function closeInspector() {
     const pane = inspector?.session && sessionInspectors.current.get(sessionKey(inspector.session));
     if (pane) pane.open = false;
@@ -3325,77 +3363,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             }))];
   const dimensions = {
     "--sidebar-preferred": sidebarWidths.left === undefined ? undefined : sidebarWidths.left + "px",
-    "--inspector-preferred": ((webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) === undefined
-      ? undefined : ((webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) + "px",
+    "--inspector-preferred": ((roomTie ? roomPanel.width(roomTie.id) : webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) === undefined
+      ? undefined : ((roomTie ? roomPanel.width(roomTie.id) : webPreview ? undefined : inspectorWidth) ?? sidebarWidths.right) + "px",
   } as CSSProperties;
-  const machineManagement = (
-        <div className="settings-content">
-        <section className="machine-settings" aria-labelledby="machines-title">
-          <div className="settings-heading">
-            <h3 id="machines-title">{uiText("机器", "Machines")}</h3>
-            <span className="settings-heading-actions">
-              <button type="button" className="icon-button" aria-label={uiText("机器概览", "Machine overview")} title={uiText("机器概览", "Machine overview")}
-                disabled={profiles.length === 0} onClick={openFleet}><LayoutGrid aria-hidden="true" /></button>
-              <MachineGroupCreator profiles={topLevelMachines} create={(updated) => {
-                setProfiles((items) => items.map((p) => endpointId(p) === endpointId(updated) ? updated : p)); setSettingsTab(null); showMachineDetails(updated);
-              }} />
-              <button type="button" className="compact" disabled={busy} onClick={() => openMachineForm("add")}>
-                <Plus aria-hidden="true" />{uiText("新增机器", "Add machine")}
-              </button>
-            </span>
-          </div>
-          {profiles.length === 0 && nearbyCandidates.length === 0 && <p className="nav-empty">{uiText("还没有添加机器", "No machines added")}</p>}
-          <div className="machine-scroll" role="region" aria-label={uiText("机器列表", "Machine list")} tabIndex={topLevelMachines.length + nearbyCandidates.length > 3 ? 0 : undefined}>
-          {topLevelMachines.map((machine) => {
-            const id = endpointId(machine);
-            const isConnected = id === (temporary ? endpointId(temporary) : connectedId);
-            const syncOffline = machine.syncMac && syncPaired && syncConnection === "offline";
-            const state = machineStates.get(id) ?? "offline";
-            return (
-              <div className="machine-item" key={id}>
-                {!machine.veryHappy && !machine.local && !machine.syncMac && <button type="button" className="icon-button machine-mute" aria-pressed={connectionOptions.autoConnect(id)}
-                  aria-label={uiText("启动时自动重连", "Reconnect on startup")} title={uiText("启动时自动重连", "Reconnect on startup")}
-                  onClick={() => connectionOptions.toggleAutoConnect(id)}><RefreshCw /></button>}
-                <button type="button" className="icon-button machine-mute" aria-pressed={agentCompletions.isMuted(id)}
-                  aria-label={uiText("机器通知静音", "Mute machine notifications")} title={uiText("机器通知静音", "Mute machine notifications")}
-                  onClick={() => agentCompletions.toggleMute(id)}>{agentCompletions.isMuted(id) ? <BellOff /> : <Bell />}</button>
-                <button className="nav-row machine-row" aria-current={isConnected}
-                  disabled={busy} onClick={() => selectMachine(machine)} title={machineName(machine) + " · " + machineAddress(machine)}>
-                  <span className="nav-icon"><Server aria-hidden="true" /></span>
-                  <span className="nav-text">
-                    <strong>{machine.machineGroup ? machine.machineGroup + " · " : ""}{machineName(machine)}{machine.tailscale && <span className="tailscale-badge">Tailscale</span>}</strong>
-                    <small>{state === "tailscaleOffline" ? machineStateLabels.tailscaleOffline : installing.has(id) ? uiText("正在安装 CLI…", "Installing CLI…") : syncOffline ? uiText("同步离线", "Sync offline") : machine.syncMac ? "已配对的 Mac · " + machine.host : machine.local || machine.name ? machineAddress(machine) :
-                      machine.username + (machine.port !== "22" ? " · " + machine.port : "")}</small>
-                  </span>
-                {installing.has(id) ? <span className="machine-installing" title={uiText("正在安装 CLI", "Installing CLI")} aria-label={uiText("正在安装 CLI", "Installing CLI")}>
-                  <LoaderCircle className="spinner" aria-hidden="true" />
-                </span> : state !== "offline" ? <span className="status-dot machine-status-dot"
-                  data-state={state} role="img" title={machineStateLabels[state]} aria-label={machineStateLabels[state]} /> : <ChevronRight className="row-arrow" aria-hidden="true" />}
-                </button>
-                <button className="icon-button machine-options details-button" aria-label={machineName(machine) + " 的机器详情"} title={uiText("机器详情", "Machine details")}
-                  disabled={busy} onClick={() => showMachineDetails(machine)}><Info /></button>
-              </div>
-            );
-          })}
-          {nearbyCandidates.map((mac) => <button type="button" className="nav-row machine-row" key={mac.host}
-              disabled={busy} onClick={() => {
-                setSyncCandidate(mac.host);
-                setSettingsTab("sync");
-              }}>
-              <span className="nav-icon"><Server aria-hidden="true" /></span>
-              <span className="nav-text"><strong>{mac.name}</strong><small>附近的 Mac · {mac.host}</small></span>
-              <Plus className="row-arrow" aria-hidden="true" />
-            </button>)}
-          </div>
-          {temporaryMachines.length > 0 && <div className="settings-actions">
-            <button type="button" className="compact" aria-label={uiText("打开临时终端", "Open temporary terminal")}
-              disabled={busy} onClick={() => { setSettingsTab(null); openSessionForm("temporary"); }}>
-              <TerminalIcon aria-hidden="true" />{uiText("临时终端", "Temporary terminal")}
-            </button>
-          </div>}
-        </section>
-        </div>
-  );
   const visibleSpaces = [overviewSpace(), ...displaySpaces.filter(({ id }) => id !== archiveSpace)];
   const navigation = <SpaceSwitcher menu spaces={visibleSpaces} active={spaces.active} preview={keyboardSpacePreview} activity={spaceActivity}
     trackpadPreview={trackpadSpacePreview} onTrackpadPreview={nativeChrome ? setTrackpadSpacePreview : undefined}
@@ -3430,7 +3400,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       approval: s.machineId === "local" && overleaf.bindings[s.id]?.pending ? overleaf.bindings[s.id]?.binding.name : undefined })),
     resources: { machines: fleet, fleet: openFleet, pairedReady: syncPaired && syncConnection === "online" && macTerminalAccess === true,
       details: id => { const machine = profiles.find(p => endpointId(p) === id); if (machine) showMachineDetails(machine); } },
-    focus: !mobileClient && !desktop.focused ? desktop.toggleFocus : undefined, active: onOverview,
+    focus: !mobileClient && !desktop.focused ? desktop.toggleFocus : undefined, active: onOverview, room: roomCall, openRoom: (id) => showRoom(id, false),
     refresh: async () => { const results = await Promise.allSettled(connectedProfiles.map(machine => refreshMachine(endpointId(machine))));
       return { machines: results.filter(r => r.status === "rejected").length, projects: await refreshInboxes() }; },
     todo: todos, open: openSidebarActivity, group: openTiedSettings, settings: () => setSettingsTab("todos"),
@@ -3891,6 +3861,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                   <ChevronDown className="tied-fold-chevron" aria-hidden="true" />
                                 </>}
                                 </button>
+                                {!folded && (activeTie || tiedInboxes[tied.id]?.room) && <RoomButton room={tiedInboxes[tied.id]?.room} active={roomTie?.id === tied.id} toggle={() => showRoom(tied.id)} />}
                                 {(!activeTie || folded) && summaryProps && <TiedMonitorSummary {...summaryProps} />}
                               </div>}
                               {summaryProps && mainline && <div className="tied-mainline-track" aria-hidden={!activeTie || folded || undefined} inert={!activeTie || folded || undefined}>
@@ -4066,6 +4037,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             {currentSession && !mobileClient && !overleafMode && !currentSession.machine.syncMac && <ReviewButton key={sessionKey(currentSession)} machineId={currentSession.machineId}
               sessionKey={sessionKey(currentSession)} cwd={currentSession.cwd} onOpen={() => openSessionInspector(currentSession)} />}
             <ExperimentToolbar key={currentSession?.id} controller={experiments} session={currentSession && !currentSession.exited ? currentSession : undefined} />
+            {currentTie && !overleafMode && <RoomButton header room={tiedInboxes[currentTie.id]?.room} active={roomTie?.id === currentTie.id} toggle={() => showRoom(currentTie.id)} />}
             {overleafSession && <button className="icon-button overleaf-action" type="button" aria-label="Overleaf" aria-pressed={overleafMode}
               title={overleaf.active ? overleaf.active.name + " · " + (overleaf.connected && !overleafWorkspace.project?.error ? uiText("已连接", "Connected") : uiText("检查连接", "Check connection")) : "Overleaf"}
               onClick={overleaf.open}><OverleafIcon /></button>}
@@ -4205,6 +4177,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       </section>}
         {!onOverview && !overleafMode && webPreview && <PanelResize side="right" panel={previewPanel} onResize={(width) => resizeSidebar("right", width)} />}
         {!onOverview && !overleafMode && !webPreview && docked && <PanelResize key={inspectedSession ? sessionKey(inspectedSession) : undefined} side="right" panel={inspectorPanel} onResize={(width) => resizeSidebar("right", width)} />}
+        {roomTie && !mobileClient && <PanelResize key={roomTie.id} side="right" panel={roomPanel.ref} onResize={(width) => roomPanel.resize(roomTie.id, width)} />}
       </RetainedSpaceViews>
 
       {filePickerSession && (
@@ -4218,20 +4191,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
 
       {settingsTab && (
-        <Dialog title={uiText("设置", "Settings")} busy={false} close={() => { setSettingsTab(null); setSyncCandidate(""); setError(""); }}>
-          <nav className="settings-nav" aria-label={uiText("设置分类", "Settings categories")}>
-            <button type="button" aria-pressed={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{uiText("通用", "General")}</button>
-            <button type="button" aria-pressed={settingsTab === "sessions"} onClick={() => { setError(""); setSettingsTab("sessions"); }}>{uiText("会话", "Sessions")}</button>
-            <button type="button" aria-pressed={settingsTab === "machines"} onClick={() => setSettingsTab("machines")}>{uiText("机器", "Machines")}</button>
-            <button type="button" aria-pressed={settingsTab === "sync"} onClick={() => setSettingsTab("sync")}>
-              {uiText("局域网同步", "LAN sync")}{androidUpdate.update && <span className="completion-dot" aria-label={uiText("有可用更新", "Update available")} />}
-            </button>
-            <button type="button" aria-pressed={pluginsOpen} onClick={() => setSettingsTab("plugins")}>{uiText("插件", "Plugins")}</button>
-            <button type="button" aria-pressed={settingsTab === "skills"} onClick={() => setSettingsTab("skills")}>Skills</button>
-            <button type="button" aria-pressed={settingsTab === "shortcuts"} onClick={() => setSettingsTab("shortcuts")}>{uiText("快捷键", "Shortcuts")}</button>
-            <button type="button" aria-pressed={settingsTab === "about"} onClick={() => setSettingsTab("about")}>{uiText("关于", "About")}</button>
-          </nav>
-          {settingsTab === "general"
+        <SettingsDialog page={pluginsOpen ? "plugins" : settingsTab} machines={profiles} update={!!androidUpdate.update}
+          select={page => { if (page === "sessions") setError(""); setSettingsTab(page); }}
+          close={() => { setSettingsTab(null); setSyncCandidate(""); setError(""); }}
+          details={(machine, close, tab) => detailsContent(machine, close, undefined, undefined, tab)}>
+          {inspect => settingsTab === "general"
             ? <WorkbenchSettings appearance={appearance} theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
                 minFont={minTerminalFont} maxFont={maxTerminalFont} defaultFont={defaultTerminalFont}
                 layout={mobileClient ? mobileLayout : undefined} setLayout={changeMobileLayout}
@@ -4255,10 +4219,17 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                     </> };
                 })}
                 error={error} saveSpace={saveSpace} removeSpace={removeSpace} reorderSpace={reorderSpace} />
-            : settingsTab === "machines" ? machineManagement
+            : settingsTab === "machines" ? <MachineSettings topLevelMachines={topLevelMachines} nearbyCandidates={nearbyCandidates}
+                connectedId={temporary ? endpointId(temporary) : connectedId} macOffline={syncPaired && syncConnection === "offline"}
+                machineStates={machineStates} installing={installing} busy={busy} canOpenTerminal={temporaryMachines.length > 0}
+                connectionOptions={connectionOptions} agentCompletions={agentCompletions} openFleet={openFleet} selectMachine={selectMachine}
+                add={() => openMachineForm("add")} inspect={inspect} createGroup={updated => {
+                  setProfiles(items => items.map(p => endpointId(p) === endpointId(updated) ? updated : p)); inspect(updated);
+                }} pair={host => { setSyncCandidate(host); setSettingsTab("sync"); }}
+                terminal={() => { setSettingsTab(null); openSessionForm("temporary"); }} />
             : pluginsOpen ? <PluginsSettings key={settingsTab} startWithTodos={settingsTab === "todos"} startWithAccount={settingsTab === "veryHappy"} veryHappy={supportsVeryHappy} inspect={(id, tab) => {
                 const machine = profiles.find(item => item.veryHappy === id);
-                if (machine) { setSettingsTab(null); showMachineDetails(machine, tab); }
+                if (machine) inspect(machine, tab);
               }} newAgent={onOverview || spaces.active === archiveSpace || busy ? undefined : id => openSessionForm("agent", id)} todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />
             : settingsTab === "skills" ? <SkillsSettings controller={skills} />
             : settingsTab === "shortcuts" ? <ShortcutSettings settings={shortcuts} change={setShortcuts} split={layoutSupported} />
@@ -4266,7 +4237,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             : mobileClient
               ? <PhoneSync background={backgroundSync} key={syncCandidate} initialAddress={syncCandidate} paired={syncPaired} state={syncConnection} savedAddress={syncAddress} displayName={syncDisplayName.current} edit={editPairedMac} terminalAccess={macTerminalAccess} manualAddress={androidClient} pair={pairPhone} forget={forgetPhone} refresh={syncWorkspace} android={androidUpdate} />
               : <MacSync initial={macStatus} onStatus={setMacStatus} />}
-        </Dialog>
+        </SettingsDialog>
       )}
 
       {portLink && (
@@ -4398,25 +4369,23 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
 
       {editedTie && tiedAnchor && (
-        <Dialog title={uiText("Tied 设置", "Tied settings")} busy={tiedBusy} close={() => { if (!tiedBusy) setTiedSettingsId(null); }}>
-          <TiedSettings key={editedTie.id} group={editedTie}
-            agents={listings[tiedAnchor.session.machineId]?.agents} initialTab={tiedSettingsTab} inbox={tiedInboxes[editedTie.id]} pending={requestsFor(editedTie)} busy={tiedBusy} error={tiedError}
-            peers={ties.flatMap((group) => group.id !== editedTie.id ? bridgePeer(group) ?? [] : [])}
-            groupNames={ties.filter(({ id }) => id !== editedTie.id).flatMap(({ external }) => external?.name.toLowerCase() || [])}
-            otherInboxes={otherTiedInboxes} openInbox={(id) => openTiedSettings(id, "inbox")}
-            onMemory={(action, payload) => editTiedMemory(editedTie, action, payload)}
-            onHosts={(operation, payload) => editTiedHosts(editedTie, operation, payload)}
-            onResolve={(request, action, text, files) => void resolveTiedRequest(editedTie, request, action, text, files)} memberRequests={memberRequests.sections(editedTie)}
-            members={editedTie.members.map(({ key }) => {
-              const session = sessions.find((item) => sessionKey(item) === key);
-              return { key, title: session ? titleOf(session) : spaces.assignments[key]?.session.title || uiText("会话暂不可用", "Session unavailable"), agent: session?.agent ?? spaces.assignments[key]?.session.agent, sessionId: session?.id ?? spaces.assignments[key]?.session.id, tags: [] };
-            })}
-            candidates={(sessionsBySpace.get(tiedAnchor.space) ?? []).filter((session) =>
-              canJoinTie(session) && session.machineId === tiedAnchor.session.machineId).map((session) => ({
-                key: sessionKey(session), title: titleOf(session), agent: session.agent, tags: tagsOf(session),
-              }))}
-            close={() => setTiedSettingsId(null)} save={saveTiedSettings} />
-        </Dialog>
+        <TiedSettings key={editedTie.id} group={editedTie}
+          agents={listings[tiedAnchor.session.machineId]?.agents} initialTab={tiedSettingsTab} inbox={tiedInboxes[editedTie.id]} pending={requestsFor(editedTie)} busy={tiedBusy} error={tiedError}
+          peers={ties.flatMap((group) => group.id !== editedTie.id ? bridgePeer(group) ?? [] : [])}
+          groupNames={ties.filter(({ id }) => id !== editedTie.id).flatMap(({ external }) => external?.name.toLowerCase() || [])}
+          otherInboxes={otherTiedInboxes} openInbox={(id) => openTiedSettings(id, "inbox")}
+          onMemory={(action, payload) => editTiedMemory(editedTie, action, payload)} onOrganize={(kind) => editTiedMemory(editedTie, "coordinate", { kind })}
+          onHosts={(operation, payload) => editTiedHosts(editedTie, operation, payload)}
+          onResolve={(request, action, text, files) => void resolveTiedRequest(editedTie, request, action, text, files)} memberRequests={memberRequests.sections(editedTie)}
+          members={editedTie.members.map(({ key }) => {
+            const session = sessions.find((item) => sessionKey(item) === key);
+            return { key, title: session ? titleOf(session) : spaces.assignments[key]?.session.title || uiText("会话暂不可用", "Session unavailable"), agent: session?.agent ?? spaces.assignments[key]?.session.agent, sessionId: session?.id ?? spaces.assignments[key]?.session.id, tags: [] };
+          })}
+          candidates={(sessionsBySpace.get(tiedAnchor.space) ?? []).filter((session) =>
+            canJoinTie(session) && session.machineId === tiedAnchor.session.machineId).map((session) => ({
+              key: sessionKey(session), title: titleOf(session), agent: session.agent, tags: tagsOf(session),
+            }))}
+          close={() => setTiedSettingsId(null)} save={saveTiedSettings} />
       )}
 
       {moving && (
@@ -4445,7 +4414,12 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           setDetails(current => ({ ...current, [sessionKey(target)]: { name: tie.role, tags: [] } }));
           addCreatedSession(target.machineId, target);
           setConnectedMachine(target.machine);
-        })} open={target => openTerminal(target)} focus={typeInTerminal} attached={target => {
+        })} open={target => openTerminal(target)} captureFocus={() => {
+          const pane = focusedPaneRef.current, attachment = pane.active.current;
+          return () => {
+            if (focusedPaneRef.current === pane && pane.active.current === attachment && !pane.browsing.current) typeInTerminal(pane);
+          };
+        }} attached={target => {
           const attachment = focusedPaneRef.current.active.current;
           return !!attachment?.ready && !attachment.readOnly && attachment.sessionKey === sessionKey(target);
         }} />}
@@ -4466,6 +4440,15 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         tell: (key, text) => stageIntoSession(key, text, experimentStagedMessage()) }} />
       {overleaf.chooser && <OverleafChooser key={overleaf.chooser} controller={overleaf} openSettings={() => { overleaf.close(); setSettingsTab("plugins"); }} />}
       <RetainedSpaceViews space={spaces.active} spaces={spaceIds}>{overleafMode && <OverleafPdf model={overleafWorkspace} />}</RetainedSpaceViews>
+      <RoomPanels groups={ties} active={roomTie?.id} lookup={roomLookup} inboxes={tiedInboxes} call={roomCall} current={currentSession && sessionKey(currentSession)}
+        artifactSource={group => {
+          const endpoint = endpointOf(group);
+          if (!endpoint) return;
+          return { anchor: endpoint.anchor, machineId: endpoint.machine?.syncMac ? "local" : endpoint.machineId,
+            relay: endpoint.throughMac || !!endpoint.machine?.syncMac,
+            label: endpoint.machine ? machineName(endpoint.machine) : endpoint.machineId };
+        }}
+        open={openSidebarActivity} close={roomPanel.close} panelRef={roomPanel.ref} />
       {previews.docked.filter(({ dormant }) => !dormant).map((preview) => {
         const { url, key, source } = preview;
         const active = !overleafMode && preview.space === spaces.active && key === previews.activeKey;
@@ -4506,33 +4489,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       {renamingMachine && <MachineRenameDialog key={endpointId(renamingMachine)} host={renamingMachine.host} draft={machineDraft} setDraft={setMachineDraft}
         save={saveMachineName} close={() => setRenamingMachine(null)} />}
 
-      {machineRemoval && (
-        <Dialog title={uiText("移除机器", "Remove machine")} busy={busy} close={() => setMachineRemoval(null)}>
-          <form onSubmit={(event) => {
-            event.preventDefault();
-            const machine = machineRemoval;
-            void run(async () => {
-              await removeMachine(machine);
-              setMachineRemoval(null);
-            });
-          }}>
-            <p>{uiText("将从 Happiest 中移除这台机器，以及它在空间、最近使用、置顶和 Tied 组中的会话记录。已保存的 SSH 凭据和端口转发也会一并移除，并同步到其他设备。",
-              "This removes the machine from Happiest, along with its sessions in spaces, recent sessions, pins and Tied groups. Its saved SSH login and port forwards are removed too, and the change syncs to your other devices.")}</p>
-            <p className="form-hint">{machineName(machineRemoval)} · {machineAddress(machineRemoval)}
-              {(() => {
-                const count = sessions.filter((session) => session.machineId === endpointId(machineRemoval)).length;
-                return count ? uiText(` · ${count} 个会话`, ` · ${count} sessions`) : "";
-              })()}</p>
-            <p className="form-hint">{uiText("机器上的会话和文件不受影响，tmux 会话会继续运行。以后重新添加这台机器，仍在运行的会话会重新出现。",
-              "Sessions and files on the machine are untouched and tmux sessions keep running. If you add the machine again, running sessions show up again.")}</p>
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <footer className="dialog-actions">
-              <button type="button" disabled={busy} onClick={() => setMachineRemoval(null)}>{uiText("取消", "Cancel")}</button>
-              <button className="danger-button" disabled={busy}>{busy ? uiText("正在移除", "Removing") : uiText("移除机器", "Remove machine")}</button>
-            </footer>
-          </form>
-        </Dialog>
-      )}
+      {machineRemoval && <MachineRemovalDialog name={machineName(machineRemoval)} address={machineAddress(machineRemoval)} busy={busy} error={error}
+        sessions={sessions.filter((session) => session.machineId === endpointId(machineRemoval)).length} close={() => setMachineRemoval(null)}
+        remove={() => void run(async () => { await removeMachine(machineRemoval); setMachineRemoval(null); })} />}
       {exitForm && <SessionExitDialog key={sessionKey(exitForm)} session={exitForm} sessionKey={sessionKey(exitForm)} title={titleOf(exitForm)}
         machineLabel={machineName(exitForm.machine)} busy={busy} error={error} cancel={cancelEndSession} end={endSession}
         running={["running", "waiting", "background"].includes((sessions.find((session) => sessionKey(session) === sessionKey(exitForm)) ?? exitForm).activity ?? "")} />}

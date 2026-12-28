@@ -7,6 +7,8 @@ export type Flow = { mode: "free" | "lead" | "sequence"; steps: Step[]; index: n
 export type Coordination = {
   revision: number; workflow: Flow; marks: Record<string, number>;
   proposal: { at?: number; pending?: boolean; draft?: Flow; error?: string };
+  /** Monitor's draft of directed routes, by session ID; the user previews and applies it in Tied settings. */
+  routesProposal?: { at?: number; pending?: boolean; error?: string; summary?: string; routes?: { from: string; to: string; why?: string }[]; roles?: Record<string, string> };
   history: { at: number; kind: string; index: number; note: string }[];
 };
 export const initial: Coordination = { revision: 0, workflow: { mode: "free", steps: [], index: 0 },

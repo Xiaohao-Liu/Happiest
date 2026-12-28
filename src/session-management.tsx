@@ -89,10 +89,10 @@ export function SessionManagement({ spaces, rows, error, saveSpace, removeSpace,
                 if (destination) reorderSpace(space.id, destination.id);
               }}><GripVertical aria-hidden="true" /></button>}
             <i className="space-order-color" data-space-color={space.color ?? "default"} aria-hidden="true" />
-            <span><strong>{space.name}</strong><small>{counts.get(space.id) ?? 0} 个会话</small></span>
-            <button type="button" className="icon-button" aria-label={"重命名 " + space.name}
+            <span><strong>{space.name}</strong><small>{counts.get(space.id) ?? 0}{uiText(" 个会话", counts.get(space.id) === 1 ? " session" : " sessions")}</small></span>
+            <button type="button" className="icon-button" aria-label={uiText("重命名 ", "Rename ") + space.name}
               onClick={() => { setEditor(space); setRemoving(undefined); }}><Pencil /></button>
-            {space.id !== defaultSpace && <button type="button" className="icon-button" aria-label={"删除空间 " + space.name}
+            {space.id !== defaultSpace && <button type="button" className="icon-button" aria-label={uiText("删除空间 ", "Delete space ") + space.name}
               onClick={() => { setRemoving(space.id); setEditor(null); }}><Trash2 /></button>}
           </li>
         ))}
@@ -109,7 +109,9 @@ export function SessionManagement({ spaces, rows, error, saveSpace, removeSpace,
         </div>
       </form>}
       {removing && <div className="management-inline">
-        <p>删除「{spaces.find((space) => space.id === removing)?.name}」后，会话将移到「{spaces.find((space) => space.id === defaultSpace)?.name}」。</p>
+        <p>{uiText(
+          `删除「${spaces.find(space => space.id === removing)?.name}」后，会话将移到「${spaces.find(space => space.id === defaultSpace)?.name}」。`,
+          `Deleting “${spaces.find(space => space.id === removing)?.name}” moves its sessions to “${spaces.find(space => space.id === defaultSpace)?.name}”.`)}</p>
         <div className="dialog-actions">
           <button type="button" onClick={() => setRemoving(undefined)}>{uiText("取消", "Cancel")}</button>
           <button type="button" className="danger-button" onClick={() => {

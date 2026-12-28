@@ -1,4 +1,4 @@
-/* Desktop workbench. Use one opaque surface for the sidebar and dock. */
+/* The Space color belongs to the frame and sidebar. Work panels use the neutral canvas. */
 :root:is([data-desktop],[data-mobile]) {
   --control-radius: 9px;
   --dialog-radius: 16px;
@@ -11,7 +11,8 @@
   --panel-radius: 12px;
   --panel-shadow: 0 0 0 1px var(--hairline), 0 2px 4px color-mix(in srgb, black 8%, transparent), 0 5px 14px color-mix(in srgb, black 9%, transparent);
   --backdrop: color-mix(in srgb, black 36%, transparent);
-  --muted: color-mix(in srgb, var(--fg) 68%, var(--canvas));
+  /* Includes the most strongly tinted selected rows in both themes. */
+  --muted: color-mix(in srgb, var(--fg) 78%, var(--canvas));
   --space-base-toolbar: var(--canvas);
   --hairline: color-mix(in srgb, var(--fg) 10%, transparent);
   --wash: color-mix(in srgb, var(--fg) 6%, transparent);
@@ -26,11 +27,14 @@
   -webkit-font-smoothing: antialiased;
 }
 :root[data-theme="dark"]:is([data-desktop],[data-mobile]) { --canvas: color-mix(in srgb, black, white 10%); }
-:root[data-theme="light"]:is([data-desktop],[data-mobile]) { --canvas: color-mix(in srgb, white, black 2%); }
+:root[data-theme="light"]:is([data-desktop],[data-mobile]) {
+  --canvas: color-mix(in srgb, white, black 2%);
+}
 :root[data-theme=dark] .app:not(.mobile-workbench) {
   --panel-shadow: 0 0 0 1px var(--wash), 0 2px 4px color-mix(in srgb, black 18%, transparent), 0 6px 16px color-mix(in srgb, black 18%, transparent);
 }
 .app:not(.mobile-workbench) { background: var(--sidebar); }
+.app :is(.workspace, .detail-docked) { --toolbar: var(--canvas); }
 .app { position: relative; }
 .app .panel-resize-right { right: var(--inspector-width); }
 .app:not(.mobile-workbench) .panel-resize-right { width: var(--chrome-gap); inset-block: var(--chrome-top) var(--chrome-gap); }
@@ -38,10 +42,10 @@
 .app .panel-resize-right:focus:not(:focus-visible) { outline: none; }
 .app.focus-mode .panel-resize-right { display: none !important; }
 /* Preserve an explicitly contrasting terminal palette. */
-:root:is([data-theme=light][data-terminal=light],[data-theme=dark][data-terminal=dark]) .app:not(.mobile-workbench) {
-  --terminal-paper: var(--sidebar);
+:root:is([data-theme=light][data-terminal=light],[data-theme=dark][data-terminal=dark]) .app {
+  --terminal-paper: var(--canvas);
 }
-.app:not(.mobile-workbench) .xterm :is(.xterm-viewport,.xterm-scrollable-element) {
+.app .xterm :is(.xterm-viewport,.xterm-scrollable-element) {
   background-color: var(--terminal-paper) !important;
 }
 /* Match windows::traffic_lights(). The first circle is centered at (31, 31).
@@ -55,7 +59,7 @@
 .app:not(.mobile-workbench) .workspace {
   margin: var(--chrome-top) var(--chrome-gap) var(--chrome-gap) 0;
   border-radius: var(--panel-radius);
-  background: var(--sidebar);
+  background: var(--canvas);
   box-shadow: var(--panel-shadow);
   min-height: 0;
 }
@@ -318,7 +322,7 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
 .toolbar-panel .toolbar-item svg, .toolbar-panel .space-archive svg { color: var(--muted); stroke-width: 1.7; }
 .toolbar-panel .space-switcher .space-name { display: block; max-width: none; }
 .sidebar .space-panel :is(.space-item,.space-archive)[aria-current]:not([aria-current=false]) {
-  background: var(--selected-bg); color: var(--accent); font-weight: 550;
+  background: var(--selected-bg); color: var(--fg); font-weight: 550;
 }
 .space-panel .space-check { margin-left: auto; }
 .toolbar-panel .command-entry { margin: 1px 1px 3px; }
@@ -342,7 +346,7 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
 .app:not(.mobile-workbench) .tied-session-members .session-item > .session-row { min-height: 28px; padding: 2px 4px; }
 .app .session-title { font-size: 13px; font-weight: 500; }
 .app [aria-current=true] .session-title { font-weight: 650; }
-.app .session-meta { opacity: .88; line-height: 1.15; }
+.app .session-meta { line-height: 1.15; }
 .app .session-status { width: 6px; height: 6px; }
 .app .session-status.idle { opacity: .45; }
 .app .session-row[data-unread] .session-status { background: var(--online); opacity: 1; }
@@ -378,7 +382,7 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
 }
 
 .app:not(.mobile-workbench) .terminal-header {
-  background: var(--sidebar); border-color: var(--hairline); gap: 6px; padding-right: 10px;
+  border-color: var(--hairline); gap: 6px; padding-right: 10px;
 }
 .app:not(.mobile-workbench) .terminal-title { flex: 1; }
 .workspace-heading[role=button] { padding: 0 8px; border-radius: 9px; cursor: pointer; line-height: 1.3; }
@@ -395,7 +399,7 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
   margin: 0; border: none; box-shadow: none; border-radius: 0;
 }
 .app:not(.mobile-workbench) .terminal-deck[data-split=true] > .terminal-pane .terminal-pane-title {
-  background: var(--sidebar); padding: 5px 16px; align-items: center; gap: 7px; justify-content: flex-start;
+  background: var(--canvas); padding: 5px 16px; align-items: center; gap: 7px; justify-content: flex-start;
 }
 .app:not(.mobile-workbench) .terminal-pane-title::before {
   content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .45;
@@ -419,7 +423,7 @@ button.leave-focus:hover { opacity: 1; }
 .app :is(.settings-nav,.detail-tabs) { background: var(--wash); border-radius: 10px; padding: 3px; }
 .app :is(.settings-nav,.detail-tabs) button[aria-pressed=true] { border-color: transparent; background: var(--dialog); box-shadow: 0 1px 3px var(--hairline); }
 .app:not(.mobile-workbench) .detail-docked {
-  border: none; background: var(--sidebar); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow);
+  border: none; background: var(--canvas); border-radius: var(--panel-radius); box-shadow: var(--panel-shadow);
   margin-block: var(--chrome-top) var(--chrome-gap); margin-right: var(--chrome-gap);
   height: calc(100% - var(--chrome-top) - var(--chrome-gap)); min-width: 0;
 }
@@ -437,7 +441,8 @@ dialog.desktop-palette { width: min(590px, 92vw); padding: 0; border: 1px solid 
 .desktop-palette > :is(header,form) input { background: none; border: none; outline: none; min-width: 0; flex: 1; font-size: 16px; color: var(--fg); }
 .desktop-palette [role=listbox] { max-height: min(50vh, 380px); overflow: auto; padding: 7px; }
 .desktop-palette [role=option] { width: 100%; justify-content: flex-start; height: 36px; border: none; background: transparent; }
-.desktop-palette [role=option][aria-selected=true] { background: var(--selected-bg); color: var(--accent); }
+.desktop-palette [role=option][aria-selected=true] { background: var(--selected-bg); color: var(--fg); }
+.desktop-palette [role=option][aria-selected=true] small { color: inherit; }
 .desktop-palette small { margin-left: auto; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: no-preference) {
   .desktop-palette[open], .preview-annotation-editor { animation: panel-in .15s ease-out; }

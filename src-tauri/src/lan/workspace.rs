@@ -399,6 +399,8 @@ pub struct Published {
     pub skills: serde_json::Value,
     pub tied_bridges: serde_json::Value,
     pub tied_bridge_relay: Option<(String, std::time::Instant)>,
+    /// Pending Tied Room decision cards, for phone notifications.
+    pub room_asks: serde_json::Value,
 }
 
 #[cfg(desktop)]
@@ -603,6 +605,7 @@ impl Published {
             "mac": self.mac,
             "sessionCatalog": self.session_catalog,
             "listings": {},
+            "roomAsks": if self.room_asks.is_array() { self.room_asks.clone() } else { json!([]) },
         })
     }
 }

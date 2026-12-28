@@ -3,8 +3,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { initialMonitor, MonitorFields, ProjectMemoryEditor, type MonitorConfig, type ProjectMemory } from "./tied-monitor";
 import type { Agent, AgentAvailability } from "./agents";
 import { parseTags } from "./preferences";
+import { Dialog } from "./dialog";
+import { PendingButton } from "./async-feedback";
+import { SettingsNav, SwitchRow } from "./setting-controls";
 import { SelectField } from "./select-field";
 import { TiedGraph } from "./tied-graph";
+import { OrganizeRoutes, proposalDiffers, routeProposal } from "./tied-organize";
 import { mergeTiedTags, validBridgeName, type TiedGroup, type TiedRoute } from "./tied-sessions";
 import { tiedBrief, type MemoryOperation, type TiedInbox, type TiedMessage } from "./tied-exchange";
 import { TiedHosts, tiedHostIssues, type HostAction } from "./tied-hosts";
@@ -16,21 +20,21 @@ type Option = { key: string; title: string; agent?: Agent; sessionId?: string; t
 export type TiedSettingsTab = "collaboration" | "external" | "hosts" | "shared" | "inbox";
 
 // Only fields edited in this window override the current shared values.
-function useTiedField<T>(current: T): [T, (value: T) => void] {
+function useTiedField<T>(current: T): [T, (value: T) => void, boolean] {
   const [local, setLocal] = useState<{ value: T }>();
   const saved = JSON.stringify(current);
   useEffect(() => {
     setLocal((previous) => previous && JSON.stringify(previous.value) === saved ? undefined : previous);
   }, [saved]);
-  return [local ? local.value : current, (value) => setLocal(JSON.stringify(value) === saved ? undefined : { value })];
+  return [local ? local.value : current, (value) => setLocal(JSON.stringify(value) === saved ? undefined : { value }), !!local];
 }
 
-export function TiedSettings({ group, members, candidates, close, save, inbox, pending, busy, error, onResolve, initialTab, otherInboxes, openInbox, agents, onMemory, onHosts, peers, groupNames, memberRequests }: {
+export function TiedSettings({ group, members, candidates, close, save, inbox, pending, busy, error, onResolve, initialTab, otherInboxes, openInbox, agents, onMemory, onOrganize, onHosts, peers, groupNames, memberRequests }: {
   group: TiedGroup;
   members: Option[];
   candidates: Option[];
   close: () => void;
-  save: (group: TiedGroup, monitor?: MonitorConfig) => void;
+  save: (group: TiedGroup, monitor?: MonitorConfig) => Promise<void>;
   agents?: AgentAvailability;
   inbox?: TiedInbox;
   pending: TiedMessage[];
@@ -41,6 +45,8 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   otherInboxes: { id: string; label: string; title: string; count: number }[];
   openInbox: (id: string) => void;
   onMemory: (kind: MemoryOperation, payload?: { revision: number; memory?: ProjectMemory }) => Promise<boolean>;
+  /** Ask Monitor to draft directed routes, or clear its draft. */
+  onOrganize?: (kind: "routes" | "routes_clear") => Promise<boolean>;
   onHosts: HostAction;
   peers: BridgePeer[];
   groupNames: string[];
@@ -53,13 +59,16 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
   const memory = inbox?.projectMemory;
   const [tab, setTab] = useState(initialTab);
   useEffect(() => setTab(initialTab), [initialTab]);
-  const [draft, setDraft] = useTiedField(group.members);
-  const [autoMode, setAutoMode] = useTiedField(group.autoMode !== false);
-  const [external, setExternal] = useTiedField(group.external ?? emptyExternal);
+  const [draft, setDraft, draftEdited] = useTiedField(group.members);
+  const [autoMode, setAutoMode, autoModeEdited] = useTiedField(group.autoMode !== false);
+  const [external, setExternal, externalEdited] = useTiedField(group.external ?? emptyExternal);
   const [externalError, setExternalError] = useState("");
-  const [routes, setRoutes] = useTiedField<TiedRoute[] | undefined>(group.routes);
+  const [routes, setRoutes, routesEdited] = useTiedField<TiedRoute[] | undefined>(group.routes);
+  const [previewing, setPreviewing] = useState(true);
+  const proposal = routeProposal(inbox?.coordination?.routesProposal, (id) => members.find((member) => member.sessionId === id)?.key);
+  const roleOf = (key: string) => draft.find((member) => member.key === key)?.role ?? "";
   const [adding, setAdding] = useState(false);
-  const [tags, setTags] = useTiedField(group.tags.join("，"));
+  const [tags, setTags, tagsEdited] = useTiedField(group.tags.join("，"));
   const [candidate, setCandidate] = useState("");
   const [dissolving, setDissolving] = useState(false);
   const [copyStatus, setCopyStatus] = useState<{ key: string; text: string }>();
@@ -108,9 +117,19 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
     setAdding(false);
   }
 
-  return <form className="tied-settings-form" onSubmit={(event) => {
+  const dirty = draftEdited || autoModeEdited || externalEdited || routesEdited || tagsEdited ||
+    (!!monitor && JSON.stringify(monitor) !== JSON.stringify(inbox?.monitor ?? initialMonitor(agents, false)));
+  const [discard, setDiscard] = useState<{ leave: () => void }>();
+  const [saving, setSaving] = useState(false);
+  function requestLeave(leave: () => void) {
+    if (busy) return;
+    if (dirty) setDiscard({ leave });
+    else leave();
+  }
+  return <Dialog settings title={uiText("Tied 设置", "Tied settings")} busy={busy} close={() => requestLeave(close)}>
+  <form className="tied-settings-form" onSubmit={(event) => {
     event.preventDefault();
-    if (tab === "inbox" || tab === "hosts" || busy) return;
+    if (tab === "inbox" || tab === "hosts" || busy || saving) return;
     const name = external.name.trim();
     const changedExternal = JSON.stringify(external) !== JSON.stringify(group.external ?? emptyExternal);
     if (changedExternal && ((name && (!validBridgeName(name) || groupNames.includes(name.toLowerCase()))) ||
@@ -120,17 +139,19 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
       return;
     }
     const hasExternal = !!group.external || !!(name || external.description || external.liaison || external.targets.length);
-    save({ ...group, autoMode: autoMode ? undefined : false, routes, members: draft.map((member) => ({ ...member, role: member.role.trim() })), tags: parseTags(tags),
+    setSaving(true);
+    void save({ ...group, autoMode: autoMode ? undefined : false, routes, members: draft.map((member) => ({ ...member, role: member.role.trim() })), tags: parseTags(tags),
       external: hasExternal ? { ...external, name, description: external.description.trim(),
-        liaison: draft.some(({ key }) => key === external.liaison) ? external.liaison : "" } : undefined }, monitor);
+        liaison: draft.some(({ key }) => key === external.liaison) ? external.liaison : "" } : undefined }, monitor)
+      .finally(() => setSaving(false));
   }}>
-    <nav className="settings-nav tied-settings-nav" aria-label={uiText("Tied 设置分类", "Tied settings categories")}>
+    <SettingsNav tied value={tab} label={uiText("Tied 设置分类", "Tied settings categories")}>
       {(Object.keys(tabs) as TiedSettingsTab[]).map((key) =>
-        <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}>
+        <button key={key} type="button" tabIndex={tab === key ? 0 : -1} aria-pressed={tab === key} onClick={() => setTab(key)}>
           {tabs[key]}{key === "inbox" && pending.length + (memberRequests?.count ?? 0) > 0 && <span className="tied-pending-count">{pending.length + (memberRequests?.count ?? 0)}</span>}
           {key === "hosts" && tiedHostIssues(inbox?.hosts) > 0 && <span className="tied-pending-count" data-tone="warning">{tiedHostIssues(inbox?.hosts)}</span>}
         </button>)}
-    </nav>
+    </SettingsNav>
     <fieldset disabled={busy}>
       <div className="settings-content tied-settings-content" hidden={tab !== "collaboration"}>
         <TiedGraph members={draft.map((member) => {
@@ -138,6 +159,18 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
           return { ...member, title: item?.title ?? uiText("会话暂不可用", "Session unavailable"), agent: item?.agent,
             briefing: item?.sessionId ? inbox?.briefings?.[item.sessionId] : "unloaded" as const };
         })} routes={routes} onRoutes={setRoutes} busy={busy} briefingAction={briefingAction}
+          preview={previewing && proposal && !proposal.pending && proposal.routes.length && proposalDiffers(proposal, routes ?? [], roleOf) ? proposal.routes : undefined}
+          organize={onOrganize && <OrganizeRoutes enabled={Boolean(inbox?.monitor?.enabled)} proposal={proposal} routes={routes ?? []} busy={busy}
+            label={(key) => draft.find((member) => member.key === key)?.role.trim() || [...members, ...candidates].find((item) => item.key === key)?.title || key}
+            roleOf={roleOf}
+            previewing={previewing} setPreviewing={setPreviewing}
+            request={() => { setPreviewing(true); void onOrganize("routes"); }} dismiss={() => void onOrganize("routes_clear")}
+            apply={(next) => {
+              setRoutes(next.routes.map(({ from, to }) => ({ from, to })));
+              setDraft(draft.map((member) => !member.role.trim() && next.roles[member.key] ? { ...member, role: next.roles[member.key]! } : member));
+              setPreviewing(false);
+              void onOrganize("routes_clear");
+            }} />}
           hosts={inbox?.hosts ?? []} openHosts={() => setTab("hosts")}
           bridges={peers.filter(({ id }) => external.targets.includes(id))} openBridges={() => setTab("external")}
           setRole={(key, role) => setDraft(draft.map((member) => member.key === key ? { ...member, role } : member))}
@@ -162,13 +195,12 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
             <ProjectMemoryEditor state={memory} enabled={Boolean(inbox?.monitor?.enabled && monitorValue.enabled)}
               action={onMemory} memberTitle={memberTitle} />}
         </MonitorFields>
-        <label className="settings-row">
-          <span>{uiText("Tied 自动准入", "Tied Auto Mode")}</span>
-          <input type="checkbox" checked={autoMode} onChange={(event) => setAutoMode(event.currentTarget.checked)} />
-        </label>
-        <p className="tied-settings-note">{uiText(
-          "Mac 自动将本组发出的任务填入空闲 CLI，按回车提交。跨组需双方开启。增减成员仍需审批。",
-          "Mac fills an empty, idle CLI with outgoing tasks. Press Enter to submit. Bridges require both groups to opt in. Member changes need approval.")}</p>
+        <section className="tied-auto-mode">
+          <SwitchRow label={uiText("Tied 自动准入", "Tied Auto Mode")} checked={autoMode} change={setAutoMode} />
+          <p className="tied-settings-note">{uiText(
+            "保存后生效。开启时 Mac 将任务填入空闲且无草稿的 CLI，由你按回车提交。跨组需双方开启，增减成员仍需审批。",
+            "Takes effect on save. Mac fills an empty, idle CLI. Press Enter to submit. Both groups must opt in for bridges. Member changes still need approval.")}</p>
+        </section>
         {memberRequests?.collaboration}
       </div>
       <div className="settings-content tied-settings-content" hidden={tab !== "external"}>
@@ -199,7 +231,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
         {otherInboxes.length > 0 && <section aria-label={uiText("其他待审批组", "Other groups awaiting approval")}>
           <h3>{uiText("其他待审批组", "Other groups awaiting approval")}</h3>
           {otherInboxes.map((item) => <button type="button" className="settings-row tied-inbox-switch" key={item.id}
-            title={item.title} onClick={() => openInbox(item.id)}>
+            title={item.title} onClick={() => requestLeave(() => openInbox(item.id))}>
             <span>{item.label}</span><span className="tied-pending-count">{item.count}</span>
           </button>)}
         </section>}
@@ -259,8 +291,17 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
     </fieldset>
     {(error || externalError) && <p className="form-error tied-save-error" role="alert">{error || externalError}</p>}
     <footer className="dialog-actions tied-settings-footer">
-      <button type="button" disabled={busy} onClick={close}>{tab === "inbox" || tab === "hosts" ? uiText("关闭", "Close") : uiText("取消", "Cancel")}</button>
-      {tab !== "inbox" && tab !== "hosts" && <button type="submit" className="primary" disabled={busy}>{busy ? uiText("正在保存", "Saving") : uiText("保存", "Save")}</button>}
+      {dirty && <span className="tied-unsaved" role="status">{uiText("未保存", "Unsaved")}</span>}
+      <button type="button" disabled={busy} onClick={close}>{dirty ? uiText("放弃修改", "Discard changes") : tab === "inbox" || tab === "hosts" ? uiText("关闭", "Close") : uiText("取消", "Cancel")}</button>
+      {tab !== "inbox" && tab !== "hosts" && <PendingButton type="submit" className="primary" disabled={busy} pending={saving}
+        label={uiText("保存", "Save")} pendingLabel={uiText("正在保存", "Saving")} />}
     </footer>
-  </form>;
+  </form>
+  {discard && <Dialog title={uiText("放弃未保存的修改？", "Discard unsaved changes?")} busy={busy} close={() => setDiscard(undefined)}>
+    <div className="dialog-actions tied-discard">
+      <button type="button" onClick={() => setDiscard(undefined)}>{uiText("继续编辑", "Keep editing")}</button>
+      <button type="button" className="danger-button" onClick={discard.leave}>{uiText("放弃修改", "Discard changes")}</button>
+    </div>
+  </Dialog>}
+  </Dialog>;
 }

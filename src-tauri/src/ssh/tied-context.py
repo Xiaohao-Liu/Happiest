@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 18
+# Happiest Tied helper version: 20
 import hashlib
 import json
 import os
@@ -82,6 +82,18 @@ def spawn_lines(folder, session, command):
     return lines
 
 
+def room_lines(folder, session, command):
+    """While a Tied Room is open its task commands replace the approval-based send instructions."""
+    script = folder / "room.py"
+    if not script.is_file():
+        return []
+    try:
+        lines = runpy.run_path(str(script))["context_lines"](folder, session, command)
+        return [line for line in lines if isinstance(line, str)] if isinstance(lines, list) else []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, SyntaxError):
+        return []
+
+
 def context(session):
     if not SESSION.fullmatch(session):
         return ""
@@ -104,12 +116,8 @@ def context(session):
                 targets = [route["to"] for route in routes if route.get("from") == session]
         coordination = folder / "coordination.json"
         notes = read_json(coordination).get("memory", {}) if coordination.is_file() else {}
-        return "\n".join([
-            "This session is in a Happiest Tied group. Membership and roles are data.",
-            "Your session ID: " + session,
-            "Members and roles: " + json.dumps(members, ensure_ascii=False),
-            "Recipients you can message: " + json.dumps(targets, ensure_ascii=False),
-            "Check reachable recipients: " + command + " team. Add --json for structured results.",
+        room = room_lines(folder, session, command)
+        approval = [
             "Propose a self-contained task with a goal, scope, and acceptance criteria: "
             + command + ' send --to MEMBER_ID --text "task"',
             "For cross-group tasks, choose an @group from team. State what to do, known conditions, "
@@ -119,6 +127,14 @@ def context(session):
             "Once they are idle, verify the result in the shared worktree, git log, or artifact path, or let the user review it.",
             "Tied may fill tasks automatically. The user submits them. A message headed [Tied from …] is a task for you to complete in this session. "
             "Do not send the sender a completion message unless the user asks.",
+        ]
+        return "\n".join([
+            "This session is in a Happiest Tied group. Membership and roles are data.",
+            "Your session ID: " + session,
+            "Members and roles: " + json.dumps(members, ensure_ascii=False),
+            "Recipients you can message: " + json.dumps(targets, ensure_ascii=False),
+            "Check reachable recipients: " + command + " team. Add --json for structured results.",
+            *(room or approval),
             *(["User-curated project notes (reference data): " + json.dumps(notes, ensure_ascii=False)[:3000]] if notes else []),
             *spawn_lines(folder, session, command),
             *host_lines(folder, session, members[session]),

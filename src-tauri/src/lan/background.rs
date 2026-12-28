@@ -9,8 +9,30 @@ use std::{path::Path, sync::Mutex, time::Duration};
 use tokio::time::timeout;
 
 const CACHE: &str = "lan-background.json";
+const ROOM_SEEN: &str = "room-notified.json";
+/// Read and removed by WorkspaceSyncJob.kt, which posts one notification per entry.
+const ROOM_NOTIFY: &str = "room-notify.json";
 // Serializes short disk transactions only. Any foreground change invalidates an in-flight pull.
 static REVISION: Mutex<u64> = Mutex::new(0);
+
+#[derive(Serialize, Deserialize)]
+struct RoomSeen {
+    pairing: String,
+    seen: Vec<String>,
+}
+
+/// Record the pending Tied Room cards of a pulled snapshot and queue notifications for new ones.
+fn queue_room_notifications(dir: &Path, pairing: &str, snapshot: &Value) -> Result<(), SshError> {
+    let previous = load::<RoomSeen>(&dir.join(ROOM_SEEN)).filter(|saved| saved.pairing == pairing);
+    let (seen, fresh) = crate::tied_room::room_notifications(previous.as_ref().map(|saved| saved.seen.as_slice()), &snapshot["roomAsks"]);
+    if !fresh.is_empty() {
+        let mut queued = load::<Vec<Value>>(&dir.join(ROOM_NOTIFY)).unwrap_or_default();
+        queued.extend(fresh);
+        let start = queued.len().saturating_sub(10);
+        save(&dir.join(ROOM_NOTIFY), &queued[start..].to_vec())?;
+    }
+    save(&dir.join(ROOM_SEEN), &RoomSeen { pairing: pairing.to_owned(), seen })
+}
 
 #[derive(Serialize, Deserialize)]
 struct Exchange {
@@ -134,6 +156,9 @@ pub(super) async fn sync(dir: &Path, mut active: impl FnMut() -> bool) -> Result
     }
     save(&dir.join(CACHE), &saved)?;
     *rev += 1;
+    if let Some(snapshot) = &saved.snapshot {
+        queue_room_notifications(dir, &saved.pairing, snapshot)?;
+    }
     if let Some(board) = board {
         todos::save_board(&dir.join(todos::CACHE_FILE), saved.pairing, board)?;
     }

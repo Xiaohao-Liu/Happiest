@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 18
+# Happiest Tied helper version: 20
 import argparse
 import base64
 import concurrent.futures
@@ -21,8 +21,9 @@ import time
 import unicodedata
 import uuid
 
-VERSION = 18
-BOARD_REVISION = 19
+VERSION = 20
+BOARD_REVISION = 20
+ROOM_REVISION = 3
 MAX_PAGE_BYTES = 128 * 1024  # Transport page, every pending request remains reachable.
 
 
@@ -109,7 +110,10 @@ def valid_role(role):
 
 
 def request_at(root, name):
-    request = read_json(root / "requests" / name)
+    return checked_request(name, read_json(root / "requests" / name))
+
+
+def checked_request(name, request):
     if not isinstance(request, dict) or request.get("id") != Path(name).stem or not isinstance(request.get("createdAt"), int):
         raise ValueError("Invalid member request.")
     kind, sender = request.get("kind"), request.get("sender")
@@ -121,6 +125,27 @@ def request_at(root, name):
                 or not (request.get("name") is None or WORKTREE_NAME.fullmatch(str(request.get("name"))))):
             raise ValueError("Invalid member request.")
         keys = ("id", "kind", "sender", "role", "agent", "worktree", "name", "text", "createdAt")
+        if "prepared" in request:
+            info = request["prepared"]
+            fields = ("repo", "path", "branch", "startRef", "startCommit")
+            if (not isinstance(info, dict) or set(info) != set(fields) or request["worktree"] != "new"
+                    or not all(isinstance(info[k], str) and 0 < len(info[k]) <= 4096 and "\0" not in info[k] for k in fields)
+                    or not info["path"].startswith("/") or not info["repo"].startswith("/")):
+                raise ValueError("Invalid prepared worktree.")
+            keys += ("prepared",)
+        member, receipt = request.get("createdMember"), request.get("receipt")
+        if "claim" in request:
+            if member or str(uuid.UUID(request["claim"])) != request["claim"] or not isinstance(request.get("claimUntil"), int):
+                raise ValueError("Invalid creation claim.")
+            keys += ("claim", "claimUntil")
+        if member:
+            if member == sender or not SESSION_ID.fullmatch(member) or not member.startswith(request["agent"] + "-"):
+                raise ValueError("Invalid created member.")
+            keys += ("createdMember",)
+        if receipt:
+            if not member or str(uuid.UUID(receipt)) != receipt or not valid_text(request.get("delivery", "")):
+                raise ValueError("Invalid delivery receipt.")
+            keys += ("receipt", "delivery")
     elif kind == "retire":
         if not isinstance(request.get("member"), str) or not SESSION_ID.fullmatch(request["member"]):
             raise ValueError("Invalid member request.")
@@ -141,8 +166,92 @@ def member_requests(root, members):
         if request["sender"] not in members or (request["kind"] == "retire" and request["member"] not in members):
             path.unlink(missing_ok=True)
             continue
+        request.pop("claim", None)
+        if request.get("createdMember") and request["createdMember"] not in members:
+            request["memberMissing"] = True
         requests.append(request)
     return requests[:32]
+
+
+def bind_spawn(root, members, payload):
+    """Only the winner of the pre-worktree reservation can join. Called under .membership.lock."""
+    claim = payload["spawn"]
+    name = str(uuid.UUID(claim["id"])) + ".json"
+    request = request_at(root, name)
+    if (request["kind"] != "spawn" or not request.get("claim") or request["claim"] != claim.get("receipt")
+            or request["sender"] != payload["peer"] or request["role"] != payload["role"]
+            or (request["worktree"] == "new" and not request.get("prepared"))
+            or len(members) >= MAX_SPAWN_MEMBERS
+            or (read_routes(root) is not None and payload.get("routeFrom") != request["sender"])):
+        raise ValueError("The member request changed. Refresh the inbox before continuing.")
+    request.pop("claim")
+    request.pop("claimUntil")
+    request["createdMember"] = payload["member"]
+    atomic_json(root / "requests" / name, checked_request(name, request))
+    atomic_json(root / "spawned.json", {**read_spawned(root), payload["member"]: request["sender"]})
+
+
+def spawn_decision(root, members, routes, action, payload, name, request):
+    """Keep approved text until positive acknowledgement or explicit dismissal. Never expire a paste."""
+    path = root / "requests" / name
+    sender, member = request["sender"], request.get("createdMember")
+    reserved = request.get("claimUntil", 0) > time.time()
+    if action == "request_reject":
+        if reserved or payload.get("member") != member or request.get("receipt") != payload.get("receipt"):
+            raise ValueError("The member request changed. Refresh the inbox.")
+        path.unlink()
+        return {}
+    token = str(uuid.UUID(payload["receipt"]))
+    prepared = request.get("prepared")
+    if action == "request_worktree":
+        if prepared or request.get("claim") != token or request["worktree"] != "new":
+            raise ValueError("The worktree reservation changed.")
+        request.update(prepared=payload["prepared"], claimUntil=int(time.time()) + 120)
+        atomic_json(path, checked_request(name, request))
+        return {"saved": True}
+    if action == "request_claim":
+        # The host checks that the previous tmux session is absent before an explicit replacement.
+        # Do not take over an unconfirmed worktree, even if its creator timed out.
+        if (payload.get("member") != member or member in members or request.get("receipt") or reserved
+                or (request.get("claim") and request["worktree"] == "new" and not prepared)
+                or (prepared and (payload.get("worktree") != "new" or payload.get("name") != request["name"]))
+                or sender != payload.get("sender") or sender not in members
+                or len(members) >= MAX_SPAWN_MEMBERS):
+            raise ValueError("This request is in progress or the member has already been created.")
+        request.pop("createdMember", None)
+        edits = {k: payload[k] for k in ("agent", "role", "text", "worktree", "name")}
+        timeout = 180 if edits["worktree"] == "new" and not prepared else 120
+        claimed = checked_request(name, {**request, **edits, "claim": token, "claimUntil": int(time.time()) + timeout})
+        if not claimed["text"].strip() or not valid_text(delivery(members, sender, claimed["text"])):
+            raise ValueError("The task and sender line must fit in 2400 characters.")
+        atomic_json(path, claimed)
+        return {"claimed": True, "prepared": prepared}
+    if not member:
+        if action != "request_release" or request.get("claim") != token or (request["worktree"] == "new" and not prepared):
+            raise ValueError("No matching creation claim.")
+        request.pop("claim")
+        request.pop("claimUntil")
+    elif payload.get("member") != member:
+        raise ValueError("The recipient has changed.")
+    elif action == "request_stage":
+        if (request.get("receipt") or not permits(members, routes, sender, member)
+                or payload.get("text") != request["text"]):
+            raise ValueError("Check the initial task and recipient before retrying.")
+        request.update(receipt=token, delivery=delivery(members, sender, request["text"]))
+        atomic_json(path, checked_request(name, request))
+        return {"delivery": request["delivery"], "receipt": token}
+    elif request.get("receipt") != token:
+        raise ValueError("The initial task does not belong to this delivery.")
+    elif action == "request_finish":
+        path.unlink()
+        return {"finished": True}
+    elif action == "request_release":
+        request.pop("receipt")
+        request.pop("delivery")
+    else:
+        raise ValueError("Invalid member request operation.")
+    atomic_json(path, request)
+    return {"released": True}
 
 
 def prune_member_state(root, members):
@@ -581,6 +690,7 @@ def prune(root, members, routes):
         if not (root / "messages" / path.name).exists():
             path.unlink(missing_ok=True)
     prune_member_state(root, members)
+    room_call(root, "membership", members, routes)
 
 
 def install_helpers(root, base, payload):
@@ -598,6 +708,8 @@ def install_helpers(root, base, payload):
             atomic_text(path, source)
     if board_upgrade:
         atomic_text(root / "board.py", payload["board"])
+    if payload.get("room") and version(root / "room.py") < ROOM_REVISION:
+        atomic_text(root / "room.py", payload["room"])
     hooks = payload.get("hooks", {})
     for provider, filename in (("claude", "status.py"), ("codex", "session-hook.py")):
         source = hooks.get(provider)
@@ -621,6 +733,22 @@ def install_helpers(root, base, payload):
 @lru_cache(maxsize=4)
 def monitor_module(script):
     return runpy.run_path(str(script))
+
+
+def room_module(root):
+    script = root / "room.py"
+    return monitor_module(script) if script.is_file() and version(script) >= ROOM_REVISION else None
+
+
+def room_call(root, action, *args):
+    """Room helpers that must not break the inbox when the room module is missing or damaged."""
+    module = room_module(root)
+    if module is None:
+        return None
+    try:
+        return module[action](root, *args)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def monitor(root, action, *args):
@@ -685,7 +813,7 @@ def briefing_states(base, members):
     return states, probes
 
 
-def view(root, base, group_id, members, routes, after, briefings=False):
+def view(root, base, group_id, members, routes, after, briefings=False, observed=None):
     messages = []
     size = 0
     cursor = None
@@ -729,6 +857,8 @@ def view(root, base, group_id, members, routes, after, briefings=False):
         result["coordination"] = monitor(root, "coordination")
         result["monitor"] = monitor(root, "settings")
         result["board"] = monitor(root, "public_board", members)
+        room_call(root, "observe", members, routes, observed or {}, result["board"])
+        result["room"] = room_call(root, "summary", members, routes)
     if briefings:
         result["projectMemory"] = monitor(root, "public_memory", members)
         result["briefings"], result["hookProbes"] = briefing_states(base, members)
@@ -750,7 +880,7 @@ def disable_group(root):
     for name in ("bridges.json", "bridge-authority.json", "bridge-history.json", "bridge-received.json",
                  "spawn-policy.json", "spawned.json"):
         (root / name).unlink(missing_ok=True)
-    for name in ("messages", "decisions", "bridge-pending", "requests"):
+    for name in ("messages", "decisions", "bridge-pending", "requests", "room", "room-archive"):
         folder = root / name
         if folder.is_dir():
             shutil.rmtree(folder)
@@ -1104,9 +1234,12 @@ def app(action, group_id, payload):
             print(json.dumps({"initialized": False, "version": installed}))
             return
         board_revision = version(root / "board.py")
-        needs_upgrade = min(installed, context_version) < VERSION or board_revision < BOARD_REVISION
+        room_revision = version(root / "room.py")
+        needs_upgrade = (min(installed, context_version) < VERSION or board_revision < BOARD_REVISION
+                         or room_revision < ROOM_REVISION)
         if action == "read" and needs_upgrade:
-            print(json.dumps({"initialized": True, "version": min(installed, context_version), "boardRevision": board_revision}))
+            print(json.dumps({"initialized": True, "version": min(installed, context_version), "boardRevision": board_revision,
+                              "roomRevision": room_revision}))
             return
         disabled = root / "disabled"
         if action == "ensure" and disabled.exists():
@@ -1145,6 +1278,8 @@ def app(action, group_id, payload):
                     (root / name).mkdir(mode=0o700, exist_ok=True)
                 index.mkdir(mode=0o700, parents=True, exist_ok=True)
                 install_helpers(root, base, payload)
+                if action == "join" and payload.get("spawn") is not None:
+                    bind_spawn(root, previous, payload)
                 if "routes" in payload:
                     atomic_json(root / "routes.json", payload["routes"])
                 atomic_json(manifest, members)
@@ -1181,6 +1316,15 @@ def app(action, group_id, payload):
         if action.startswith("bridge_"):
             print(json.dumps(bridge_app(root, action, payload, members), ensure_ascii=False))
             return
+        if action.startswith("room_"):
+            module = room_module(root)
+            if needs_upgrade or module is None:
+                raise ValueError("Open Tied settings again to update the Tied helper.")
+            try:
+                print(json.dumps(module["app"](root, members, routes, action, payload), ensure_ascii=False))
+            except module["RoomError"] as error:
+                raise ValueError(error.message)
+            return
         if action == "coordinate":
             if needs_upgrade:
                 raise ValueError("Update the Tied helper first")
@@ -1192,7 +1336,7 @@ def app(action, group_id, payload):
             monitor(root, "memory_action", members, action, payload)
             print(json.dumps({"projectMemory": monitor(root, "public_memory", members)}, ensure_ascii=False))
             return
-        if action in ("request_reject", "request_finish", "spawn_policy"):
+        if action in ("request_claim", "request_worktree", "request_stage", "request_release", "request_reject", "request_finish", "spawn_policy"):
             if needs_upgrade:
                 raise ValueError("Open Tied settings again to update the Tied helper.")
             if action == "spawn_policy":
@@ -1215,14 +1359,16 @@ def app(action, group_id, payload):
             name = str(uuid.UUID(payload["id"])) + ".json"
             path = root / "requests" / name
             if not path.exists():
+                if action in ("request_claim", "request_worktree", "request_stage", "request_release"):
+                    raise ValueError("This member request is no longer pending.")
                 print("{}")
                 return
             request = request_at(root, name)
-            member = payload.get("member")
-            if action == "request_finish" and request["kind"] == "spawn" and member is not None:
-                if member not in members or member == request["sender"]:
-                    raise ValueError("The new member has not joined this Tied group.")
-                atomic_json(root / "spawned.json", {**read_spawned(root), member: request["sender"]})
+            if request["kind"] == "spawn":
+                print(json.dumps(spawn_decision(root, members, routes, action, payload, name, request), ensure_ascii=False))
+                return
+            if action not in ("request_reject", "request_finish"):
+                raise ValueError("Not a new member request.")
             path.unlink(missing_ok=True)
             print("{}")
             return
@@ -1269,7 +1415,8 @@ def app(action, group_id, payload):
             return
         if action in ("read", "upgrade") and payload.get("observed"):
             monitor(root, "observe", members, payload["observed"])
-        result = view(root, base, group_id, members, routes, payload.get("after", ""), payload.get("briefings", False))
+        result = view(root, base, group_id, members, routes, payload.get("after", ""), payload.get("briefings", False),
+                      payload.get("observed"))
         print(json.dumps({**result, "version": VERSION, "initialized": True}, ensure_ascii=False))
 
 
@@ -1349,6 +1496,9 @@ def agent(root=None, argv=None):
     retire.add_argument("--text", required=True, help="Reason")
     for action in (team, status, send, spawn, retire):
         action.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    module = room_module(root)
+    if module is not None:
+        module["register"](actions, lambda parser: parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS))
     try:
         args = parser.parse_args(argv)
         result, lines = agent_action(root, args)
@@ -1378,7 +1528,7 @@ def member_request(root, members, args):
         if args.name is not None and (args.worktree != "new" or not WORKTREE_NAME.fullmatch(args.name)):
             raise AgentError("invalid_name", "--name needs --worktree new and letters, digits, dots, dashes or underscores.",
                              "Correct --name and retry.")
-        if len(members) + sum(1 for item in pending if item["kind"] == "spawn") >= MAX_SPAWN_MEMBERS:
+        if len(members) + sum(1 for item in pending if item["kind"] == "spawn" and not item.get("createdMember")) >= MAX_SPAWN_MEMBERS:
             raise AgentError("group_full", f"The group already has or awaits {MAX_SPAWN_MEMBERS} members.",
                              "Hand the task to an existing member with send, or ask the user to retire one.")
         request = {"kind": "spawn", "sender": args.sender, "role": " ".join(args.role.split()), "agent": args.agent,
@@ -1393,6 +1543,17 @@ def member_request(root, members, args):
     return {"id": request_id, "status": "pending",
             "next": "Waiting for user approval in the inbox. Continue your work; check members later with team and status --of."}, \
         [request_id + " · pending"]
+
+
+def room_agent(root, members, routes, args):
+    module = room_module(root)
+    if module is None:
+        raise AgentError("no_room", "This group has no room.", "Use send for approved tasks, or ask the user to open a room.")
+    command = shlex.join(["python3", str(root / "exchange.approval.py"), "--as", args.sender])
+    try:
+        return module["run"](root, members, routes, args, command)
+    except module["RoomError"] as error:
+        raise AgentError(error.code, error.message, error.next_step)
 
 
 def agent_action(root, args):
@@ -1412,11 +1573,17 @@ def agent_action(root, args):
                        for p in bridge_file(root / "bridges.json", {}).get("targets", {}).values()]
             if bridges:
                 next_step = "Use a recipient ID or @group with status --of or send --to."
+            if room_call(root, "is_open") is True:
+                next_step = "A room is open: run room to see your tasks. send is free discussion along your routes."
             result = {"members": members, "recipients": list(recipients), "routes": routes, "hosts": hosts, "bridges": bridges, "next": next_step}
             lines = [key + (" · " + " ".join(role.split()) if role else "") for key, role in recipients.items()]
             return result, lines + [f"@{p['name']} · {p['role']} · {p['description']}" for p in bridges]
         if args.action in ("spawn", "retire"):
             return member_request(root, members, args)
+        room_open = room_call(root, "is_open") is True
+        if args.action in ("room", "task", "note", "ask") or (
+                args.action == "send" and room_open and not args.to.startswith("@") and not args.forward):
+            return room_agent(root, members, routes, args)
         target = args.of if args.action == "status" else args.to
         if target.startswith("@"):
             return bridge_agent(root, members, args, target)

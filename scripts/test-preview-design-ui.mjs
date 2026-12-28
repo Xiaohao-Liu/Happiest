@@ -134,6 +134,21 @@ try {
   const read = async (expression) => { const r = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description); return r.result.value; };
   const wait = async (expression, label) => { for (let i = 0; i < 150; i++) { if (await read(expression).catch(() => false)) return; await sleep(40); } throw Error('Timeout: ' + label); };
   const click = (selector) => read(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  async function confirmImeCandidate() {
+    const state = () => read(`(() => {
+      const picker=document.activeElement.closest('.design-target-picker');
+      return {target:picker?.querySelector('.design-target-button')?.textContent, sent:native.sent.length,
+        menu:!!picker?.querySelector('.design-target-menu'), focused:document.activeElement.matches('.design-target-search input')};
+    })()`);
+    const before = await state();
+    assert.ok(before.target && before.focused && before.menu);
+    for (const [composing, code] of [[true,13], [false,229]]) {
+      await read(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',
+        bubbles:true,cancelable:true,isComposing:${composing},keyCode:${code}}))`);
+      await sleep(60);
+      assert.deepEqual(await state(),before,"IME Enter keeps the target, search focus and annotations");
+    }
+  }
   const shoot = async (name) => writeFile(join(artifacts, name + '.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 520, height: 760, scale: 1 } })).data, 'base64'));
   await cdp('Runtime.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 540, height: 780, deviceScaleFactor: 1, mobile: false });
@@ -213,8 +228,10 @@ try {
     await cdp('Input.insertText', { text: 'paper rev' });
     await wait("document.querySelectorAll('.design-target-option').length === 1", 'search by group and role');
     await shoot(`preview-design-targets-${language}-${theme}`);
+    await confirmImeCandidate();
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await wait("document.querySelector('.design-target-button').textContent.includes('Reviewer')", 'Tied member shown by role');
+    assert.ok(await read("document.activeElement.matches('.design-target-button')"), 'return focus to the target trigger');
     // Closing with unsent requests warns first, then discards.
     await click('.web-preview-controls button[aria-label="' + (language === 'zh' ? '关闭网页预览' : 'Close web preview') + '"]');
     await wait("!!document.querySelector('.preview-design-warning')", 'close warning');
@@ -383,6 +400,7 @@ try {
     assert.ok(await read("document.querySelector('.preview-float').scrollHeight <= native.noteLayout.noteBounds.height+1"), 'target list fits the native child');
     await shoot('quick-target-'+theme);
     await cdp('Input.insertText',{text:'reviewer'});
+    await confirmImeCandidate();
     await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
     await wait("native.note.controls.target==='k-review'", 'changed quick target');
     await read("native.bridgeError='Workbench offline. Reopen it and retry.'");

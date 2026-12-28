@@ -20,14 +20,18 @@ export function useTiedInboxes({ ties, assignments, connectedProfiles, tiedSetti
   useMacRelay: boolean; currentListings: RefObject<Record<string, SessionListing>>; setTiedInboxes: Dispatch<SetStateAction<Record<string, TiedInbox>>>;
 }) {
   const exchangeTargets = JSON.stringify(ties.flatMap((group) => {
-    const machineId = assignments[group.members[0]!.key]?.session.machineId;
+    const first = group.members[0];
+    const machineId = first && assignments[first.key]?.session.machineId;
     const machine = connectedProfiles.find((profile) => endpointId(profile) === machineId);
     const registration = tiedRegistration(group, assignments);
     const throughMac = !machine && useMacRelay;
     return machineId && registration && (machine || throughMac) ? [{ machine, machineId, id: group.id, registration, throughMac }] : [];
   }));
   const request = useRef<() => Promise<number>>(async () => 0);
-  const dutiesUpdating = Boolean(tiedSettingsId && tiedInboxes[tiedSettingsId]?.projectMemory?.pending);
+  // The open settings refresh every two seconds while duties or Monitor's route draft are being written.
+  const edited = tiedSettingsId ? tiedInboxes[tiedSettingsId] : undefined;
+  const routesDraft = edited?.coordination?.routesProposal;
+  const dutiesUpdating = Boolean(edited?.projectMemory?.pending || (routesDraft?.pending && Date.now() / 1000 - (routesDraft.at ?? 0) < 420));
   useEffect(() => {
     let mounted = true;
     let inFlight: Promise<number> | undefined;

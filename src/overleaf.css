@@ -33,7 +33,7 @@
 .overleaf-divider.pdf { position: absolute; inset: 0 0 0 auto; width: 8px; z-index: 4; }
 .overleaf-divider.pdf::after { inset: 0 0 0 auto; width: 1px; }
 .overleaf-files, .overleaf-source, .overleaf-pdf { min-width: 0; min-height: 0; }
-.overleaf-files { background: var(--sidebar); overflow: auto; }
+.overleaf-files { background: var(--canvas); overflow: auto; }
 .overleaf-source { display: flex; flex-direction: column; overflow: hidden; }
 .overleaf-search {
   container-type: inline-size;

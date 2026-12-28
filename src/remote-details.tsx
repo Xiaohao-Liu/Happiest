@@ -4,31 +4,23 @@ import { uiText } from "./ui-language";
 import { androidClient, invoke, macTerminal } from "./native";
 import { isTauri } from "@tauri-apps/api/core";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Download, ExternalLink, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
-import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ImagePreview, MarkdownPreview, imageMime, readPreviewBytes } from "./markdown-preview";
+import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Download, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { readPreviewBytes } from "./markdown-preview";
 import { PortForwards } from "./port-forwards";
 import type { Forward } from "./port-links";
-import { shortcutAria, shortcutText, usePreviewBinding } from "./workbench-shortcuts";
+import { FilePreviewPanel, type RemoteEntry } from "./file-preview-panel";
 import { useDelayedFeedback } from "./async-feedback";
-import { TerminalReturn, useAndroidBackLayer } from "./back-navigation";
+import { useAndroidBackLayer } from "./back-navigation";
 import { machineStateLabels } from "./machine-state";
 import { agentAvailable, agentNames, agents, type AgentAvailability } from "./agents";
 import { SessionOutputsPanel, type OutputContext } from "./session-outputs-panel";
 import { rememberOutput, type SessionOutput } from "./session-outputs";
-import { codeFileLanguage } from "./code-file-language";
+import { fileFormat, PreviewContent } from "./preview-content";
 import { isHtmlFile } from "./html-page";
 
-const PdfPreview = lazy(() => import("./pdf-preview"));
-const CodeFilePreview = lazy(() => import("./code-file-preview"));
 
-type RemoteEntry = {
-  name: string;
-  path: string;
-  kind: "directory" | "file" | "symlink" | "other";
-  size: number | null;
-  modifiedAt: number | null;
-};
+
 
 type FileChange =
   | { operation: "upload"; directory: string }
@@ -133,15 +125,15 @@ function formatSize(size: number) {
 }
 
 function formatDate(seconds: number) {
-  return new Date(seconds * 1000).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+  return new Date(seconds * 1000).toLocaleString(uiText("zh-CN", "en"), { dateStyle: "medium", timeStyle: "short" });
 }
 
 function formatUptime(seconds: number) {
   const hours = Math.floor(seconds / 3600);
   const days = Math.floor(hours / 24);
   const minutes = Math.floor(seconds / 60) % 60;
-  if (days) return days + " 天 " + (hours % 24) + " 小时";
-  return (hours ? hours + " 小时 " : "") + minutes + " 分钟";
+  if (days) return uiText(days + " 天 " + (hours % 24) + " 小时", days + "d " + (hours % 24) + "h");
+  return uiText((hours ? hours + " 小时 " : "") + minutes + " 分钟", (hours ? hours + "h " : "") + minutes + "m");
 }
 
 function formatCapacity(used: number | null, total: number | null) {
@@ -212,12 +204,12 @@ function FleetVitals({ machineId, pairedMac }: { machineId: string; pairedMac?: 
   return (
     <div className="fleet-vitals">
       {status.os && <span>{status.os}</span>}
-      {status.cores != null && <span>CPU {status.cores} 核</span>}
+      {status.cores != null && <span>CPU {status.cores}{uiText(" 核", status.cores === 1 ? " core" : " cores")}</span>}
       {status.memoryTotal != null && <span>{uiText("内存", "Memory")} {formatCapacity(status.memoryUsed, status.memoryTotal)}</span>}
-      {status.gpus.length > 0 && !hasNvidia && <span>{status.gpus.length} 块 GPU</span>}
+      {status.gpus.length > 0 && !hasNvidia && <span>{status.gpus.length}{uiText(" 块 GPU", status.gpus.length === 1 ? " GPU" : " GPUs")}</span>}
       {hasNvidia && (
         <span className={mineGpus > 0 ? "fleet-gpu-mine" : undefined}>
-          {uiText(`我占用 ${mineGpus}/${status.gpus.length} 块 GPU`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
+          {uiText(`我占用 ${mineGpus}/${status.gpus.length}{uiText(" 块 GPU", status.gpus.length === 1 ? " GPU" : " GPUs")}`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
         </span>
       )}
     </div>
@@ -303,7 +295,7 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
         <>
           <dl className="machine-metrics">
             <div><dt>{uiText("系统", "System")}</dt><dd>{[status.os, status.arch].filter(Boolean).join(" · ") || "—"}</dd></div>
-            <div><dt>CPU</dt><dd>{status.cores == null ? "—" : status.cores + " 核"}</dd></div>
+            <div><dt>CPU</dt><dd>{status.cores == null ? "—" : status.cores + uiText(" 核", status.cores === 1 ? " core" : " cores")}</dd></div>
             <div><dt>{uiText("1 分钟负载", "1-minute load")}</dt><dd>{status.load ?? "—"}</dd></div>
             <div><dt>{uiText("内存", "Memory")}</dt><dd>{formatCapacity(status.memoryUsed, status.memoryTotal)}</dd></div>
             <div><dt>{uiText("在线", "Online")}</dt><dd>{status.uptime == null ? "—" : formatUptime(status.uptime)}</dd></div>
@@ -311,7 +303,7 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
               <div>
                 <dt>{uiText("GPU 占用", "GPU usage")}</dt>
                 <dd className={mineGpus > 0 ? "gpu-mine-summary" : undefined}>
-                  {uiText(`我占用 ${mineGpus}/${status.gpus.length} 块 GPU`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
+                  {uiText(`我占用 ${mineGpus}/${status.gpus.length}{uiText(" 块 GPU", status.gpus.length === 1 ? " GPU" : " GPUs")}`, `Using ${mineGpus}/${status.gpus.length} GPUs`)}
                 </dd>
               </div>
             )}
@@ -332,7 +324,7 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
                     <span>{uiText("利用率", "Utilization")}</span><strong>{gpu.utilization === null ? "—" : gpu.utilization + "%"}</strong>
                   </div>
                   {gpu.utilization !== null
-                    ? <progress max={100} value={gpu.utilization} aria-label={gpu.name + " 利用率"} />
+                    ? <progress max={100} value={gpu.utilization} aria-label={gpu.name + uiText(" 利用率", " utilization")} />
                     : <div className="gpu-track" aria-hidden="true" />}
                   <dl className="gpu-metrics">
                     {gpu.memoryTotal !== null && <div><dt>{uiText("显存", "VRAM")}</dt><dd>{formatCapacity(
@@ -379,25 +371,12 @@ function MachineOverview({ machineId, pairedMac, sessionTitles, onSelectSession 
             </div>
           )}
           {(status.gpuNote || !status.gpus.length) &&
-            <p className="file-origin">{status.gpuNote ?? "驱动未报告可用 GPU。"}</p>}
+            <p className="file-origin">{status.gpuNote ?? uiText("驱动未报告可用 GPU。", "The driver reported no available GPUs.")}</p>}
         </>
         );
       })()}
     </section>
   );
-}
-
-function fileFormat(name: string) {
-  const extension = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "";
-  const imageType = imageMime(name);
-  if (imageType) return { kind: "image", imageType } as const;
-  if (["md", "markdown", "mdx"].includes(extension)) return { kind: "markdown" } as const;
-  if (isHtmlFile(name)) return { kind: "html" } as const;
-  if (extension === "pdf") return { kind: "pdf" } as const;
-  const language = codeFileLanguage(name);
-  if (language || ["txt", "csv", "tsv", "log"].includes(extension)
-    || ["readme", "license", "makefile"].includes(name.toLowerCase())) return { kind: "text", language } as const;
-  return { kind: "unsupported" } as const;
 }
 
 function StaticHtmlPreview({ bytes }: { bytes: Uint8Array }) {
@@ -438,171 +417,8 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
   if (!supported) return <p className="detail-empty">{uiText("此格式可下载后查看。", "Download this file to view it.")}</p>;
   if (tooLarge) return <p className="detail-empty">{uiText("文本文件超过 2 MiB，可下载查看。", "This text file is larger than 2 MiB. Download it to view it.")}</p>;
   if (!bytes) return <p className="detail-empty">{uiText("正在读取预览…", "Loading preview…")}</p>;
-  switch (format.kind) {
-    case "image": return <ImagePreview bytes={bytes} mime={format.imageType} name={entry.name} />;
-    case "html": return <StaticHtmlPreview bytes={bytes} />;
-    case "pdf": return <Suspense fallback={<p className="detail-empty">{uiText("正在加载 PDF…", "Loading PDF…")}</p>}><PdfPreview bytes={bytes} /></Suspense>;
-    case "markdown": return <MarkdownPreview text={new TextDecoder().decode(bytes)} path={entry.path} source={{ machineId, root, macSessionId }} />;
-    case "text": {
-      const text = new TextDecoder().decode(bytes);
-      const plain = <pre className="preview-text">{text}</pre>;
-      return format.language && bytes.byteLength <= 128 * 1024
-        ? <Suspense fallback={plain}><CodeFilePreview text={text} language={format.language} /></Suspense>
-        : plain;
-    }
-  }
-}
-
-type TextEditTarget = { machineId: string; root: string | null };
-type TextDocument = { text: string; revision: string };
-
-function FileTextEditor({ entry, target, onClose, onSaved }: {
-  entry: RemoteEntry; target: TextEditTarget; onClose: () => void; onSaved: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const editor = useRef<HTMLTextAreaElement>(null);
-  const titleId = useId();
-  const [original, setOriginal] = useState<TextDocument | null>(null);
-  const [text, setText] = useState("");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [discard, setDiscard] = useState(false);
-  const { machineId, root } = target;
-  const path = entry.path;
-  const dirty = original !== null && text !== original.text;
-
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void invoke<TextDocument>("remote_read_text", { machineId, path, root }).then((document) => {
-      if (!active) return;
-      setOriginal(document);
-      setText(document.text);
-    }).catch((cause) => { if (active) setError(message(cause)); });
-    return () => { active = false; };
-  }, [machineId, path, root]);
-
-  useEffect(() => { if (original) editor.current?.focus(); }, [original]);
-
-  function requestClose() {
-    if (saving) return;
-    if (dirty) setDiscard(true);
-    else onClose();
-  }
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (!original || !dirty || saving || discard) return;
-    setSaving(true);
-    setError("");
-    try {
-      await invoke("remote_save_text", { machineId, path, root, revision: original.revision, text });
-      onSaved();
-    } catch (cause) {
-      setError(message(cause));
-      setSaving(false);
-    }
-  }
-
-  return <dialog ref={dialog} className="dialog file-text-dialog" aria-labelledby={titleId} onCancel={(event) => {
-    event.preventDefault();
-    requestClose();
-  }}>
-    <header className="dialog-header">
-      <h2 id={titleId} title={path}>{uiText("编辑文件", "Edit file")} · {entry.name}</h2>
-      <button type="button" className="icon-button" aria-label={uiText("关闭编辑器", "Close editor")} disabled={saving} onClick={requestClose}><X /></button>
-    </header>
-    <form onSubmit={(event) => void save(event)} onKeyDown={(event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        event.currentTarget.requestSubmit();
-      }
-    }}>
-      {original ? <textarea ref={editor} aria-label={uiText("文件内容", "File content")} value={text} readOnly={saving}
-        spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(event) => setText(event.target.value)} />
-        : !error && <p className="detail-empty" role="status">{uiText("正在读取文本…", "Loading text…")}</p>}
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {discard && <p className="form-hint" role="status">{uiText("要放弃未保存的修改吗？", "Discard unsaved changes?")}</p>}
-      <footer className="dialog-actions">
-        {discard ? <>
-          <button type="button" onClick={() => { setDiscard(false); editor.current?.focus(); }}>{uiText("继续编辑", "Keep editing")}</button>
-          <button type="button" className="danger-button" onClick={onClose}>{uiText("放弃修改", "Discard changes")}</button>
-        </> : <>
-          <button type="button" disabled={saving} onClick={requestClose}>{uiText("取消", "Cancel")}</button>
-          <button className="primary" disabled={!dirty || saving}>{saving ? uiText("保存中…", "Saving…") : uiText("保存", "Save")}</button>
-        </>}
-      </footer>
-    </form>
-  </dialog>;
-}
-
-function FilePreviewPanel({ entry, download, downloading, openExternal, openingExternal, onReference, onDismiss, editTarget, children }: {
-  entry: RemoteEntry; download?: () => void; onReference?: () => void; downloading: boolean; openExternal?: () => void; openingExternal: boolean;
-  onDismiss?: () => void; editTarget?: TextEditTarget;
-  children: (refresh: number) => ReactNode;
-}) {
-  const previewRefreshShortcut = usePreviewBinding();
-  const returnToTerminal = useContext(TerminalReturn);
-  const preview = useRef<HTMLElement>(null);
-  const busy = downloading || openingExternal;
-  useAndroidBackLayer(preview, () => {
-    if (!returnToTerminal) return false;
-    if (!busy) returnToTerminal();
-    return true;
-  });
-  const [refresh, setRefresh] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const heading = useId();
-  const format = fileFormat(entry.name).kind;
-  const canEdit = editTarget && entry.kind === "file" && (format === "markdown" || format === "text") &&
-    (entry.size === null || entry.size <= 2 * 1024 ** 2 || refresh > 0);
-  return <section ref={preview} className="file-preview" aria-labelledby={heading}>
-    <div className="file-preview-window">
-      <div className="file-preview-header">
-        {androidClient && onDismiss && <button type="button" className="icon-button"
-          aria-label={returnToTerminal ? uiText("返回终端", "Back to terminal") : uiText("返回文件列表", "Back to file list")}
-          disabled={busy} onClick={returnToTerminal ?? onDismiss}><ArrowLeft aria-hidden="true" /></button>}
-        <div className="file-preview-name"><strong id={heading} title={entry.name}>{entry.name}</strong>
-          {entry.modifiedAt !== null && <small>{formatDate(entry.modifiedAt)}</small>}
-        </div>
-        <div className="file-preview-actions">
-          {returnToTerminal && onDismiss && <button type="button" className="icon-button" disabled={busy} onClick={onDismiss}
-            aria-label={uiText("返回列表", "Back to list")} title={uiText("返回列表", "Back to list")}><FolderOpen /></button>}
-          {canEdit && <button type="button" className="icon-button" aria-label={uiText("编辑文件", "Edit file")}
-            title={uiText("编辑文件", "Edit file")} onClick={() => { setSaved(false); setEditing(true); }}><Pencil /></button>}
-          <button type="button" className="icon-button" aria-label={uiText("刷新预览", "Refresh preview")} data-preview-refresh=""
-            aria-keyshortcuts={shortcutAria(previewRefreshShortcut)}
-            title={uiText("刷新预览", "Refresh preview") + (previewRefreshShortcut ? " · " + shortcutText(previewRefreshShortcut) : "")} disabled={fileFormat(entry.name).kind === "unsupported"}
-            onClick={() => setRefresh((value) => value + 1)}><RefreshCw /></button>
-          {openExternal && <button type="button" title={uiText("外部打开", "Open externally")} disabled={openingExternal} onClick={openExternal}>
-            <ExternalLink aria-hidden="true" />{openingExternal ? uiText("正在打开", "Opening") : uiText("外部打开", "Open externally")}
-          </button>}
-          {onReference && <button type="button" className="icon-button" onClick={onReference}
-            aria-label={uiText("添加到会话", "Add to session")} title={uiText("添加到会话", "Add to session")}><FilePlus /></button>}
-          {download && <button type="button" title={uiText("下载", "Download")} disabled={downloading} onClick={download}>
-            <Download aria-hidden="true" />{downloading ? uiText("下载中", "Downloading") : uiText("下载", "Download")}
-          </button>}
-          {!androidClient && onDismiss && <button type="button" className="icon-button" aria-label={uiText("关闭文件预览", "Close file preview")}
-            disabled={downloading || openingExternal} onClick={onDismiss}><X aria-hidden="true" /></button>}
-        </div>
-      </div>
-      <div className="file-preview-body">
-        {saved && <p className="file-origin" role="status">{uiText("文件已保存。", "File saved.")}</p>}
-        {children(refresh)}
-      </div>
-    </div>
-    {editing && editTarget && <FileTextEditor entry={entry} target={editTarget} onClose={() => setEditing(false)} onSaved={() => {
-      setEditing(false);
-      setSaved(true);
-      setRefresh((value) => value + 1);
-    }} />}
-  </section>;
+  if (format.kind === "html") return <StaticHtmlPreview bytes={bytes} />;
+  return <PreviewContent bytes={bytes} format={format} name={entry.name} path={entry.path} source={{ machineId, root, macSessionId }} />;
 }
 
 function useFileDownload(machineId: string, root: string | null) {
@@ -614,7 +430,7 @@ function useFileDownload(machineId: string, root: string | null) {
     setNotice("");
     try {
       const saved = await invoke<boolean>("remote_download", { machineId, path: file.path, root });
-      if (saved) setNotice("已下载 " + file.name);
+      if (saved) setNotice(uiText("已下载 ", "Downloaded ") + file.name);
     } catch (error) {
       setNotice(message(error));
     } finally {
@@ -626,7 +442,7 @@ function useFileDownload(machineId: string, root: string | null) {
     setNotice("");
     try {
       await invoke("remote_open_external", { machineId, path: file.path, root });
-      setNotice("已在外部应用中打开 " + file.name);
+      setNotice(uiText("已在外部应用中打开 ", "Opened externally ") + file.name);
     } catch (error) {
       setNotice(message(error));
     } finally {
@@ -1008,7 +824,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
                       aria-label={"重命名 " + item.name} title={uiText("重命名", "Rename")} onClick={() => startEditing(item)}><Pencil /></button>
                     <button type="button" className="icon-button file-delete" disabled={changing || !!editor}
                       aria-label={"删除 " + item.name} title={uiText("删除", "Delete")}
-                      onClick={() => void changeFiles({ operation: "delete", path: item.path }, "已删除 " + item.name)}><Trash2 /></button>
+                      onClick={() => void changeFiles({ operation: "delete", path: item.path }, uiText("已删除 ", "Deleted ") + item.name)}><Trash2 /></button>
                   </>}
                 </div>
               )}

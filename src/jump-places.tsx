@@ -8,6 +8,9 @@ import { sessionGit } from "./worktrees";
 type SessionRef = { key: string; title: string; machineId: string; spaceId: string; machineLabel: string };
 export type SettingsPage = "general" | "sessions" | "machines" | "sync" | "plugins" | "skills" | "shortcuts" | "about";
 
+export const settingsPages: [SettingsPage, string, string][] = [["general", "通用", "General"], ["sessions", "会话", "Sessions"], ["machines", "机器", "Machines"],
+    ["sync", "局域网同步", "LAN sync"], ["plugins", "插件", "Plugins"], ["skills", "Skills", "Skills"], ["shortcuts", "快捷键", "Shortcuts"], ["about", "关于", "About"]];
+
 /** Places other than sessions that ⌘T can jump to. Keys: space ID, Tied group ID, machine ID, session key (worktree),
  * plugin name and settings page. */
 export function jumpPlaces({ spaces, ties, machines, sessions, plugins }: {
@@ -38,9 +41,7 @@ export function jumpPlaces({ spaces, ties, machines, sessions, plugins }: {
   if (plugins.experiments) places.push({ kind: "plugin", key: "experiments", title: uiText("实验看板", "Experiment board"), keywords: ["experiments", "实验"] });
   if (plugins.todos) places.push({ kind: "plugin", key: "todos", title: "Todos", keywords: [uiText("计划", "plan")] });
   if (plugins.overleaf) places.push({ kind: "plugin", key: "overleaf", title: "Overleaf", detail: uiText("当前会话的 Overleaf 项目", "Overleaf project of this session") });
-  const pages: [SettingsPage, string, string][] = [["general", "通用", "General"], ["sessions", "会话", "Sessions"], ["machines", "机器", "Machines"],
-    ["sync", "局域网同步", "LAN sync"], ["plugins", "插件", "Plugins"], ["skills", "Skills", "Skills"], ["shortcuts", "快捷键", "Shortcuts"], ["about", "关于", "About"]];
-  for (const [key, zh, en] of pages) places.push({ kind: "settings", key, title: uiText("设置 → " + zh, "Settings → " + en), keywords: [zh, en, "settings", "设置"] });
+  for (const [key, zh, en] of settingsPages) places.push({ kind: "settings", key, title: uiText("设置 → " + zh, "Settings → " + en), keywords: [zh, en, "settings", "设置"] });
   return places;
 }
 

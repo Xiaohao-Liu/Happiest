@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { readPreference } from "./preferences";
 
 const Visibility = createContext(true);
+export const SpaceVisibility = Visibility.Provider;
 export const useSpaceVisibility = () => useContext(Visibility);
 
 export function useRetainedSpaceFocus(enabled: boolean, space: string, spaces: readonly string[]) {

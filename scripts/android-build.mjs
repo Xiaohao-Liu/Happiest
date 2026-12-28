@@ -77,6 +77,7 @@ copyFileSync("src-tauri/android/SshCredentialsPlugin.kt", join(java, "SshCredent
 copyFileSync("src-tauri/android/BackNavigationPlugin.kt", join(java, "BackNavigationPlugin.kt"));
 copyFileSync("src-tauri/android/WorkspaceSyncJob.kt", join(java, "WorkspaceSyncJob.kt"));
 copyFileSync("src-tauri/android/TerminalClipboardPlugin.kt", join(java, "TerminalClipboardPlugin.kt"));
+copyFileSync("src-tauri/android/FileOpenPlugin.kt", join(java, "FileOpenPlugin.kt"));
 
 let settings = readFileSync(gradle, "utf8");
 // Migrate Android projects generated for 0.3.10–12 without reinitializing local Gradle settings.
@@ -122,7 +123,7 @@ if (!xml.includes("android:allowBackup")) {
 if (!xml.includes("android:roundIcon")) {
   xml = xml.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"');
 }
-for (const permission of ["ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED"]) {
+for (const permission of ["ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED", "POST_NOTIFICATIONS"]) {
   if (!xml.includes("android.permission." + permission)) {
     xml = xml.replace("<application", `<uses-permission android:name="android.permission.${permission}" />\n    <application`);
   }

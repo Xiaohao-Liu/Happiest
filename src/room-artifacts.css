@@ -1,0 +1,51 @@
+.room-files.room-artifacts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.room-artifacts > small { color: var(--muted); font-size: 11px; }
+.room-artifact-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px;
+  background: var(--wash); border-radius: var(--control-radius); padding-right: 4px;
+}
+.room-artifact-row .room-artifact-open {
+  display: flex; justify-content: flex-start; text-align: left; align-items: center; gap: 8px; min-width: 0;
+  padding: 6px 8px; border: 0; border-radius: var(--control-radius); background: transparent; color: var(--fg);
+}
+.room-artifact-row .room-artifact-open:hover { background: var(--surface-hover); }
+.room-artifacts .room-artifact-row svg { width: 15px; height: 15px; color: var(--muted); }
+.room-artifact-open > span { min-width: 0; }
+.room-artifact-row .room-artifact-open :is(strong, code) {
+  display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  background: none; padding: 0; line-height: 1.4; border-radius: 0; font-size: 11px;
+}
+.room-artifact-row .room-artifact-open strong { font-size: 12.5px; font-weight: 580; }
+.room-artifact-open code { color: var(--muted); }
+.room-read-error { display: grid; justify-items: start; gap: 6px; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+.dialog:has(> .room-artifact-preview[data-document]) { width: min(780px, calc(100% - 24px)); }
+.dialog:has(> .room-artifact-preview) h2[id] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.room-artifact-preview {
+  display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 16px; min-width: 0;
+  max-height: calc(var(--layout-height) - 100px); font-size: 13px;
+}
+.room-artifact-preview[data-document] { height: min(74vh, 880px); }
+.room-artifact-preview details { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.room-artifact-preview details summary { cursor: pointer; }
+.room-artifact-preview details code {
+  display: block; margin-top: 6px; max-height: min(130px, 20vh); overflow: auto; padding: 8px;
+  white-space: pre-wrap; user-select: text; border-radius: var(--control-radius); background: var(--wash); color: var(--fg);
+}
+.room-artifact-preview .file-preview-body { user-select: text; font-size: 15px; }
+.room-artifact-preview .preview-image { max-height: 100%; }
+.room-artifact-preview .secondary-button { align-self: flex-start; gap: 6px; font-size: 12px; }
+.room-artifact-preview .secondary-button svg { width: 14px; height: 14px; }
+@media (pointer: coarse) {
+  .room-artifact-row .room-copy-address { min-width: 40px; min-height: 40px; }
+}
+
+.room-artifact-preview[data-file-panel] { padding: 0; gap: 0; }
+.room-artifact-preview[data-file-panel] .file-preview { padding: 0 12px 12px; }
+.room-artifact-preview .file-preview-header { flex-wrap: wrap; }
+.room-artifact-preview .file-preview-name { flex: 1 1 110px; }
+.room-artifact-preview .file-preview-actions { max-width: 100%; flex-wrap: wrap; }
+.room-artifact-preview .file-preview-body > details { margin-block: 10px; }
+@media (pointer: coarse) {
+  .room-artifact-preview .file-preview-header button { min-height: 40px; }
+  .room-artifact-preview .file-preview-header .icon-button { min-width: 40px; }
+}

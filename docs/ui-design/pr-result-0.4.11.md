@@ -1,0 +1,10 @@
+# PR result: 0.4.11 added to PR #34 (T-21)
+
+- **PR:** https://github.com/Xiaohao-Liu/Happiest/pull/34. Open for the user to review and merge. Title updated to "0.4.11: Tied Room, unified UI and member-creation delivery fixes (0.4.7–0.4.11)", and the description updated to the final scope.
+- **Commit:** `7020c6d94441adf366a5718a996a0ef4af91a0f5` on `release/0.4.10-unified-ui`, parent `fa3847a`. Before pushing, the remote branch was still `fa3847a` (no drift); `origin/main` is still `0ca8dbd`.
+- **Authorisation:** Room card A-9, option 1 ("授权Git Sync把0.4.11追加到PR34并更新标题和说明，交我审阅合并").
+- **Source:** frozen snapshot `/tmp/happiest-0.4.11-pr-snapshot/`. Archive sha256 `10d3b5e2…0fa2` matches the manifest. The application source hash `e01ca28a…210c` was reproduced with the manifest's method, using the manifest's file order, and all 326 per-file hashes match.
+- **Scope:** only the 0.4.10 → 0.4.11 snapshot delta was applied in an isolated worktree. 33 files: 10 added, 23 modified, none removed. The snapshot delta has 34 files; `pr-handoff-0.4.10.md` was already identical in `fa3847a`. Kept from `fa3847a`: the home-path cleanup and the removed `.pyc`. One path cleanup was made: `scripts/review-tied-spawn-t20.py` now finds `test-tied-spawn.py` relative to itself instead of by an absolute home path (the main tree copy was changed the same way). No application, version or package changes.
+- **Checks in the worktree:** `npm run build` ✓, `node --test scripts/*.test.mjs` 86/86, Python Tied suites OK, `review-tied-spawn-t20.py` 8/8, `cargo test --lib` 131 passed. The UI spawn 30/30, full workspaces and native red/green evidence are reused from T-18/T-20 and root.
+- **Not done (by design):** no push to main, no merge, no tag or release, no site build or deploy, no personally signed copy published. The user's main working tree was left as it was, apart from the review script path fix. The worktree was removed afterwards.
+- **Note on the 0.4.10 hash:** the manifest method also explains why `d40f3d30…` could not be reproduced in T-19: the files have to be taken in the manifest's order.

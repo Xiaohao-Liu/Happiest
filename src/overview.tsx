@@ -1,4 +1,6 @@
-import { Workflow, Send, ListChecks } from "lucide-react";
+import { Workflow, Send, ListChecks, DoorOpen } from "lucide-react";
+import { RoomCardView } from "./tied-room-cards";
+import { pendingCards, type RoomCall } from "./tied-room";
 import { Board } from "./workflow";
 import { checks, useAutopilot } from "./autopilot";
 import { Acceptance, Outbox } from "./dispatch";
@@ -41,9 +43,11 @@ type Options = OverviewSource & {
   resources: Resources; active: boolean; focus?: () => void; refresh: Refresh;
   visible: boolean; rail: boolean; compact: boolean; native: boolean;
   todo: TodosController; open: (key: string) => void; group: (id: string, tab?: "inbox") => void;
-  settings: () => void; back: () => void;
+  settings: () => void; back: () => void; room?: RoomCall;
+  /** Shows a group's room beside the terminal in the workspace. */
+  openRoom?: (id: string) => void;
 };
-type Actions = Pick<Options, "open" | "group"> & { workflow: (id: string) => void; now: number; ignore: (id: string) => void; plan?: (title: string, text: string) => void };
+type Actions = Pick<Options, "open" | "group"> & { workflow: (id: string) => void; room: (id: string) => void; now: number; ignore: (id: string) => void; plan?: (title: string, text: string) => void };
 
 function PlanButton({ title, text, plan }: { title: string; text: string; plan: Actions["plan"] }) {
   const label = t("带入 Todos 草稿", "Add to Todos draft");
@@ -105,6 +109,7 @@ function Project({ project: p, actions, expanded, toggle }: {
       })}
       <footer>
         <button onClick={() => actions.workflow(p.id)}><Workflow />{t("工作流", "Workflow")}</button>
+        <button onClick={() => actions.room(p.id)}><DoorOpen />Room</button>
         <button onClick={() => actions.group(p.id)}><Settings2 />{settings}</button>
         {!!p.pending && <button onClick={() => actions.group(p.id, "inbox")}><Inbox />{p.pending}</button>}
         {actions.plan && <button onClick={() => actions.plan!(p.name, p.line || "")}><CalendarPlus />{t("带入计划草稿", "Draft plan")}</button>}
@@ -141,7 +146,8 @@ export function useOverview(options: Options) {
   const { spaces, todo, group, open, compact, rail, back } = options;
   const { groups, members } = collectOverview(options, now, ignored);
   function workflow(id: string) { setProjectId(id); choose("board"); }
-  const actions: Actions = { open, group, now, ignore, workflow, plan: todo.settings.enabled ?
+  const room = (id: string) => options.openRoom?.(id);
+  const actions: Actions = { open, group, now, ignore, workflow, room, plan: todo.settings.enabled ?
     (title, text) => composer.fill?.(planInstruction(title, text)) : undefined };
   const activeScope = spaces.find(s => s.id === scope);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/);
@@ -164,6 +170,18 @@ export function useOverview(options: Options) {
     ...visible.filter(m => m.issue).map(m => ({ key: m.session.key, member: m, groupId: m.group?.id, token: decisionKey(m), label: m.issue,
       name: [m.group?.external?.name || m.group?.tags[0] || m.spaceName, m.role || m.session.title].filter(Boolean).join(" · "),
       text: m.detail || m.session.title, click: () => open(m.session.key) })),
+    ...projects.flatMap(g => {
+      const summary = options.inboxes[g.id]?.room;
+      const name = (id: string) => g.members.find(m => m.session.id === id)?.role || id.slice(0, 14);
+      const cards = summary?.state === "closed" ? [] : pendingCards(summary).map(card => ({ key: "room:" + g.id + ":" + card.id, groupId: g.id, token: "room:" + card.id,
+        label: t("Room 决策卡", "Room decision"), name: g.name + " · " + (card.source === "agent" ? name(card.createdBy) : card.source), text: card.title, click: () => room(g.id),
+        inline: options.room && <RoomCardView group={g.id} card={card} call={options.room} name={name} /> }));
+      const needs = (summary?.state === "closed" ? [] : summary?.needs ?? []).map(need => ({ key: "room-need:" + g.id + ":" + need.kind + ("member" in need ? need.member : ""), groupId: g.id,
+        token: "room-need:" + g.id + ":" + need.kind + ("member" in need ? need.member : "") + ("at" in need ? need.at : ""), label: "Room", name: g.name, click: () => room(g.id),
+        text: need.kind === "budget" ? t("预算用完，Room 已暂停", "Budget used up; the room is paused") : need.kind === "quiet" ? t("Room 已静止，看门狗已核验", "The room is quiet; the watchdog checked it")
+          : need.kind === "stalled" ? name(need.member) + t(" 连续多轮没有进展", " made no progress for several turns") : name("member" in need ? need.member : "") + t(" 的唤醒结果待核实，请检查终端", ": check the terminal for the last wake") }));
+      return [...cards, ...needs];
+    }),
   ];
   const mark = (item: Decision) => markOf(item, options, local);
   const hidden = decisions.filter(a => mark(a) === -2 || mark(a) > now);
@@ -275,7 +293,7 @@ export function useOverview(options: Options) {
             <button onClick={a.click}><CircleAlert /><span><strong>{a.text}</strong><small>{a.name} · {a.label}</small></span><ArrowUpRight /></button>
             <PlanButton plan={actions.plan} title={a.name} text={a.text} />
           </div>
-          <DecisionActions item={a} until={mark(a)} controls={controls} now={now} /></div>)}
+          {a.inline ? <div className="co">{a.inline}</div> : <DecisionActions item={a} until={mark(a)} controls={controls} now={now} />}</div>)}
           {controls.error && <p role="alert">{controls.error}</p>}
           {view === "attention" && !!hidden.length && <details><summary>{t("稍后与归档", "Snoozed and archived")} · {hidden.length}</summary>
             {hidden.map(a => <DecisionActions key={a.key} item={a} until={mark(a)} controls={controls} now={now} restore />)}</details>}

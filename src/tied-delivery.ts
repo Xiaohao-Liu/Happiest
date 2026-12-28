@@ -60,22 +60,36 @@ export function stageApproval({ automatic, expected, paired, refresh, current, p
 
 type Attachment = { id: string; ready: boolean; readOnly: boolean };
 
-export async function stageAttachedDraft(find: () => Attachment | null | undefined, sessionId: string, text: string) {
+export class UncertainDraftError extends Error {}
+
+export async function stageAttachedDraft(find: () => Attachment | null | undefined, sessionId: string, text: string,
+  verify?: () => Promise<void>) {
   const deadline = performance.now() + 3500;
   const initial = find()?.id;
   while (!find()?.ready && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
   const attachmentId = initial ?? find()?.id;
   if (!attachmentId) throw new Error(t("目标终端尚未连接。", "The target terminal is not connected yet."));
   const result = await guardedPaste(false, async () => {
+    await verify?.();
     const current = find();
     if (current?.id !== attachmentId || !current.ready) {
       throw new Error(t("目标终端已变化或未连接，请重新检查。", "The target terminal changed or disconnected. Check it before retrying."));
     }
     if (current.readOnly) throw new Error(t("目标终端为只读。", "The target terminal is read-only."));
     return current;
-  }, () => invoke<boolean>("terminal_stage_tied", { attachmentId, sessionId, text }), deadline);
+  }, async () => {
+    const sent = invoke<boolean>("terminal_stage_tied", { attachmentId, sessionId, text });
+    if (!verify) return sent;
+    // A timed-out reply is ambiguous. Never release a spawn receipt on timeout.
+    let timer: number | undefined;
+    try {
+      return await Promise.race([sent, new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error("No terminal acknowledgement")), 15000);
+      })]);
+    } finally { window.clearTimeout(timer); }
+  }, deadline);
   if (result.status === "uncertain") {
-    throw new Error(t("未收到明确的填入回执，请先检查目标 CLI，避免重复提交。",
+    throw new UncertainDraftError(t("未收到明确的填入回执，请先检查目标 CLI，避免重复提交。",
       "Delivery is uncertain. Check the target CLI before retrying to avoid duplicates."));
   }
   if (result.status === "blocked") {

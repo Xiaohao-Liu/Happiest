@@ -1,6 +1,7 @@
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod background;
 mod todos;
+mod room_files;
 pub(crate) use todos::{cached_todos, todos_action, watch_shared_todos, watch_todos};
 #[cfg(desktop)]
 pub(crate) use todos::publish_todos;
@@ -338,6 +339,26 @@ pub fn tied_publish_bridges(state: State<'_, LanState>, window: tauri::Window, s
     Ok(())
 }
 
+/// The Tied Room scheduler window publishes pending decision cards; phones notify about new ones.
+#[tauri::command]
+pub fn tied_publish_room_asks(
+    state: State<'_, LanState>,
+    scheduler: State<'_, crate::tied_room::Scheduler>,
+    window: tauri::Window,
+    asks: Value,
+) -> Result<(), SshError> {
+    #[cfg(desktop)]
+    {
+        let asks = crate::tied_room::checked_room_asks(asks)?;
+        if scheduler.owns(window.label()) {
+            state.published.lock().unwrap().room_asks = asks;
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (state, scheduler, window, asks);
+    Ok(())
+}
+
 pub(crate) fn release_bridge_relay(state: &LanState, window: &str) {
     #[cfg(desktop)]
     {
@@ -362,12 +383,76 @@ pub fn tied_read_bridges(state: State<'_, LanState>) -> Value {
 pub async fn lan_mac_file_preview(
     state: State<'_, LanState>, session_id: String, path: String,
 ) -> Result<tauri::ipc::Response, SshError> {
+    file_bytes(&state, session_id, protocol::MacFileAction::Preview { path }).await
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomArtifact {
+    group: String,
+    room_id: String,
+    task: Option<String>,
+    machine_id: String,
+    anchor: String,
+    path: String,
+}
+
+impl RoomArtifact {
+    async fn verify(&self, machine: &crate::ssh::Machine) -> Result<String, SshError> {
+        let path = &self.path;
+        if !path.starts_with('/') || path.starts_with("//") || path.chars().any(char::is_control)
+            || path.split('/').any(|part| part == "..") || path.len() > 4096
+            || uuid::Uuid::parse_str(&self.room_id).is_err()
+        {
+            return Err("无效的交付物地址。".into());
+        }
+        // A summary, a phone-supplied path or an earlier round's T-1 is never proof of registration.
+        let verified = machine.tied_exchange(&self.group, "room_view", serde_json::json!({
+            "roomId": self.room_id, "task": self.task, "artifact": path,
+        })).await?;
+        if verified["registered"] != true {
+            return Err("未能核对交付物，请刷新 Room 后重试。".into());
+        }
+        let parent = path.rsplit_once('/').map(|(dir, _)| dir).filter(|dir| !dir.is_empty()).unwrap_or("/");
+        Ok(parent.to_owned())
+    }
+
+    async fn read(&self, machine: &crate::ssh::Machine) -> Result<Vec<u8>, SshError> {
+        let parent = self.verify(machine).await?;
+        crate::remote_files::preview(machine, &self.path, Some(&parent)).await
+    }
+}
+
+#[tauri::command]
+pub async fn room_artifact_preview(
+    app: State<'_, crate::AppState>, state: State<'_, LanState>, request: RoomArtifact, relay: bool,
+) -> Result<tauri::ipc::Response, SshError> {
+    if relay {
+        return file_bytes(&state, request.anchor.clone(), protocol::MacFileAction::RoomPreview { request }).await;
+    }
+    let machine = app.machine(&request.machine_id)?;
+    request.read(&machine).await.map(tauri::ipc::Response::new)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomFileAction { Download, OpenExternal }
+
+#[tauri::command]
+pub async fn room_artifact_action(
+    app: AppHandle, machines: State<'_, crate::AppState>, state: State<'_, LanState>,
+    request: RoomArtifact, relay: bool, action: RoomFileAction,
+) -> Result<bool, SshError> {
+    room_files::action(app, &machines, &state, request, relay, action).await
+}
+
+async fn file_bytes(
+    state: &LanState, session_id: String, action: protocol::MacFileAction,
+) -> Result<tauri::ipc::Response, SshError> {
     use futures_util::StreamExt;
     use tokio::time::{timeout, Duration};
 
-    let (mut stream, size) = state.link()?.request(Request::MacFiles {
-        session_id, action: protocol::MacFileAction::Preview { path },
-    }).await?;
+    let (mut stream, size) = state.link()?.request(Request::MacFiles { session_id, action }).await?;
     let size = size.as_u64().filter(|len| *len <= crate::remote_files::PREVIEW_LIMIT)
         .ok_or("Mac 返回了无效的文件预览大小。")?;
     let bytes = timeout(Duration::from_secs(30), stream.next()).await

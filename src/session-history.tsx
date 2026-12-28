@@ -4,12 +4,10 @@ import type { Agent } from "./agents";
 import { compactDirectory } from "./directory-label";
 import { invoke } from "./native";
 import { ArrowRight, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export type HistoryItem = { id: string; title: string; cwd: string; updatedAt: number };
 type HistoryPage = { items: HistoryItem[]; nextCursor: string | null };
-
-const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", year: "numeric" });
 
 function errorText(error: unknown) {
   if (typeof error === "string") return error;
@@ -22,6 +20,8 @@ export function SessionHistory({ agent, disabled, onResume }: {
   disabled: boolean;
   onResume: (item: HistoryItem) => void;
 }) {
+  const locale = uiText("zh-CN", "en");
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" }), [locale]);
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);

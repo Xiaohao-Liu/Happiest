@@ -282,7 +282,7 @@ pub async fn recent(machine: &Machine, root: &str, since: u64) -> Result<Directo
     })
 }
 
-async fn open_file(
+pub(crate) async fn open_file(
     sftp: &SftpSession,
     path: &str,
     root: Option<&str>,
@@ -335,26 +335,63 @@ pub async fn download(
 ) -> Result<bool, SshError> {
     let connection = machine.sftp().await?;
     let remote = open_file(&connection.sftp, path, root).await?;
-    let name = Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("download");
-    let (send, recv) = oneshot::channel();
-    app.dialog()
-        .file()
-        .set_title("保存远端文件")
-        .set_file_name(name)
-        .save_file(move |choice| {
-            let _ = send.send(choice);
-        });
-    let Some(local) = recv.await.map_err(|_| "保存对话框已关闭。")? else {
-        return Ok(false);
-    };
-    let local = local
-        .into_path()
-        .map_err(|error| format!("无法使用保存位置：{error}"))?;
-    save_download(remote, &local).await?;
+    let result = download_reader(app, remote, file_name(path)).await;
+    drop(connection);
+    result
+}
+
+pub(crate) fn file_name(path: &str) -> &str {
+    Path::new(path).file_name().and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty() && *name != "." && *name != "..")
+        .unwrap_or("download")
+}
+
+pub(crate) async fn download_reader(
+    app: AppHandle, remote: impl AsyncRead + Unpin, name: &str,
+) -> Result<bool, SshError> {
+    let Some(local) = download_destination(&app, name).await? else { return Ok(false); };
+    save_download_choice(&app, remote, local).await?;
     Ok(true)
+}
+
+pub(crate) async fn download_destination(app: &AppHandle, name: &str) -> Result<Option<tauri_plugin_dialog::FilePath>, SshError> {
+    let (send, recv) = oneshot::channel();
+    app.dialog().file().set_title("保存远端文件").set_file_name(name).save_file(move |choice| {
+        let _ = send.send(choice);
+    });
+    let Some(local) = recv.await.map_err(|_| "保存对话框已关闭。")? else { return Ok(None); };
+    Ok(Some(local))
+}
+
+pub(crate) async fn save_download_choice(
+    app: &AppHandle, remote: impl AsyncRead + Unpin, destination: tauri_plugin_dialog::FilePath,
+) -> Result<(), SshError> {
+    #[cfg(target_os = "android")]
+    if matches!(&destination, tauri_plugin_dialog::FilePath::Url(url) if url.scheme() == "content") {
+        use tauri_plugin_fs::FsExt;
+        let io_error = |error: std::io::Error| format!("保存文件失败：{error}");
+        // Finish receiving before opening/truncating the provider's selected document.
+        let cache = app.path().app_cache_dir().map_err(|error| error.to_string())?;
+        tokio::fs::create_dir_all(&cache).await.map_err(io_error)?;
+        let staged = tempfile::NamedTempFile::new_in(cache).map_err(io_error)?;
+        let mut writer = File::from_std(staged.reopen().map_err(io_error)?);
+        let mut remote = remote;
+        io::copy(&mut remote, &mut writer).await.map_err(|error| format!("文件下载失败：{error}"))?;
+        writer.sync_all().await.map_err(io_error)?;
+        drop(writer);
+        let mut options = tauri_plugin_fs::OpenOptions::new();
+        options.read(false).write(true).truncate(true);
+        let mut output = File::from_std(app.fs().open(destination, options).map_err(io_error)?);
+        let mut input = File::open(staged.path()).await.map_err(io_error)?;
+        io::copy(&mut input, &mut output).await.map_err(io_error)?;
+        use tokio::io::AsyncWriteExt;
+        output.flush().await.map_err(io_error)?;
+        return Ok(());
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+    let path = destination.into_path().map_err(|error| format!("无法使用保存位置：{error}"))?;
+    save_download(remote, &path).await.map_err(Into::into)
 }
 
 pub async fn open_local_directory(
@@ -385,6 +422,14 @@ pub async fn open_external(
 ) -> Result<(), SshError> {
     let connection = machine.sftp().await?;
     let mut remote = open_file(&connection.sftp, path, root).await?;
+    let result = open_external_reader(app, &mut remote, file_name(path)).await;
+    drop(connection);
+    result
+}
+
+pub(crate) async fn open_external_reader(
+    app: &AppHandle, mut remote: impl AsyncRead + Unpin, name: &str,
+) -> Result<(), SshError> {
     let cache = app
         .path()
         .app_cache_dir()
@@ -393,11 +438,6 @@ pub async fn open_external(
     tokio::fs::create_dir_all(&cache)
         .await
         .map_err(|error| format!("无法创建外部打开缓存：{error}"))?;
-    let name = Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty() && *name != "." && *name != "..")
-        .unwrap_or("file");
     let local = cache.join(format!("{}-{name}", uuid::Uuid::new_v4()));
     let mut file = File::create(&local)
         .await
@@ -409,10 +449,7 @@ pub async fn open_external(
         .await
         .map_err(|error| format!("无法写入本地临时文件：{error}"))?;
     drop(file);
-    let local_path = local.to_string_lossy();
-    app.opener()
-        .open_path(local_path.as_ref(), None::<&str>)
-        .map_err(|error| format!("无法使用外部应用打开文件：{error}"))?;
+    crate::file_open::open_downloaded(app, &local).await?;
     Ok(())
 }
 

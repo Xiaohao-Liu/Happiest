@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { AgentLogo } from "./agent-logo";
 import { agentAvailable, agentNames, agents, type Agent, type AgentAvailability } from "./agents";
 import type { TiedGroup } from "./tied-sessions";
@@ -67,7 +68,7 @@ async function fillDraft(target: Conversation, text: string, attached: (session:
   throw new Error(t("新会话已创建，输入框暂未就绪。可重试填入，或复制交接内容后打开终端。", "Session created. The prompt is not ready. Retry or copy the handoff and open the terminal."));
 }
 
-export function SessionRotation({ source, title, availability, group, list, run, register, open, attached, focus, close, describe }: {
+export function SessionRotation({ source, title, availability, group, list, run, register, open, attached, captureFocus, close, describe }: {
   source: Conversation; title: string; availability?: AgentAvailability;
   list: (machineId: string) => Promise<SessionListing>;
   run: (operation: () => Promise<void>, propagate: boolean) => Promise<void>;
@@ -75,7 +76,7 @@ export function SessionRotation({ source, title, availability, group, list, run,
   register: (target: Conversation, tied: SessionTie) => void;
   open: (target: Conversation) => Promise<void>;
   attached: (target: Conversation) => boolean;
-  focus: () => void;
+  captureFocus: () => () => void;
   close: () => void;
   describe: (reason: unknown) => string;
 }) {
@@ -103,6 +104,15 @@ export function SessionRotation({ source, title, availability, group, list, run,
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || full || !name.trim() || text.length > 2400 || !choices.includes(agent)) return;
+    const dialog = event.currentTarget.closest("dialog");
+    const intent = new AbortController();
+    const yieldFocus = () => intent.abort();
+    // A new interaction cancels only the focus handoff, never a pending delivery.
+    for (const type of ["pointerdown", "keydown", "beforeinput", "focusin"]) {
+      document.addEventListener(type, yieldFocus, { capture: true, signal: intent.signal });
+    }
+    window.addEventListener("blur", yieldFocus, { signal: intent.signal });
+    let restoreFocus: (() => void) | undefined;
     setError("");
     setBusy(true);
     try {
@@ -117,14 +127,22 @@ export function SessionRotation({ source, title, availability, group, list, run,
           register(destination, tied);
         }
         if (!attached(destination)) await open(destination);
-        await track(sessionKey(destination), text.trim(), "Rotation", () => fillDraft(destination!, text.trim(), attached));
         const session = destination;
-        requestAnimationFrame(() => { if (attached(session)) focus(); });
+        const focus = captureFocus();
+        await track(sessionKey(session), text.trim(), "Rotation", () => fillDraft(session, text.trim(), attached));
+        restoreFocus = () => { if (attached(session)) focus(); };
       }, true);
-      close();
+      if (!dialog?.isConnected) return;
+      // A frame can run before React removes the modal, leaving the terminal inert.
+      flushSync(close);
+      if (!intent.signal.aborted && !dialog.isConnected && document.hasFocus() &&
+          document.activeElement === document.body && !document.querySelector("dialog:modal, :popover-open")) {
+        restoreFocus?.();
+      }
     } catch (reason) {
       setError(describe(reason));
     } finally {
+      intent.abort();
       setBusy(false);
     }
   }

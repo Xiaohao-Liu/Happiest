@@ -1,5 +1,6 @@
-import { Folder, Leaf } from "lucide-react";
+import { Folder, Leaf, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useDelayedFeedback } from "./async-feedback";
 import { SelectField } from "./select-field";
 import { PluginDetail, PluginEntry } from "./plugin-settings";
 import { overleaf, type OverleafAccount, type OverleafChoice, type OverleafController } from "./overleaf-controller";
@@ -12,13 +13,45 @@ export function OverleafEntry({ open }: { open: () => void }) {
   return <PluginEntry icon={Leaf} name="Overleaf" status={t("在线 LaTeX 项目", "Online LaTeX projects")} open={open} />;
 }
 
-export function OverleafSettings({ close }: { close: () => void }) {
+function useAccounts(enabled = true) {
   const [accounts, setAccounts] = useState<OverleafAccount[]>([]);
+  const [loading, setLoading] = useState(enabled);
+  const [failure, setFailure] = useState("");
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    setLoading(true);
+    setFailure("");
+    void overleaf<OverleafAccount[]>({ kind: "accounts" }).then(items => {
+      if (active) setAccounts(items);
+    }).catch(reason => {
+      if (active) setFailure(String(reason));
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [generation, enabled]);
+  const reload = () => setGeneration(previous => previous + 1);
+  const showLoading = useDelayedFeedback(loading);
+  const status = loading ? showLoading && <p role="status" className="settings-note">{accounts.length
+    ? t("正在刷新账号…", "Refreshing accounts…") : t("正在读取账号…", "Loading accounts…")}</p>
+    : failure ? <div role="alert" className="detail-inline-error overleaf-error">
+      <div>{accounts.length ? t("无法刷新 Overleaf 账号，仍显示上次读取的列表。", "Could not refresh Overleaf accounts. Showing the previous list.")
+        : t("无法读取 Overleaf 账号。请重试。", "Could not load Overleaf accounts. Try again.")}
+        <details><summary>{t("错误详情", "Error details")}</summary>{failure}</details>
+      </div>
+      <button type="button" className="compact" onClick={reload}>{t("重试", "Retry")}</button>
+    </div>
+    : !accounts.length && <p className="settings-note">{t("还没有连接的账号。", "No accounts connected.")}</p>;
+  return { accounts, setAccounts, reload, status, loading, failed: !!failure };
+}
+
+export function OverleafSettings({ close }: { close: () => void }) {
+  const { accounts, setAccounts, reload, loading, failed, status } = useAccounts();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
-  useEffect(() => { void overleaf<OverleafAccount[]>({ kind: "accounts" }).then(setAccounts).catch((failure) => setError(String(failure))); }, []);
   async function change(operation: Parameters<typeof overleaf>[0]) {
+    if (loading || failed || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -30,12 +63,17 @@ export function OverleafSettings({ close }: { close: () => void }) {
   return <PluginDetail close={close}>
     <section className="settings-card" aria-label="Overleaf">
       <div className="settings-heading"><h3>Overleaf</h3>
-        {!adding && <button type="button" className="compact" onClick={() => setAdding(true)}>{t("连接账号", "Connect account")}</button>}
+        {!adding && !failed && <div className="settings-heading-actions">
+          <button type="button" className="icon-button" disabled={busy || loading} onClick={reload}
+            aria-label={t("刷新账号", "Refresh accounts")} title={t("刷新账号", "Refresh accounts")}><RefreshCw /></button>
+          <button type="button" className="compact" disabled={busy || loading} onClick={() => setAdding(true)}>{t("连接账号", "Connect account")}</button>
+        </div>}
       </div>
       <p className="settings-note">{t("使用 Cookie 连接实时编辑和 Agent 写入审批。", "Use a cookie for live editing and approving Agent changes.")}</p>
-      {accounts.map((account) => <div className="settings-row" key={account.id}>
-        <span><strong>{account.label}</strong><small>{account.server}</small></span>
-        <button className="compact" type="button" disabled={busy} onClick={() => void change({ kind: "disconnect", account: account.id })}>{t("退出登录", "Sign out")}</button>
+      {status}
+      {accounts.map((account) => <div className="settings-row overleaf-account-row" key={account.id}>
+        <span className="overleaf-account-id"><strong>{account.label}</strong><small>{account.server}</small></span>
+        <button className="compact" type="button" disabled={busy || loading || failed || adding} onClick={() => void change({ kind: "disconnect", account: account.id })}>{t("退出登录", "Sign out")}</button>
       </div>)}
       {adding && <form className="overleaf-form" onSubmit={(event) => {
         event.preventDefault();
@@ -59,7 +97,6 @@ export function OverleafSettings({ close }: { close: () => void }) {
 }
 
 export function OverleafChooser({ controller, openSettings }: { controller: OverleafController; openSettings: () => void }) {
-  const [accounts, setAccounts] = useState<OverleafAccount[]>([]);
   const [account, setAccount] = useState(controller.preferred?.account ?? "");
   const [projects, setProjects] = useState<OverleafChoice[]>([]);
   const [project, setProject] = useState(controller.preferred?.project ?? "");
@@ -68,28 +105,24 @@ export function OverleafChooser({ controller, openSettings }: { controller: Over
   const [error, setError] = useState("");
   const modal = useRef<HTMLDialogElement>(null);
   const bound = controller.chooser && controller.bindings[controller.chooser]?.binding;
+  const { accounts, loading, failed, status } = useAccounts(!bound);
+  const available = accounts.some(item => item.id === account);
 
   useEffect(() => { modal.current?.showModal(); }, []);
   useEffect(() => {
-    if (bound) return;
-    let alive = true;
-    void overleaf<OverleafAccount[]>({ kind: "accounts" }).then((items) => {
-      if (!alive) return;
-      setAccounts(items);
-      setAccount((current) => items.some((item) => item.id === current) ? current : items.length === 1 ? items[0]!.id : "");
-    })
-      .catch((failure) => { if (alive) setError(String(failure)); });
-    return () => { alive = false; };
-  }, [bound]);
+    if (bound || loading || failed || available) return;
+    setAccount(accounts.length === 1 ? accounts[0]!.id : "");
+    setProject("");
+  }, [accounts, available, bound, loading, failed]);
   useEffect(() => {
-    if (!account || bound) return;
+    if (!available || bound) return;
     let alive = true;
     setProjects([]);
     setReading(true);
     void overleaf<OverleafChoice[]>({ kind: "projects", account }).then((items) => { if (alive) setProjects(items); })
       .catch((failure) => { if (alive) setError(String(failure)); }).finally(() => { if (alive) setReading(false); });
     return () => { alive = false; };
-  }, [account, bound]);
+  }, [account, available, bound]);
 
   return <dialog className="dialog overleaf-chooser" ref={modal} aria-labelledby="overleaf-dialog-heading" onCancel={(event) => {
     event.preventDefault();
@@ -103,14 +136,15 @@ export function OverleafChooser({ controller, openSettings }: { controller: Over
         <div><OverleafAgentBriefButton compact /></div>
         <p className="settings-note">{t("退出后，当前 Agent 会话会失去通过 Happiest 访问此项目的权限。", "Exiting revokes this Agent session’s project access through Happiest.")}</p>
       </> : <>
-        <div className="form-field">{t("账号", "Account")}
+        {status}
+        {!!accounts.length && <div className="form-field">{t("账号", "Account")}
           <SelectField label={t("账号", "Account")} value={account} disabled={busy}
             search={accounts.length > 6 ? t("搜索账号", "Search accounts") : undefined}
             placeholder={t("选择账号", "Select account")} onChange={(value) => {
               setAccount(value); setProjects([]); setProject(""); setError("");
             }} options={accounts.map((item) => ({ value: item.id, label: item.label, description: item.server }))} />
-        </div>
-        {account && <div className="form-field">{t("项目", "Project")}
+        </div>}
+        {available && <div className="form-field">{t("项目", "Project")}
           <SelectField key={account} icon={Folder} label={t("项目", "Project")} value={project} onChange={setProject}
             disabled={busy || reading} search={t("搜索项目名称", "Search project names")}
             placeholder={reading ? t("正在读取项目…", "Loading projects…") : projects.length
@@ -125,8 +159,8 @@ export function OverleafChooser({ controller, openSettings }: { controller: Over
         {bound ? <button type="button" className="compact" disabled={busy} onClick={() => {
           setBusy(true); void controller.exit(controller.chooser).finally(() => setBusy(false));
         }}>{t("退出并撤销权限", "Exit and revoke access")}</button> : <>
-          {!accounts.length && <button type="button" className="compact" onClick={openSettings}>{t("连接账号", "Connect account")}</button>}
-          <button type="button" className="primary compact" disabled={busy || reading || !projects.some((item) => item.id === project)} onClick={() => {
+          {!accounts.length && !loading && !failed && <button type="button" className="compact" onClick={openSettings}>{t("连接账号", "Connect account")}</button>}
+          <button type="button" className="primary compact" disabled={busy || !available || reading || !projects.some((item) => item.id === project)} onClick={() => {
             setBusy(true); setError("");
             void controller.start(account, project).catch((failure) => setError(String(failure))).finally(() => setBusy(false));
           }}>{busy ? t("正在打开…", "Opening…") : t("开始", "Start")}</button>
