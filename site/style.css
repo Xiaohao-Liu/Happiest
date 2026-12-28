@@ -1231,6 +1231,116 @@ footer .brand {
 .build:hover h3 {
   color: var(--accent);
 }
+/* Product shots come in both themes; only the one matching the page is shown (and fetched). */
+:root:not(.light) .shot-light,
+.light .shot-dark {
+  display: none;
+}
+/* Room and Overview */
+.feature .split.media-left {
+  grid-template-columns: 58% 38%;
+}
+.duo {
+  position: relative;
+  padding-bottom: 6%;
+}
+.duo .corner {
+  position: absolute;
+  right: -3%;
+  bottom: 0;
+  width: 25%;
+  border-radius: 18px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 22px 55px var(--shade);
+}
+.duo .zoom,
+#overview .zoom {
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 26px 65px var(--shade);
+}
+.points {
+  list-style: none;
+  padding: 0;
+  margin: 30px 0 0;
+  display: grid;
+  gap: 16px;
+}
+.points li {
+  display: grid;
+  gap: 3px;
+  padding-left: 16px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.points b {
+  font-weight: 650;
+}
+.points span {
+  color: var(--muted);
+  font-size: 15px;
+}
+.next {
+  margin: 22px 0 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+/* Very Happy: one account reaching a remote machine's terminal, files and ports */
+.v-vh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 40px;
+}
+.v-vh b {
+  position: absolute;
+  left: 16px;
+  top: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.v-vh span {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.lit .v-vh b {
+  animation: synced 1.47s both;
+}
+.lit .v-vh span {
+  animation: reach 1.47s both;
+}
+.lit .v-vh span:nth-of-type(2) {
+  animation-delay: 0.3s;
+}
+.lit .v-vh span:nth-of-type(3) {
+  animation-delay: 0.6s;
+}
+@keyframes reach {
+  30%,
+  100% {
+    color: var(--ink);
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+}
+.plugin-grid .build {
+  grid-column: 1 / -1;
+  grid-template-columns: auto 1fr;
+  column-gap: 22px;
+  align-items: center;
+}
+.plugin-grid .build .plus {
+  grid-row: span 2;
+  margin: 0;
+}
+.plugin-grid .build p {
+  margin-top: 4px;
+}
 @media (max-width: 1050px) {
   :root {
     --width: 92%;
@@ -1293,9 +1403,13 @@ footer .brand {
     max-width: 200px;
     margin: 25px auto -210px;
   }
-  .feature .split {
+  .feature .split,
+  .feature .split.media-left {
     grid-template-columns: 100%;
     gap: 44px;
+  }
+  .media-left > .duo {
+    order: 1;
   }
   .live {
     grid-template-columns: 100%;
@@ -1440,6 +1554,11 @@ footer .brand {
   }
   .plugin-grid {
     grid-template-columns: 100%;
+  }
+  .duo .corner {
+    right: 0;
+    width: 30%;
+    border-radius: 12px;
   }
   .map {
     padding: 12px 6px;
