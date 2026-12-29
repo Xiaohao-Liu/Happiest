@@ -91,6 +91,7 @@ import { ExperimentBoard, ExperimentToolbar, experimentStagedMessage } from "./e
 import { type Coordination } from "./coordination";
 import { useDeliveryQueue, track, record } from "./work-log";
 import { useExperiments } from "./experiments-controller";
+import { SidebarRows } from "./sidebar-rows";
 import { useSidebarReveal } from "./sidebar-reveal";
 import { RailActivityPopover, RailHoverCard, RailSessionTile, RailStatusIcon, type RailCardData, type RailCardState, type RailStatus, type RailTiedInfo } from "./sidebar-rail";
 import { AgentLogo } from "./agent-logo";
@@ -3146,14 +3147,14 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }));
     setMoving(null);
   }
-  function showRoom(id: string, toggle = true, roomId?: string) {
+  function showRoom(id: string, toggle = true, roomId?: string, inPlace = false) {
     if (toggle && roomTie?.id === id) { roomPanel.close(id); return; }
     if (docked) closeInspector();
     previews.setActiveKey(null);
     const group = ties.find(item => item.id === id);
     const endpoint = group && endpointOf(group);
     const room = tiedInboxes[id]?.room;
-    const detached = !!roomId && (room?.id !== roomId || room.state === "closed") || (toggle || !!roomId) && room && group && activeTieId !== id && (room.state === "closed" || endpoint?.throughMac ||
+    const detached = inPlace || !!roomId && (room?.id !== roomId || room.state === "closed") || (toggle || !!roomId) && room && group && activeTieId !== id && (room.state === "closed" || endpoint?.throughMac ||
       !group.members.some(member => sessions.some(s => sessionKey(s) === member.key && !s.needsConnection && !s.exited)));
     if (onOverview && !detached) setOverviewOrigin(undefined);
     roomPanel.show(id, highlightedKey, detached, roomId);
@@ -3416,7 +3417,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       approval: s.machineId === "local" && overleaf.bindings[s.id]?.pending ? overleaf.bindings[s.id]?.binding.name : undefined })),
     resources: { machines: fleet, fleet: openFleet, pairedReady: syncPaired && syncConnection === "online" && macTerminalAccess === true,
       details: id => { const machine = profiles.find(p => endpointId(p) === id); if (machine) showMachineDetails(machine); } },
-    focus: !mobileClient && !desktop.focused ? desktop.toggleFocus : undefined, active: onOverview, room: roomCall, openRoom: (id, roomId) => showRoom(id, false, roomId),
+    focus: !mobileClient && !desktop.focused ? desktop.toggleFocus : undefined, active: onOverview, room: roomCall, openRoom: (id, roomId, inPlace) => showRoom(id, false, roomId, inPlace),
     refresh: async () => { const results = await Promise.allSettled(connectedProfiles.map(machine => refreshMachine(endpointId(machine))));
       return { machines: results.filter(r => r.status === "rejected").length, projects: await refreshInboxes() }; },
     todo: todos, open: openSidebarActivity, group: openTiedSettings, settings: () => setSettingsTab("todos"),
@@ -3507,7 +3508,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               </button>
             )}
             <div ref={sidebarScroll} className={"space-carousel sidebar-scroll" + (railMode ? " rail-scroll" : "")} aria-label={uiText("空间会话列表", "Sessions in this space")} onScroll={railMode ? () => { if (railCard && !railCard.pinned) closeRailCard(); } : undefined}>
-              <div className={"space-session-list" + (railMode ? " rail-session-list" : "")}>
+              <SidebarRows space={sidebarSpaceId} rail={railMode}>
                     {sidebarSpaceId === archiveSpace && archives.list}
                     {temporaryShell?.space === sidebarSpaceId && (railMode ? (
                       <RailSessionTile
@@ -3581,7 +3582,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                               {divider && <div className="pinned-divider" role="separator" aria-hidden="true" />}
                               <div className={"rail-group" + (group.title ? " rail-group-titled" : "")}>
                                 {group.title && (
-                                  <button type="button" className="rail-group-toggle"
+                                  <button type="button" data-sidebar-anchor={group.key} className="rail-group-toggle"
                                     data-collapsed={!expanded || undefined}
                                     data-attention={(!expanded && (groupRailStatus === "waiting" || groupHasReview)) || undefined}
                                     aria-expanded={expanded} aria-controls={groupId}
@@ -3666,7 +3667,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                     return (
                                       <div key={block.key} className={tied ? "rail-tied-block" : undefined} data-folded={folded || undefined}>
                                         {tied && collapseKey && (folded ? (
-                                          <button type="button" className="rail-tile rail-tied-folded"
+                                          <button type="button" data-sidebar-anchor={tied.id} className="rail-tile rail-tied-folded"
                                             data-status={blockRailStatus}
                                             data-review={blockReview || undefined}
                                             data-attention={(blockRailStatus === "waiting" || blockReview || blockApprovals > 0) || undefined}
@@ -3792,7 +3793,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                           <Fragment key={group.key}>
                             {divider && <div className="pinned-divider" role="separator" aria-hidden="true" />}
                             <div className={"session-group" + (group.title ? " session-group-card" : "")}>
-                            {group.title && <div className="session-group-heading"><h3><button type="button" className="group-toggle"
+                            {group.title && <div className="session-group-heading"><h3><button type="button" data-sidebar-anchor={group.key} className="group-toggle"
                               title={group.description} aria-expanded={expanded} aria-controls={groupId} onClick={() => toggleGroup(group.key, activeSpace.id)}>
                               <ChevronDown aria-hidden="true" /><span className="group-label">
                                 <span className="group-title">{group.key === "pinned" && <Pin aria-hidden="true" />}{group.title}</span>
@@ -3847,7 +3848,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                 const review = folded && block.sessions.some((session) => agentCompletions.needsReview(sessionKey(session)));
                                 return <div key={block.key} className={tied ? "tied-session-block" : undefined} data-folded={folded || undefined} data-active-tie={activeTie || undefined}>
                               {tied && collapseKey && <div className={folded ? "tied-group-footer tied-folded-footer machine-item session-item" : "tied-group-footer"}>
-                                <button type="button" className={folded ? "nav-row session-row tied-folded-row" : "tied-group-meta"}
+                                <button type="button" data-sidebar-anchor={folded ? tied.id : undefined} className={folded ? "nav-row session-row tied-folded-row" : "tied-group-meta"}
                                 aria-expanded={!folded} aria-controls={membersId}
                                 aria-current={folded && Boolean(currentSession && tiedByKey.get(sessionKey(currentSession))?.id === tied.id) || undefined}
                                 data-pane-open={folded && !activeTie && block.sessions.some((session) => sessionKey(session) === otherPaneKey) || undefined}
@@ -3958,7 +3959,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                           </Fragment>
                         );
                       })}
-              </div>
+              </SidebarRows>
             </div>
           </section>
         {!machineForm && !sessionForm && !exitForm && error && <p className="mobile nav-alert" role="alert">{error}</p>}

@@ -11,7 +11,13 @@ export function encode(bytes: Uint8Array) {
 }
 const decode = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 const rateLimitMessages = ["RPC rate limit reached", "RPC account rate limit reached"];
+// One account shares a token bucket across all machines: on average one RPC
+// per 250 ms, with a short burst. Foreground calls (opening or closing a
+// terminal) take the next token before queued background polling.
 const rpcSpacingMs = 250;
+const rpcBurst = 3;
+export type Priority = "foreground" | "background";
+type Waiter = { priority: Priority; deadline: number; grant: (ok: boolean) => void };
 
 export function isVeryHappyRateLimit(error: unknown) {
   const message = error && typeof error === "object" && "message" in error ? String(error.message) : String(error);
@@ -85,13 +91,17 @@ export type Account = { nativeSocket?: boolean; token: string; secret: string; m
   id: string; metadata: string; active: boolean; dataEncryptionKey?: string;
 }[] };
 export type Request = { op: string; terminalId: string; command?: string; input?: string; timeout: number;
-  cols: number; rows: number; data: string; binary?: boolean; existing?: boolean; attachTmux?: {id: string; name: string} };
+  cols: number; rows: number; data: string; binary?: boolean; existing?: boolean; attachTmux?: {id: string; name: string};
+  priority?: Priority };
 
 export class VeryHappy {
   private socket: Socket;
   private streams = new Map<string, Stream>();
   private keys = new Map<string, Cipher>();
-  private nextRpcAt = 0;
+  private tokens = rpcBurst;
+  private refilledAt = Date.now();
+  private waiting: Waiter[] = [];
+  private pumpTimer?: ReturnType<typeof setTimeout>;
   private rateLimitUntil = 0;
   constructor(token: string, private output: (id: string, data?: string) => Promise<void>, nativeSocket = false) {
     this.socket = io("https://veryhappy.dev", {
@@ -131,7 +141,12 @@ export class VeryHappy {
       notify();
     });
   }
-  dispose() { this.socket.disconnect(); this.keys.clear(); }
+  dispose() {
+    this.socket.disconnect();
+    this.keys.clear();
+    clearTimeout(this.pumpTimer);
+    for (const waiter of this.waiting.splice(0)) waiter.grant(false);
+  }
   private end(id: string) {
     const stream = this.streams.get(id);
     this.streams.delete(id);
@@ -169,7 +184,7 @@ export class VeryHappy {
     const reply = await this.rpc(stream.machine, "open-terminal", {
       terminalId: id, cols: stream.cols, rows: stream.rows, fromSeq: stream.sequence,
       streamMode: "lines", resub: true, attachOnly: true, encStream: true,
-    });
+    }, 20000, "foreground");
     if (this.streams.get(id) !== stream) return;
     if (reply.terminalId !== id || !reply.encStream || !Number.isSafeInteger(reply.seq)) {
       throw Error("Invalid terminal recovery response");
@@ -193,25 +208,58 @@ export class VeryHappy {
     if (stream.sequence !== reply.seq) throw Error("Incomplete terminal replay");
   }
 
-  async rpc(machine: string, method: string, payload: object, timeout = 20000) {
+  // Tokens accrue only outside a server cooldown, so the average rate never
+  // rises and a burst cannot follow a rate limit.
+  private refill(now: number) {
+    const from = Math.max(this.refilledAt, this.rateLimitUntil);
+    if (now <= from) return;
+    this.tokens = Math.min(rpcBurst, this.tokens + (now - from) / rpcSpacingMs);
+    this.refilledAt = now;
+  }
+
+  private pump() {
+    clearTimeout(this.pumpTimer);
+    this.pumpTimer = undefined;
+    const now = Date.now();
+    this.refill(now);
+    // Fail a call that cannot start a second before its deadline, as before.
+    const start = Math.max(now, this.rateLimitUntil);
+    for (const waiter of this.waiting.filter(item => start + 1000 >= item.deadline)) {
+      this.waiting.splice(this.waiting.indexOf(waiter), 1);
+      waiter.grant(false);
+    }
+    while (this.waiting.length && this.tokens >= 1 && now >= this.rateLimitUntil) {
+      const first = this.waiting.findIndex(item => item.priority === "foreground");
+      this.tokens -= 1;
+      this.waiting.splice(Math.max(first, 0), 1)[0].grant(true);
+    }
+    if (!this.waiting.length) return;
+    const ready = Math.max(now, this.rateLimitUntil) + Math.max(0, 1 - this.tokens) * rpcSpacingMs;
+    const expires = Math.min(...this.waiting.map(item => item.deadline - 1000));
+    this.pumpTimer = setTimeout(() => this.pump(), Math.max(0, Math.min(ready, expires) - now));
+  }
+
+  private slot(priority: Priority, deadline: number) {
+    return new Promise<boolean>(grant => {
+      this.waiting.push({ priority, deadline, grant });
+      this.pump();
+    });
+  }
+
+  async rpc(machine: string, method: string, payload: object, timeout = 20000, priority: Priority = "background") {
     const key = this.keys.get(machine);
     if (!key || !this.socket.connected) throw Error("Very Happy disconnected");
     const params = await key.seal(payload);
     const deadline = Date.now() + timeout;
     let attempts = 0;
     for (;;) {
-      // Keep login probes for several machines from arriving in one burst.
-      const start = Math.max(Date.now(), this.nextRpcAt, this.rateLimitUntil);
-      if (start + 1000 >= deadline) {
+      if (!await this.slot(priority, deadline)) {
         if (this.rateLimitUntil > Date.now()) {
           throw Error(`RPC rate limit reached. Retry in ${Math.ceil((this.rateLimitUntil - Date.now()) / 1000)} seconds.`);
         }
         throw Error("Very Happy RPC timed out");
       }
-      this.nextRpcAt = start + rpcSpacingMs;
-      if (start > Date.now()) await new Promise(resolve => setTimeout(resolve, start - Date.now()));
       if (!this.socket.connected) throw Error("Very Happy disconnected");
-      if (this.rateLimitUntil > Date.now()) continue;
       const reply = await this.socket.timeout(deadline - Date.now()).emitWithAck("rpc-call", { method: machine + ":" + method, params });
       if (!reply.ok) {
         const limited = reply.code === "rpc_rate_limited" || reply.code === "rpc_account_rate_limited" ||
@@ -222,6 +270,8 @@ export class VeryHappy {
           const delay = Number.isFinite(serverDelay) && serverDelay > 0
             ? Math.min(600_000, Math.ceil(serverDelay * 1.2)) : Math.min(60_000, 2_000 * 2 ** (attempts - 1));
           this.rateLimitUntil = Math.max(this.rateLimitUntil, Date.now() + delay);
+          // Resume after the cooldown with one call, then the normal pace.
+          this.tokens = Math.min(this.tokens, 1);
           if (attempts <= 2 && this.rateLimitUntil + 1000 < deadline) continue;
           throw Error(`${reply.error || rateLimitMessages[0]}. Retry in ${Math.ceil(delay / 1000)} seconds.`);
         }
@@ -235,8 +285,8 @@ export class VeryHappy {
     }
   }
 
-  private async bash(machine: string, command: string, timeout: number) {
-    const reply = await this.rpc(machine, "bash", { cwd: "/", command, timeout }, timeout + 1500);
+  private async bash(machine: string, command: string, timeout: number, priority?: Priority) {
+    const reply = await this.rpc(machine, "bash", { cwd: "/", command, timeout }, timeout + 1500, priority);
     if (!reply.success) throw Error(reply.stderr?.trim().slice(0, 1000) || reply.error || "Daemon command failed");
     return reply.stdout as string;
   }
@@ -245,7 +295,7 @@ export class VeryHappy {
   // limit and preserve stdin bytes, including NUL, newlines and UTF-8.
   private async execute(machine: string, request: Request) {
     const script = request.command!;
-    if (request.input == null && encoder.encode(script).length < 100000) return this.bash(machine, script, request.timeout);
+    if (request.input == null && encoder.encode(script).length < 100000) return this.bash(machine, script, request.timeout, request.priority);
     const bytes = encoder.encode(JSON.stringify([script, request.input ?? ""]));
     const compress = bytes.length > 60000 && typeof CompressionStream !== "undefined";
     const packed = compress ? encode(new Uint8Array(await new Response(
@@ -253,13 +303,13 @@ export class VeryHappy {
     ).arrayBuffer())) : encode(bytes);
     const decodeInput = compress ? "gzip.decompress(data)" : "data";
     const run = "python3 -c 'import json,base64,sys,subprocess,gzip;data=base64.b64decode(sys.stdin.buffer.read());cmd,data=json.loads(" + decodeInput + ");sys.exit(subprocess.run([\"/bin/sh\",\"-c\",cmd],input=base64.b64decode(data)).returncode)'";
-    if (packed.length < 100000) return this.bash(machine, "printf %s " + packed + " | " + run, request.timeout);
+    if (packed.length < 100000) return this.bash(machine, "printf %s " + packed + " | " + run, request.timeout, request.priority);
     const path = '"$HOME/.happiest-' + crypto.randomUUID() + '"';
     try {
       for (let i = 0; i < packed.length; i += 90000) {
-        await this.bash(machine, "umask 077; printf %s " + packed.slice(i, i + 90000) + " >> " + path, request.timeout);
+        await this.bash(machine, "umask 077; printf %s " + packed.slice(i, i + 90000) + " >> " + path, request.timeout, request.priority);
       }
-      return await this.bash(machine, run + " < " + path, request.timeout);
+      return await this.bash(machine, run + " < " + path, request.timeout, request.priority);
     } finally { await this.bash(machine, "rm -f " + path, 5000).catch(() => {}); }
   }
 
@@ -287,7 +337,8 @@ export class VeryHappy {
           startupCommand = "exec sh -c 'script=$(cat \"$1\") || exit 1; rm -f \"$1\"; exec sh -c \"$script\"' sh " + path;
         }
         const reply = await this.rpc(machine, "open-terminal", { terminalId, cols, rows,
-          streamMode: "lines", startupCommand: stream.binary ? undefined : startupCommand, attachOnly: request.existing, attachTmux: request.attachTmux, encStream: true });
+          streamMode: "lines", startupCommand: stream.binary ? undefined : startupCommand, attachOnly: request.existing, attachTmux: request.attachTmux, encStream: true },
+          20000, request.priority);
         if (reply.terminalId !== terminalId || !reply.encStream || reply.mode !== "snapshot") {
           throw Error(`Very Happy terminal returned ${reply.mode || "an invalid response"}. Update the daemon and reconnect.`);
         }
@@ -320,7 +371,7 @@ export class VeryHappy {
       } else if (op === "close") {
         this.end(terminalId);
         this.socket.emit("terminal-close", target);
-        if (stream.owned) await this.rpc(machine, "kill-terminal", { terminalId });
+        if (stream.owned) await this.rpc(machine, "kill-terminal", { terminalId }, 20000, request.priority);
       }
     }
     return null;

@@ -36,9 +36,11 @@ impl Daemon {
             .map_err(|_| "Very Happy 连接已关闭")??)
     }
 
+    // Commands share the account's RPC rate with terminals. Background work
+    // such as polling yields to opening and closing a terminal.
     pub async fn capture(&self, command: String, input: Option<&[u8]>, limit: Duration, max: usize) -> Result<String, SshError> {
         let result = self.request(json!({"op":"bash","command":command,"input":input.map(|data| STANDARD.encode(data)),
-            "timeout":limit.as_millis()}), limit + Duration::from_secs(3)).await?;
+            "timeout":limit.as_millis(),"priority":"background"}), limit + Duration::from_secs(3)).await?;
         let text = result.as_str().ok_or("Very Happy 响应格式错误")?;
         if text.len() > max { return Err("Very Happy 输出过长".into()); }
         Ok(text.to_owned())
@@ -66,13 +68,14 @@ pub struct Stream {
 impl Stream {
     pub async fn call(&self, mut payload: Value) -> Result<(), SshError> {
         payload["terminalId"] = json!(self.id);
+        payload["priority"] = json!("foreground");
         self.daemon.request(payload, Duration::from_secs(25)).await.map(drop)
     }
 }
 impl Drop for Stream {
     fn drop(&mut self) {
         STREAMS.lock().unwrap().remove(&self.id);
-        let _ = self.daemon.channel.send(json!({"machine":self.daemon.id,"payload":{"op":"close","terminalId":self.id}}));
+        let _ = self.daemon.channel.send(json!({"machine":self.daemon.id,"payload":{"op":"close","terminalId":self.id,"priority":"foreground"}}));
     }
 }
 

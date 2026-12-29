@@ -3,13 +3,14 @@ const query = new URLSearchParams(location.search);
 const retained = query.has('keepSettings') ? ['happiest.android.terminalCorners','happiest.desktop.appearance']
   .map(key => [key,localStorage.getItem(key)]) : [];
 localStorage.clear();
+if (query.has('nativeSidebar')) localStorage.setItem('happiest.desktop.appearance', JSON.stringify({nativeList:true,terminal:'light'}));
 for (const [key,value] of retained) if (value) localStorage.setItem(key,value);
 const layout = query.get('layout');
 if (query.has('vh') && query.get('vh') !== 'login') localStorage.setItem('happiest.veryHappy.enabled', '1');
 if (layout) localStorage.setItem('happiest.mobileLayout', JSON.stringify(layout));
 localStorage.setItem('happiest.language', query.get('language') || 'en');
 localStorage.setItem('happiest.theme', JSON.stringify(query.get('theme') || 'dark'));
-const ids = (query.has('overview') ? [1,2,3,4,5,6,7,8,9] : query.has('warm') ? [1,2,3,4,5,6] : [1,2,3]).map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
+const ids = query.has('auditScroll') ? Array.from({length:60},(_,i)=>'codex-10000000-0000-4000-8000-'+String(i+1).padStart(12,'0')) : (query.has('overview') ? [1,2,3,4,5,6,7,8,9] : query.has('warm') ? [1,2,3,4,5,6] : [1,2,3]).map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
 const overviewMachine = query.has('overview') && query.has('studio') ? JSON.stringify(['studio.example.test',22,'demo']) : 'local';
 const keys = ids.map(id => JSON.stringify([overviewMachine, id]));
 const sessions = ids.map((id, i) => ({ id, title: query.has('warm') ? 'Session '+i : ['Alpha CLI', 'Paper CLI', 'Gamma CLI'][i], agent: 'codex', cwd: '/fixture',
@@ -66,6 +67,8 @@ if (query.has('overview')) {
     demo.ties[0].external = {name:'Origin', description:'', liaison:keys[0], targets:['tied-1']};
     demo.ties[1].external = {name:'Recipient', description:'', liaison:keys[3], targets:[]};
   }
+  // A coordinator group already chosen, for pages that cannot write the workspace themselves (the phone).
+  if (query.has('coordinator')) demo.ties[0].council = {scope:{mode:'all',ids:[]}};
   sessions[8].title='日程助手';
   demo.assignments[keys[8]]={space:spaces[2],session:{...sessions[8],machineId:overviewMachine}};
   localStorage.setItem('happiest.spaces',JSON.stringify(demo));
@@ -271,6 +274,13 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'claim_session') { const owner = f.owners[args.sessionKey]; if (owner && !args.force) return owner; return f.owners[args.sessionKey] = {window: 'main', slot: args.slot}; }
     if (cmd === 'release_session') { const owner = f.owners[args.sessionKey]; if (owner?.window === 'main' && owner.slot === args.slot) delete f.owners[args.sessionKey]; return; }
     if (cmd === 'session_terminal_state') return {attached: query.has('mirror'), windowCols: query.has('mirror') ? 132 : 90};
+    // The phone can attach before the first visible layout. Track the
+    // actual resize RPC for this attachment, not just its initial 80 cols.
+    if (cmd === 'terminal_resize' && query.has('mirror')) {
+      const item = f.attachments[args.attachmentId];
+      if (item) f.attachments[args.attachmentId] = { ...item, cols: args.cols, rows: args.rows };
+      return;
+    }
     if (cmd === 'set_terminal_parked') {
       const item = f.attachments[args.attachmentId];
       if (!item || item.slot !== args.slot || item.sessionId !== args.sessionId || item.machineId !== args.machineId) return false;

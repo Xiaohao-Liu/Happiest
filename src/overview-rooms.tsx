@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Archive, DoorOpen, Layers, Network, Rows3, Search, Settings2, UserRound, UsersRound, X } from "lucide-react";
 import { useCoordinatorHost } from "./council-setup";
-import { Items, OrgChart, OrgOutline, type OrgActions } from "./overview-org";
+import { HostState, Items, OrgChart, OrgOutline, type OrgActions } from "./overview-org";
 import { decisionTally } from "./room-decisions";
 import { clock, monitorText, progressText, roomState, roundLabel, syncText, whereLabels, type Where } from "./overview-rooms-text";
 import type { OverviewSource } from "./overview-data";
@@ -16,7 +16,7 @@ export type RoomsState = {
 };
 export const useRoomsState = () => useState<RoomsState>({ mode: "list", group: "", lead: "", search: "", open: {} });
 
-type Act = { openRoom?: (id: string, roomId?: string) => void; open: (key: string) => void; settings: (id: string, tab?: "external") => void; needsMe: () => void };
+type Act = { openRoom?: (id: string, roomId?: string, inPlace?: boolean) => void; open: (key: string) => void; settings: (id: string, tab?: "external") => void; needsMe: () => void };
 type Props = {
   source: OverviewSource; now: number; scope: string; setScope: (id: string) => void; query: string;
   ui: [RoomsState, Dispatch<SetStateAction<RoomsState>>]; act: Act;
@@ -117,9 +117,10 @@ export function RoomsView({ source, now, scope, setScope, query, ui: [ui, setUi]
   const empty = (ui.mode === "list" ? !list.length && !unopened.length && !model.coordinator : !groupsOf(model).length);
   const search = t("按名称、标签或目标搜索", "Search names, tags and goals");
   // The lead meeting is the coordinator's own room: opening it (or the form to start a round) is the whole entry. No
-  // invitations; the leads need not be present, and the Mac refreshes them when the round opens.
+  // invitations; the leads need not be present, and the Mac refreshes them when the round opens. The meeting opens in
+  // place beside the overview; nodes in the chart still jump to their group or session.
   const meetingOpen = every.coordinator?.state === "open" || every.coordinator?.state === "paused";
-  const launch = () => every.coordinator ? actions.room(every.coordinator) : setup.chooseHost();
+  const launch = () => every.coordinator ? act.openRoom?.(every.coordinator.id, every.coordinator.roomId, true) : setup.chooseHost();
   const launcher = meetingOpen ? t("进入负责人会议", "Go to lead meeting") : t("开启负责人会议", "Start lead meeting");
   const shared = { model, now, where, expanded, toggle, act: actions, need };
   return <div className="rooms" ref={root} data-mode={ui.mode} data-narrow={narrow || undefined}>
@@ -162,7 +163,8 @@ export function RoomsView({ source, now, scope, setScope, query, ui: [ui, setUi]
     : <div className="rooms-list">
       {model.coordinator && ui.state !== "closed" && <article className="rooms-coordinator">
         <Network />
-        <span><span className="rooms-coordinator-title"><strong>{model.coordinator.name}</strong><em className="org-badge">{t("全局协调组", "Coordinator")}</em></span>
+        <span><span className="rooms-coordinator-title"><strong>{model.coordinator.name}</strong><em className="org-badge">{t("全局协调组", "Coordinator")}</em>
+          <HostState activity={model.coordinator.activity} /></span>
           <small><Items items={[where.get(model.coordinator.key)?.text, t(`可联系 ${model.links.filter(link => link.kind === "coordination").length} 个项目组`,
             `Reaches ${model.links.filter(link => link.kind === "coordination").length} groups`),
             syncText(model.coordinator, now)]} /></small>

@@ -93,6 +93,68 @@ test("account RPC limits stop further calls during the server cooldown", async (
   app.dispose();
 });
 
+function scheduledFixture(key, sent, limitFirst = 0) {
+  const app = new VeryHappy("fixture", async () => {});
+  app.keys.set("remote", key);
+  app.socket.connected = true;
+  app.socket.emit = () => {};
+  app.socket.emitWithAck = async (_, { method, params }) => {
+    const request = await key.open(params);
+    const name = method.slice("remote:".length);
+    sent.push([name, Date.now()]);
+    if (limitFirst-- > 0) return { ok: false, code: "rpc_rate_limited", error: "RPC rate limit reached", retryAfterMs: 100 };
+    if (name === "bash") return { ok: true, result: await key.seal({ success: true, stdout: "" }) };
+    return { ok: true, result: await key.seal({ terminalId: request.terminalId, encStream: true, mode: "snapshot", seq: 0, data: await key.seal("") }) };
+  };
+  return app;
+}
+
+// Any span of k calls must fit within a burst of 3 plus one call per 250 ms.
+function assertPaced(sent, burst) {
+  for (let i = 0; i < sent.length; i++) for (let j = i + burst; j < sent.length; j++) {
+    assert.ok(sent[j][1] - sent[i][1] >= (j - i - burst + 1) * 250 - 15, `calls ${i}..${j} exceed the account rate`);
+  }
+}
+
+test("opening a terminal goes ahead of queued background commands without raising the RPC rate", async () => {
+  const key = await machineCipher(secret);
+  const sent = [];
+  const app = scheduledFixture(key, sent);
+  const polls = Array.from({ length: 6 }, (_, i) => app.handle("remote", { op: "bash", command: "poll " + i, timeout: 8000, priority: "background" }));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const queued = Date.now();
+  const open = app.handle("remote", { op: "open", terminalId: "user", command: "top", cols: 80, rows: 24, priority: "foreground" });
+  await open;
+  const waited = sent.find(([name]) => name === "open-terminal")[1] - queued;
+  await Promise.all(polls);
+  await app.handle("remote", { op: "close", terminalId: "user", priority: "foreground" });
+  const order = sent.map(([name]) => name);
+  // Three background calls used the burst; the terminal takes the next token.
+  assert.deepEqual(order.slice(0, 4), ["bash", "bash", "bash", "open-terminal"]);
+  assert.ok(waited <= 300, `open-terminal waited ${waited} ms`);
+  assert.equal(order.at(-1), "kill-terminal");
+  assertPaced(sent, 3);
+  app.socket.connected = false;
+  app.dispose();
+});
+
+test("after a server cooldown calls resume one at a time at the normal pace", async () => {
+  const key = await machineCipher(secret);
+  const sent = [];
+  const app = scheduledFixture(key, sent, 1);
+  const first = app.handle("remote", { op: "bash", command: "poll", timeout: 8000 });
+  while (!sent.length) await new Promise(resolve => setTimeout(resolve, 1));
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const limited = sent[0][1];
+  // The bucket still holds two tokens, but the cooldown holds every call.
+  await Promise.all([first, ...Array.from({ length: 3 }, (_, i) => app.handle("remote", { op: "bash", command: "poll " + i, timeout: 8000 }))]);
+  assert.equal(sent.length, 5);
+  for (const [, at] of sent.slice(1)) assert.ok(at - limited >= 115, "a call ran during the cooldown");
+  for (let i = 2; i < sent.length; i++) assert.ok(sent[i][1] - sent[i - 1][1] >= 235, "calls burst after the cooldown");
+  app.socket.connected = false;
+  app.dispose();
+});
+
 test("daemon errors reveal their reason before terminal compatibility checks", async () => {
   const key = await machineCipher(secret);
   const app = new VeryHappy("fixture", async () => {});

@@ -236,4 +236,7 @@
 
 .rooms[data-narrow] .rooms-search { order: 2; }
 .rooms[data-narrow] .rooms-actions { flex-wrap: wrap; }
+/* A narrow Rooms column (beside the meeting panel, or on a phone) puts the coordinator's buttons under its text. */
+.rooms[data-narrow] .rooms-coordinator { grid-template-columns: auto minmax(0, 1fr); }
+.rooms[data-narrow] .rooms-coordinator .rooms-actions { grid-column: 2; }
 

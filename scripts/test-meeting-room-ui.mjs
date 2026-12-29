@@ -42,13 +42,14 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
     const groups = [{ id: 'coord', tags: ['Profiler'], pinned: false, council: { scope: { mode: 'all', ids: [] } },
         members: [{ key: 'local:' + host, role: 'Coordinator' }, { key: 'local:' + scribe, role: 'Scribe' }] },
       ...names.map((name, i) => ({ id: 'g' + i, tags: [name], pinned: false, members: [{ key: 'm' + i + ':' + leadIds[i], role: 'Lead' }, { key: 'm' + i + ':x', role: 'Dev' }] }))];
-    const sessions = [{ id: host, agent: 'claude', activity: 'idle', title: 'profiler-coord', cwd: '/Users/me/profiler' }, { id: scribe, agent: 'codex', activity: 'idle', title: 'profiler-scribe' },
+    const sessions = [{ id: host, agent: 'claude', activity: 'running', title: 'profiler-coord', cwd: '/Users/me/profiler' }, { id: scribe, agent: 'codex', activity: 'idle', title: 'profiler-scribe' },
       ...leadIds.map((lead, i) => ({ id: lead, agent: lead.split('-')[0], activity: ['idle', 'running', 'idle', 'waiting', 'idle', 'idle'][i], exited: i === 4, title: names[i].toLowerCase() + '-lead', machine: i }))];
     const keyOf = s => s.machine === undefined ? 'local:' + s.id : 'm' + s.machine + ':' + s.id;
     const lookup = { sessions, keyOf, titleOf: s => s.title, place: g => g.id === 'coord' ? { machine: 'MacBook Pro', spaceName: 'Papers' } : {} };
     window.leadStates = () => ({
       g0: { state: 'idle', lead: leadIds[0], syncedAt: now - 60, space: 'Papers', machine: 'MacBook Pro' },
-      g1: { state: 'running', lead: leadIds[1], syncedAt: now - 60, space: 'Papers', machine: 'MacBook Pro' },
+      // T-13: the coordinator's last snapshot still says idle, but the session list shows the lead mid-turn.
+      g1: { state: 'idle', lead: leadIds[1], syncedAt: now - 60, space: 'Papers', machine: 'MacBook Pro' },
       g2: { state: 'recovering', lead: leadIds[2], syncedAt: now - 60, space: 'Experiments', machine: 'MacBook Pro' },
       g3: { state: 'running', lead: leadIds[3], syncedAt: now - 60, space: 'Infra', machine: 'MacBook Pro' },
       g4: { state: 'unrecoverable', lead: leadIds[4], syncedAt: now - 60, reason: '缺少原对话 ID，请打开会话选择历史记录', space: 'Infra', machine: 'MacBook Pro' },
@@ -156,6 +157,7 @@ try {
     const leads = await read(`[...document.querySelectorAll('.meeting-lead')].map(e => ({ tone: e.dataset.tone, text: e.textContent, fix: e.querySelector('.meeting-fix')?.textContent ?? '' }))`);
     assert.deepEqual(leads.map(l => l.tone), ['idle', 'running', 'recovering', 'waiting', 'unrecoverable', 'offline'], 'six lead states plus a CLI prompt');
     assert.match(leads[0].text, zh ? /FusionA在线Papers · MacBook Pro · fusiona-lead空闲就绪/ : /FusionAOnlinePapers · MacBook Pro · fusiona-leadIdle and ready/);
+    assert.match(leads[1].text, zh ? /ModelCollapse运行中/ : /ModelCollapseRunning/, 'a lead whose session is running shows Running, not Online');
     assert.match(leads[1].text, zh ? /不打断/ : /Not interrupted/);
     assert.equal(leads[1].fix, '', 'a running lead offers nothing that would interrupt it');
     assert.match(leads[2].text, zh ? /恢复中.*静默续接，不发指令/ : /Recovering.*no input sent/);
@@ -165,7 +167,8 @@ try {
     assert.match(leads[5].text, zh ? /离线.*缓存 \d\d:\d\d/ : /Offline.*Cached \d\d:\d\d/);
     assert.equal(leads[5].fix, zh ? '重连' : 'Reconnect');
     assert.match(await read("document.querySelector('.meeting-you').textContent"), zh ? /你4 项待决定/ : /You4 to decide/);
-    assert.match(await read("document.querySelector('.meeting-host').textContent"), zh ? /Coordinator协调主持只读/ : /CoordinatorHostRead-only/);
+    assert.match(await read("document.querySelector('.meeting-host').textContent"), zh ? /Coordinator协调主持运行中只读/ : /CoordinatorHostRunningRead-only/, 'the running coordinator shows Running, not Online');
+    assert.equal(await read("document.querySelector('.meeting-host .room-avatar').dataset.status"), 'running');
     assert.equal(await read("document.querySelector('[data-tone=read] b').textContent"), '6', 'reads logged on the whiteboard are counted');
     await shoot(`meeting-top-${tag}`, 1280, 1000);
     if (language === 'zh' && theme === 'dark') {

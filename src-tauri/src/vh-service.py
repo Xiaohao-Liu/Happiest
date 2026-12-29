@@ -40,7 +40,7 @@ def read_requests():
     with os.fdopen(os.dup(0), "rb") as reader, sink:
         for line in reader:
             if line == b"HAPPIEST-ACK\n":
-                credit.set()
+                credit.release()
                 continue
             if line == b"HAPPIEST-FIN\n":
                 if client is not None:
@@ -60,7 +60,10 @@ except OSError as error:
     sys.exit(1)
 
 print("HAPPIEST-READY", flush=True)
-credit = threading.Event()
+# Sliding window: up to WINDOWS marks of 48 KiB may await an ACK. The client
+# acknowledges each mark once, so one ACK returns one window of credit.
+WINDOWS = 8
+credit = threading.Semaphore(WINDOWS - 1)
 window = 0
 reader = threading.Thread(target=read_requests, daemon=True)
 reader.start()
@@ -72,9 +75,8 @@ while True:
     window += len(chunk)
     if window >= 49152:
         print("HAPPIEST-WINDOW", flush=True)
-        if not credit.wait(60):
+        if not credit.acquire(timeout=60):
             sys.exit(1)
-        credit.clear()
         window = 0
 print("HAPPIEST-EOF", flush=True)
 # The daemon coalesces terminal output. Let the client close this owned

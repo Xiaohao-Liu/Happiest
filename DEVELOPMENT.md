@@ -640,6 +640,34 @@ On Linux, used an isolated tmux socket with the Very Happy 0.2.279 terminal mana
 
 On macOS ARM64, the installed Very Happy CLI reports version 0.2.280. Its local `sessionOps` implementation recognizes server RPC limit responses with `rpc_rate_limited` or `rpc_account_rate_limited`, uses `retryAfterMs`, and retries bounded permission calls. Its RPC handler wraps remote exceptions as an encrypted `{ error }` response. Happiest 0.2.151 issued a session-list `rpc-call` every 5 seconds per connected machine and treated a rate-limit response as machine unavailability. It also treated an encrypted `{ error: "terminal-gone" }` response from `open-terminal` as an incompatible terminal. The 0.2.154 workbench tests now exercise the rate-limit path, and the client tests exercise short retry, long cooldown and daemon error propagation. These were isolated fixture checks, without a live relay call.
 
+### Very Happy RPC priority and service windows — 2026-12-28
+
+Fixture benchmarks on macOS 27.3.1 ARM64, Node 23.11, Python 3.13.3 and the system `/usr/libexec/sftp-server`. No Very Happy account, relay or remote machine was used. Real network results need a device check after installation.
+
+- RPC: `node scripts/very-happy-bench.mjs [client.ts]` drives the bundled client against a fixture relay that answers each RPC after the round trip. It measures the time from a request to open a terminal until `open-terminal` is sent. In one case six background `bash` calls are queued at once. In the other, six pollers keep the queue full and terminals are opened at random moments.
+- Services: `cargo test --lib bench_service_download -- --ignored --nocapture` runs the shipped helper behind a fixture daemon. Each direction takes half the round trip, and output arrives one complete line at a time, as with `streamMode: "lines"`. It reads a 4 MiB file through the real SFTP client and `remote_files::preview`, and sends 4 MiB over one forwarded TCP connection. `HAPPIEST_VH_HELPER=<path>` substitutes another copy of `vh-service.py`, for example the previous one.
+
+| Round trip | Measure | Before | After |
+|---|---|---|---|
+| 30 ms | `open-terminal` wait, 6 queued | 1496 ms | 248 ms |
+| 30 ms | `open-terminal` wait, steady polling (median / max) | 1671 / 1713 ms | 196 / 241 ms |
+| 30 ms | 4 MiB SFTP | 1169 KiB/s (3.50 s) | 6270 KiB/s (0.65 s) |
+| 30 ms | 4 MiB forward | 1277 KiB/s | 6379 KiB/s |
+| 150 ms | `open-terminal` wait, 6 queued | 1495 ms | 245 ms |
+| 150 ms | `open-terminal` wait, steady polling (median / max) | 1488 / 1581 ms | 106 / 192 ms |
+| 150 ms | 4 MiB SFTP | 279 KiB/s (14.66 s) | 1605 KiB/s (2.55 s) |
+| 150 ms | 4 MiB forward | 299 KiB/s | 1510 KiB/s |
+
+Changes:
+
+- RPCs share one token bucket per account. It refills one token per 250 ms and holds at most three. Any span of time T allows at most 3 + T/250 ms calls, so the average stays at 4 per second. In the steady benchmark the client sent 51 calls in 12.0 s, which is exactly the bound. Before the change it was 121 calls in 30.0 s.
+- Foreground calls take the next token ahead of queued background calls. Rust marks each request explicitly: `Daemon::capture` sends `background`, and opening or closing a stream sends `foreground`. Command text is never used to guess. Staging a long launch command inherits the open's priority, as do the plugin's Web terminal and the encrypted replay of a live terminal. A server `retryAfterMs` still holds every call. Afterwards calls resume one at a time, because a cooldown caps the bucket at one token and nothing refills during it.
+- `vh-service.py` still marks every 48 KiB with `HAPPIEST-WINDOW`, but it stops only when eight marks are unacknowledged, which is 384 KiB in flight. Each ACK releases one window. The Rust side still acknowledges each mark.
+- Port forwarding credit went from 8 to 16 frames of 16 KiB, in both `vh-forward.py` and `forward.rs`. With the service window alone, forwarding measured 3442 KiB/s at 30 ms and 805 KiB/s at 150 ms, which is the 128 KiB credit limit. With 32 frames it measured 9740 and 2337 KiB/s, but one download could then occupy the whole shared 384 KiB service window. 16 frames leaves room for the page's other connections. A unit test keeps the two constants equal.
+- Encoding layers were not changed. Once the windows were raised, throughput reached 1.5 MiB/s at 150 ms and was still bounded by the round trip, so the encoding layers are not the bottleneck.
+
+Regression checks: `scripts/very-happy.test.mjs` "opening a terminal goes ahead of queued background commands" fails against the previous client, which sends `open-terminal` after all six `bash` calls. `service_helper_keeps_eight_windows_in_flight` fails with the previous helper (`HAPPIEST_VH_HELPER`), which stops after 1 window instead of 8. `terminal_calls_are_foreground_and_commands_are_background` checks the priority each request carries.
+
 ### Room wake and AGY announcement · 2026-12-27
 
 On macOS ARM64, ran the installed `agy --version` in an isolated PTY: 1.6.4. A read-only capture of the reported blocked session showed the exact Introducing Gemini Helium announcement, its passive “esc to dismiss” line and an empty composer. No input was sent to that live session. The native guard recognizes only this verified notice and empty composer, checks pane identity, modes, screen fingerprint and recent client activity again, then sends one Escape. It returns not-ready; a later scheduling attempt must validate the normal composer before filling/submitting. Other notices, permission prompts, waiting state, drafts and running input are refused.

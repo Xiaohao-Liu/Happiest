@@ -1,6 +1,7 @@
 // Headless page for Overview → Rooms with seeded data (scripts/test-overview-rooms.mjs). Renders the real RoomsView in
 // the overview's layout. ?seed=s0 is test-plan S0 (P, A–E); ?seed=50 is P0-16 (5 spaces × 10 groups × 6 members).
-// ?offline=R takes machine R offline after a good read at 09:00; ?nocoord drops the coordinator; ?phone narrows it.
+// ?offline=R takes machine R offline after a good read at 09:00; ?nocoord drops the coordinator; ?coordrun has a
+// coordinator member mid-turn; ?phone narrows it.
 // ?records adds two read-only records of meetings held with the old invitation flow.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -65,7 +66,7 @@ if (query.get("seed") === "50") {
   }
 } else {
   group("p", { tags: ["Profiling"], name: "Profiler", space: "mgmt", machine: "M", liaison: 0, targets: ["a", "c"],
-    roles: [["Liaison-P", "claude"], ["Analyst", "codex"]], ...(query.has("nocoord") ? {} : { council: { scope: { mode: "groups", ids: ["a", "c"] } } }) });
+    roles: [["Liaison-P", "claude"], ["Analyst", "codex", query.has("coordrun") ? "running" : undefined]], ...(query.has("nocoord") ? {} : { council: { scope: { mode: "groups", ids: ["a", "c"] } } }) });
   group("a", { tags: ["Fusion Gap"], name: "FusionA", space: "paper", machine: "M", liaison: 3, targets: ["c"],
     roles: [["Write", "codex", "running"], ["Build", "claude"], ["Check", "claude", "waiting"], ["Liaison-A", "codex"]], routes: [[0, 1], [1, 2], [0, 2], [0, 3]],
     room: { id: "a2a2c0de-0000-4000-8000-000000000002", state: "open", goal: "投稿核查", lead: 0, done: 2, total: 4, blocked: "缺图 3", asks: 1, next: "核查表",
@@ -94,7 +95,7 @@ function Harness() {
     <div className="ov-layout" data-view="rooms"><div className="ov-feed">
       <RoomsView source={source} now={now} scope={scope} setScope={setScope} query="" ui={ui}
         records={query.has("records") ? { count: 2, open: () => calls.records.push(1) } : undefined}
-        act={{ openRoom: (id, roomId) => calls.room.push([id, roomId]), open: key => calls.member.push(key), settings: id => calls.settings.push(id), needsMe: () => calls.you.push(1) }} />
+        act={{ openRoom: (id, roomId, inPlace) => calls.room.push(inPlace ? [id, roomId, 'in-place'] : [id, roomId]), open: key => calls.member.push(key), settings: id => calls.settings.push(id), needsMe: () => calls.you.push(1) }} />
     </div></div>
   </div>;
 }

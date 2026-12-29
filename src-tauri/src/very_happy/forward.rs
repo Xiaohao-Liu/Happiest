@@ -19,7 +19,7 @@ const CREDIT: u8 = 5;
 const ERROR: u8 = 6;
 const KEEPALIVE: u8 = 7;
 const CHUNK: usize = 16384;
-const WINDOW: usize = 8;
+pub(super) const WINDOW: usize = 16;
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 fn disconnected() -> io::Error {

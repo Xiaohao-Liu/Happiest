@@ -3,6 +3,7 @@ import { Check, ChevronsDownUp, ChevronsUpDown, Copy, DoorOpen, ExternalLink, Ey
 import type { Agent } from "./agents";
 import { machineName, type Endpoint } from "./machines";
 import { useCoordinatorStates, type CoordinatorState } from "./coordinator";
+import { activityLabel, groupActivity, liveLeadState } from "./meeting-state";
 import { targetCouncilTask } from "./council-task-target";
 import type { MeetingSource } from "./council-meetings";
 import type { TiedGroup } from "./tied-sessions";
@@ -68,9 +69,11 @@ export function useLeads(groups: TiedGroup[], host: TiedGroup, lookup: MeetingLo
   return groups.flatMap(group => {
     const state = states[group.id];
     if (!state || group.id === host.id) return [];
+    // The session list is newer than the coordinator's snapshot: a lead that is working shows as running, not online.
     const session = lookup.sessions.find(item => item.id === state.lead);
-    return [{ group, state, name: state.name || group.external?.name || group.tags[0] || "Tied",
-      waiting: state.state === "running" && (state.waiting ?? session?.activity === "waiting"),
+    const live = { ...state, state: liveLeadState(state.state, session) };
+    return [{ group, state: live, name: state.name || group.external?.name || group.tags[0] || "Tied",
+      waiting: live.state === "running" && (session && !session.exited ? session.activity === "waiting" : !!state.waiting),
       key: session && lookup.keyOf(session), title: session && lookup.titleOf(session), agent: session?.agent }];
   });
 }
@@ -79,6 +82,8 @@ export function useLeads(groups: TiedGroup[], host: TiedGroup, lookup: MeetingLo
  * the Mac picks them. Set by the coordinator's Room panel; cards shown elsewhere fall back to a general line. */
 export type Place = { at: string; folder?: string };
 export const CoordPlace = createContext<Place | undefined>(undefined);
+/** The leads as the meeting chart shows them, so a card's target reads the same state as its node. */
+export const MeetingLeads = createContext<Lead[]>([]);
 export function coordPlace<S extends Session>(host: TiedGroup, lookup: MeetingLookup<S>): Place | undefined {
   const session = lookup.sessions.find(item => lookup.keyOf(item) === host.members[0]?.key) as (S & { machine?: Endpoint; cwd?: string }) | undefined;
   const info = lookup.place?.(host);
@@ -117,6 +122,10 @@ export function MeetingChart({ g, room, leads, current, open, user, pending, com
 }) {
   const host = g.members.find(member => member.session.id === room?.lead) ?? g.members[0];
   const hostName = host ? (host.role || host.session.title) : t("协调组", "Coordinator");
+  // The host's own session, as the session list sees it: running while it works, online only when idle.
+  const hostLive = groupActivity([host?.session]);
+  const hostTone = { running: "running", input: "waiting", online: "idle", offline: "offline" }[hostLive];
+  const hostStatus = ({ running: "running", input: "input", online: "idle", offline: "offline" } as const)[hostLive];
   const toggle = <button type="button" className="icon-button" aria-label={compact ? t("展开组织图", "Expand the org chart") : t("收起为头像条", "Collapse to avatars")}
     title={compact ? t("展开组织图", "Expand the org chart") : t("收起为头像条", "Collapse to avatars")} onClick={() => setCompact(!compact)}>
     {compact ? <ChevronsUpDown /> : <ChevronsDownUp />}</button>;
@@ -124,7 +133,7 @@ export function MeetingChart({ g, room, leads, current, open, user, pending, com
     <div className="room-strip">
       <button type="button" className="room-strip-user" data-pending={pending > 0 || undefined} onClick={user}>{t("你", "You")}{pending > 0 && <em>{pending}</em>}</button>
       {host && <button type="button" className="room-strip-node" data-host="" aria-current={current === host.session.key || undefined} onClick={() => open(host.session.key)}
-        title={hostName + " · " + t("协调主持", "Host")}><Avatar member={host} status="idle" size="sm" /><span>{hostName}</span></button>}
+        data-tone={hostTone} title={hostName + " · " + t("协调主持", "Host") + " · " + t(...activityLabel[hostLive])}><Avatar member={host} status={hostStatus} size="sm" /><span>{hostName}</span></button>}
       {leads.map(lead => <button key={lead.group.id} type="button" className="room-strip-node meeting-strip-lead" data-tone={leadTone(lead)}
         aria-current={!!lead.key && current === lead.key || undefined} disabled={!lead.key} onClick={() => lead.key && open(lead.key)}
         title={[lead.name, placeOf(lead), t(...(lead.waiting ? ["待确认", "Needs input"] as [string, string] : stateName[lead.state.state])), leadLine(lead)].filter(Boolean).join(" · ")}>
@@ -140,8 +149,9 @@ export function MeetingChart({ g, room, leads, current, open, user, pending, com
       <small>{pending ? t(`${pending} 项待决定`, `${pending} to decide`) : t("董事会", "Board")}</small>
     </button>
     {host && <button type="button" className="meeting-host" aria-current={current === host.session.key || undefined} onClick={() => open(host.session.key)}>
-      <Avatar member={host} status="idle" />
-      <span className="room-node-text"><strong>{hostName}<em>{t("协调主持", "Host")}</em></strong>
+      <Avatar member={host} status={hostStatus} />
+      <span className="room-node-text"><strong>{hostName}<em>{t("协调主持", "Host")}</em>
+        <span className="meeting-state meeting-host-state" data-tone={hostTone}>{t(...activityLabel[hostLive])}</span></strong>
         <small>{t("只读：最近终端输出 · Room · Monitor · Todos（疑似密钥自动遮蔽）", "Read-only: recent terminal output · Room · Monitor · Todos (likely secrets masked)")}</small></span>
     </button>}
     <div className="meeting-leads" role="list" aria-label={t("各组负责人", "Group leads")}>
@@ -176,6 +186,7 @@ export function CoordCard({ action, card, group, roomId, call, readOnly }: {
 }) {
   const states = useCoordinatorStates();
   const place = useContext(CoordPlace);
+  const shown = useContext(MeetingLeads);
   const [note, setNote] = useState("");
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -183,7 +194,7 @@ export function CoordCard({ action, card, group, roomId, call, readOnly }: {
   const kind = opKind[action.op];
   const Icon = kind.icon;
   const target = card.title.includes(" · ") ? card.title.slice(card.title.indexOf(" · ") + 3) : action.params.name ?? "";
-  const lead = states[action.group];
+  const lead = shown.find(item => item.group.id === action.group)?.state ?? states[action.group];
   const risky = action.op === "propose-end" || action.op === "propose-group";
   const pending = card.state === "pending" && !readOnly;
   const answer = async (verdict: "accept" | "reject") => {

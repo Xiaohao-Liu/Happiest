@@ -6,6 +6,7 @@ import { memberState, monitorText, progressText, roomState, roundLabel, syncText
 import { usePanZoom } from "./pan-zoom";
 import type { OrgMember, OrgModel, RoomRow } from "./rooms-data";
 import { decisionTally, decisionText, type DecisionTally } from "./room-decisions";
+import { activityLabel, type GroupActivity } from "./meeting-state";
 import { uiText as t } from "./ui-language";
 
 /** What the chart can do. Navigation always goes by the row's stable ids, never by its name. */
@@ -32,6 +33,9 @@ const allRows = (model: OrgModel) => [...(model.coordinator ? [model.coordinator
 /** Items joined by " · " that keep their own words together; lines break only between items. */
 export const Items = ({ items }: { items: unknown[] }) => <>{items.filter(Boolean).map((item, i) =>
   <Fragment key={i}>{i > 0 && " · "}<span className="org-item">{String(item)}</span></Fragment>)}</>;
+/** The coordinator group's live state: running while a member works, online only when every live member is idle. */
+export const HostState = ({ activity }: { activity: GroupActivity }) =>
+  <span className="org-state org-host-state" data-tone={{ running: "accent", input: "warn", online: "open", offline: "none" }[activity]}>{t(...activityLabel[activity])}</span>;
 /** Everything a card shows, as plain values. The scene re-renders only when this changes, so hovering, panning and
  * the overview clock leave the chart's DOM alone. */
 // Loose on purpose: a flat bag of the values one card shows, compared as JSON.
@@ -51,7 +55,7 @@ function display(model: OrgModel, layout: OrgLayout, props: Props): Card[] {
     }
     const where = props.where.get(row.key);
     return { id: node.id, kind: node.kind, key: row.key, name: row.name, where: where?.text, ambiguous: where?.ambiguous, round: roundLabel(row),
-      state: roomState(row), lead: row.leadRole, liaison: row.liaisonRole, progress: progressText(row), blocked: row.blocked ?? 0,
+      state: roomState(row), activity: row.activity, lead: row.leadRole, liaison: row.liaisonRole, progress: progressText(row), blocked: row.blocked ?? 0,
       pending: row.pending, monitor: monitorText(row), full: syncText(row, props.now), stale: row.stale, offline: row.offline, failed: row.failed,
       expanded: node.expanded, members: row.members.length, scope };
   });
@@ -65,7 +69,7 @@ function GroupCard({ node, card }: { node: OrgNode; card: Card }) {
     data-offline={card.offline || undefined}>
     <header>
       <button type="button" className="org-group-name" data-act="room" data-key={card.key} title={t("打开房间", "Open room")}>{card.name}</button>
-      {coordinator ? <em className="org-badge">{t("全局协调组", "Coordinator")}</em>
+      {coordinator ? <><em className="org-badge">{t("全局协调组", "Coordinator")}</em>{!card.offline && <HostState activity={card.activity} />}</>
         : card.offline || card.failed ? <span className="org-state" data-tone="warn">{card.offline ? t("机器离线", "Offline") : t("读取失败", "Read failed")}</span>
         : <span className="org-state" data-tone={card.state.tone}>{card.state.text}</span>}
       <button type="button" className="icon-button" data-act="settings" data-key={card.key} aria-label={settings} title={settings}><Settings2 /></button>
@@ -240,7 +244,7 @@ export function OrgOutline(props: Props) {
       <div className="org-outline-card">
         <div className="org-outline-info">
         <button type="button" className="org-outline-main" onClick={() => act.room(row)}>
-          <strong>{row.name}{coordinator ? <em className="org-badge">{t("全局协调组", "Coordinator")}</em>
+          <strong>{row.name}{coordinator ? <><em className="org-badge">{t("全局协调组", "Coordinator")}</em><HostState activity={row.activity} /></>
             : <span className="org-state" data-tone={state.tone}>{state.text}</span>}</strong>
           <small data-ambiguous={place?.ambiguous || undefined}>{[place?.text, roundLabel(row)].filter(Boolean).join(" · ")}</small>
           <small><Items items={[coordinator && t(`可联系 ${coordinated.size} 个项目组`, `Reaches ${coordinated.size} groups`), row.leadRole && t("负责 ", "Lead ") + row.leadRole,

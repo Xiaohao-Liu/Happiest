@@ -2,12 +2,13 @@
 import asyncio
 import struct
 
-# Each direction starts with eight DATA frames of credit per TCP connection.
-# Return one credit after draining a frame to the destination socket.
+# Each direction starts with 16 DATA frames (256 KiB) of credit per TCP
+# connection, below the 384 KiB service window so one download cannot hold all
+# of it. Return one credit after draining a frame to the destination socket.
 FORWARD_HEADER = struct.Struct("!IBI")  # payload length, operation, connection id
 OPEN, READY, DATA, FIN, CLOSE, CREDIT, ERROR, KEEPALIVE = range(8)
 FORWARD_CHUNK = 16384
-FORWARD_WINDOW = 8
+FORWARD_WINDOW = 16
 
 
 async def forward_connections(transport, host, port):

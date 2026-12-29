@@ -23,6 +23,7 @@ await build({bundle:true, stdin:{contents:`import './src/main';import{EditorView
     openTerminal.apply(this,args);
     opened.set(this.element,this);
   };
+  if(location.search.includes('dropProbe'))window.draftInput=(element,text)=>opened.get(element).input(text,true);
   window.visibleTerminalText = element => {
     const terminal = opened.get(element), buffer = terminal.buffer.active;
     return Array.from({length:terminal.rows},(_,i)=>buffer.getLine(buffer.viewportY+i)?.translateToString(true)).join('\\n');
@@ -89,7 +90,16 @@ try {
   await cdp('Runtime.enable');
   await cdp('Network.setUserAgentOverride',{platform:'MacIntel',userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  const installSpaceScroll = () => read(`window.spaceScroll = (stage, dx = 0, selector = '.session-section', dy = 0) => {
+    const bounds = document.querySelector(selector).getBoundingClientRect();
+    spaceFixture.emit('trackpad-space-scroll', {stage, dx, dy, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
+  };`);
   const warmUrl = 'http://127.0.0.1:'+server.address().port+'/index.html?warm';
+  if (process.argv.includes('--divider-probe')) {
+    const {testDivider}=await import('./test-divider.mjs');
+    await testDivider({cdp,read,wait,click,open,warmUrl,screenshot,artifacts});
+    if(errors.length)throw Error(errors.join());
+  } else {
   const approvalPage = async (extra='') => {
     await cdp('Page.navigate',{url:warmUrl+'&overview&approval'+extra});
     await wait(()=>read("!!document.querySelector('.tied-approval-entry')"));
@@ -147,6 +157,8 @@ try {
   await click('.rooms-host-start');
   await wait(()=>read("[...document.querySelectorAll('.room-panel .room-meeting-badge')].some(e=>e.getClientRects().length)"));
   await wait(()=>read("[...document.querySelectorAll('.room-open[data-meeting]')].some(e=>e.getClientRects().length)"));
+  // T-13: the meeting opens beside the overview; Rooms stays on screen and no space or terminal is switched to.
+  await check("[...document.querySelectorAll('.overview-workspace .rooms')].some(e=>e.getClientRects().length) && document.querySelector('.ov-index [data-view=rooms]')?.getAttribute('aria-pressed')==='true'","the lead meeting opens in place beside Rooms");
   await check("!spaceFixture.calls.some(c=>c.args.operation==='council_ui' && ['start','invite'].includes(c.args.payload?.op)) && !spaceFixture.calls.some(c=>c.args.operation==='room_open')","opening the meeting sends no invitation and opens no round by itself");
   await screenshot('room-council-workbench');
   if(errors.length)throw Error(errors.join('\n'));
@@ -290,6 +302,17 @@ try {
     await wait(()=>read("!!document.querySelector('dialog[open] .room-sheet .room-brief') && document.querySelectorAll('dialog[open] .room-sheet .room-strip-node').length===2"));
     await check("document.querySelector('dialog[open] .room-sheet .room-decisions > .room-card').getBoundingClientRect().top<innerHeight","the first decision card is on the first screen");
     await screenshot(`room-entry-phone-sheet-${language}-${theme}`);
+    // T-13 on the phone: Rooms' docked "lead meeting" button opens the coordinator's room sheet over the overview.
+    await cdp('Page.navigate',{url:warmUrl+'&overview&room&coordinator&layout=phone&studio&language='+language+'&theme='+theme});
+    await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+    if(!await read("[...document.querySelectorAll('.ov-body')].some(e=>e.getClientRects().length)")) await click('.overview-button');
+    await wait(()=>read("[...document.querySelectorAll('.ov-tabs [data-view=rooms], .ov-index [data-view=rooms]')].some(e=>e.getClientRects().length)"));
+    await click('.ov-tabs [data-view=rooms], .ov-index [data-view=rooms]');
+    await wait(()=>read("[...document.querySelectorAll('.rooms-dock .rooms-launch')].some(e=>e.getClientRects().length&&!e.disabled)"));
+    await click('.rooms-dock .rooms-launch');
+    await wait(()=>read("!!document.querySelector('dialog[open] .room-sheet .room-meeting-badge')"));
+    await check("[...document.querySelectorAll('.rooms')].some(e=>e.getClientRects().length) && [...document.querySelectorAll('[data-view=rooms][aria-pressed=true]')].some(e=>e.getClientRects().length)","phone: the lead meeting opens over Rooms without leaving the overview");
+    await screenshot(`meeting-in-place-phone-${language}-${theme}`);
     if(errors.length)throw Error(errors.join('\n'));
   }
   await cdp('Network.setUserAgentOverride',{platform:'MacIntel',userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
@@ -676,10 +699,6 @@ try {
   await pointerClick('.space-item:nth-child(2)');
   await wait(()=>read("document.querySelector('#sessions-title').textContent==='Alpha' && !document.querySelector('.toolbar-panel:popover-open')"));
   console.log('PASS: pointer and keyboard access to toolbar menus, nested commands and return focus.');
-  const installSpaceScroll = () => read(`window.spaceScroll = (stage, dx = 0, selector = '.session-section', dy = 0) => {
-    const bounds = document.querySelector(selector).getBoundingClientRect();
-    spaceFixture.emit('trackpad-space-scroll', {stage, dx, dy, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
-  };`);
   await cdp('Page.navigate',{url:warmUrl+'&meters&many'});
   await wait(()=>read("document.querySelectorAll('.space-dots button').length===16 && document.querySelectorAll('.space-quota-button').length===3"));
   await installSpaceScroll();
@@ -2101,5 +2120,6 @@ try {
   if(errors.length)throw Error(errors.join('\n'));
   console.log('PASS: retained attachments, terminal/split layout, docked details/input, TeX drafts/undo/find, PDF bitmap/zoom/layout, PDF notes and proposal delivery, ownership takeover, space deletion, swipe captions, terminal links, archive/restore and Tied creation.');
   console.log('Screenshots: '+artifacts);
+  }
   completed=true;
 } finally {ws?.close();chrome.kill();await new Promise(r=>server.close(r));if(completed&&artifacts!==root)await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:150});else console.log('Fixture: '+root);}

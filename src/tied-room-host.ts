@@ -43,14 +43,22 @@ export function useTiedRooms(options: Options) {
     const previous = current.current.inboxes[groupId]?.room?.id;
     const update = (updates.current.get(groupId) ?? 0) + 1;
     if (operation !== "room_view") updates.current.set(groupId, update);
-    const answer = payload as { action?: string; ask?: string; roomId?: string };
-    if (operation === "room_answer" && answer.action === "accept" && answer.roomId === previous) {
-      let card = current.current.inboxes[groupId]?.room?.asks.find(a => a.id === answer.ask);
-      if (card?.short) card = (await tiedSettingsExchange<{card: typeof card}>(endpoint.machine, endpoint.machineId, groupId,
-        "room_view", { roomId: previous, ask: answer.ask }, endpoint.throughMac)).card;
-      if (card?.kind === "confirm" && card.body.startsWith("Happiest · coord\n")) payload = { ...payload, coordCard: card.body };
+    const answer = payload as { action?: string; ask?: string; roomId?: string; coordCard?: string };
+    let throughMac = endpoint.throughMac;
+    if (operation === "room_answer" && answer.action === "accept") {
+      const card = current.current.inboxes[groupId]?.room?.asks.find(a => a.id === answer.ask);
+      if (!card || answer.roomId !== previous || card.state !== "pending") throw new Error("决策卡已变化，请重新查看。");
+      if (answer.coordCard || (card.kind === "confirm" && card.body.startsWith("Happiest · coord\n"))) {
+        if (!answer.coordCard || (!card.short && answer.coordCard !== card.body)) throw new Error("协调组提议已变化，请重新查看。");
+        // Only the Mac executing the action can persist the approval. Never send a second
+        // answer over direct SSH if a relay reply is lost. The helper checks the full body.
+        if (androidClient) {
+          if (!useMacRelay) throw new Error("请先连接已配对的 Mac，再批准协调组操作。");
+          throughMac = true;
+        }
+      }
     }
-    const result = await tiedSettingsExchange<{ room?: RoomSummary | null }>(endpoint.machine, endpoint.machineId, groupId, operation, payload, endpoint.throughMac);
+    const result = await tiedSettingsExchange<{ room?: RoomSummary | null }>(endpoint.machine, endpoint.machineId, groupId, operation, payload, throughMac);
     const room = result && "room" in result ? validRoom(result.room) : undefined;
     if (operation !== "room_view" && room && updates.current.get(groupId) === update && current.current.ties.some(t => t.id === groupId && t.members[0]?.key === group?.members[0]?.key)) {
       revision.current += 1;
