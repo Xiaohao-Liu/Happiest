@@ -1,5 +1,289 @@
 # Releases
 
+## 0.4.55 — 2026-12-29
+
+- 撤销 Mac 原生会话列表试用，恢复网页版侧栏、会话菜单、标题栏工具和分隔条。旧版开启过试用也会自动恢复，无需手动调整。保留密度、终端配色、宽窄栏位置恢复和原有系统窗口功能。[撤销范围和验证](docs/mac-native/withdrawal-0455.md)
+- 旧偏好回归先失败后通过。完整工作台、空间快捷键、活动条与轮询 4 项、空闲性能 11 个场景、规则检查、前端构建通过。cargo test --lib 140 通过、37 忽略。界面验证使用隔离无头环境。
+- Mac 临时签名、解压副本、个人签名版及 Android ARM64 的包名 dev.happiest.prototype、versionCode 4055、原证书 v2 签名均已验证。源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.55/Happiest-macOS.zip`、`dist-mobile/releases/0.4.55/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.55/Happiest.app`。
+
+## 0.4.54 — 2026-12-29
+
+- Mac「原生会话列表（试用）」的左侧分隔条支持 AppKit 拖动和双击复位。保留窄栏切换、键盘调整和原有视觉。右侧栏、Android 和关闭试用时沿用原有交互。[验证记录](docs/mac-native/pilot-0454.md)
+- 双窗口 100% 与 125% 缩放联合测试 32 步通过，丢弃中间位移的反例按预期失败。回退开关各 19 步、独立 AppKit、标题栏回归、规则检查和前端构建通过。cargo test --lib 141 通过、37 忽略。未实测硬件捕获和 VoiceOver。
+- Mac 临时签名、解压归档和个人签名副本验证通过。Android ARM64 验证 dev.happiest.prototype、versionCode 4054、原证书 v2 签名。构建前后原始源码摘要不同，已核对为 Cargo.toml 空格及未接入的搜索探针新增文件。两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.54/Happiest-macOS.zip`、`dist-mobile/releases/0.4.54/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.54/Happiest.app`。
+
+## 0.4.53 — 2026-12-29
+
+- Mac「原生会话列表（试用）」根据每个工作台的三色窗口按钮位置调整标题栏、窄栏和折叠后的活动入口。全屏、无效读数和关闭试用时沿用原布局。[验证记录](docs/mac-native/pilot-0453.md)
+- 启用与关闭试用各 45 个离屏状态、双窗原生 21 项和 5 个缩放用例通过。规则检查和前端构建通过。cargo test --lib 141 通过、37 忽略。工作台 Android 镜像检查曾超时，测试夹具补记实际 terminal_resize 请求后，原断言与完整套件通过。未测真实全屏动画、Liquid Glass 及跨显示器切换。
+- Mac 临时签名、解压副本和个人签名验证通过。Android ARM64 验证 dev.happiest.prototype、versionCode 4053、原证书 v2 签名。源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.53/Happiest-macOS.zip`、`dist-mobile/releases/0.4.53/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.53/Happiest.app`。
+
+## 0.4.52 — 2026-12-29
+
+- Mac 会话列表滚动、横滑与松手后统一使用常规字体，选中会话保留底色。去掉 AppKit 对选中标题和其他标签的额外加粗。[字体回归记录](docs/mac-native/pilot-0452.md)
+- 0.4.51 复现 Medium、Demi 字体切换。修复后两窗滚动恢复各 136 个原生文字控件均为常规字体，网页采样 400。规则检查、前端构建、完整工作台、原生试用开关对照通过。cargo test --lib 140 通过、37 忽略。未测前台逐帧合成。标题栏安全区只做离屏实验。
+- Mac 临时签名、解压副本和个人签名验证通过。Android ARM64 验证 dev.happiest.prototype、versionCode 4052、原证书 v2 签名。源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.52/Happiest-macOS.zip`、`dist-mobile/releases/0.4.52/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.52/Happiest.app`。
+
+## 0.4.51 — 2026-12-29
+
+- Mac 侧栏拉宽或缩窄时尽量保留首个可见会话。统一选中标题字重，减少相同内容重绘，修复刷新时原生与网页文字短暂重叠的问题。[验证记录](docs/mac-native/pilot-0451.md)
+- 0.4.50 复现跳顶、重复重挂和延迟撤下时的文字重叠。双窗试用开关对照、27 次窗口隔离、深浅主题悬浮栏、拖放、完整工作台、规则检查和前端构建通过。cargo test --lib 140 通过、37 忽略。离屏检查未覆盖真实屏幕逐帧显示。
+- Mac 临时签名、解压副本及个人签名验证通过。Android ARM64 通过 dev.happiest.prototype、versionCode 4051、原证书 v2 校验。源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.51/Happiest-macOS.zip`、`dist-mobile/releases/0.4.51/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.51/Happiest.app`。
+
+## 0.4.50 — 2026-12-29
+
+- Mac「原生会话列表（试用）」支持上下双窗格宽侧栏精确纵向滚动。会话点击、右键、拖放及空间横滑沿用原交互，拖动时尺寸变化不会提前恢复滚动。[验证记录](docs/mac-native/pilot-0450.md)
+- 0.4.49 缺少登记的测试修复后通过。离屏验证三次切换、空间往返、拖放和关闭试用。规则检查、前端构建、完整工作台通过。cargo test --lib 140 通过、37 忽略。未测实体触控板惯性。
+- Mac 临时签名、解压副本和个人签名验证通过。Android ARM64 已校验 dev.happiest.prototype、versionCode 4050 和原证书 v2 签名。构建前后应用源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.50/Happiest-macOS.zip`、`dist-mobile/releases/0.4.50/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.50/Happiest.app`。
+
+## 0.4.49 — 2026-12-29
+
+- 修复 Mac 原生会话列表试用中切换上下双窗格后无法拖动会话的问题。切回单窗格时恢复符合条件的原生滚动，保持列表位置。[验证记录](docs/mac-native/pilot-0449.md)
+- 0.4.48 离屏复现，修复后普通、窄栏、悬浮侧栏通过拖放测试。连续三次切换保留位置和模拟草稿。规则检查、前端构建和完整工作台通过。cargo test --lib 140 通过、37 忽略。未测实体拖放或真实 SSH 重连。
+- Mac 临时签名、解压验证和独立个人签名通过。Android ARM64 通过包名 dev.happiest.prototype、versionCode 4049、原证书 v2 校验。构建前后源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.49/Happiest-macOS.zip`、`dist-mobile/releases/0.4.49/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.49/Happiest.app`。
+
+## 0.4.48 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持悬浮侧栏的精确纵向滚动。列表完全滑出后才接管，保留原有阴影和点击区域。Esc、重新固定及 Option+Tab 预览时释放滚动区域。[验证记录](docs/mac-native/pilot-0448.md)
+- 规则检查、前端构建、完整工作台、归档和双主题悬浮侧栏回归通过。覆盖中途取消、暂停再恢复、无动画、关闭试用及旧回调。双窗口 52 项通过，强制放行捕获 38 个异常。cargo test --lib 140 通过、37 忽略。未测实体触控板。
+- Mac 使用经典控件，临时签名、解压副本和个人签名验证通过。Android 有 libLLVM 加载警告，ARM64 APK 已验证 dev.happiest.prototype、versionCode 4048 和原证书 v2 签名。构建前后应用源码摘要一致，归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.48/Happiest-macOS.zip`、`dist-mobile/releases/0.4.48/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.48/Happiest.app`。
+
+## 0.4.47 — 2026-12-28
+
+- Mac「原生会话列表（试用）」为归档长列表启用精确纵向滚动，详情区保持原有滚动。横滑返回后重新进入归档，保留选中项、详情和位置。恢复仍需明确选择空间并点击恢复。[验证记录](docs/mac-native/pilot-0447.md)
+- 0.4.46 复现缺少归档通道。新版通过系统 WebKit 双主题 55 条归档、短列表、关闭试用、宽度限制、恢复选择器与跨空间旧回调测试。规则检查、前端构建和完整工作台回归通过。cargo test --lib 140 通过、37 忽略。实体触控板未测。
+- Mac 使用经典控件，临时签名、解压副本和个人签名验证通过。Android 有 libLLVM 加载警告，ARM64 APK 已验证 dev.happiest.prototype、versionCode 4047 和原证书 v2 签名。构建前后应用源码摘要一致，归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.47/Happiest-macOS.zip`、`dist-mobile/releases/0.4.47/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.47/Happiest.app`。
+
+## 0.4.46 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持窄侧栏的精确纵向滚动与惯性。横滑、点击、拖拽和悬浮卡片沿用原交互。切换空间或更改布局时，旧滚动回调不能改变新列表。[验证记录](docs/mac-native/pilot-0446.md)
+- 规则检查、前端构建、系统 WebKit 双主题窄栏回归通过。产品分流在两个隐藏窗口通过 52 个合成事件检查，故意放行时捕获 38 个错误。cargo test --lib 140 通过、37 忽略。完整工作台首次在 Android 镜像尺寸检查超时，打包后单独重跑全套通过，尚未确认首次超时原因。未测实体触控板。
+- Mac SDK 使用经典控件，临时签名、解压副本和个人签名验证通过。Android 有 libLLVM 加载警告，ARM64 APK 已验证 dev.happiest.prototype、versionCode 4046 和原证书 v2 签名。构建前后应用源码摘要一致，归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.46/Happiest-macOS.zip`、`dist-mobile/releases/0.4.46/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.46/Happiest.app`。
+
+## 0.4.45 — 2026-12-28
+
+- Mac 原生会话列表试用在切换空间时复用当前工作台的行和文本控件。两个各有 60 个会话的空间交替切换时，离屏挂起与重新挂载的合计中位耗时从 26.25 ms 降至 19.21 ms。[验证报告](docs/mac-native/pilot-0445.md)
+- 前端构建及规则检查、AppKit 双窗口隔离与回收、WebKit 联合切换、滚动专项及 192 次对照通过。cargo test --lib 140 通过、37 忽略。完整工作台首次在 Android 镜像尺寸断言超时，单独重跑全套通过，未确定首次超时原因。前台帧率和实体触控板未测。
+- Mac SDK 使用经典控件，临时签名、解压副本与个人签名验证通过。Android 有 libLLVM 加载警告，ARM64 APK 已验证 dev.happiest.prototype、versionCode 4045 和原证书 v2 签名。构建前后源码摘要一致，归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.45/Happiest-macOS.zip`、`dist-mobile/releases/0.4.45/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.45/Happiest.app`。
+
+## 0.4.44 — 2026-12-28
+
+- Mac 原生会话列表试用在横滑切换空间、动画正常结束后提前恢复滚动。取消横滑仍按原节奏处理。修复展开 Tied 组后列表位置偏移。[验证报告](docs/mac-native/pilot-0444.md)
+- 系统 WKWebView 离屏六次位置检查通过。模拟桥接恢复中位 229.6 → 148.8 ms。前端构建、规则检查、滚动专项与完整工作台回归通过，cargo test --lib 140 通过、37 忽略。前台合成与实体触控板待验证。
+- Mac SDK 使用经典控件，临时签名、解压副本与个人签名验证通过。Android 有 libLLVM 加载警告，ARM64 APK 已验证 dev.happiest.prototype、versionCode 4044 和原证书 v2 签名。最终构建前后源码摘要一致，归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.44/Happiest-macOS.zip`、`dist-mobile/releases/0.4.44/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.44/Happiest.app`。
+
+## 0.4.43 — 2026-12-28
+
+- Mac「原生会话列表（试用）」消除空间切换时屏幕外行高测量带来的重复挂载，保留真实尺寸变化后的刷新。[验证报告](docs/mac-native/pilot-0443.md)
+- 混合列表 12 次切换完整挂载从 24 降至 12，连续换向 12 次从 2 降至 1。前端构建、规则检查、侧栏、滚动专项、完整工作台、AppKit 离屏回放通过。cargo test --lib 140 通过、37 忽略。实窗合成和实体触控板待验证。
+- Mac 临时签名、解压副本及个人签名版验证通过。Android 构建出现 libLLVM 加载警告，ARM64 APK 成功生成，dev.happiest.prototype，versionCode 4043，v2 签名与原证书一致。源码摘要一致，归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.43/Happiest-macOS.zip`、`dist-mobile/releases/0.4.43/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.43/Happiest.app`。
+
+## 0.4.42 — 2026-12-28
+
+- Mac「原生会话列表（试用）」在布局稳定时原地刷新 Tied 主线、成员活动栏、时长、计数与 Monitor 时间提示，保留滚动位置、悬停及按压状态。隐藏的活动栏计时不再单独触发更新。[试用与验证](docs/mac-native/pilot-0442.md)
+- 前端构建、规则检查、快捷键、侧栏、工作台专项及完整回归通过。AppKit 离屏回放检查控件复用、混合更新及无效批次拒绝。cargo test --lib 140 通过、37 忽略。实体触控板、实窗帧率和 VoiceOver 待验证。
+- Mac 临时签名、解压副本和个人签名版验证通过。Android 有 libLLVM 加载警告，ARM64 通用 APK 构建成功，dev.happiest.prototype，versionCode 4042，v2 签名与原证书一致。构建前后源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.42/Happiest-macOS.zip`、`dist-mobile/releases/0.4.42/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.42/Happiest.app`。
+
+## 0.4.41 — 2026-12-28
+
+- Mac「原生会话列表（试用）」补齐待你决定、待检查和远程主机标记。悬停可读问题和逐台主机状态，查看成员后清除待检查标记。[试用与验证](docs/mac-native/pilot-0441.md)
+- 前端构建、规则检查、快捷键、侧栏、工作台专项与完整回归通过。AppKit 离屏回放核对英文浅色、中文深色的展开、激活与折叠状态。cargo test --lib 140 通过、37 忽略。实体触控板和 VoiceOver 待体验。
+- Mac 临时签名、解压副本和个人签名版验证通过。Android 有 libLLVM 加载警告，ARM64 通用 APK 构建成功，dev.happiest.prototype，versionCode 4041，v2 签名与原证书一致。构建前后源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.41/Happiest-macOS.zip`、`dist-mobile/releases/0.4.41/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.41/Happiest.app`。
+
+## 0.4.40 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持激活的展开 Tied 组。布局稳定后，主线、成员、状态与活动栏一起滚动。主线打开看板，活动栏打开成员详情，保留浮窗返回焦点和原滚动位置。特殊状态点等未覆盖场景沿用原列表。[试用与验证](docs/mac-native/pilot-0440.md)
+- 前端构建、规则检查、快捷键、侧栏、工作台专项与完整回归通过。AppKit 离屏回放双人组深浅主题各 10 个命中点，三人组 13 个，重叠与缺失活动栏拒绝挂载。cargo test --lib 140 通过、37 忽略。实窗触控板和 VoiceOver 待体验。
+- Mac 临时签名、解压副本及个人签名版验证通过。Android 有 libLLVM 加载警告，ARM64 通用 APK 构建成功，dev.happiest.prototype，versionCode 4040，v2 签名与原证书一致。构建前后源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.40/Happiest-macOS.zip`、`dist-mobile/releases/0.4.40/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.40/Happiest.app`。
+
+## 0.4.39 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持未激活的展开 Tied 组。Room、看板、组设置和成员菜单分别响应。点击成员后保留滚动位置，激活组继续使用原列表显示主线与活动。[试用与验证](docs/mac-native/pilot-0439.md)
+- 前端构建、规则检查、快捷键、侧栏、双主题工作台专项与双人/三人 AppKit 离屏回放通过。首次完整回归停滞，独立目录重跑通过。cargo test --lib 140 通过、37 忽略。实窗触控板与 VoiceOver 待体验。
+- Mac 使用经典控件，临时签名应用、解压副本和个人签名版验证通过。Android 有 libLLVM 加载警告，ARM64 通用 APK 构建成功，dev.happiest.prototype，versionCode 4039，v2 签名与原证书一致。构建前后源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.39/Happiest-macOS.zip`、`dist-mobile/releases/0.4.39/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.39/Happiest.app`。
+
+## 0.4.38 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持折叠的 Tied 组。点链接打开设置，点行主体展开，点右端打开看板。展开和重新折叠保留滚动位置。[范围与验证](docs/mac-native/pilot-0438.md)
+- 前端构建、规则检查、空间快捷键、侧栏、工作台专项与完整回归通过。深浅色 AppKit 离屏回放验证命中、绘制及滚动位置。cargo test --lib 140 通过、37 忽略。实窗触控板和 VoiceOver 待体验。
+- Mac 临时签名应用、解压副本和个人签名版均验证通过。Android 构建有 libLLVM 加载警告，ARM64 通用 APK 构建成功，dev.happiest.prototype，versionCode 4038，v2 签名与原证书一致。构建前后源码摘要一致，两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.38/Happiest-macOS.zip`、`dist-mobile/releases/0.4.38/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.38/Happiest.app`。
+
+## 0.4.37 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持按标签分组和行内标签。同一会话出现在多个组时，所有位置同步显示选中和运行状态，置顶后只显示一次。[试用与验证](docs/mac-native/pilot-0437.md)
+- 补记已有改动：总览 Rooms 栏变窄时，协调组卡片按钮移到文字下方，不再遮挡说明（T-28，0.4.36 构建源码已含）。Very Happy 打开终端优先于后台轮询，文件和端口转发下行使用滑动窗口（T-11，已载于 0.4.28）。
+- 前端构建、规则检查、空间快捷键、侧栏、工作台专项与完整回归通过。深浅主题核对多标签选中、状态、置顶、筛选和原生图层。cargo test --lib 140 通过、37 忽略。实窗触控板和 VoiceOver 待体验。
+- Mac 临时签名应用、解压副本和个人签名版均验证通过。Android 有 rust-objcopy 加载 libLLVM 警告，ARM64 通用 APK 构建成功，dev.happiest.prototype，versionCode 4037，v2 签名与原证书一致。源码摘要及两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.37/Happiest-macOS.zip`、`dist-mobile/releases/0.4.37/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.37/Happiest.app`。
+
+## 0.4.36 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持按目录分组的普通会话。沿用路径中间缩略、完整路径提示、折叠和悬停图钉。标题与图钉之间留白不触发点击。[试用与验证](docs/mac-native/pilot-0436.md)
+- 前端构建、规则检查、空间快捷键、侧栏、工作台专项与完整回归通过。深浅主题 6 组 60 条会话核对组置顶、取消、折叠及选中；无窗口 AppKit 验证悬停与命中。cargo test --lib 140 通过、37 忽略。实窗触控板和 VoiceOver 待体验。
+- Mac 临时签名应用、解压副本和个人签名版均验证通过。Android 有 rust-objcopy 加载 libLLVM 警告，ARM64 通用 APK 构建成功，dev.happiest.prototype，versionCode 4036，v2 签名与原证书一致。源码摘要及两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.36/Happiest-macOS.zip`、`dist-mobile/releases/0.4.36/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.36/Happiest.app`。
+
+## 0.4.35 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持带置顶分隔线的普通列表。「已置顶」标题可折叠，置顶和取消置顶保留选中会话，分隔线与上下空白不响应点击。[试用与验证](docs/mac-native/pilot-0435.md)
+- 前端构建、规则检查、空间快捷键、侧栏、工作台专项与完整回归通过。无窗口 AppKit 验证 3,465 个留白坐标、折叠后首条会话、1 点分隔线及 13,230 个既有命中点。cargo test --lib 140 通过、37 忽略。实窗触控板与 VoiceOver 待体验。
+- Mac 临时签名应用、解压副本和个人签名版均验证通过。Android 构建有 rust-objcopy 加载 libLLVM 警告，ARM64 通用 APK 构建成功，dev.happiest.prototype，versionCode 4035，v2 签名与原证书一致。源码摘要及两份归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.35/Happiest-macOS.zip`、`dist-mobile/releases/0.4.35/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.35/Happiest.app`。
+
+## 0.4.34 — 2026-12-28
+
+- Mac「原生会话列表（试用）」在普通会话仅改变状态时原地更新图标和提示，保留滚动位置、悬停和鼠标按下目标。列表结构变化或更新被拒时重新核对整列。[试用与验证](docs/mac-native/pilot-0434.md)
+- 前端构建与规则检查、空间快捷键、侧栏、工作台专项与完整回归通过。AppKit 离屏验证滚动视图复用、批量拒绝、按下目标和 13,230 个命中点。cargo test --lib 140 通过、37 忽略。实窗触控板惯性和 VoiceOver 待体验。
+- Mac 临时签名应用、解压副本和独立个人签名版均验证通过。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4034，v2 签名与原证书一致。源码摘要和两个归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.34/Happiest-macOS.zip`、`dist-mobile/releases/0.4.34/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.34/Happiest.app`。
+
+## 0.4.33 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持运行中、后台和待确认。保留选中行短脉冲、后台空心环和等待批准、回答、登录等图标。状态更新后恢复滚动位置。[试用与验证](docs/mac-native/pilot-0433.md)
+- 前端构建与规则检查、空间快捷键、侧栏、工作台专项与完整回归通过。AppKit 离屏验证四种等待图形、运行点、后台环、有限脉冲和 13,230 个命中点。cargo test --lib 140 通过、37 忽略。实窗连续惯性和 VoiceOver 待体验。
+- Mac 临时签名应用、解压副本和独立个人签名版均验证通过。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4033，v2 签名与原证书一致。源码摘要和两个归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.33/Happiest-macOS.zip`、`dist-mobile/releases/0.4.33/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.33/Happiest.app`。
+
+## 0.4.32 — 2026-12-28
+
+- Mac「原生会话列表（试用）」开始用 AppKit 滚动普通会话列表。支持最多 96 行、无分组且仅含静态标记的列表。横滑预览、键盘聚焦或出现动态状态时保留网页交互与滚动位置。[试用与验证](docs/mac-native/pilot-0432.md)
+- 前端构建、规则检查、空间快捷键、侧栏、工作台专项与完整回归通过。无窗口 AppKit 回放 13,230 个命中点一致。cargo test --lib 140 通过、37 忽略。物理触控板惯性、实窗横滑交接、跨屏与 VoiceOver 待核对。
+- Mac 临时签名应用、解压副本和独立个人签名版均通过校验。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4032，v2 签名与原证书一致。源码摘要和两个归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.32/Happiest-macOS.zip`、`dist-mobile/releases/0.4.32/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.32/Happiest.app`。
+
+## 0.4.31 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持展开的 Tied 成员右键菜单。「打开 Room 面板」置于首项，整组归档和结束单个会话分隔显示。菜单打开后成员变化会使旧选择失效。[试用与验证](docs/mac-native/pilot-0431.md)
+- 前端构建、规则检查、无窗口 AppKit 菜单和侧栏、空间快捷键、工作台菜单专项与完整回归通过，cargo test --lib 140 通过、37 忽略。实际桌面菜单定位和 VoiceOver 待核对。
+- Mac 临时签名应用、解压副本和独立个人签名版均通过校验。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4031，v2 签名与原证书一致。源码摘要和两个归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.31/Happiest-macOS.zip`、`dist-mobile/releases/0.4.31/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.31/Happiest.app`。
+
+## 0.4.30 — 2026-12-28
+
+- Mac 开启「原生会话列表（试用）」后，普通会话行和省略号的右键菜单使用 Rust + AppKit，分组展示操作，保留灰色禁用项。取消时不执行动作，目标变化时丢弃旧选择。左键入口、Tied 和归档保留原有行为。修复菜单关闭状态下复制的备用路径。[试用与验证](docs/mac-native/pilot-0430.md)
+- 前端构建、规则检查、无窗口 AppKit 菜单和侧栏、工作台菜单专项、空间快捷键、完整工作台回归通过。cargo test --lib 140 通过、37 忽略。实窗菜单位置和 VoiceOver 待核对。
+- Mac 临时签名应用、解压副本及个人签名版验证通过。Android 通用 ARM64 APK 包名 dev.happiest.prototype，versionCode 4030，v2 签名与原证书一致。源码摘要和两个归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.30/Happiest-macOS.zip`、`dist-mobile/releases/0.4.30/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.30/Happiest.app`。
+
+## 0.4.29 — 2026-12-28
+
+- Mac「原生会话列表（试用）」滚动和切换空间时暂时隐藏并复用列表控件。关闭试用后释放。18 行长列表的离屏恢复中位耗时在浅色下降约 24%，深色下降约 28%。保留现有手势与终端行为。[试用与验证](docs/mac-native/pilot-0429.md)
+- 前端构建、规则检查、侧栏投影与延迟回执、活动条、空间快捷键、完整工作台、WKWebView 和 AppKit 检查通过。12 组重建与复用的离屏图一致。cargo test --lib 140 通过、37 忽略。未测实窗帧率。
+- Mac 临时签名应用、解压副本及独立个人签名版验证通过。Android 通用 ARM64 APK 包名 dev.happiest.prototype，versionCode 4029，v2 签名与原证书一致。源码摘要及两份归档校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.29/Happiest-macOS.zip`、`dist-mobile/releases/0.4.29/Happiest-Android-arm64.apk`。个人签名版独立保存在 `~/Library/Application Support/Happiest Local Builds/0.4.29/Happiest.app`。
+
+## 0.4.28 — 2026-12-28
+
+- Very Happy 打开终端不再排在后台轮询之后，文件和端口转发的下行传输改用滑动窗口。
+- Mac「原生会话列表（试用）」支持自适应窄侧栏。新增会话图标、短名称、分组标题、计数、图钉、箭头、折叠 Tied 链接和选中边线。当前窗格保留主题色竖条。底色和动态状态留在网页层，悬停及右键卡片沿用现有入口。[试用和截图](docs/mac-native/pilot-0428.md)
+- npm run build、规则检查、TypeScript、cargo test --lib（140 通过，37 忽略）、18 项前端单测、空间快捷键、侧栏投影和完整工作台回归通过。追加双窗格横滑与离屏 AppKit 像素检查通过。实窗合成和 VoiceOver 待核对。
+- 临时签名 Mac 应用、解压副本及独立个人签名版均验证通过。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4028，v2 签名与现有证书一致。源码摘要和两个归档的 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.28/Happiest-macOS.zip`、`dist-mobile/releases/0.4.28/Happiest-Android-arm64.apk`。个人签名版单独保存在 `~/Library/Application Support/Happiest Local Builds/0.4.28/Happiest.app`。
+
+## 0.4.27 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持归档标题、本地时间、归档盒与 Tied 链接图标和选中背景。归档详情、横滑与指定目标空间恢复沿用原流程。[试用和截图](docs/mac-native/pilot-0427.md)
+- 共享工作区同时包含 Dev2 的 Very Happy 请求调度和传输改动。第一批构建期间源码有更新，已隔离首批产物并重新构建。最终两端构建前后源码摘要一致。
+- npm run build、规则检查、TypeScript、cargo test --lib（140 通过，37 忽略）、18 项前端单测、Very Happy 与轮询测试（19 项，含重复覆盖）、空间快捷键和完整工作台回归通过。离屏 AppKit 核对明暗主题选中、文字和图标。实窗合成和 VoiceOver 待核对。
+- 临时签名 Mac 应用、解压副本及独立个人签名版均验证通过。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4027，v2 签名与现有证书一致。两个归档的 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.27/Happiest-macOS.zip`、`dist-mobile/releases/0.4.27/Happiest-Android-arm64.apk`。个人签名版单独保存在 `~/Library/Application Support/Happiest Local Builds/0.4.27/Happiest.app`。
+
+## 0.4.26 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持普通分组标题、目录缩略、会话数和折叠箭头。收起所有组仍显示分组头，置顶、横滑和键盘交互沿用原按钮。[试用和截图](docs/mac-native/pilot-0426.md)
+- npm run build、规则检查、TypeScript、cargo test --lib（137 通过，36 忽略）、18 项前端单测、侧栏投影、空间快捷键和完整工作台回归通过。离屏 AppKit 核对明暗主题的标题、路径、计数和两种箭头方向。实窗合成和 VoiceOver 待核对。
+- 临时签名 Mac 应用、解压副本及独立个人签名版均验证通过。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4026，v2 签名与现有证书一致。源码摘要和两个归档的 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.26/Happiest-macOS.zip`、`dist-mobile/releases/0.4.26/Happiest-Android-arm64.apk`。个人签名版单独保存在 `~/Library/Application Support/Happiest Local Builds/0.4.26/Happiest.app`。
+
+## 0.4.25 — 2026-12-28
+
+- Mac「原生会话列表（试用）」现覆盖折叠 Tied 组。第一行保留成员图标、额外人数和主线，第二行保留机器、标签与右对齐角色。过窄字段沿用网页截断。点击展开、横滑与终端焦点维持原有行为。[试用和截图](docs/mac-native/pilot-0425.md)
+- npm run build、规则检查、TypeScript、cargo test --lib（137 通过，36 忽略）、18 项前端单测、五成员投影、空间快捷键及完整工作台回归通过。AppKit 离屏测过明暗主题、短列、对齐复用与越界拒绝。实窗合成、VoiceOver 和跨屏缩放待核对。
+- 临时签名 Mac 应用、解压副本及独立个人签名版均验证通过。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4025，v2 签名与现有证书一致。源码摘要和两个归档的 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.25/Happiest-macOS.zip`、`dist-mobile/releases/0.4.25/Happiest-Android-arm64.apk`。个人签名版单独保存在 `~/Library/Application Support/Happiest Local Builds/0.4.25/Happiest.app`。
+
+## 0.4.24 — 2026-12-28
+
+- Mac「原生会话列表（试用）」支持普通和展开 Tied 成员的 Claude、Codex、Antigravity 矢量图标及静态状态点。保留动画、手势、菜单和焦点行为。修正 macOS 解析 Codex 矢量图时轮廓缺失的问题。[试用及验证](docs/mac-native/pilot-0424.md)
+- npm run build、规则检查、TypeScript、cargo test --lib（137 通过，36 忽略）、18 项前端单测、侧栏与空间快捷键、完整工作台回归通过。离屏 AppKit 检查图标覆盖率与状态点，旧 Codex 资源可复现失败，修正后通过。浏览器 48px RGBA 保持一致。实窗合成和 VoiceOver 待核对。
+- 临时签名 Mac 调试包、解压副本与独立个人签名版均校验通过。Android ARM64 通用 APK 为 dev.happiest.prototype，versionCode 4024，v2 签名与现有证书一致。构建前后源码摘要一致，两个归档的 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.24/Happiest-macOS.zip`、`dist-mobile/releases/0.4.24/Happiest-Android-arm64.apk`。个人签名版单独保存在 `~/Library/Application Support/Happiest Local Builds/0.4.24/Happiest.app`。
+
+## 0.4.23 — 2026-12-28
+
+- Mac 的「原生会话列表（试用）」新增 Rust/AppKit 行内排版和选中底色。双窗格中当前会话更醒目，另一窗格的会话保留浅底色。Tied 成员高亮仅覆盖第一行。沿用上一版开关，首次使用默认关闭。[试用和测量记录](docs/mac-native/pilot-0423.md)
+- npm run build（含规则检查与 TypeScript）、cargo test --lib（137 通过、36 忽略）、18 项前端单测、侧栏投影、空间快捷键及完整 test-space-workspaces.mjs 均通过。离屏 AppKit 明暗主题、双窗格采样与 WKWebView 挂载、更新和移除通过。实窗合成、VoiceOver 和跨屏缩放待核对。
+- Mac 调试包、解压副本及独立个人签名版均已验证。Android ARM64 通用 APK 的包名为 dev.happiest.prototype，versionCode 4023，v2 签名与现有证书一致。构建前后源码摘要相同，两个归档的 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.23/Happiest-macOS.zip`、`dist-mobile/releases/0.4.23/Happiest-Android-arm64.apk`。个人签名版单独保存在 `~/Library/Application Support/Happiest Local Builds/0.4.23/Happiest.app`。
+
+## 0.4.22 — 2026-12-28
+
+- Mac 设置 → 通用 → 外观新增「原生会话列表文字（试用）」，默认关闭。通过 Rust 和 AppKit 显示侧栏会话名称、Tied 角色与机器等单行文字。保留原有选中、菜单、滚动、空间手势、终端和安卓交互。试点范围与回退见 [验证说明](docs/mac-native/pilot-0422.md)。
+- 检查：npm run build（含 check:rules 和 TypeScript）、cargo test --lib（137 通过、36 忽略）、18 项前端单测、空间快捷键、侧栏投影与回退、完整 test-space-workspaces.mjs（含深浅色工作台试点场景）、离屏 AppKit 绘制及 WKWebView 挂载/更新/移除通过。未在用户桌面验证实窗合成。当前 SDK 采用经典 Mac 窗口控件。
+- 验证：Mac 调试包、解压副本及独立个人签名版校验通过。通用 APK 为 dev.happiest.prototype，ARM64，versionCode 4022，v2 签名与现有证书一致。两端源码摘要一致，归档 SHA256 校验通过。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.22/Happiest-macOS.zip`、`dist-mobile/releases/0.4.22/Happiest-Android-arm64.apk`。个人签名版位于 `~/Library/Application Support/Happiest Local Builds/0.4.22/Happiest.app`，未纳入归档。
+
+## 0.4.21 — 2026-12-28
+
+- The lead meeting opens inside the overview (T-13). In Rooms, "Start/Go to lead meeting" in the top bar, on the coordinator card and in the phone's bottom bar opens the coordinator's Room panel beside the overview, as a sheet on phones. It no longer switches space or jumps to the coordinator's terminal. Comments, decision cards, task receipts and the meeting form all work there. Clicking group and member nodes in the org chart still jumps as before.
+- Running state (T-13). The coordinator card, the coordinator node in the org chart and the phone outline now follow the members' live session activity:
+  - Running while a member works.
+  - Needs input when one is stopped at a CLI prompt.
+  - Online only when every member is idle.
+  - Offline otherwise.
+- The meeting's host node had its avatar fixed to idle. It now follows the host session and shows its state. A lead's state still comes from the coordinator's snapshot, but a lead whose session is running now shows Running, and returns to Online when the turn ends. Recovering, offline and unrecoverable are left as they are. The target chip on action cards shows the same state.
+- Android Room decision cards (T-14, Dev).
+  - Cards no longer show `[object Object]`. When a paired or SSH request was refused, the structured error was turned into a string as is; cards now show its message (including host-key and unknown errors) and keep what you typed, so you can check and try again.
+  - Choice cards accept a typed reply without picking an option.
+  - A shortened card in a large room is not answered until its full text has loaded for the same round, ID, kind and state.
+  - Approving a coordinator action card sends the exact text it displayed, and on Android the approval goes through the paired Mac that runs the action. Without a paired Mac, the approval is blocked and says so. Rejecting it needs a reason.
+- Checks on the merged sources:
+  - `npm run build`, which includes `check:rules` and TypeScript, passed.
+  - `node --test scripts/*.test.mjs`: 118/118, including the new `meeting-state.test.mjs`.
+  - All 17 `scripts/test-*.py` suites passed, plus `test_happiest_todos.py` and `test_tied_exchange.py`.
+  - `cargo test --lib`: 137 passed, 0 failed, 36 ignored.
+  - Ignored tests run with an isolated `TMUX_TMPDIR`: `room_` (4 cases), `agent_stages_to_the_pane_without_a_terminal_client` and `coordinator_resumes_without_attaching_or_writing`.
+  - `paired_room_preview_checks_registration_and_origin` passed with HOME and TMUX_TMPDIR set to the same new `/tmp/happiest-room-files.*` directory. Dev extended it in T-14 with card reads, answers, stale-round refusal and duplicate answers.
+  - All 14 headless suites passed: `test-android-room-cards` (touch submit on phone and tablet), `council-ui`, `design-capture`, `idle-performance` (10 idle scenes, no infinite animations), `meeting-room-ui`, `multi-window-sync`, `overleaf-search`, `overview-rooms`, `preview-design-ui`, `space-shortcuts`, `space-workspaces` (meeting opened in place on desktop and phone), `terminal-fit`, `tied-room-ui` and `todos-windows`.
+  - The new T-13 checks failed before the fix.
+  - `src/main.tsx` is 4531 lines (limit 4542).
+  - Logs and screenshots are in `dist-mobile/reviews/release-0421/`, `dist-mobile/reviews/meeting-in-place-t13/` and `dist-mobile/reviews/room-android/`.
+- Not verified:
+  - These checks ran in headless Chromium, so the cards have not been tested on a physical Android phone or tablet. On Android, the original refusal behind `[object Object]` could not be traced, because the user's device was not read.
+  - The Mac app has not been checked in a real WKWebView window.
+  - No real meeting across machines has been run, so live state changes are unchecked.
+  - Approving coordinator actions from a real paired phone through the Mac has not been tried.
+- Packaged both platforms from the final sources.
+  - Source hash `41174b09…dc47776`, the same before the Mac build and after the Android build. Computed as for 0.4.20.
+  - Mac debug app 0.4.21, identifier `dev.happiest.prototype`. It is ad-hoc signed; `codesign --verify --deep --strict` passed on the app and on the copy extracted from the ZIP.
+  - The copy signed with the personal identity by `npm run mac:local` also verified. It is not in the archive.
+  - Universal ARM64 APK: `dev.happiest.prototype`, versionName 0.4.21, versionCode 4021. It verifies with v2 and the retained signer, SHA-256 `4954f0d0c6ac38e815c89f7a60ad7d85038604fdacb6cbdf593d128e5092474b`.
+  - Nothing was committed or pushed.
+- Artifacts:
+  - `src-tauri/target/debug/bundle/macos/Happiest.app`
+  - `dist-mobile/releases/0.4.21/Happiest-macOS.zip` (SHA-256 `eab87a47…f86bcf1`)
+  - `dist-mobile/releases/0.4.21/Happiest-Android-arm64.apk` (SHA-256 `a69d2976…b03baa9`), identical to `dist-mobile/Happiest-Android-arm64.apk`
+  - `SHA256SUMS` and `SOURCE-SHA256`, next to the archives
+  - Personal copy: `~/Library/Application Support/Happiest Local Builds/0.4.21/Happiest.app`
+
 ## 0.4.20 — 2026-12-27
 
 - The lead meeting is now the global coordinator's own Room. The leads do not have to be present: the coordinator reads the groups in its scope, talks to you and proposes work, and you confirm each action. Rooms (top bar, coordinator card, phone dock) shows "Start lead meeting", or "Go to lead meeting" once a round is open; it opens the coordinator's Room panel, where an unopened round asks only for a topic and a host. The panel is marked "Lead meeting" and its org chart shows you, the host and one card per group lead.

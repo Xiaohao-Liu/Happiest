@@ -208,6 +208,12 @@ try {
     window.dispatchEvent(new Event('blur'));
   })()`); };
 
+  await measure('sidebar-web', async () => {
+    await navigate('/index.html?warm&auditScroll&running');
+    await wait(() => read("document.querySelectorAll('.session-row').length===60"), 'long list');
+    await openSession();
+    await sleep(1000);
+  });
   // 1. Three spaces, each with a running session open: three retained terminals, one visible.
   await desktop();
   await measure('terminals', async () => {

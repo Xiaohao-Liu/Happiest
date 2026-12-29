@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, CircleCheck, Columns2, EyeOff, ListChecks, MessageCircleQuestion, Scale, Split, X, type LucideIcon } from "lucide-react";
 import type { RoomCall, RoomCard } from "./tied-room";
 import { uiText as t } from "./ui-language";
@@ -22,7 +22,7 @@ function Diff({ group, roomId, card, call }: { group: string; roomId: string; ca
   useEffect(() => {
     let live = true;
     call<{ compare?: Compare }>(group, "room_view", { roomId, ask: card.id }).then(result => { if (live) setCompare(result.compare); })
-      .catch(reason => { if (live) setError(String(reason)); });
+      .catch(reason => { if (live) setError(decisionError(reason)); });
     return () => { live = false; };
   }, [group, roomId, card.id, call]);
   if (error) return <p role="alert">{error}</p>;
@@ -38,23 +38,58 @@ function Diff({ group, roomId, card, call }: { group: string; roomId: string; ca
 
 type CardProps = { group: string; roomId: string; card: RoomCard; call: RoomCall; name: (id: string) => string; readOnly?: boolean };
 
+function decisionError(reason: unknown) {
+  const error = reason as { kind?: string; message?: unknown } | null;
+  const message = typeof reason === "string" ? reason : error?.message;
+  if (typeof message === "string" && message.trim()) return message;
+  if (error?.kind === "hostKey") return t("请先核对机器的 SSH 主机指纹。", "Verify the machine’s SSH host key first.");
+  return t("无法确认操作结果，请检查连接和决策卡状态。", "Check the connection and card status before trying again.");
+}
+
 /** One decision card. Only the user resolves cards; the answer goes back to the room and wakes the creator by its policy.
  * A card shortened to fit a large room's summary loads its full text first; answers are by index either way.
  * Monitor's cards are guesses from a member's prose, so they can also be ignored in one click. */
 export function RoomCardView(props: CardProps) {
+  const { group, roomId, card } = props;
+  // A-1 is only unique within a round. Never reuse a draft or a loaded body across rounds.
+  return <Decision key={JSON.stringify([group, roomId, card.id, card.state])} {...props} />;
+}
+
+function Decision(props: CardProps) {
   const { group, roomId, card, call } = props;
   const [full, setFull] = useState<RoomCard>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const shown = card.short ? full : card;
+  const action = shown && coordAction(shown);
+  const body = action && shown?.body;
+  // Bind the exact proposal displayed, including when a compact summary was expanded.
+  const decide = useMemo<RoomCall>(() => async <T,>(id: string, op: Parameters<RoomCall>[1], payload: object) => {
+    if (body && op === "room_answer" && "action" in payload && payload.action === "reject"
+      && !("note" in payload && typeof payload.note === "string" && payload.note.trim())) {
+      throw new Error(t("请先写明拒绝原因。", "Give a reason before rejecting."));
+    }
+    const accept = op === "room_answer" && "action" in payload && payload.action === "accept";
+    try { return await call<T>(id, op, body && accept ? { ...payload, coordCard: body } : payload); }
+    catch (reason) { throw new Error(decisionError(reason)); }
+  }, [call, body]);
   useEffect(() => {
-    if (!card.short) return;
+    if (!card.short || full) return;
     let live = true;
-    call<{ card?: RoomCard }>(group, "room_view", { roomId, ask: card.id }).then(result => { if (live && result.card) setFull(result.card); }).catch(() => undefined);
+    call<{ card?: RoomCard }>(group, "room_view", { roomId, ask: card.id }).then(({ card: detail }) => {
+      if (!live) return;
+      if (detail && !detail.short && detail.id === card.id && detail.state === card.state && detail.kind === card.kind) setFull(detail);
+      else setError(t("决策卡已变化，请重新查看。", "The card changed. Review it again."));
+    }).catch(reason => { if (live) setError(decisionError(reason)); });
     return () => { live = false; };
-  }, [group, roomId, card.id, card.short, call]);
-  const shown = full && full.state === card.state ? full : card;
-  // A coordinator's downward action carries its exact body; the Mac executes only that body after this confirmation.
-  const action = coordAction(shown);
-  if (action) return <CoordCard action={action} card={shown} group={group} roomId={roomId} call={call} readOnly={props.readOnly} />;
-  return <CardBody {...props} card={shown} />;
+  }, [group, roomId, card.id, card.state, card.kind, card.short, call, attempt, full]);
+  if (!shown) return <article className="room-card"><strong>{card.title}</strong>
+    {error ? <><p role="alert">{error}</p><button type="button" className="room-secondary"
+      onClick={() => { setError(""); setAttempt(value => value + 1); }}>{t("重试", "Retry")}</button></>
+      : <small>{t("正在读取完整决策卡…", "Loading decision…")}</small>}
+  </article>;
+  if (action) return <CoordCard action={action} card={shown} group={group} roomId={roomId} call={decide} readOnly={props.readOnly} />;
+  return <CardBody {...props} card={shown} call={decide} />;
 }
 
 function CardBody({ group, roomId, card, call, name, readOnly }: CardProps) {
@@ -70,14 +105,14 @@ function CardBody({ group, roomId, card, call, name, readOnly }: CardProps) {
     setBusy(true);
     setError("");
     try { await call(group, "room_answer", action === "dismiss" ? { roomId, ask: card.id, action } : { roomId, ask: card.id, action, note, ...extra }); }
-    catch (reason) { setError(String(reason)); }
+    catch (reason) { setError(decisionError(reason)); }
     finally { setBusy(false); }
   };
   const ready = card.kind === "choose" ? choice !== null || !!note.trim()
     : card.kind === "questions" ? answers.every(value => value.trim())
     : card.kind === "verdicts" ? verdicts.every(item => item.verdict)
     : card.kind === "compare" ? choice !== null || !!note.trim() : true;
-  const submit = () => card.kind === "choose" ? answer("answer", { choice, text: "" })
+  const submit = () => card.kind === "choose" ? answer("answer", choice === null ? { choice, text: note.trim(), note: "" } : { choice, text: "" })
     : card.kind === "questions" ? answer("answer", { answers })
     : card.kind === "checklist" ? answer("answer", { checked })
     : card.kind === "verdicts" ? answer("answer", { verdicts })
@@ -130,7 +165,8 @@ function CardBody({ group, roomId, card, call, name, readOnly }: CardProps) {
     </>}
     {pending ? <>
       <textarea className="room-note-input" rows={note.includes("\n") ? 3 : 1} disabled={busy} value={note} aria-label={t("回复说明", "Reply")}
-        placeholder={card.kind === "confirm" ? t("拒绝时写明原因", "Give a reason when rejecting") : t("补充说明（可选）", "Note (optional)")}
+        placeholder={card.kind === "confirm" ? t("拒绝时写明原因", "Give a reason when rejecting")
+          : card.kind === "choose" && choice === null ? t("选择一项，或直接写回复", "Choose an option or write a reply") : t("补充说明（可选）", "Note (optional)")}
         onChange={event => setNote(event.target.value)} />
       <div className="co-row room-actions">
         {card.source === "monitor" && <button type="button" className="room-secondary room-dismiss" disabled={busy} onClick={() => void answer("dismiss")}>
@@ -146,6 +182,7 @@ function CardBody({ group, roomId, card, call, name, readOnly }: CardProps) {
     </> : card.state !== "pending" && <small className="room-resolved" data-state={card.state}>{dismissed ? t("已忽略", "Ignored")
       : t({ accepted: "已接受", rejected: "已拒绝", answered: "已回答", expired: "已过期", withdrawn: "已撤回", pending: "" }[card.state],
         { accepted: "Accepted", rejected: "Rejected", answered: "Answered", expired: "Expired", withdrawn: "Withdrawn", pending: "" }[card.state])}
+      {card.kind === "choose" && typeof card.response?.text === "string" && card.response.text ? " · " + card.response.text : ""}
       {card.response && typeof card.response.note === "string" && card.response.note ? " · " + card.response.note : ""}
       {!dismissed && card.response && typeof card.response.reason === "string" && card.response.reason ? " · " + card.response.reason : ""}</small>}
     {error && <p role="alert">{error}</p>}

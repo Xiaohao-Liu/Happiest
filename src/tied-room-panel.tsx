@@ -18,7 +18,7 @@ import { RoomOpen } from "./tied-room-open";
 import { BudgetEditor, Composer, Feed, flagName, statusName, Thread } from "./tied-room-view";
 import { relative } from "./tied-board";
 import { pollWhileVisible } from "./activity-state";
-import { CoordPlace, coordPlace, isMeeting, MeetingChart, MeetingReceipt, MeetingText, readNotes, useLeads } from "./meeting-room";
+import { CoordPlace, coordPlace, isMeeting, MeetingLeads, MeetingChart, MeetingReceipt, MeetingText, readNotes, useLeads } from "./meeting-room";
 import { uiText as t } from "./ui-language";
 
 type Session = { id: string; agent: Agent; activity?: string; exited?: boolean };
@@ -199,9 +199,9 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
             : name(need.member) + " · " + flagName(need.kind)}</span></p>)}
         <section ref={decisions} tabIndex={-1} className="room-decisions" aria-label={t("等你决定", "Your decisions")}>
           <h3>{t("等你决定", "Your decisions")}{pending.length > 0 && <small>{pending.length + (room.hiddenAsks ?? 0)}</small>}</h3>
-          <CoordPlace.Provider value={meeting ? coordPlace(group, lookup as never) : undefined}>
+          <CoordPlace.Provider value={meeting ? coordPlace(group, lookup as never) : undefined}><MeetingLeads.Provider value={leads}>
             {pending.map((card) => <RoomCardView roomId={room.id} key={card.id} group={g.id} card={card} call={call} name={name} readOnly={closed} />)}
-          </CoordPlace.Provider>
+          </MeetingLeads.Provider></CoordPlace.Provider>
           {!!room.hiddenAsks && <small className="room-quiet">{t(`还有 ${room.hiddenAsks} 张卡片，处理上面的之后显示。`, `${room.hiddenAsks} more cards appear after these are settled.`)}</small>}
           {!pending.length && <p className="room-calm"><CircleCheck aria-hidden="true" />{closed ? t("房间已关闭。", "The room is closed.") : t("没有要你决定的事，成员在内部协作。", "Nothing for you to decide; members are working it out.")}</p>}
         </section>

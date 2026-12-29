@@ -49,7 +49,8 @@ type Options = OverviewSource & Pick<RecordsOptions, "endpointOf"> & {
   todo: TodosController; open: (key: string) => void; group: (id: string, tab?: "inbox" | "external") => void;
   settings: () => void; back: () => void; room?: RoomCall;
   /** Shows a group's room beside the terminal in the workspace. */
-  openRoom?: (id: string, roomId?: string) => void;
+  /** inPlace keeps the overview and opens the panel beside it, without switching space or terminal. */
+  openRoom?: (id: string, roomId?: string, inPlace?: boolean) => void;
 };
 type Actions = Pick<Options, "open" | "group"> & { workflow: (id: string) => void; room: (id: string) => void; now: number; ignore: (id: string) => void; plan?: (title: string, text: string) => void };
 

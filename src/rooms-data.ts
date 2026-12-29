@@ -5,6 +5,7 @@ import { roomDecisions } from "./room-decisions";
 import type { TiedInbox } from "./tied-exchange";
 import type { Agent } from "./agents";
 import type { OverviewSource } from "./overview-data";
+import { groupActivity, type GroupActivity } from "./meeting-state";
 
 export type OrgMember = {
   id: string; key: string; role: string; title: string; agent?: Agent;
@@ -18,6 +19,8 @@ export type RoomRow = {
   next?: { title: string; due?: string }; syncedAt?: number; offline: boolean; stale: boolean; failed: boolean;
   monitor: "unknown" | "stale" | "ok"; latest?: string; members: OrgMember[]; routes?: [string, string][];
   coordinator: boolean; expanded: boolean; historical: boolean; room?: RoomSummary;
+  /** What the members' sessions are doing now, from the session list, independent of the room read. */
+  activity: GroupActivity;
 };
 export type OrgLink = { kind: "bridge" | "coordination"; from: string; to: string; fromMember?: string; toMember?: string };
 export type OrgModel = {
@@ -104,6 +107,7 @@ export function roomsData(source: OverviewSource, now: number, filter: RoomsFilt
         pending: roomDecisions(room),
         next: room && nextDelivery(room.deliverables ?? []), syncedAt, offline, stale, failed, monitor,
         latest: room?.activity.at(-1)?.text, members, routes, coordinator: net.coordinatorGroup?.id === id, expanded: false, historical, room,
+        activity: groupActivity(group.members.map(({ key }) => sessions.get(key))),
       };
       if (matches(row, group.tags)) groups.push(row);
     }

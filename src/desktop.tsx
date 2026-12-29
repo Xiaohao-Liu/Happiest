@@ -20,7 +20,13 @@ export function useAppearance(space: Theme | undefined) {
     const saved = readPreference<Mode>(themeKey, "system");
     return saved === "dark" || saved === "light" ? saved : "system";
   });
-  const [look, setLook] = useState<Look>(() => ({ ...initial, ...readPreference(lookKey, {}) }));
+  const [look, setLook] = useState<Look>(() => {
+    const saved = readPreference<Partial<Look>>(lookKey, {});
+    return {
+      density: saved?.density === "compact" ? "compact" : initial.density,
+      terminal: saved?.terminal === "light" || saved?.terminal === "dark" ? saved.terminal : initial.terminal,
+    };
+  });
   const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");

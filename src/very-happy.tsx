@@ -199,7 +199,7 @@ function TerminalView({ target }: { target: Target }) {
     let closed = false;
     let pending = Promise.resolve();
     const send = (op: string, data?: string) => connection.handle(target.machine, {
-      op, terminalId: id, cols: terminal.cols, rows: terminal.rows, existing: !target.create && !target.tmux, attachTmux: target.tmux, data,
+      op, terminalId: id, cols: terminal.cols, rows: terminal.rows, existing: !target.create && !target.tmux, attachTmux: target.tmux, data, priority: "foreground",
     } as Request);
     const observer = new ResizeObserver(() => fit.fit());
     const fail = (e: unknown) => { if (!closed) terminal.writeln(errorMessage(e)); };

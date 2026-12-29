@@ -1,0 +1,7 @@
+# Publish only the promotional site. Its build reads RELEASES.md.
+/*
+!/vercel.json
+!/RELEASES.md
+!/site
+/site/capture
+/site/.vercel

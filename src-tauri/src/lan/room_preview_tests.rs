@@ -124,6 +124,41 @@ async fn paired_room_preview_checks_registration_and_origin() {
         file.read_exact(&mut end).unwrap();
         assert_eq!(&end, b"end");
     }
+    // Same paired link, actual JSON emitted by Android, real Room helper, no desktop IPC mocks.
+    let round = machine.tied_exchange(&group, "room_open", json!({"goal":"Mobile decisions","lead":lead})).await.unwrap();
+    let ask = std::process::Command::new("python3").arg(folder.join("exchange.approval.py"))
+        .args(["--as", &lead, "--json", "ask", "--task", "T-1", "--kind", "choose", "--title", "选哪个？",
+            "--option", "甲", "--option", "乙"]).output().unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&ask.stdout).unwrap();
+    assert_eq!(data["ok"], true, "{data}");
+    let id = &data["result"]["id"];
+    let operation = |token, op: &str, payload: serde_json::Value, mac: bool| {
+        let cert = cert.clone();
+        let mut args = json!({"group":group,"operation":op,"payload":payload});
+        let packet = if mac {
+            args["kind"] = json!("tiedExchange");
+            json!({"op":"mac_terminal","args":{"action":args}})
+        } else {
+            json!({"op":"tied_settings","args":args})
+        };
+        let request = serde_json::from_value(packet).unwrap();
+        async move {
+            protocol::open(&[Ipv4Addr::LOCALHOST], port, &cert, Envelope { token: Some(token), request })
+                .await.map(|(_, reply)| reply)
+        }
+    };
+    let view = json!({"roomId":round["room"]["id"],"ask":id});
+    let answer = json!({"roomId":round["room"]["id"],"ask":id,"action":"answer","choice":0,"text":"","note":"采用甲"});
+    assert!(operation(legacy,"room_answer",answer.clone(),false).await.is_err());
+    let mut stale = answer.clone();
+    stale["roomId"] = opened["room"]["id"].clone();
+    assert!(operation(phone,"room_answer",stale,false).await.is_err());
+    assert_eq!(operation(phone,"room_view",view.clone(),true).await.unwrap()["card"]["state"], "pending");
+    let decided = operation(phone,"room_answer",answer.clone(),false).await.unwrap();
+    assert_eq!(decided["room"]["asks"][0]["state"], "answered");
+    assert_eq!(operation(phone,"room_view",view,false).await.unwrap()["card"]["response"]["choice"], 0);
+    assert!(operation(phone,"room_answer",answer,true).await.is_err());
+
     shared.published.lock().unwrap().metadata.spaces.as_mut().unwrap().assignments.get_mut(&key).unwrap()
         .session.machine_id = "offline-remote".into();
     assert!(open(phone, json!({})).await.is_err());

@@ -108,9 +108,12 @@ try {
   check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['a', 'a2a2c0de-0000-4000-8000-000000000002']), 'open room goes to A/R2 by id');
   // The lead meeting is the coordinator's own room: the launcher opens it (the start form when no round is open).
   await click('.rooms-bar .rooms-launch', '开启负责人会议');
-  check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['p', null]), 'launcher opens the coordinator room: ' + JSON.stringify((await calls()).room.at(-1)));
+  // T-13: the meeting opens in place beside the overview; ordinary rows still go to their room.
+  check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['p', null, 'in-place']), 'launcher opens the coordinator room in place: ' + JSON.stringify((await calls()).room.at(-1)));
   await click('.rooms-coordinator .rooms-host-start', '开启负责人会议');
-  check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['p', null]), 'coordinator card opens the same room');
+  check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['p', null, 'in-place']), 'coordinator card opens the same room in place');
+  // T-13: the coordinator's state follows its sessions: idle members read Online.
+  check((await texts('.rooms-coordinator .org-host-state'))[0] === '在线', 'idle coordinator reads Online: ' + (await texts('.rooms-coordinator .org-host-state')).join('|'));
   check((await texts('.rooms-coordinator'))[0]?.includes('疑似密钥自动遮蔽，每次读取留记录'), 'coordinator card states the read scope');
   check(await count('.rooms input[type=checkbox], .rooms-selection, .rooms-meeting, .rooms-records') === 0, 'no selection, meeting banner or records entry without records');
   check(!(await read('document.body.innerText')).match(/邀请|批量检查对接人|设置对接人后可/), 'no invitation or liaison gate');
@@ -120,6 +123,10 @@ try {
   await sleep(200);
   check((await texts('.org-user'))[0]?.includes('3 项待决定'), 'you: 3 decisions: ' + (await texts('.org-user'))[0]);
   check((await texts('.org-group[data-kind=coordinator] .org-group-name'))[0] === 'Profiler', 'coordinator node');
+  check((await texts('.org-group[data-kind=coordinator] .org-host-state'))[0] === '在线', 'coordinator node reads Online while idle');
+  // Nodes keep jumping as before: the coordinator's name opens its room the ordinary way, not in place.
+  await click('.org-group[data-kind=coordinator] .org-group-name', 'Profiler');
+  check(JSON.stringify((await calls()).room.at(-1)) === JSON.stringify(['p', null]), 'org node opens the room as before: ' + JSON.stringify((await calls()).room.at(-1)));
   check(JSON.stringify(await texts('.org-column span')) === JSON.stringify(['论文2', '实验3']), 'space columns: ' + (await texts('.org-column span')).join(', '));
   // Role, then its tags: "Review 负责 · 对接".
   const members = () => read(`[...document.querySelectorAll('.org-member')].filter(e => e.getClientRects().length)
@@ -239,6 +246,41 @@ try {
   const sides = await read(`[...document.querySelectorAll('.rooms-row')].map(row => row.querySelector('.rooms-row-side').getBoundingClientRect().top >= row.querySelector('.rooms-row-info').getBoundingClientRect().bottom - 1)`);
   check(sides.length > 0 && sides.every(Boolean), 'phone: sync time and actions sit under the row text');
   await shot('phone-list-zh-dark');
+  // T-28: a narrow Rooms column on a wide window (beside the meeting panel) keeps the coordinator's buttons under its text.
+  for (const [params, tag] of [['seed=s0', 'zh-dark'], ['seed=s0&lang=en&theme=light', 'en-light']]) {
+    // The harness gives Rooms the whole window, so hold its column at 420px the way the meeting panel does.
+    await open(params, 1000, 800);
+    await read("document.querySelector('.rooms').parentElement.style.width = '420px', true");
+    await wait(() => read("document.querySelector('.rooms').hasAttribute('data-narrow')"), 'narrow rooms column');
+    await sleep(150);
+    const layout = await read(`(() => {
+      const card = document.querySelector('.rooms-coordinator'), r = (e) => e.getBoundingClientRect();
+      const text = [...card.querySelectorAll(':scope > span > *')], buttons = [...card.querySelectorAll('.rooms-actions > *')];
+      const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+      return { narrow: document.querySelector('.rooms').hasAttribute('data-narrow'), below: buttons.every((b) => r(b).top >= r(card.querySelector(':scope > span')).bottom - 1),
+        overlaps: text.flatMap((t) => buttons.filter((b) => hit(r(t), r(b))).map((b) => b.textContent.trim())),
+        clipped: [...card.querySelectorAll('*')].filter((e) => r(e).right > r(card).right + 0.5).length };
+    })()`);
+        check(!layout.overlaps.length && layout.below && !layout.clipped, `narrow coordinator card (${tag}): buttons under the text, no overlap: ` + JSON.stringify(layout));
+    await shot('narrow-coordinator-' + tag);
+  }
+  // T-13: a coordinator member mid-turn makes the coordinator read Running everywhere, never Online.
+  for (const [params, tag, zh] of [['seed=s0&coordrun', 'zh-dark', true], ['seed=s0&coordrun&lang=en&theme=light', 'en-light', false]]) {
+    await open(params);
+    check((await texts('.rooms-coordinator .org-host-state'))[0] === (zh ? '运行中' : 'Running'), 'running coordinator card: ' + (await texts('.rooms-coordinator .org-host-state')).join('|'));
+    await shot('coordinator-running-list-' + tag);
+    await click('.rooms-mode button', zh ? '组织架构' : 'Org chart');
+    await wait(() => read("document.querySelectorAll('.org-group').length >= 6"), 'org chart');
+    await sleep(200);
+    check((await texts('.org-group[data-kind=coordinator] .org-host-state'))[0] === (zh ? '运行中' : 'Running'), 'running coordinator node');
+    await shot('coordinator-running-org-' + tag);
+    await open(params, 390, 844, true);
+    await click('.rooms-mode button', zh ? '组织架构' : 'Org chart');
+    await wait(() => read("!!document.querySelector('.org-outline')"), 'phone outline');
+    check((await texts('.org-outline-group[data-kind=coordinator] .org-host-state'))[0] === (zh ? '运行中' : 'Running'), 'running coordinator in the phone outline');
+    await shot('coordinator-running-phone-' + tag);
+  }
+  await open('seed=s0', 390, 844, true);
   await open('seed=s0', 360, 480, true);
   await click('.rooms-mode button', '组织架构');
   await read(`[...document.querySelectorAll('.org-outline-card .icon-button')][0].click()`);
