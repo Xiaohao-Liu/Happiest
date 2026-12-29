@@ -1278,6 +1278,9 @@ impl Machine {
         payload: serde_json::Value,
     ) -> Result<serde_json::Value, SshError> {
         self.require_agent_machine()?;
+        if self.relay().is_some() && operation == "room_user" && payload.get("attachments").is_some() {
+            return Err("Room 附件仅支持本机和 SSH 机器。".into());
+        }
         const SOURCE: &str = include_str!("ssh/tied-exchange.py");
         const CONTEXT: &str = include_str!("ssh/tied-context.py");
         const BOARD: &str = include_str!("ssh/tied-monitor.py");
@@ -1285,7 +1288,7 @@ impl Machine {
         const COUNCIL: &str = include_str!("ssh/tied-council.py");
         const VERSION: u64 = 26;
         const BOARD_REVISION: u64 = 20;
-        const ROOM_REVISION: u64 = 6;
+        const ROOM_REVISION: u64 = 7;
         const COUNCIL_REVISION: u64 = 3;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),

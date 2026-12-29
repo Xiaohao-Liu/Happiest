@@ -45,6 +45,10 @@ export function useTiedRooms(options: Options) {
     if (operation !== "room_view") updates.current.set(groupId, update);
     const answer = payload as { action?: string; ask?: string; roomId?: string; coordCard?: string };
     let throughMac = endpoint.throughMac;
+    if (androidClient && operation === "room_user" && "attachments" in payload) {
+      if (!useMacRelay) throw new Error("发送附件需要连接已配对的 Mac。");
+      throughMac = true;
+    }
     if (operation === "room_answer" && answer.action === "accept") {
       const card = current.current.inboxes[groupId]?.room?.asks.find(a => a.id === answer.ask);
       if (!card || answer.roomId !== previous || card.state !== "pending") throw new Error("决策卡已变化，请重新查看。");

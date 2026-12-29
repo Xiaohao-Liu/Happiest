@@ -1,12 +1,13 @@
 {
   "name": "happiest-prototype",
   "private": true,
-  "version": "0.4.55",
+  "version": "0.4.59",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "npm run check:rules && tsc --noEmit && vite build",
     "check:rules": "node scripts/check-rules.mjs",
+    "check:overflow": "node scripts/audit-ui-overflow.mjs --check --quick",
     "mac:local": "node scripts/sign-macos-local.mjs",
     "tauri": "node scripts/tauri.mjs"
   },

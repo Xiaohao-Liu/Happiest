@@ -1,3 +1,5 @@
+import { useRoomAttachments } from "./room-attachments";
+import { Fragment } from "react";
 import { useCouncilThread } from "./council-task-target";
 import { useSpaceVisibility } from "./retained-space";
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -30,7 +32,7 @@ type Render = (text: string, by: string) => ReactNode;
 export function Thread({ g, room, task: header, call, close, name, who, render }: { g: RoomGroup; room: RoomSummary; task: TaskHeader; call: RoomCall; close: () => void; name: (id: string) => string; who: Who; render?: Render }) {
   const visible = useSpaceVisibility();
   const thread = useCouncilThread(g.id, room.id, header.id, visible);
-  const [rows, setRows] = useState<{ t: number; by: string; kind: string; text: string }[]>();
+  const [rows, setRows] = useState<{ t: number; by: string; kind: string; text: string; attachments?: string[] }[]>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -53,11 +55,13 @@ export function Thread({ g, room, task: header, call, close, name, who, render }
     }).catch(reason => { if (live) setReadError(String(reason)); });
     return () => { live = false; };
   }, [g.id, room.id, header.id, revision, call, visible, attempt]);
+  const files = useRoomAttachments(call, g.id, visible && room.state !== "closed", busy, setError);
   const say = async () => {
-    if (!text.trim() || busy || !visible) return;
+    const body = text.trim() || files.fallback;
+    if (!body || files.loading || busy || !visible) return;
     setBusy(true);
     setError("");
-    try { await call(g.id, "room_user", { roomId: room.id, kind: "say", task: task.id, text: text.trim() }); setText(""); }
+    try { await files.send({ roomId: room.id, kind: "say", task: task.id, text: body }); setText(""); retry(n => n + 1); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
@@ -88,24 +92,28 @@ export function Thread({ g, room, task: header, call, close, name, who, render }
       : finished && rows && !readError && !task.note?.includes('"archive":') && <small className="room-quiet">{t("未登记交付物。", "No registered deliverables.")}</small>}
     {olderComments && <small className="room-quiet">{t("仅显示最近的留言。", "Only recent comments are shown.")}</small>}
     <div className="room-messages">{rows === undefined ? !readError && <small className="room-quiet">{t("正在读取…", "Loading…")}</small> : rows.map((row, index) =>
-      row.kind === "status" || row.kind === "system"
+      <Fragment key={index}>{row.kind === "status" || row.kind === "system"
         ? <p key={index} className="room-msg-system"><span>{name(row.by)} · {row.text}</span></p>
         : <div key={index} className="room-msg" data-kind={row.kind} data-own={row.by === "user" || undefined}>
           {row.by !== "user" && who(row.by)}
           <div className="room-bubble"><small>{name(row.by)} · {new Date(row.t * 1000).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small><p>{render ? render(row.text, row.by) : row.text}</p></div>
-        </div>)}
+        </div>}
+        {!!row.attachments?.length && <RoomArtifacts attached group={g.id} roomId={room.id} task={task.id} paths={row.attachments} />}
+      </Fragment>)}
       {rows?.length === 0 && <small className="room-quiet">{t("还没有留言。", "No comments yet.")}</small>}</div>
     {room.state !== "closed" && <>
-      <div className="room-compose-shell">
+      <div className="room-compose-shell" {...files.props}>
+        {files.tray}
         <textarea className="room-compose-text" rows={rowsFor(text, 5)} value={text} disabled={busy} aria-label={t("在任务里留言", "Comment on the task")}
           placeholder={t("留言会唤醒负责人 · ⌘↵ 发送", "Comments wake the assignee · ⌘↵ to send")}
           onChange={event => setText(event.target.value)} onKeyDown={event => sendKey(event, () => void say())} />
         <div className="room-compose-foot">
+          {files.button}
           {!finished ? <>
             <button type="button" className="room-ghost" disabled={busy} onClick={() => void status("done")}><Check />{t("标为完成", "Mark done")}</button>
             {task.id !== "T-1" && <button type="button" className="room-ghost" disabled={busy} onClick={() => void status("cancelled")}><X />{t("取消任务", "Cancel task")}</button>}
           </> : <button type="button" className="room-ghost" disabled={busy} onClick={() => void status("todo")}><RotateCcw />{t("重新打开", "Reopen")}</button>}
-          <button type="button" className="room-send" aria-label={t("留言", "Comment")} title={t("留言（⌘↵）", "Comment (⌘↵)")} disabled={busy || !text.trim()} onClick={() => void say()}><ArrowUp /></button>
+          <button type="button" className="room-send" aria-label={t("留言", "Comment")} title={t("留言（⌘↵）", "Comment (⌘↵)")} disabled={busy || files.loading || !(text.trim() || files.fallback)} onClick={() => void say()}><ArrowUp /></button>
         </div>
       </div>
     </>}
@@ -113,12 +121,13 @@ export function Thread({ g, room, task: header, call, close, name, who, render }
   </aside>;
 }
 
-export function Feed({ rows, name, who, openTask, now, render }: { rows: RoomActivity[]; name: (id: string) => string; who: Who; openTask: (id: string) => void; now: number; render?: Render }) {
+export function Feed({ group, roomId, rows, name, who, openTask, now, render }: { group: string; roomId: string; rows: RoomActivity[]; name: (id: string) => string; who: Who; openTask: (id: string) => void; now: number; render?: Render }) {
   return <ol className="room-feed">{[...rows].reverse().map((row, index) => <li key={index} data-kind={row.kind}>
     {who(row.by)}
     <div>
       <small><b>{name(row.by)}</b> · {relative(now, row.t)}</small>
       {row.task ? <button type="button" className="room-link" onClick={() => openTask(row.task!)}>{row.text}</button> : <span>{render ? render(row.text, row.by) : row.text}</span>}
+      {!!row.attachments?.length && <RoomArtifacts attached group={group} roomId={roomId} task={row.task} paths={row.attachments} />}
     </div>
   </li>)}{!rows.length && <li className="room-quiet">{t("还没有动态。", "No activity yet.")}</li>}</ol>;
 }
@@ -139,15 +148,16 @@ export function Composer({ g, room, call, hidden = false, compact = false, expan
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const target = g.members.find(m => m.session.id === to);
+  const files = useRoomAttachments(call, g.id, visible && expanded, busy, setError);
   const send = async () => {
-    const body = text.trim();
-    if (!body || busy || !visible) return;
+    const body = text.trim() || files.fallback;
+    if (!body || files.loading || busy || !visible) return;
     setBusy(true);
     setError("");
     try {
-      if (mode === "task") await call(g.id, "room_user", { roomId: room.id, kind: "task", to, title: body.split("\n")[0]!.slice(0, 120), body, accept: withAccept ? accept.trim() : "" });
-      else if (mode === "note") await call(g.id, "room_user", { roomId: room.id, kind: "note", text: body });
-      else await call(g.id, "room_user", { roomId: room.id, kind: "say", task, text: body });
+      if (mode === "task") await files.send({ roomId: room.id, kind: "task", to, title: body.split("\n")[0]!.slice(0, 120), body, accept: withAccept ? accept.trim() : "" });
+      else if (mode === "note") await files.send({ roomId: room.id, kind: "note", text: body });
+      else await files.send({ roomId: room.id, kind: "say", task, text: body });
       setText("");
       setAccept("");
       setWithAccept(false);
@@ -159,25 +169,27 @@ export function Composer({ g, room, call, hidden = false, compact = false, expan
     : t(`在 ${task} 里留言，会唤醒负责人`, `Comment on ${task}; the assignee wakes`);
   return <div className="room-composer" data-mode={mode} hidden={hidden}>
     {compact && <button type="button" className="room-ghost room-compose-toggle" aria-expanded={expanded} onClick={() => expand?.(!expanded)}>
-      {expanded ? t("收起输入（保留草稿）", "Collapse input (keep draft)") : t("任务、留言或白板笔记", "Task, comment or note")}{!!text.trim() && <small>{t("有草稿", "Draft")}</small>}
+      {expanded ? t("收起输入（保留草稿）", "Collapse input (keep draft)") : t("任务、留言或白板笔记", "Task, comment or note")}{!!(text.trim() || files.fallback) && <small>{t("有草稿", "Draft")}</small>}
     </button>}
     <div className="room-composer-fields" hidden={!expanded}>
     <Segmented label={t("输入类型", "Input type")} value={mode} onChange={setMode} disabled={busy} options={[
       { value: "task", label: t("任务", "Task"), icon: ListTodo }, { value: "say", label: t("留言", "Comment"), icon: MessageSquare },
       { value: "note", label: t("白板", "Note"), icon: StickyNote }]} />
-    <div className="room-compose-shell">
+    <div className="room-compose-shell" {...files.props}>
+        {files.tray}
       <textarea className="room-compose-text" rows={rowsFor(text, 6)} value={text} disabled={busy} maxLength={2400} aria-label={t("内容", "Text")}
         placeholder={placeholder} onChange={event => setText(event.target.value)} onKeyDown={event => sendKey(event, () => void send())} />
       {mode === "task" && withAccept && <input className="room-compose-accept" value={accept} disabled={busy} maxLength={800} autoFocus
         aria-label={t("验收标准", "Acceptance criteria")} placeholder={t("怎样算完成：文件、测试或截图", "Done when: files, tests or screenshots")} onChange={event => setAccept(event.target.value)} />}
       <div className="room-compose-foot">
+          {files.button}
         {mode === "task" && <>
           <Pick chip label={t("指派给", "Assign to")} value={to} onChange={setTo} options={memberOptions(g, room)} disabled={busy} />
           <button type="button" className="room-ghost" aria-pressed={withAccept} disabled={busy} onClick={() => setWithAccept(!withAccept)}><ClipboardCheck />{t("验收", "Acceptance")}</button>
         </>}
         {mode === "say" && <Pick chip label={t("任务", "Task")} value={task} onChange={setTask} options={taskOptions(room.tasks, statusName)} disabled={busy} />}
         {mode === "note" && <small className="room-quiet">{t("成员可在白板上看到", "Members see it on the whiteboard")}</small>}
-        <button type="button" className="room-send" aria-label={t("发送", "Send")} title={t("发送（⌘↵）", "Send (⌘↵)")} disabled={busy || !text.trim()} onClick={() => void send()}><ArrowUp /></button>
+        <button type="button" className="room-send" aria-label={t("发送", "Send")} title={t("发送（⌘↵）", "Send (⌘↵)")} disabled={busy || files.loading || !(text.trim() || files.fallback)} onClick={() => void send()}><ArrowUp /></button>
       </div>
     </div>
     {error && <p role="alert">{error}</p>}

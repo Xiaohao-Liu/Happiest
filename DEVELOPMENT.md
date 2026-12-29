@@ -1,5 +1,58 @@
 # Happiest 软件开发文档
 
+## Room 附件回归
+
+- 运行 `python3 scripts/test-tied-room.py`。在临时 HOME 下使用实际 exchange、Room 用户操作和 Agent CLI，检查同名并发、权限、路径、唤醒、重试及归档后登记。
+- 运行 `HAPPIEST_TEST_ARTIFACTS=$(mktemp -d) node scripts/test-tied-room-ui.mjs --attachments --width`。用真实组件模拟 Tauri 拖放事件与选择器、剪贴板、拒绝及回执。仅无头浏览器。
+- 在 src-tauri 运行 `cargo test --lib`。另用 `cargo test --lib --no-run` 输出的测试二进制，指定独立 `HOME` 和同名 `TMUX_TMPDIR`（用 `mktemp -d /tmp/happiest-room-files.XXXXXX` 创建），运行 `paired_room_preview_checks_registration_and_origin --ignored`。配对 TLS 使用回环地址，先核对终端访问权限，只有 room_upload 的第二帧可携带最多 6 MiB 的 JSON，普通初始帧上限不变。
+- 手机通过已配对 Mac 传输，Mac 复用组所在机器的本地或 SSH 通道。Room helper 7 在组锁内创建按消息 UUID 隔离的目录，以摘要拒绝 ID 重用。重试沿用未编辑的消息 ID。若出现中断且缺少回执，先核对原消息。附件路径与轮次绑定，不能作为其他任务的预览凭据。
+
+## 侧栏与列表布局回归
+
+以下测试从仓库根目录运行。每次将 `HAPPIEST_TEST_ARTIFACTS` 指向独立输出目录，避免覆盖并行巡检结果。使用无头 Chromium、模拟机器与会话，无需用户凭据。
+
+- `node scripts/test-space-workspaces.mjs --list-fit` 检查机器与文件短列表无额外滚动，长列表末行可达且外层不滚动，只有能滚动的机器列表单独接受 Tab 聚焦。
+- `node scripts/test-space-workspaces.mjs --tied-density` 核对桌面、窄栏、精简栏、手机及 HD 的简介位置、字号、点击入口、徽标间距和选中范围。
+- `node scripts/test-space-workspaces.mjs --adaptive-strips` 通过刷新会话切换模拟机器的 CLI 状态，校验选中成员常显、其他成员按运行中和待确认显隐、主行节点稳定、连接线端点对齐。在关闭浏览器滚动锚定的短列表里重复切换，检查首个可见成员的位置。普通手机返回列表时没有激活组，独立检查这一状态。
+
+### 多余滚动条检查
+
+`npm run check:overflow` 检查“明明有空位，却多出几像素导致滚动条”的问题。改动 CSS、布局、列表或对话框结构后都要跑，打包前也跑一次。它运行 `scripts/audit-ui-overflow.mjs --check --quick`：
+
+- 用无头 Chromium 和虚构种子数据，不开窗口，不用凭据。
+- 扫描桌面和手机布局，各取中文深色、英文浅色两种外观。
+- 覆盖工作区、设置各 tab、设置 → 机器（2/8 台）、机器详情、文件详情（13/40 个文件）、恢复与新建会话弹窗、总览、Room、Tied 设置。
+
+本机全程约 110 秒（2026-12-29，macOS arm64）。
+
+判定对象是所有可见的纵向滚动容器：
+- **small**：溢出 1–40 px。
+- **capped**：溢出超过 40 px，但父容器或对话框外仍有至少 40 px 空余。
+
+任何一处 small 或 capped，或者任何一步没能打开页面，都会以退出码 1 结束，并逐条打印“布局/外观/页面、选择器、溢出 px、空余 px、根因提示和截图路径”。完整数据写到系统临时目录的 `happiest-overflow-check/findings.json`。
+
+- 全矩阵（桌面、HD、手机 × 中英 × 深浅，约 8 分钟）：`node scripts/audit-ui-overflow.mjs <输出目录>`。巡检报告见 `dist-mobile/reviews/ui-overflow/index.md`。
+- 检查模式加全矩阵：`node scripts/audit-ui-overflow.mjs --check <输出目录>`。
+- 审计另一份源码，例如某个发布分支：
+  `git archive <提交> src package.json src-tauri/src/overleaf/writing-guide.json extensions/dia-browser | tar -x -C <目录>`，
+  然后运行 `node scripts/audit-ui-overflow.mjs --check --quick --src <目录>`。
+- 页面时钟固定为当天 10:00，因为总览日程会按当前时间展开条目。需要复现其他时段时设 `HAPPIEST_OVERFLOW_CLOCK=HH:MM`。`HAPPIEST_OVERFLOW_ONLY=desktop,hd,phone` 可限定布局。
+
+合理的滚动（例如长列表在固定区域内滚动）要显式标注，不能放宽阈值，也不能删掉页面。两种写法：
+
+- 在 `scripts/ui-overflow-allow.json` 加条目，必须写 `reason`。`pages` 是匹配页面 ID 的正则，`layouts` 限定布局，两者都可选。示例：
+  `[{"selector": ".skills-file-list", "pages": "^settings-Skills$", "layouts": ["phone"], "reason": "技能文件清单可能上百行，固定在卡片内滚动"}]`
+  从未匹配到的条目会在输出末尾提示清理。
+- 在元素或其祖先上写 `data-overflow-allowed="原因"`。原因会记入 findings.json。
+
+被允许的滚动在汇总里单独计数。
+
+实测：
+- 0.4.55（`release/0.4.55`，83f3811）的源码运行检查失败：机器列表 3 台时溢出 7 px，4 台以上封顶 3 行；文件列表 13 个文件时溢出 14–22 px，40 个文件时仍停在 52dvh。
+- 当前工作树通过。
+
+日志在 `dist-mobile/reviews/ui-overflow/check/`。
+
 ## 性能预算
 
 所有界面，包括 Council Room 的 Rooms 列表和组织架构，都要满足下列预算。`node scripts/test-idle-performance.mjs` 在无头 Chromium 中用种子数据检查它，`--report-only` 只输出数字。

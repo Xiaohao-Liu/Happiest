@@ -78,6 +78,62 @@ class Room(unittest.TestCase):
     def open(self, **extra):
         return self.app("room_open", {"goal": "写完论文初稿", "lead": self.lead, **extra})["room"]
 
+    def test_user_attachments(self):
+        import base64
+        from concurrent.futures import ThreadPoolExecutor
+        rid = self.open()["id"]
+        file = {"name": "图 片.png", "data": "YWJj"}
+        def post(**extra):
+            return {**dict(kind="say", task="T-1", text="see files", messageId=str(uuid.uuid4()), attachments=[file]), **extra}
+        for bad in ("../outside", "/etc/passwd", "a\\b", "x\n.txt", ".."):
+            self.assertNotEqual(self.app("room_user", post(attachments=[dict(file, name=bad)]), check=False).returncode, 0)
+        for files in ([file]*5, [dict(file, data="%%%")], [dict(file, data=base64.b64encode(b"x"*4194304).decode()),file]):
+            self.assertNotEqual(self.app("room_user", post(attachments=files), check=False).returncode, 0)
+        self.assertNotEqual(self.app("room_user", post(messageId="../outside"), check=False).returncode, 0)
+        root = self.root / "room/attachments"
+        root.mkdir(exist_ok=True)
+        seed = post()
+        (root/seed["messageId"]).symlink_to(self.home)
+        self.assertNotEqual(self.app("room_user", seed, check=False).returncode, 0)
+        messages = [post(attachments=[file,file]) for _ in range(2)]
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda msg:self.app("room_user",msg), messages))
+        self.app("room_user", messages[0])
+        self.assertNotEqual(self.app("room_user", dict(messages[0],text="changed"),check=False).returncode,0)
+        rows = self.app("room_view", {"roomId":rid,"task":"T-1"})["thread"]
+        paths = [path for row in rows for path in row.get("attachments", [])]
+        self.assertEqual(len(set(paths)),4)
+        self.assertEqual(len(paths),4)
+        wake = self.wake(self.lead)["packet"]
+        for path in paths:
+            p = Path(path)
+            self.assertEqual(p.parent.parent,root)
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode),0o600)
+            self.assertEqual(p.read_bytes(),b"abc")
+            self.assertIn(path,wake)
+            self.assertTrue(self.app("room_view", {"roomId":rid,"task":"T-1","artifact":path})["registered"])
+        self.assertIn(paths[0], json.dumps(self.ok(self.lead,"task","show","T-1"),ensure_ascii=False))
+        bad=Path(paths[0])
+        for kind in ("link","fifo"):
+            bad.unlink(missing_ok=True)
+            if kind=="link": bad.symlink_to(Path(paths[1]))
+            else: os.mkfifo(bad)
+            self.assertNotEqual(self.app("room_view", {"roomId":rid,"task":"T-1","artifact":str(bad)},check=False).returncode,0)
+        for kind in ("note","task"):
+            response = self.app("room_user",post(kind=kind,to=self.dev,title="File task"))
+            row = response["room"]["activity"][-1]
+            path = row["attachments"][0]
+            self.assertTrue(self.app("room_view", {"roomId":rid,"task":row.get("task"),"artifact":path})["registered"])
+            if kind=="task": self.assertIn(path,self.wake(self.dev)["packet"])
+            else: self.assertIn(path,response["room"]["notes"][-1]["attachments"])
+
+        self.app("room_state", {"state": "closed", "roomId": rid})
+        self.open()
+        archived = self.app("room_view", {"roomId":rid,"task":row["task"]})["thread"][0]["attachments"][0]
+        self.assertNotEqual(archived, path)
+        self.assertEqual(Path(archived).read_bytes(), b"abc")
+        self.assertTrue(self.app("room_view", {"roomId":rid,"task":row["task"],"artifact":archived})["registered"])
+
     def room(self):
         return self.app("read", {})["room"]
 

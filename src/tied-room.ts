@@ -17,7 +17,7 @@ export type RoomCard = {
   /** Text was shortened to fit a large room's summary; the full card comes from room_view. */
   short?: boolean;
 };
-export type RoomActivity = { t: number; by: string; kind: string; text: string; task?: string; ask?: string; to?: string; member?: string };
+export type RoomActivity = { attachments?: string[]; t: number; by: string; kind: string; text: string; task?: string; ask?: string; to?: string; member?: string };
 export type RoomMember = { queued: number; waking: boolean; staged: boolean; awaiting: boolean; flag: "stalled" | "uncertain" | "filled" | "attached" | "quota" | "readonly" | "busy" | null; task: string | null; lastWakeAt: number | null };
 export type RoomNeed = { kind: "stalled" | "uncertain" | "member"; member: string } | { kind: "budget" } | { kind: "quiet"; at: number };
 export type RoomBudget = { wakes: number | null; hours: number | null; warn: number; quotaFloor: number };
@@ -30,7 +30,7 @@ export type RoomSummary = {
   version: 1; id: string; state: "open" | "paused" | "closed"; goal: string; deliverables: RoomDelivery[]; charter: string[]; budget: RoomBudget;
   lead: string | null; pingPong: number; template: string | null; pauseReason: string | null; openedAt: number; closedAt: number | null;
   usage: { wakes: number; openSeconds: number; ratio: number }; warn: boolean; tasks: RoomTask[]; asks: RoomCard[];
-  activity: RoomActivity[]; notes: { t: number; by: string; text: string; artifact: string | null }[];
+  activity: RoomActivity[]; notes: { attachments?: string[]; t: number; by: string; text: string; artifact: string | null }[];
   members: Record<string, RoomMember>; pairs: { key: string; count: number; paused: boolean; ask: string | null }[];
   watchdog: { status?: string; at?: number; actions?: { task?: string; verdict: string; comment?: string }[]; error?: string }; needs: RoomNeed[];
   /** Pending cards held back to keep the summary small; they appear as earlier ones are settled. */

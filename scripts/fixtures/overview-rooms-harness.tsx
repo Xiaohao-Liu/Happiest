@@ -3,6 +3,8 @@
 // ?offline=R takes machine R offline after a good read at 09:00; ?nocoord drops the coordinator; ?coordrun has a
 // coordinator member mid-turn; ?phone narrows it.
 // ?records adds two read-only records of meetings held with the old invitation flow.
+// ?seed=main is T-12's scene: three groups stacked in one Main column, a bridge from the collapsed middle group to the
+// Writer of the open group below it, and a second space; ?org starts in the org chart.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { RoomsView, useRoomsState } from "../../src/overview-rooms";
@@ -19,6 +21,7 @@ const machines: Record<string, { id: string; name: string }> = { M: { id: "local
 const offline = new Set(query.get("offline")?.split(",") ?? []);
 const spaces = query.get("seed") === "50"
   ? Array.from({ length: 5 }, (_, i) => ({ id: "s" + i, name: ["论文", "实验", "评审", "数据", "运维"][i] }))
+  : query.get("seed") === "main" ? [{ id: "main", name: "Main" }, { id: "paper", name: "Paper" }, { id: "lab", name: "Lab" }]
   : [{ id: "mgmt", name: "管理" }, { id: "paper", name: "论文" }, { id: "lab", name: "实验" }];
 const sessions: ReturnType<OverviewSource["sessions"]> = [];
 const ties: OverviewSource["ties"] = [];
@@ -64,6 +67,21 @@ if (query.get("seed") === "50") {
       room: { id: "room-" + id, state: "open", goal: "第 " + (i + 1) + " 组本周目标", lead: 0, done: i % 4, total: 4, asks: i === 0 || i === 49 ? 1 : 0,
         blocked: i === 24 ? "等待数据" : undefined, next: "交付物 " + (i + 1) } });
   }
+} else if (query.get("seed") === "main") {
+  const room = (id: string, goal: string, done: number, total: number, asks = 0): RoomSeed => ({ id: id + "c0de-0000-4000-8000-000000000001", state: "open", goal, lead: 0, done, total, asks });
+  group("rp", { tags: ["residual_prediction"], name: "residual_prediction", space: "main", machine: "R", liaison: 0, targets: ["mc"],
+    roles: [["Ideation", "claude"], ["Experiment", "claude"], ["Writer", "antigravity", "running"], ["Audit", "codex"]], routes: [[0, 1], [0, 2], [0, 3]],
+    room: room("a1a1", "residual prediction", 4, 7, 1) });
+  group("mc", { tags: ["model_collapse"], name: "model_collapse", space: "main", machine: "R", liaison: 0, targets: ["mcl"],
+    roles: [["Experiment", "claude"], ["Writer", "antigravity"]], routes: [[0, 1]], room: room("b2b2", "model collapse", 3, 3) });
+  group("mcl", { tags: ["model_collapse_local"], name: "model_collapse_local", space: "main", machine: "M", liaison: 4,
+    roles: [["PNAS Benchmarker", "codex"], ["Evidence Check", "claude"], ["Logit Checking", "codex"], ["Plotter", "claude"], ["Writer", "antigravity"], ["Language Checker", "antigravity"]],
+    routes: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5]], room: room("c3c3", "model collapse local", 23, 23, 2) });
+  group("pp", { tags: ["Paper"], name: "Paper", space: "paper", machine: "M", liaison: 0, targets: ["rp"],
+    roles: [["Editor", "claude"], ["Reviewer", "codex"]], routes: [[0, 1]], room: room("d4d4", "paper", 1, 2) });
+  for (const [id, space, name] of [["pq", "paper", "Paper Figures"], ["l1", "lab", "Ablation"], ["l2", "lab", "Baselines"]])
+    group(id, { tags: [name], name, space, machine: "M", liaison: 0, roles: [["Lead", "claude"], ["Runner", "codex"], ["Checker", "claude"]],
+      routes: [[0, 1], [0, 2]], room: room("e5e5", name, 1, 3, 1) });
 } else {
   group("p", { tags: ["Profiling"], name: "Profiler", space: "mgmt", machine: "M", liaison: 0, targets: ["a", "c"],
     roles: [["Liaison-P", "claude"], ["Analyst", "codex", query.has("coordrun") ? "running" : undefined]], ...(query.has("nocoord") ? {} : { council: { scope: { mode: "groups", ids: ["a", "c"] } } }) });
@@ -90,6 +108,8 @@ const R = (prefix: string, n: number) => `${prefix}c0de-0000-4000-8000-000000000
 const calls = (window as never as { __rooms: Record<string, unknown[]> }).__rooms = { room: [], member: [], settings: [], you: [], records: [] };
 function Harness() {
   const ui = useRoomsState();
+  const [ready, setReady] = useState(false);
+  if (!ready && query.has("org")) { setReady(true); ui[1](current => ({ ...current, mode: "org" })); }
   const [scope, setScope] = useState("");
   return <div className="ov-body" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
     <div className="ov-layout" data-view="rooms"><div className="ov-feed">

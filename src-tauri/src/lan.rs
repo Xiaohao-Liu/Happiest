@@ -400,6 +400,9 @@ pub struct RoomArtifact {
 impl RoomArtifact {
     async fn verify(&self, machine: &crate::ssh::Machine) -> Result<String, SshError> {
         let path = &self.path;
+        if machine.relay().is_some() && path.contains("/attachments/") && path.contains("/happiest/tied/") {
+            return Err("Room 附件仅支持本机和 SSH 机器。".into());
+        }
         if !path.starts_with('/') || path.starts_with("//") || path.chars().any(char::is_control)
             || path.split('/').any(|part| part == "..") || path.len() > 4096
             || uuid::Uuid::parse_str(&self.room_id).is_err()

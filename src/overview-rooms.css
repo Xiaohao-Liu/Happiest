@@ -1,7 +1,8 @@
 /* Overview → Rooms: list and org chart. Static styles only; nothing here loops (see the performance budget). */
 .ov-body .ov-layout[data-view=rooms] { grid-template-columns: minmax(0, 1fr); }
 .ov-body .ov-layout[data-view=rooms] > :not(.ov-feed) { display: none; }
-.rooms { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ov-layout[data-view=rooms] > .ov-feed { padding-bottom: 12px; }
+.rooms { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .rooms[data-mode=org]:not([data-narrow]) { height: 100%; min-height: 520px; }
 .rooms :is(button, input) { font: inherit; }
 .rooms svg { flex: none; }
@@ -26,12 +27,12 @@
 .ov-body .rooms-chips button[aria-pressed=true] small { color: inherit; }
 .rooms-filters .rooms-select { width: auto; min-width: 128px; max-width: 200px; }
 
-.rooms-list { display: grid; gap: 10px; }
+.rooms-list { display: grid; gap: 8px; }
 .rooms-list h4 { display: flex; align-items: baseline; gap: 6px; margin: 14px 0 0; color: var(--muted); font-size: 12px; font-weight: 600; }
 .rooms-list h4 small { font-weight: 480; }
 .rooms-hint { margin: 4px 0; color: var(--muted); font-size: 12.5px; }
 .rooms-row, .rooms-coordinator {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 12px 14px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 10px 14px;
   border: 1px solid var(--edge); border-radius: 13px; background: var(--surface);
 }
 .rooms-row { grid-template-columns: minmax(0, 1fr) auto; }

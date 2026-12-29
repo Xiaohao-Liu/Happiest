@@ -35,7 +35,7 @@
 }
 .ov-index nav button small { margin-left: auto; }
 .ov-index nav button[aria-pressed=true] small { color: inherit; }
-.ov-index h3 { margin: 21px 10px 4px; font-size: 11px; color: var(--muted); font-weight: 550; }
+.ov-index h3 { margin: 16px 10px 4px; font-size: 11px; color: var(--muted); font-weight: 550; }
 .ov-index nav i { width: 8px; height: 8px; flex: none; margin-inline: 3.5px; border-radius: 50%; background: var(--space-swatch); }
 .ov-index nav i.ov-dot { background: var(--offline); width: 6px; height: 6px; margin-inline: 4.5px; }
 .ov-index nav i[data-running=true] { background: var(--online); }

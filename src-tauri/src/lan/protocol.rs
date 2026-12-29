@@ -26,6 +26,7 @@ use crate::SshError;
 pub const PORT: u16 = 47728;
 pub const SERVER_NAME: &str = "happiest-lan.local";
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+pub const ROOM_UPLOAD_FRAME: usize = 6 * 1024 * 1024;
 const SMALL_FRAME: usize = 384 * 1024;
 pub const LARGE_FRAME: usize = 34 * 1024 * 1024;
 const PREFIX: &str = "happiest-lan:1:";
@@ -354,7 +355,7 @@ pub async fn open(
     addresses: &[Ipv4Addr],
     port: u16,
     certificate: &str,
-    envelope: Envelope,
+    mut envelope: Envelope,
 ) -> Result<(Framed<PhoneStream, LengthDelimitedCodec>, Value), SshError> {
     let response_timeout = match &envelope.request {
         Request::MacTerminal {
@@ -408,9 +409,28 @@ pub async fn open(
         .map_err(|_| unavailable("连接 Mac 超时，请检查地址和网络。"))?
         .map_err(unavailable)?;
     let mut stream = frame(stream, false);
+    // Negotiate the bounded upload only after authentication. Older hosts reject the header.
+    let upload = match &mut envelope.request {
+        Request::TiedSettings { operation, payload, .. }
+            if operation == "room_user" && payload.get("attachments").is_some() => {
+                *operation = "room_upload".into();
+                Some(payload.take())
+            }
+        _ => None,
+    };
     send(&mut stream, &envelope)
         .await
         .map_err(|_| unavailable("无法向 Mac 发送请求。"))?;
+    if let Some(payload) = upload {
+        let ready: Reply = timeout(response_timeout, receive(&mut stream)).await
+            .map_err(|_| unavailable("等待 Mac 接收附件超时。"))?
+            .map_err(|_| unavailable("Mac 已断开。"))?;
+        if ready?["ready"] != true { return Err("请更新 Mac 后发送附件。".into()); }
+        stream.codec_mut().set_max_frame_length(ROOM_UPLOAD_FRAME);
+        timeout(response_timeout, send(&mut stream, &payload)).await
+            .map_err(|_| unavailable("发送附件超时。"))?
+            .map_err(|_| unavailable("附件未发送。"))?;
+    }
     let response: Reply = timeout(response_timeout, receive(&mut stream))
         .await
         .map_err(|_| unavailable("等待 Mac 响应超时。"))?

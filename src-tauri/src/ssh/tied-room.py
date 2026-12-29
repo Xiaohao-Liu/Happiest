@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 6
+# Happiest Tied helper version: 7
 """Tied Room: members of a Tied group work through shared tasks without per-message approval.
 
 Runs on the group's machine next to exchange.py and is called under the exchange's membership lock.
@@ -8,6 +8,8 @@ the task watchdog. Only the ideas are reused. Happiest on the Mac schedules wake
 between calls except the watchdog check that the exchange starts when the room is quiet.
 """
 import argparse
+import base64
+import shutil
 import datetime
 import difflib
 import fcntl
@@ -26,7 +28,7 @@ import unicodedata
 import uuid
 from urllib.parse import urlsplit
 
-REVISION = 6
+REVISION = 7
 SESSION = re.compile(r"(?:claude|codex|agy)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TASK_ID = re.compile(r"T-[1-9][0-9]{0,3}")
 ASK_ID = re.compile(r"A-[1-9][0-9]{0,3}")
@@ -182,6 +184,96 @@ def checked_artifact(value):
     return path
 
 
+ATTACHMENT_LIMIT = 4 * 1024 * 1024
+
+
+def attachment_post(room, payload):
+    """Called under the exchange lock. Nothing binary is stored in room/queue JSON."""
+    files = payload["attachments"]
+    mid = payload.get("messageId")
+    if not isinstance(mid, str) or str(uuid.UUID(mid)) != mid or not isinstance(files, list) or not 1 <= len(files) <= 4:
+        raise ValueError("Invalid message ID or attachment count (1–4).")
+    total, parts = 0, []
+    for index, item in enumerate(files, 1):
+        if not isinstance(item, dict) or set(item) != {"name", "data"}:
+            raise ValueError("Invalid attachment.")
+        name, data = item["name"], item["data"]
+        if (not isinstance(name, str) or not name.strip(" .") or "/" in name or "\\" in name
+                or len(name.encode()) > 240 or any(unicodedata.category(c).startswith("C") for c in name)
+                or not isinstance(data, str)
+                or len(data) > 4 * ((ATTACHMENT_LIMIT + 2) // 3)):
+            raise ValueError("Invalid attachment name or size.")
+        name = re.sub(r"[^\w. -]", "_", unicodedata.normalize("NFC", name)).strip(" .")
+        if not name or len(name.encode()) > 250:
+            raise ValueError("Invalid attachment name.")
+        content = base64.b64decode(data, validate=True)
+        total += len(content)
+        if total > ATTACHMENT_LIMIT:
+            raise ValueError("Attachments exceed 4 MiB.")
+        parts.append((f"{index}-{name}", content))
+    digest = hashlib.sha256(json.dumps({k:payload.get(k) for k in (
+        "roomId", "kind", "task", "to", "title", "parent", "accept", "text", "body", "attachments"
+    )}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    base = room.dir / "attachments"
+    base.mkdir(mode=0o700, exist_ok=True)
+    if base.is_symlink() or room.dir.is_symlink():
+        raise ValueError("Unsafe attachment directory.")
+    target = base / mid
+    if target.exists():
+        if target.is_symlink() or not target.is_dir():
+            raise ValueError("Invalid message directory.")
+        receipt = target / ".receipt"
+        if receipt.is_file() and not receipt.is_symlink() and receipt.read_text() == digest:
+            return None
+        raise ValueError("Message ID already used. Check the Room before retrying.")
+    target.mkdir(mode=0o700)
+    try:
+        for name, data in parts:
+            with os.fdopen(os.open(target / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as out:
+                out.write(data)
+    except Exception:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
+    return [str((target / name).absolute()) for name, _ in parts], target, digest
+
+
+def attachment_lines(paths):
+    if not paths:
+        return []
+    return ["附件（本组机器上的文件，无法读取时请用户通过已批准的文件中继转交）：", *paths]
+
+
+def room_rows(room, rows):
+    # The whole round moves into room-archive when the next one opens.
+    if room.dir != room.root / "room":
+        for row in rows:
+            if row.get("attachments"):
+                row["attachments"] = [str(room.dir / "attachments" / Path(p).parent.name / Path(p).name)
+                                      for p in row["attachments"]]
+    return rows
+
+
+def registered_attachment(room, path, task):
+    if not isinstance(path, str):
+        return False
+    file = Path(path)
+    base = room.dir / "attachments"
+    if not file.is_absolute() or ".." in file.parts or file.parent.parent != base or not re.fullmatch(r"[1-4]-.+", file.name):
+        return False
+    if any(p.is_symlink() for p in (room.dir, base, file.parent, file)) or not file.is_file() or file.stat().st_nlink != 1:
+        raise ValueError("Attachment is no longer a regular file.")
+    if task is not None and not room.task(task):
+        return False
+    log = room.dir / "tasks" / (task + ".thread.jsonl") if task else room.dir / "notes.jsonl"
+    with log.open(encoding="utf8") as stream:
+        for line in stream:
+            if file.parent.name in line:
+                row = room_rows(room, [json.loads(line)])[0]
+                if row.get("by") == "user" and path in row.get("attachments", []):
+                    return True
+    return False
+
+
 class Room:
     """One room per Tied group, stored in <group>/room/. Callers hold the membership lock."""
 
@@ -282,7 +374,7 @@ class Room:
         return role or (member.partition("-")[2][:8] if member else "?")
 
     # Wake queue --------------------------------------------------------------------------------------
-    def emit(self, member, kind, text, by, task=None, ask=None, wake=None):
+    def emit(self, member, kind, text, by, task=None, ask=None, wake=None, attachments=None):
         """Queue an event for a member. Self-caused and closed-room events are dropped; notes never arrive here."""
         if member not in self.members or member == by or self.state not in ("open", "paused"):
             return
@@ -290,6 +382,8 @@ class Room:
         events = queue.setdefault("events", [])
         events.append({"id": self.next_id("event"), "kind": kind, "task": task, "ask": ask, "by": by,
                        "text": compact(text, 400), "t": self.t, "wake": kind in WAKING if wake is None else wake})
+        if attachments:
+            events[-1]["attachments"] = attachments
         del events[:-MAX_QUEUE]
         self.dirty.add("queues")
 
@@ -304,7 +398,7 @@ class Room:
                    for row in read_lines(self.dir / "activity.jsonl", 400))
 
     # Tasks -------------------------------------------------------------------------------------------
-    def create_task(self, by, title, accept, assignee, parent=None, body="", blocked_by=(), gate=False):
+    def create_task(self, by, title, accept, assignee, parent=None, body="", blocked_by=(), gate=False, attachments=None):
         if len(self.tasks()) >= MAX_TASKS:
             raise RoomError("room_full", f"The room already has {MAX_TASKS} tasks.", "Finish or cancel tasks before adding more.")
         identifier = f"T-{self.next_id('task')}"
@@ -313,11 +407,12 @@ class Room:
                 "createdBy": by, "status": "todo", "blockedBy": list(blocked_by), "reviewBy": None, "checkout": None,
                 "artifacts": [], "note": "", "gate": bool(gate), "createdAt": self.t}
         self.save_task(task)
-        self.thread(identifier, by, "system", f"{self.name(by)} 创建任务，负责人 {self.name(assignee) if assignee else '未指派'}")
+        files = {"attachments": attachments} if attachments else {}
+        self.thread(identifier, by, "system", f"{self.name(by)} 创建任务，负责人 {self.name(assignee) if assignee else '未指派'}", **files)
         self.log(by, "task", f"创建 {identifier} {task['title']} → {self.name(assignee) if assignee else '未指派'}", task=identifier,
-                 **({"member": assignee} if assignee else {}))
+                 **({"member": assignee} if assignee else {}), **files)
         if assignee:
-            self.emit(assignee, "assigned", f"{self.name(by)} 指派了 {identifier}：{task['title']}", by, task=identifier)
+            self.emit(assignee, "assigned", f"{self.name(by)} 指派了 {identifier}：{task['title']}", by, task=identifier, **files)
         return task
 
     def children(self, task_id):
@@ -804,7 +899,7 @@ def describe_response(card):
 
 # Wake packets ------------------------------------------------------------------------------------------
 def describe_event(room, event):
-    return compact(event.get("text"), 300)
+    return "\n".join([compact(event.get("text"), 300)] + attachment_lines(event.get("attachments")))
 
 
 def next_step(room, member, task, kinds):
@@ -857,6 +952,8 @@ def build_packet(room, member, events, command):
     for block in body:
         candidate = "\n".join(lines + block + foot)
         if len(candidate) > PACKET_LIMIT - 40:
+            if any(e.get("attachments") for e in groups.get(block[0].split()[0], [])):
+                lines.append(f"附件过多，请运行 task show {block[0].split()[0]} 查看路径。")
             omitted += len(block)
             continue
         lines += block
@@ -1045,13 +1142,16 @@ def dispatch(room, sender, args, command):
     if not task:
         raise RoomError("invalid_task", f"Unknown task {args.task}.", "Run room to list tasks.")
     if step == "show":
-        rows = read_lines(room.dir / "tasks" / (task["id"] + ".thread.jsonl"), 40)
+        history = room_rows(room, read_lines(room.dir / "tasks" / (task["id"] + ".thread.jsonl")))
+        rows = history[-40:]
         result = {**public_task(task), "body": task.get("body", ""), "thread": rows,
                   "next": "Act on your own tasks; comment with task say."}
         lines = [task_line(room, task), f"Accept: {task.get('accept') or '-'}"] + \
                 ([task["body"]] if task.get("body") else []) + \
                 [f"{time.strftime('%m-%d %H:%M', time.localtime(row['t']))} {room.name(row.get('by'))}: {compact(row.get('text'), 300)}"
                  for row in rows]
+        result["attachments"] = [p for row in history for p in row.get("attachments", [])]
+        lines.extend(attachment_lines(result["attachments"]))
         return result, lines
     if step == "take":
         holder = (task.get("checkout") or {}).get("member")
@@ -1358,6 +1458,55 @@ def app(root, members, routes, action, payload):
     return result
 
 
+def user_post(room, payload, files):
+    kind = payload.get("kind")
+    if kind == "say":
+        task = room.task(payload.get("task"))
+        if not task:
+            raise ValueError("Unknown task.")
+        text = checked_text(payload.get("text"), 2400, "comment")
+        room.thread(task["id"], "user", "comment", text, **files)
+        room.log("user", "comment", f"{task['id']} {text}", task=task["id"], **files)
+        if task.get("assignee"):
+            room.emit(task["assignee"], "user", f"用户在 {task['id']} 留言：{text}", "user", task=task["id"], **files)
+    elif kind == "task":
+        to = payload.get("to")
+        if to not in room.members:
+            raise ValueError("Choose a member.")
+        parent = payload.get("parent") or "T-1"
+        if not room.task(parent):
+            raise ValueError("Unknown parent task.")
+        room.create_task("user", payload.get("title"), payload.get("accept", ""), to, parent=parent, body=payload.get("body", ""), **files)
+    elif kind == "note":
+        text = checked_text(payload.get("text"), 2400, "note")
+        append_line(room.dir / "notes.jsonl", {"t": room.t, "by": "user", "text": text, "artifact": None, **files})
+        room.log("user", "note", text, **files)
+    elif kind == "status":
+        task = room.task(payload.get("task"))
+        status = payload.get("status")
+        if not task or status not in ("todo", "in_progress", "done", "cancelled"):
+            raise ValueError("Invalid task status.")
+        if task["id"] == "T-1" and status == "cancelled":
+            raise ValueError("Close the room instead of cancelling its goal.")
+        room.set_status(task, status, "user", note=payload.get("note", ""), guard=False)
+        if task.get("assignee") and status in ("todo", "in_progress"):
+            room.emit(task["assignee"], "user", f"用户把 {task['id']} 设为{STATUS_ZH[status]}", "user", task=task["id"])
+    elif kind == "assign":
+        task = room.task(payload.get("task"))
+        to = payload.get("to")
+        if not task or to not in room.members or task["status"] in FINISHED:
+            raise ValueError("Invalid assignment.")
+        task["assignee"] = to
+        task["checkout"] = None
+        room.save_task(task)
+        room.thread(task["id"], "user", "system", f"用户改派给 {room.name(to)}")
+        room.log("user", "task", f"{task['id']} 改派给 {room.name(to)}", task=task["id"])
+        room.emit(to, "assigned", f"用户把 {task['id']} 指派给你：{task['title']}", "user", task=task["id"])
+    else:
+        raise ValueError("Invalid room action.")
+    return None
+
+
 def app_action(room, action, payload):
     if (action in ("room_user", "room_answer") or "roomId" in payload) and payload.get("roomId") != room.meta["id"]:
         raise ValueError("The Room has changed. Reopen its tasks.")
@@ -1414,51 +1563,23 @@ def app_action(room, action, payload):
         return None
     if action == "room_user":
         kind = payload.get("kind")
-        if kind == "say":
-            task = room.task(payload.get("task"))
-            if not task:
-                raise ValueError("Unknown task.")
-            text = checked_text(payload.get("text"), 2400, "comment")
-            room.thread(task["id"], "user", "comment", text)
-            room.log("user", "comment", f"{task['id']} {text}", task=task["id"])
-            if task.get("assignee"):
-                room.emit(task["assignee"], "user", f"用户在 {task['id']} 留言：{text}", "user", task=task["id"])
-        elif kind == "task":
-            to = payload.get("to")
-            if to not in room.members:
-                raise ValueError("Choose a member.")
-            parent = payload.get("parent") or "T-1"
-            if not room.task(parent):
-                raise ValueError("Unknown parent task.")
-            room.create_task("user", payload.get("title"), payload.get("accept", ""), to, parent=parent, body=payload.get("body", ""))
-        elif kind == "note":
-            text = checked_text(payload.get("text"), 2400, "note")
-            append_line(room.dir / "notes.jsonl", {"t": room.t, "by": "user", "text": text, "artifact": None})
-            room.log("user", "note", text)
-        elif kind == "status":
-            task = room.task(payload.get("task"))
-            status = payload.get("status")
-            if not task or status not in ("todo", "in_progress", "done", "cancelled"):
-                raise ValueError("Invalid task status.")
-            if task["id"] == "T-1" and status == "cancelled":
-                raise ValueError("Close the room instead of cancelling its goal.")
-            room.set_status(task, status, "user", note=payload.get("note", ""), guard=False)
-            if task.get("assignee") and status in ("todo", "in_progress"):
-                room.emit(task["assignee"], "user", f"用户把 {task['id']} 设为{STATUS_ZH[status]}", "user", task=task["id"])
-        elif kind == "assign":
-            task = room.task(payload.get("task"))
-            to = payload.get("to")
-            if not task or to not in room.members or task["status"] in FINISHED:
-                raise ValueError("Invalid assignment.")
-            task["assignee"] = to
-            task["checkout"] = None
-            room.save_task(task)
-            room.thread(task["id"], "user", "system", f"用户改派给 {room.name(to)}")
-            room.log("user", "task", f"{task['id']} 改派给 {room.name(to)}", task=task["id"])
-            room.emit(to, "assigned", f"用户把 {task['id']} 指派给你：{task['title']}", "user", task=task["id"])
-        else:
-            raise ValueError("Invalid room action.")
-        return None
+        if "attachments" in payload:
+            if kind not in ("say", "task", "note"):
+                raise ValueError("Attachments require a task, comment or note.")
+            post = attachment_post(room, payload)
+            if not post:
+                return {"messageId": payload["messageId"]}
+            paths, target, digest = post
+            try:
+                user_post(room, payload, {"attachments": paths})
+            except (ValueError, RoomError):
+                shutil.rmtree(target, ignore_errors=True)
+                raise
+            room.commit()
+            with os.fdopen(os.open(target / ".receipt", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as receipt:
+                receipt.write(digest)
+            return {"messageId": payload["messageId"]}
+        return user_post(room, payload, {})
     if action == "room_answer":
         card = room.ask(payload.get("ask"))
         if not card:
@@ -1521,6 +1642,8 @@ def view(room, payload):
         raise ValueError("The Room has changed. Reopen its tasks.")
     if "artifact" in payload:
         path = payload["artifact"]
+        if registered_attachment(room, path, payload.get("task")):
+            return {"registered": True, "room": None}
         if payload.get("task") is not None:
             task = room.task(payload["task"])
             found = task and path in task["artifacts"]
@@ -1540,13 +1663,13 @@ def view(room, payload):
                                         for task in room.tasks()]}
     if payload.get("notes"):
         notes, before = note_page(room.dir / "notes.jsonl", payload.get("before"))
-        return {"room": None, "notes": notes, "before": before}
+        return {"room": None, "notes": room_rows(room, notes), "before": before}
     if payload.get("task"):
         task = room.task(payload["task"])
         if not task:
             raise ValueError("Unknown task.")
         thread = read_lines(room.dir / "tasks" / (task["id"] + ".thread.jsonl"), 201)
-        detail = {"task": {**public_task(task), "body": task.get("body", "")}, "thread": thread, "room": None}
+        detail = {"task": {**public_task(task), "body": task.get("body", "")}, "thread": room_rows(room, thread), "room": None}
         if len(thread) > 200:
             del thread[0]
             detail["olderComments"] = True
@@ -2088,8 +2211,8 @@ def summary(root, members, routes, archived=None):
                                                   "template", "pauseReason", "openedAt", "closedAt")}
     notes = read_lines(room.dir / "notes.jsonl", 31)
     result.update(version=1, usage=usage, warn=warn, tasks=[public_task(task) for task in tasks], **task_counts(tasks),
-                  asks=pending + resolved, activity=read_lines(room.dir / "activity.jsonl", 80),
-                  notes=notes[-30:], members=people,
+                  asks=pending + resolved, activity=room_rows(room, read_lines(room.dir / "activity.jsonl", 80)),
+                  notes=room_rows(room, notes[-30:]), members=people,
                   pairs=[{"key": key, **value} for key, value in room.pairs.items() if value.get("count") or value.get("paused")],
                   watchdog={key: watchdog.get(key) for key in ("status", "at", "actions", "error")}, needs=needs)
     if not archived:

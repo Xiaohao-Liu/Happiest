@@ -425,7 +425,11 @@ export function TiedBranches({ members, folded }: { members: string[]; folded: b
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(connector);
-    rows.forEach((row) => observer.observe(row));
+    // An equal-height swap of two strips can move a branch without resizing the connector.
+    rows.forEach((row) => {
+      observer.observe(row);
+      if (row.parentElement) observer.observe(row.parentElement);
+    });
     return () => observer.disconnect();
   }, [signature, folded]);
   const centers = members.map((_, index) => positions[index] ?? (index + .5) * 100 / members.length);

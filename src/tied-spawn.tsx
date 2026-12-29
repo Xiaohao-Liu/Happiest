@@ -166,7 +166,7 @@ export function useTiedMemberRequests({ member, inbox, adopt, stage, allowed, en
       })}
       {policyErrors[group.id] && <p className="form-error" role="alert">{policyErrors[group.id]}</p>}
       <p className="settings-note">{uiText(`请求进入收件箱，批准后才开新会话。每组最多 ${spawnMemberLimit} 个成员。`,
-        `Requests wait in the inbox; a session starts only after you approve. Up to ${spawnMemberLimit} members per group.`)}</p>
+        `Approve in the inbox to start a session. Max ${spawnMemberLimit} per group.`)}</p>
     </section>;
     return { inbox: inboxSection, collaboration: policySection, count: list.length };
   }

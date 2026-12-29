@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Bell, BellOff, ChevronRight, Info, LayoutGrid, LoaderCircle, Plus, RefreshCw, Server, Terminal as TerminalIcon } from "lucide-react";
 import { MachineGroupCreator } from "./machine-group-settings";
 import { machineStateLabels } from "./machine-state";
@@ -15,6 +16,19 @@ export function MachineSettings({ topLevelMachines, nearbyCandidates, connectedI
   openFleet(): void; createGroup(machine: Profile): void; selectMachine(machine: Profile): void;
   add(): void; pair(host: string): void; inspect(machine: Profile): void; terminal(): void;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!node) return;
+    const measure = () => {
+      if (node.scrollHeight > node.clientHeight) node.tabIndex = 0;
+      else node.removeAttribute("tabindex");
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [topLevelMachines.length, nearbyCandidates.length]);
   return (
     <div className="settings-content">
     <section className="machine-settings" aria-labelledby="machines-title">
@@ -30,7 +44,7 @@ export function MachineSettings({ topLevelMachines, nearbyCandidates, connectedI
         </span>
       </div>
       {topLevelMachines.length === 0 && nearbyCandidates.length === 0 && <p className="nav-empty">{uiText("还没有添加机器", "No machines added")}</p>}
-      <div className="machine-scroll" role="region" aria-label={uiText("机器列表", "Machine list")} tabIndex={topLevelMachines.length + nearbyCandidates.length > 3 ? 0 : undefined}>
+      <div className="machine-scroll" role="region" aria-label={uiText("机器列表", "Machine list")} ref={list}>
       {topLevelMachines.map((machine) => {
         const id = endpointId(machine);
         const isConnected = id === connectedId;

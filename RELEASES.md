@@ -1,5 +1,34 @@
 # Releases
 
+## 0.4.59 — 2026-12-29
+
+- 修复总览组织图的跨组连线。同列的组沿侧边直连，不再绕到顶部折回。同一空间相邻列之间的连线改走列间空隙，多条连线错开显示。
+- [复核记录](dist-mobile/reviews/org-chart-t13/index.md) 组织图单测 12 项、Rooms 无头界面回归、规则检查、快速布局巡检 100 次和前端构建通过。Mac 临时签名、ZIP 解压副本及个人签名副本，Android ARM64 包名、原证书 v2 签名及 versionCode 4059，构建前后源码与安装包摘要均已核验。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.59/Happiest-macOS.zip`、`dist-mobile/releases/0.4.59/Happiest-Android-arm64.apk`。个人签名版位于 `~/Library/Application Support/Happiest Local Builds/0.4.59/Happiest.app`。
+
+## 0.4.58 — 2026-12-29
+
+- Room 的任务、留言和白板支持选择文件、桌面拖放和粘贴截图，每条最多 4 个、合计 4 MiB。发送失败保留草稿，重试核对消息回执。任务线程、动态和白板可看图或打开文件。
+- 附件保存在组所在机器，随轮次归档。手机经已授权的配对 Mac 传输，支持本机和 SSH 机器。唤醒包及 task show 提供附件路径。
+- [回归记录](dist-mobile/reviews/room-files-t11/index.md) 覆盖 Python 39 项、Rust 141 通过和 37 忽略、另跑隔离配对上传与回读、规则检查和前端构建。中英深浅色无头界面、长内容及 388 次布局巡检通过。未在 Android 真机或实际远程机器上验证。
+- Mac 临时签名、归档解压副本和独立个人签名副本通过校验。Android ARM64 包名、原证书 v2 签名、versionCode 4058、源码及归档摘要通过核验。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.58/Happiest-macOS.zip`、`dist-mobile/releases/0.4.58/Happiest-Android-arm64.apk`。个人签名版位于 `~/Library/Application Support/Happiest Local Builds/0.4.58/Happiest.app`。
+
+## 0.4.57 — 2026-12-29
+
+- 激活的 Tied 组仅为选中、运行中、待确认的成员显示状态简介。其余成员收成单行。主行恢复 0.4.55 的水平间距，简介跟随标题对齐。状态变化时保留可见行位置，连线随行高对齐。
+- [本地状态切换验证](dist-mobile/reviews/ui-t6/index.md) 在旧版先失败。新版双语深浅 60 次状态检查、普通手机返回、精简栏、滚动位置、工作台、11 项空闲性能、规则和前端构建通过。Rust 140 通过、37 忽略。移动端界面使用无头模拟数据。
+- Mac 临时签名、解压副本、个人签名版、Android ARM64 包名与原证书 v2 签名、versionCode 4057、源码和归档摘要通过核验。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.57/Happiest-macOS.zip`、`dist-mobile/releases/0.4.57/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.57/Happiest.app`。
+
+## 0.4.56 — 2026-12-29
+
+- 设置的机器列表、会话产出和文件列表按可用高度显示，长列表可滚到末行。收紧总览、Rooms 和 Tied 设置的留白。
+- 激活的 Tied 组按成员内容分配高度，桌面简介改为 11px 字号、17px 高，选中底色覆盖两行。HD 保留触控范围。
+- 新旧版各 384 个场景对照，更新后的巡检共 388 个场景无异常。列表、侧栏、完整工作台、Rooms、11 项空闲性能、规则和前端构建通过。Rust 140 通过、37 忽略。使用无头模拟数据。[本地验证](dist-mobile/reviews/ui-t5/index.md)
+- 已核验 Mac 临时签名、解压副本、个人签名版，Android ARM64 包名、versionCode 4056、原证书 v2 签名，以及源码和归档摘要。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.56/Happiest-macOS.zip`、`dist-mobile/releases/0.4.56/Happiest-Android-arm64.apk`。个人签名版另存于 `~/Library/Application Support/Happiest Local Builds/0.4.56/Happiest.app`。
+
 ## 0.4.55 — 2026-12-29
 
 - 撤销 Mac 原生会话列表试用，恢复网页版侧栏、会话菜单、标题栏工具和分隔条。旧版开启过试用也会自动恢复，无需手动调整。保留密度、终端配色、宽窄栏位置恢复和原有系统窗口功能。[撤销范围和验证](docs/mac-native/withdrawal-0455.md)

@@ -224,7 +224,7 @@ export function RoomPanel<S extends Session>({ group, lookup, inbox, call, curre
             </button>
             {meeting && <div style={{ "--depth": depth } as CSSProperties}><MeetingReceipt task={room.tasks.find(full => full.id === item.id) ?? item} room={room} host={g.id} groups={groups} call={call} openRoom={openRoom} /></div>}
           </Fragment>)}</div>}
-          {tab === "feed" && <Feed rows={room.activity} name={name} who={who} openTask={select} now={now} render={render} />}
+          {tab === "feed" && <Feed group={g.id} roomId={room.id} rows={room.activity} name={name} who={who} openTask={select} now={now} render={render} />}
           {tab === "notes" && <RoomNotes key={room.notesBefore} group={g.id} room={room} call={call} name={name} who={who} now={now} />}
           {tab === "settings" && <div className="room-settings">
             {!!room.deliverables.length && <RoomDeliveries group={g.id} room={room} call={call} />}

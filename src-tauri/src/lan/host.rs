@@ -836,7 +836,18 @@ async fn handle(
             protocol::send(&mut stream, &reply).await
         }
         Request::TiedSettings { group, operation, payload } => {
-            let reply = shared.tied_settings(&group, &operation, payload).await;
+            let reply = if operation == "room_upload" {
+                stream.codec_mut().set_max_frame_length(protocol::ROOM_UPLOAD_FRAME);
+                protocol::send(&mut stream, &Reply::Ok(json!({"ready": true}))).await?;
+                let post: serde_json::Value = timeout(Duration::from_secs(30), protocol::receive(&mut stream)).await??;
+                if post.get("attachments").is_none() {
+                    Err("缺少附件。".into())
+                } else {
+                    shared.tied_settings(&group, "room_user", post).await
+                }
+            } else {
+                shared.tied_settings(&group, &operation, payload).await
+            };
             stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
             protocol::send(&mut stream, &reply).await
         }
