@@ -22,6 +22,7 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
     builder.onLoad({filter:/.*/,namespace:'worker'},()=>({contents:"export default new URL('pdf.worker.min.mjs',location.href).href;"}));
   }}],
   stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+    import { ArtifactSource } from './src/room-artifacts';
     import './src/style.css';
     import './src/desktop.css';
     import './src/coordination.css';
@@ -77,7 +78,12 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
       const ref = useRef(null);
       const call = async (group, operation, payload) => {
         window.calls.push({ group, operation, payload });
-        if (operation === 'room_view' && payload.task) return { thread: [{ t: now - 900, by: ids.lead, kind: 'system', text: window.longRoomText || 'Lead 创建任务，负责人 Experiments' }, { t: now - 300, by: ids.dev, kind: 'comment', text: '小规模实验已跑通' }] };
+        if (operation === 'room_user' && payload.attachments) {
+          if (window.refuse) throw Error('offline');
+          if (payload.task) window.comment={ t:now,by:'user',kind:'comment',text:payload.text,attachments:['/room/attachments/uuid/1-Figure.png'] };
+          return { messageId:payload.messageId };
+        }
+        if (operation === 'room_view' && payload.task) return { thread: [{ t: now - 900, by: ids.lead, kind: 'system', text: window.longRoomText || 'Lead 创建任务，负责人 Experiments' }, { t: now - 300, by: ids.dev, kind: 'comment', text: '小规模实验已跑通' }, ...(window.comment?[window.comment]:[])] };
         if (operation === 'room_answer') {
           const room = structuredClone(inboxes[group].room);
           const item = room.asks.find(card => card.id === payload.ask);
@@ -90,8 +96,9 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
       };
       return <main className="app with-inspector" style={{ height: '100vh', '--layout-height': '100vh', display: 'grid', gridTemplateColumns: '0px minmax(0, 1fr) var(--inspector-width)' }}>
         <div style={{ gridArea: '1 / 2', padding: 20, color: 'var(--muted)' }} className="fake-terminal">{current}</div>
+        <ArtifactSource.Provider value={{machineId:"local", label:"Mac",anchor:ids.lead,relay:false}}>
         <RoomPanel group={group(id, id === 'g1' ? 'Paper' : 'Tooling', routes)} lookup={lookup} inbox={inboxes[id]} call={call} current={current}
-          open={key => { window.calls.push({ open: key }); setCurrent(key); }} close={() => window.calls.push({ close: true })} panelRef={ref} />
+          open={key => { window.calls.push({ open: key }); setCurrent(key); }} close={() => window.calls.push({ close: true })} panelRef={ref} /></ArtifactSource.Provider>
       </main>;
     }
     function RetentionApp() {
@@ -144,6 +151,101 @@ try {
   const clickText = (selector, text) => read(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.includes(${JSON.stringify(text)})).click()`);
   const shoot = async (name, width, height) => writeFile(join(artifacts, name + '.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } })).data, 'base64'));
   await cdp('Runtime.enable');
+  if (process.argv.includes('--attachments')) {
+    for (const language of ['zh','en']) for (const theme of ['dark','light']) {
+      for (const [layout,width,height] of [['desktop',1280,900],['phone',390,844]]) {
+        const phone = layout === 'phone';
+        await cdp('Network.setUserAgentOverride',{platform:phone?'Linux armv8l':'MacIntel',userAgent:phone?'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36'});
+        await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:phone});
+        await cdp('Page.navigate',{url:'file://'+root+'/index.html?'+new URLSearchParams({language,theme})});
+        await wait('typeof mount === "function"','file fixture');
+        await read(`(()=>{
+          const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#579'; ctx.fillRect(0,0,300,150); ctx.fillStyle = '#fff'; ctx.font='26px sans-serif'; ctx.fillText('Figure 1', 75, 80);
+          const bytes=Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), c=>c.charCodeAt(0));
+          const image = new File([bytes],'Figure.png',{type:'image/png'});
+          const file = new File(['# report'],'report.md',{type:'text/markdown'});
+          window.isTauri=!navigator.userAgent.includes('Android');
+          const handlers=[];
+          window.__TAURI_INTERNALS__.transformCallback=fn=>handlers.push(fn)-1;
+          window.__TAURI_INTERNALS__.invoke=async (op,args)=>{
+            if(op==='room_artifact_preview')return bytes.buffer;
+            if(op==='plugin:event|listen'&&args.event==='happiest-file-drag')window.nativeDrop=handlers[args.handler];
+            if(op==='room_drop_files'&&args.dropId==='fixture')return [{name:'report.md',data:btoa('# report')}];
+            return null;
+          };
+          window.attach=(mode)=>{
+            const box=document.querySelector('.room-thread, .room-composer:not([hidden])');
+            const dt=new DataTransfer();
+            dt.items.add(mode==='large'?new File([new Uint8Array(4194305)],'large'):mode==='paste'?image:file);
+            if(mode==='paste')box.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt}));
+            else if(mode==='drop' && window.isTauri){
+              const rect=box.querySelector('textarea').getBoundingClientRect();
+              window.nativeDrop({payload:{kind:'drop',id:'fixture',names:[file.name],position:{x:rect.left+8,y:rect.top+8}}});
+            }
+            else if(mode==='drop')box.querySelector('textarea').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));
+            else {const el=box.querySelector('input[type=file]');el.files=dt.files;el.dispatchEvent(new Event('change',{bubbles:true}));}
+          };
+          const original = window.seed;
+          window.seed=()=>{
+            const room=original();
+            room.notes[0].attachments=['/room/attachments/uuid/1-report.md'];
+            room.activity.at(-1).attachments=['/room/attachments/uuid/1-Figure.png'];
+            return room;
+          };
+          mount('g1');
+        })()`);
+        await wait("!!document.querySelector('.room-attach')",'file button');
+        await read("document.querySelector('.room-compose-toggle[aria-expanded=false]')?.click()");
+        await read("attach('large')");
+        await wait("document.body.textContent.includes('4 MiB')",'size limit');
+        if (!phone) await wait("typeof window.nativeDrop==='function'",'desktop drop registration');
+        await read("attach('drop')");
+        await wait("!!document.querySelector('.room-file-tray button')",'drop');
+        await click('.room-file-tray button');
+        await wait("!document.querySelector('.room-file-tray')",'removed');
+        await read("attach('picker')");
+        await wait("!!document.querySelector('.room-file-tray button')",'picker');
+        await read("attach('paste')");
+        await wait("document.querySelector('.room-file-tray img')?.naturalWidth===300",'paste');
+        await read("document.querySelector('.room-composer textarea').focus()");
+        await cdp('Input.insertText',{text:language==='zh'?'复核图表与报告':'Review the figure and report'});
+        await shoot(`files-${layout}-${language}-${theme}`,width,height);
+        await read("window.refuse=true");
+        await click('.room-composer .room-send');
+        await wait("document.querySelector('.room-composer [role=alert]')?.textContent.includes('offline')",'failure');
+        assert.ok(await read("document.querySelector('.room-composer textarea').value && document.querySelectorAll('.room-file-tray button').length===2"));
+        await read("window.refuse=false");
+        await click('.room-composer .room-send');
+        await wait("!document.querySelector('.room-file-tray')",'sent');
+        assert.ok(await read("(()=>{const [a,b]=calls.filter(c=>c.payload?.attachments); return a.payload.messageId===b.payload.messageId && b.payload.attachments[0].data===btoa('# report')})()"));
+        await clickText('.room-tabs button',language==='zh'?'动态':'Activity');
+        await wait("!!document.querySelector('.room-feed .room-thumb')",'feed attachment');
+        await read("document.querySelector('.room-feed .room-thumb').scrollIntoView({block:'center'})");
+        await wait("document.querySelector('.room-feed .room-thumb img')?.naturalWidth===300",'feed image');
+        await clickText('.room-tabs button',language==='zh'?'白板':'Whiteboard');
+        await wait("document.querySelector('.room-notes .room-artifact-open strong')?.textContent==='report.md'",'whiteboard file');
+        await read("attach('picker')");
+        await wait("!!document.querySelector('.room-file-tray button')",'note draft');
+        await clickText('.room-composer .room-seg button',language==='zh'?'白板':'Note');
+        await click('.room-composer .room-send');
+        await wait("calls.some(c=>c.payload?.kind==='note' && c.payload.attachments.length===1)",'note send');
+        await clickText('.room-tabs button',language==='zh'?'任务':'Tasks');
+        await clickText('.room-task-row','T-2');
+        await wait("!!document.querySelector('.room-thread textarea')",'reply');
+        await read("attach('paste')");
+        await wait("!!document.querySelector('.room-thread .room-file-tray img')",'thread image');
+        await click('.room-thread .room-send');
+        await wait("!!document.querySelector('.room-thumb')",'photo received');
+        await read("document.querySelector('.room-thumb').scrollIntoView({block:'center'})");
+        await wait("document.querySelector('.room-thumb img')?.naturalWidth===300",'loaded');
+        await shoot(`thread-${layout}-${language}-${theme}`,width,height);
+        await click('.room-thumb');
+        await wait("!!document.querySelector('.room-artifact-preview img')",'open image');
+        console.log('PASS attachments',layout,language,theme);
+      }
+    }
+  }
   if (process.argv.includes('--width') || process.argv.includes('--width-only')) {
     for (const [language, theme] of [['zh','dark'],['zh','light'],['en','dark'],['en','light']]) {
       for (const [layout,width,height] of [['desktop',1280,900],['hd',760,900],['phone',390,844],['short',360,480]]) {

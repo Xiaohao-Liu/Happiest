@@ -91,7 +91,7 @@ import { ExperimentBoard, ExperimentToolbar, experimentStagedMessage } from "./e
 import { type Coordination } from "./coordination";
 import { useDeliveryQueue, track, record } from "./work-log";
 import { useExperiments } from "./experiments-controller";
-import { SidebarRows } from "./sidebar-rows";
+import { SidebarRows, visibleMemberStrips } from "./sidebar-rows";
 import { useSidebarReveal } from "./sidebar-reveal";
 import { RailActivityPopover, RailHoverCard, RailSessionTile, RailStatusIcon, type RailCardData, type RailCardState, type RailStatus, type RailTiedInfo } from "./sidebar-rail";
 import { AgentLogo } from "./agent-logo";
@@ -2329,6 +2329,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const saveCouncil = (g: TiedGroup) => storeTiedSettings(g, true);
   const roomPanel = useRoomPanel(ties, tiedInboxes, roomLookup, openSidebarActivity, JSON.stringify([spaces.active, highlightedKey]));
   const currentTie = currentSession ? tiedByKey.get(sessionKey(currentSession)) : undefined;
+  const memberStrips = visibleMemberStrips(activeSessions, currentTie?.members, highlightedKey, unreachable);
   const roomTie = roomPanel.visible(onOverview ? undefined : highlightedKey, onOverview || (!overleafMode && !webPreview && !docked));
   const withRightPanel = Boolean(webPreview || docked || overleafMode || (roomTie && !mobileClient));
   const nearbyCandidates = nearby.filter((mac) => !profiles.some((machine) => machine.host === mac.host));
@@ -3508,7 +3509,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               </button>
             )}
             <div ref={sidebarScroll} className={"space-carousel sidebar-scroll" + (railMode ? " rail-scroll" : "")} aria-label={uiText("空间会话列表", "Sessions in this space")} onScroll={railMode ? () => { if (railCard && !railCard.pinned) closeRailCard(); } : undefined}>
-              <SidebarRows space={sidebarSpaceId} rail={railMode}>
+              <SidebarRows space={sidebarSpaceId} rail={railMode} strips={memberStrips}>
                     {sidebarSpaceId === archiveSpace && archives.list}
                     {temporaryShell?.space === sidebarSpaceId && (railMode ? (
                       <RailSessionTile
@@ -3946,7 +3947,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                                       muted={agentCompletions.isMuted(key)} onMute={() => agentCompletions.toggleMute(key)} onUnread={() => agentCompletions.flag(key, "manual")}
                                       onEnd={() => confirmEndSession(session)} onArchive={() => archiveSession(session)} onMove={() => startMove(session)}
                                       onEdit={() => editSession(session)} onRotate={rotateAction(session)} onRoom={tied ? () => showRoom(tied.id, false) : undefined} />
-                                    {tied && tiedSessions[index] && <TiedMemberStrip board={board} session={tiedSessions[index]} monitor={monitorEnabled}
+                                    {tied && memberStrips.has(key) && tiedSessions[index] && <TiedMemberStrip board={board} session={tiedSessions[index]} monitor={monitorEnabled}
                                       now={tiedClock} hidden={!activeTie || folded} openMember={() => openBoardMember(tied, session.id)} />}
                                   </div>
                                 );

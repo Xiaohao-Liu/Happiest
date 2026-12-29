@@ -344,6 +344,12 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
   min-height: 38px; padding: 3px 6px; gap: 0 6px; line-height: 1.25;
 }
 .app:not(.mobile-workbench) .tied-session-members .session-item > .session-row { min-height: 28px; padding: 2px 4px; }
+.app:not(.mobile-workbench) .tied-session-block[data-active-tie] .session-item > :is(.session-row, .session-more) {
+  min-height: 26px;
+}
+.mobile-workbench .tied-session-block[data-active-tie] .session-wait-glyph {
+  justify-self: end; inline-size: 10px; block-size: 10px;
+}
 .app .session-title { font-size: 13px; font-weight: 500; }
 .app [aria-current=true] .session-title { font-weight: 650; }
 .app .session-meta { line-height: 1.15; }

@@ -29,6 +29,27 @@ fn plain_text(value: &Value) -> bool {
 
 /// Shape checks before the helper validates every field itself.
 pub(crate) fn checked_payload(operation: &str, payload: Value) -> Result<Value, SshError> {
+    if operation == "room_user" && payload.get("attachments").is_some() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let files = payload["attachments"].as_array().filter(|files| (1..=4).contains(&files.len()))
+            .ok_or("每条消息可添加 1–4 个附件。")?;
+        let mut left = 4 * 1024 * 1024;
+        let mut encoded = 0;
+        for file in files {
+            let data = file["data"].as_str().ok_or("无效的附件。")?;
+            if data.len() > 4 * ((left + 2) / 3) { return Err("附件合计不能超过 4 MiB。".into()); }
+            let bytes = STANDARD.decode(data).map_err(|_| "无效的附件。")?;
+            if bytes.len() > left { return Err("附件合计不能超过 4 MiB。".into()); }
+            left -= bytes.len();
+            encoded += data.len();
+        }
+        if payload.to_string().len() > encoded + 24 * 1024 || !plain_text(&payload)
+            || ["roomId", "messageId"].iter().any(|key| payload[*key].as_str().and_then(|id| Uuid::parse_str(id).ok()).is_none())
+            || !matches!(payload["kind"].as_str(), Some("task" | "say" | "note")) {
+            return Err("无效的 Room 附件消息。".into());
+        }
+        return Ok(payload);
+    }
     // An edit carries the previous list for compare-and-set. Keep the existing
     // 24 KiB limit on the actual update, including large goals and charters.
     let limit = match operation {
@@ -153,6 +174,20 @@ pub(crate) async fn tied_room_wake(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn room_upload_limit_does_not_relax_message_limits() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut payload = json!({"roomId":Uuid::new_v4(),"messageId":Uuid::new_v4(),"kind":"say","text":"test",
+            "attachments":[{"name":"file","data":STANDARD.encode(vec![0; 4 * 1024 * 1024])}]});
+        assert!(checked_payload("room_user", payload.clone()).is_ok());
+        assert!(checked_payload("room_settings", payload.clone()).is_err());
+        payload["attachments"].as_array_mut().unwrap().push(json!({"name":"extra","data":"YQ=="}));
+        assert!(checked_payload("room_user", payload.clone()).is_err());
+        payload["attachments"][0]["data"] = json!("AQ==");
+        payload["text"] = json!("a".repeat(25_000));
+        assert!(checked_payload("room_user", payload).is_err());
+    }
 
     #[test]
     fn room_operations_reject_control_text_oversize_and_foreign_members() {

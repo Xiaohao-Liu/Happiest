@@ -59,6 +59,7 @@ export function RoomNotes({ group, room, call, name, who, now }: {
   const notes = [...room.notes].reverse().concat(extra);
   return <div className="room-notes">
     {notes.map((note, index) => <article key={index} className="room-note"><p>{note.text}</p>
+      {!!note.attachments?.length && <RoomArtifacts attached group={group} roomId={room.id} paths={note.attachments} />}
       {note.artifact && <RoomArtifacts group={group} roomId={room.id} paths={[note.artifact]} />}
       <footer>{who(note.by)}<small>{name(note.by)} · {relative(now, note.t)}</small></footer></article>)}
     {!notes.length && !before && <p className="room-calm"><StickyNote aria-hidden="true" />{t("白板还是空的。笔记不会唤醒任何人。", "The whiteboard is empty. Notes wake nobody.")}</p>}

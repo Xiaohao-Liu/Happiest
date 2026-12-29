@@ -187,6 +187,105 @@ test("a bridge between neighbouring sub-columns keeps its own lane", () => {
   assertOwnLanes(layout.edges);
 });
 
+/** Path length of an orthogonal path. */
+const pathLength = path => segments(path).reduce((sum, seg) => sum + Math.abs(seg.x2 - seg.x1) + Math.abs(seg.y2 - seg.y1), 0);
+/** Signs of the vertical runs, in order: [1, -1] climbs once then drops. */
+const climbs = path => segments(path).filter(seg => seg.x1 === seg.x2 && seg.y1 !== seg.y2).map(seg => Math.sign(seg.y2 - seg.y1));
+/** No two straight pieces of bridges (or a bridge and a coordination line) lie on one line with overlapping spans, a piece
+ * never doubles back over the previous one, and no bridge passes through a card other than its own two ends. */
+function assertClean(layout) {
+  const lines = layout.edges.filter(edge => ["bridge", "coordination"].includes(edge.kind));
+  const pieces = lines.flatMap(edge => segments(edge.path).map((seg, index) => ({ ...seg, index, edge })));
+  const span = (a, b) => [Math.min(a, b), Math.max(a, b)];
+  for (const p of pieces) for (const q of pieces) {
+    if (p === q || p.edge.kind === "coordination" && q.edge.kind === "coordination") continue;
+    if (p.edge === q.edge && Math.abs(p.index - q.index) === 1) continue;
+    const vertical = p.x1 === p.x2 && q.x1 === q.x2, horizontal = p.y1 === p.y2 && q.y1 === q.y2;
+    if (!vertical && !horizontal) continue;
+    if (vertical ? Math.abs(p.x1 - q.x1) > 0.5 : Math.abs(p.y1 - q.y1) > 0.5) continue;
+    const [a1, a2] = vertical ? span(p.y1, p.y2) : span(p.x1, p.x2), [b1, b2] = vertical ? span(q.y1, q.y2) : span(q.x1, q.x2);
+    if (a1 < b2 - 1 && b1 < a2 - 1) assert.fail(`${p.edge.id} and ${q.edge.id} share a piece at ${vertical ? "x" : "y"}=${vertical ? p.x1 : p.y1}`);
+  }
+  for (const edge of lines.filter(edge => edge.kind === "bridge")) {
+    const parts = segments(edge.path);
+    for (let i = 1; i < parts.length; i++) {
+      const [p, q] = [parts[i - 1], parts[i]];
+      assert.ok(!(p.x1 === p.x2 && q.x1 === q.x2 && Math.sign(p.y2 - p.y1) === -Math.sign(q.y2 - q.y1)) &&
+        !(p.y1 === p.y2 && q.y1 === q.y2 && Math.sign(p.x2 - p.x1) === -Math.sign(q.x2 - q.x1)), edge.id + " doubles back");
+    }
+    for (const node of layout.nodes) {
+      if (node.id === edge.from || node.id === edge.to) continue;
+      for (const seg of parts) {
+        const [x1, x2] = span(seg.x1, seg.x2), [y1, y2] = span(seg.y1, seg.y2);
+        assert.ok(!(x1 < node.x + node.width - 0.5 && x2 > node.x + 0.5 && y1 < node.y + node.height - 0.5 && y2 > node.y + 0.5),
+          `${edge.id} passes through ${node.id}`);
+      }
+    }
+  }
+}
+/** All `count` groups in space s0. A tall aspect stacks them in one sub-column; a wide one gives each its own. */
+function oneSpace(count, size, links) {
+  const s = fixture(count, size);
+  for (const session of s.sessions()) session.space = "s0";
+  for (const [from, to] of links) s.ties[from].external.targets.push(s.ties[to].id);
+  return roomsData(s, 1001);
+}
+
+test("groups in one sub-column are joined beside it, without climbing to the rail", () => {
+  for (const [from, to] of [[0, 2], [2, 0]]) {
+    const layout = orgLayout(oneSpace(3, 2, [[from, to]]), () => false, 0.01);
+    assert.equal(new Set(layout.nodes.filter(node => node.kind === "group").map(node => node.x)).size, 1, "one sub-column");
+    const edge = layout.edges.find(item => item.kind === "bridge"), box = id => layout.nodes.find(node => node.id === id);
+    const { start, end } = ends(edge.path);
+    assert.ok(touches(start, box(edge.from)) && touches(end, box(edge.to)));
+    assert.deepEqual(climbs(edge.path), [Math.sign(end[1] - start[1])], `g${from}→g${to} runs straight ${from < to ? "down" : "up"}: ${edge.path}`);
+    // Out to a lane beside the column (at most 4 lanes away) and back in: no detour over the top of the chart.
+    assert.ok(pathLength(edge.path) <= Math.abs(end[1] - start[1]) + 2 * 4 * 7 + 1, `g${from}→g${to} is ${pathLength(edge.path)} long`);
+    assertClean(layout);
+  }
+});
+
+test("neighbouring sub-columns of one space are joined through the gap between them", () => {
+  for (const [from, to] of [[0, 1], [1, 0]]) {
+    const layout = orgLayout(oneSpace(2, 3, [[from, to]]), () => true, 100);
+    assert.equal(layout.columns.length, 1);
+    const edge = layout.edges.find(item => item.kind === "bridge"), box = id => layout.nodes.find(node => node.id === id);
+    const { start, end } = ends(edge.path);
+    assert.equal(box(edge.to).kind, "member", "the line reaches the liaison");
+    assert.ok(climbs(edge.path).length <= 1, `one vertical run: ${edge.path}`);
+    assert.ok(pathLength(edge.path) <= Math.abs(end[0] - start[0]) + Math.abs(end[1] - start[1]) + 1, `the shortest staircase: ${edge.path}`);
+    assert.ok(Math.min(...segments(edge.path).map(seg => Math.min(seg.y1, seg.y2))) >= layout.columns[0].y, "stays inside the space");
+    assertClean(layout);
+  }
+});
+
+test("groups in different spaces meet over a rail: one climb, one drop, no doubled line", () => {
+  const s = fixture(3, 2), [a, , c] = s.ties;
+  a.external.targets = [c.id];
+  const layout = orgLayout(roomsData(s, 1001), () => false);
+  const edge = layout.edges.find(item => item.kind === "bridge");
+  assert.deepEqual(climbs(edge.path), [-1, 1], edge.path);
+  const { start, end } = ends(edge.path), top = Math.min(...segments(edge.path).map(seg => seg.y1));
+  assert.ok(top < layout.columns[0].y, "the rail runs above the space frames");
+  assert.ok(pathLength(edge.path) <= (start[1] - top) + (end[1] - top) + Math.abs(end[0] - start[0]) + 2 * 4 * 7 + 1, edge.path);
+  // The climb and the drop are not two lines side by side, which is what an up-and-back detour looks like.
+  const runs = segments(edge.path).filter(seg => seg.x1 === seg.x2);
+  assert.ok(Math.abs(runs[0].x1 - runs[1].x1) > 30, "climb and drop sit apart");
+  assertClean(layout);
+});
+
+test("parallel bridges in one sub-column take their own lanes and ports", () => {
+  const layout = orgLayout(oneSpace(4, 2, [[0, 3], [1, 3], [0, 2], [3, 1], [2, 0]]), () => false, 0.01);
+  const bridges = layout.edges.filter(edge => edge.kind === "bridge");
+  assert.equal(bridges.length, 5);
+  for (const edge of bridges) assert.equal(climbs(edge.path).length, 1, `${edge.id} is one straight run: ${edge.path}`);
+  assertClean(layout);
+  // The busy 50-group chart, with bridges inside and across spaces.
+  const model = roomsData(fixture(50, 6), 1001);
+  for (const i of [0, 5, 10, 20, 30]) model.links.push({ kind: "bridge", from: "g" + i, to: "g" + (i + 5) }, { kind: "bridge", from: "g" + (i + 1), to: "g" + i });
+  assertClean(orgLayout(model, group => group.expanded));
+});
+
 test("lead meetings are the coordinator's own room: the chart has no meeting nodes or lines", () => {
   const s = fixture(3, 2);
   s.ties[0].council = { scope: { mode: "groups", ids: ["g1", "g2"] } };

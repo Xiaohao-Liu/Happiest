@@ -1,6 +1,25 @@
 import { Component, createRef, type ReactNode } from "react";
+import { sessionKey, type Session } from "./machines";
 
-type Props = { space: string; rail: boolean; children: ReactNode };
+export function visibleMemberStrips(
+  sessions: (Session & { machineId: string; needsConnection?: boolean })[],
+  members: readonly { key: string }[] | undefined,
+  selected: string | undefined,
+  unreachable: ReadonlySet<string>,
+) {
+  const visible = new Set<string>();
+  if (!members || !selected) return visible;
+  visible.add(selected);
+  for (const session of sessions) {
+    if (session.activitySource !== "cli" || (session.activity !== "running" && session.activity !== "waiting")) continue;
+    if (session.exited || session.needsConnection || unreachable.has(session.machineId)) continue;
+    const id = sessionKey(session);
+    if (members.some(member => member.key === id)) visible.add(id);
+  }
+  return visible;
+}
+
+type Props = { space: string; rail: boolean; strips: ReadonlySet<string>; children: ReactNode };
 type Anchor = { key: string; offset: number };
 const rows = "button[data-session-key],button[data-sidebar-anchor]";
 
@@ -9,13 +28,15 @@ function key(row: HTMLElement) {
   return JSON.stringify([group, row.dataset.sessionKey, row.dataset.sidebarAnchor]);
 }
 
-// Read before React replaces the wide rows with tiles (or vice versa).
+// Snapshot visible rows before changes in layout or member activity move them.
 // Neither a post-commit effect nor a scroll listener can recover a clamped offset.
 export class SidebarRows extends Component<Props, {}, Anchor[] | null> {
   private content = createRef<HTMLDivElement>();
 
   getSnapshotBeforeUpdate(prev: Props) {
-    if (prev.rail === this.props.rail || prev.space !== this.props.space) return null;
+    if (prev.space !== this.props.space) return null;
+    if (prev.rail === this.props.rail && (prev.rail || (prev.strips.size === this.props.strips.size &&
+      [...prev.strips].every(id => this.props.strips.has(id))))) return null;
     const list = this.content.current?.parentElement;
     if (!list || list.scrollTop <= 0) return null;
     const bounds = list.getBoundingClientRect();

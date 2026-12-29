@@ -10,6 +10,7 @@ const root = await mkdtemp(join(tmpdir(), 'happiest-space-workspaces-'));
 const artifacts = resolve(process.env.HAPPIEST_TEST_ARTIFACTS || root);
 await mkdir(artifacts, {recursive: true});
 await cp('scripts/fixtures/space-workspaces.js', root+'/fixture.js');
+if(process.argv.includes('--list-fit'))await writeFile(root+'/fixture.js','\n'+await readFile('scripts/fixtures/ui-overflow-overlay.js','utf8'),{flag:'a'});
 await cp('public/happiest.svg', root+'/happiest.svg');
 await cp('public/agents', root+'/agents', {recursive:true});
 await cp('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', root+'/pdf.worker.min.mjs');
@@ -95,7 +96,19 @@ try {
     spaceFixture.emit('trackpad-space-scroll', {stage, dx, dy, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
   };`);
   const warmUrl = 'http://127.0.0.1:'+server.address().port+'/index.html?warm';
-  if (process.argv.includes('--divider-probe')) {
+  if (process.argv.includes('--adaptive-strips')) {
+    const {adaptiveStrips}=await import('./test-adaptive-strips.mjs');
+    await adaptiveStrips({cdp,read,wait,click,warmUrl,screenshot,artifacts});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--list-fit')) {
+    const {listFit}=await import('./test-list-fit.mjs');
+    await listFit({cdp,read,wait,click,open,warmUrl,screenshot,artifacts,settings});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--tied-density')) {
+    const {tiedDensity}=await import('./test-tied-density.mjs');
+    await tiedDensity({cdp,read,wait,click,warmUrl,screenshot,artifacts});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--divider-probe')) {
     const {testDivider}=await import('./test-divider.mjs');
     await testDivider({cdp,read,wait,click,open,warmUrl,screenshot,artifacts});
     if(errors.length)throw Error(errors.join());

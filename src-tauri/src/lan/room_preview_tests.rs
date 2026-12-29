@@ -147,6 +147,17 @@ async fn paired_room_preview_checks_registration_and_origin() {
                 .await.map(|(_, reply)| reply)
         }
     };
+    let post = json!({"roomId":round["room"]["id"], "kind":"say", "task":"T-1", "text":"upload",
+        "messageId":uuid::Uuid::new_v4().to_string(),"attachments":[{"name":"large.txt","data":"YWJj".repeat(120000)}]});
+    assert!(operation(legacy,"room_user",post.clone(),false).await.is_err());
+    let sent = operation(phone,"room_user",post.clone(),false).await.unwrap();
+    assert_eq!(sent["messageId"], post["messageId"]);
+    let path = sent["room"]["activity"].as_array().unwrap().last().unwrap()["attachments"][0].as_str().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"abc".repeat(120000));
+    let patch = json!({"path":path, "roomId":round["room"]["id"], "task":"T-1"});
+    let (_, length) = open(phone, patch.clone()).await.unwrap();
+    assert_eq!(length, 360000);
+    assert!(open(legacy, patch).await.is_err());
     let view = json!({"roomId":round["room"]["id"],"ask":id});
     let answer = json!({"roomId":round["room"]["id"],"ask":id,"action":"answer","choice":0,"text":"","note":"采用甲"});
     assert!(operation(legacy,"room_answer",answer.clone(),false).await.is_err());

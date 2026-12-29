@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "./dialog";
 import { FilePreviewPanel } from "./file-preview-panel";
-import { invoke } from "./native";
+import { androidClient, invoke } from "./native";
 import { loopbackLink } from "./port-links";
 import { fileFormat, PreviewContent } from "./preview-content";
 import { useSpaceVisibility } from "./retained-space";
@@ -44,21 +44,53 @@ function CopyAddress({ path }: { path: string }) {
   }}>{status === "copied" ? <Check /> : status === "failed" ? "!" : <Copy />}</button>;
 }
 
-export function RoomArtifacts({ paths, ...registration }: Registration & { paths: string[] }) {
+function useArtifactSource(attached: boolean) {
   const source = useContext(ArtifactSource);
+  return attached && androidClient && source ? { ...source, relay: true } : source;
+}
+
+function Thumbnail({ path, group, roomId, task }: Registration & { path: string }) {
+  const { machineId, relay, anchor } = useArtifactSource(true) ?? {};
+  const ref = useRef<HTMLSpanElement>(null);
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!machineId || !anchor || !ref.current) return;
+    let live = true;
+    let src = "";
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(item => item.isIntersecting)) return;
+      observer.disconnect();
+      invoke<ArrayBuffer | number[]>("room_artifact_preview", {
+        request: { group, roomId, task: task ?? null, path, anchor, machineId }, relay,
+      }).then(bytes => {
+        if (!live) return;
+        src = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+        setUrl(src);
+      }).catch(() => {}); // The full preview exposes the error and retry action.
+    });
+    observer.observe(ref.current);
+    return () => { live = false; observer.disconnect(); if (src) URL.revokeObjectURL(src); };
+  }, [group, roomId, task, path, machineId, anchor, relay]);
+  return <span ref={ref} className="room-thumb">{url ? <img alt="" src={url} onError={() => setUrl("")} /> : <FileImage />}</span>;
+}
+
+export function RoomArtifacts({ paths, attached, ...registration }: Registration & { paths: string[]; attached?: boolean }) {
+  const source = useArtifactSource(!!attached);
   const visible = useSpaceVisibility();
   const [selected, select] = useState<{ entry: Entry; scope: string }>();
   const scope = JSON.stringify([registration.group, registration.roomId, registration.task, source?.machineId, source?.anchor]);
   const current = selected && selected.scope === scope && visible && paths.includes(selected.entry.path) ? selected.entry : undefined;
   useEffect(() => { if (selected && !current) select(undefined); }, [selected, current]);
   return <div className="room-files room-artifacts">
-    <small>{t("交付物", "Deliverables")} · {paths.length}</small>
+    <small>{attached ? t("附件", "Attachments") : t("交付物", "Deliverables")} · {paths.length}</small>
     {paths.map(path => {
       const entry = roomLocation(path);
       const Icon = entry.kind === "link" ? Globe : fileFormat(entry.name).kind === "image" ? FileImage : FileText;
       return <div key={path} className="room-artifact-row">
         <button type="button" className="room-artifact-open" title={path} aria-haspopup="dialog" onClick={() => select({ entry, scope })}>
-          <Icon aria-hidden="true" /><span><strong>{entry.name}</strong><code>{path}</code></span>
+          {attached && visible && entry.kind === "file" && /\.(png|jpe?g|gif|webp)$/i.test(entry.name)
+            ? <Thumbnail {...registration} path={path} /> : <Icon aria-hidden="true" />}
+          <span><strong>{attached ? entry.name.replace(/^[1-4]-/, "") : entry.name}</strong>{!attached && <code>{path}</code>}</span>
         </button>
         <CopyAddress path={path} />
       </div>;

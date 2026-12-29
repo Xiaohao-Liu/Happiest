@@ -751,6 +751,36 @@ async fn upload_session_file(
 }
 
 #[tauri::command]
+async fn room_drop_files(
+    webview: tauri::Webview,
+    state: State<'_, AppState>,
+    drop_id: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    if !windows::is_workbench_window(webview.label()) { return Err("Invalid window".into()); }
+    let paths = state.file_drop.lock().unwrap().take(&drop_id, Instant::now()).ok_or("Invalid drop")?;
+    if paths.len() > 4 { return Err("最多添加 4 个附件。".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use std::io::Read;
+        let mut left = 4 * 1024 * 1024;
+        paths.into_iter().map(|path| -> Result<_, String> {
+            if !path.symlink_metadata().is_ok_and(|m| m.is_file()) { return Err("只支持普通文件。".into()); }
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            let file = options.open(&path).map_err(|e| e.to_string())?;
+            if !file.metadata().is_ok_and(|m| m.is_file()) { return Err("只支持普通文件。".into()); }
+            let mut bytes = Vec::new();
+            file.take(left + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            if bytes.len() as u64 > left { return Err("附件合计不能超过 4 MiB。".into()); }
+            left -= bytes.len() as u64;
+            Ok(serde_json::json!({"name":path.file_name().unwrap().to_string_lossy(), "data":STANDARD.encode(bytes)}))
+        }).collect()
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn design_references(
     webview: tauri::Webview,
     state: State<'_, AppState>,
@@ -1554,6 +1584,7 @@ pub fn run() {
             remote_file_change,
             add_session_file,
             upload_session_file,
+            room_drop_files,
             design_references,
             drop_session_files,
             codex_session_models,
