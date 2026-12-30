@@ -1,6 +1,6 @@
 import type { TiedGroup } from "./tied-sessions";
 import type { TiedMessage } from "./tied-exchange";
-import type { OverviewMember, OverviewGroup } from "./overview-data";
+import type { OverviewMember } from "./overview-data";
 
 export type Step = { member: string; text: string; gate: boolean };
 export type Flow = { mode: "free" | "lead" | "sequence"; steps: Step[]; index: number };
@@ -29,14 +29,6 @@ export function fingerprint(value: string) {
 export function decisionKey(member: OverviewMember) {
   const s = member.session;
   return fingerprint(JSON.stringify([member.group ? s.id : s.key, s.completionToken, member.state, member.detail, s.waitingReason]));
-}
-export function column(g: OverviewGroup, flow: Flow) {
-  if (g.issues.some(m => m.state === "blocked" || g.board?.alerts.some(a => a.member === m.session.id && a.kind === "blocker" && a.confirmed))) return 2;
-  if (g.pending || g.issues.length) return 0;
-  if (g.running.length) return 1;
-  if (flow.steps[flow.index]?.gate) return 3;
-  if (flow.steps.length ? flow.index === flow.steps.length : g.done.length && !g.todo.length) return 4;
-  return 0;
 }
 export function snooze(time: string, now: number) {
   const date = new Date(now * 1000);

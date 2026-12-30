@@ -86,7 +86,7 @@ function requestUsage(machineId: string, pairedMac: boolean, agents: QuotaAgent[
     }).catch((error) => {
       for (const agent of agents) (entry.failed ??= new Set()).add(agent);
       throw error;
-    }).finally(() => pending.delete(key));
+    }).finally(() => { pending.delete(key); if (!androidClient) window.dispatchEvent(new Event("menu-usage")); });
   pending.set(key, request);
   return request;
 }

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { Archive, DoorOpen, Layers, Network, Rows3, Search, Settings2, UserRound, UsersRound, X } from "lucide-react";
+import { ChevronRight, Archive, DoorOpen, Layers, Network, Rows3, Search, Settings2, UserRound, UsersRound, X } from "lucide-react";
 import { useCoordinatorHost } from "./council-setup";
 import { HostState, Items, OrgChart, OrgOutline, type OrgActions } from "./overview-org";
 import { decisionTally } from "./room-decisions";
@@ -9,9 +9,11 @@ import { roomsData, type OrgModel, type RoomRow, type RoomsFilter } from "./room
 import { SelectField } from "./select-field";
 import { uiText as t } from "./ui-language";
 import "./overview-rooms.css";
+import { projectOrg } from "./overview-org-idle";
 
 /** Kept by the overview while it is hidden, so the mode, filters and expanded groups survive. */
 export type RoomsState = {
+  idleSpaces?: string[]; idleList?: boolean;
   mode: "list" | "org"; state?: RoomsFilter["state"]; group: string; lead: string; search: string; open: Record<string, boolean>;
 };
 export const useRoomsState = () => useState<RoomsState>({ mode: "list", group: "", lead: "", search: "", open: {} });
@@ -110,8 +112,9 @@ export function RoomsView({ source, now, scope, setScope, query, ui: [ui, setUi]
     member: (_row, member) => act.open(member.key),
   };
   const leads = [...new Set(every.rows.map(row => row.leadRole).filter(Boolean))].sort();
-  const list = model.rows.filter(row => row !== model.coordinator);
-  const unopened = ui.state ? [] : groupsOf(model).filter(row => row !== model.coordinator && (row.state === "none" || row.state === "unknown"));
+  const extra = ui.state ? [] : groupsOf(model).filter(row => row !== model.coordinator && (row.state === "none" || row.state === "unknown"));
+  const list = [...model.rows.filter(row => row !== model.coordinator), ...extra.filter(row => row.activity === "running")];
+  const unopened = extra.filter(row => row.activity !== "running");
   const filtered = !!(filter.search || scope || ui.group || ui.lead || ui.state);
   const clear = () => { set({ search: "", group: "", lead: "", state: undefined }); setScope(""); };
   const empty = (ui.mode === "list" ? !list.length && !unopened.length && !model.coordinator : !groupsOf(model).length);
@@ -122,7 +125,18 @@ export function RoomsView({ source, now, scope, setScope, query, ui: [ui, setUi]
   const meetingOpen = every.coordinator?.state === "open" || every.coordinator?.state === "paused";
   const launch = () => every.coordinator ? act.openRoom?.(every.coordinator.id, every.coordinator.roomId, true) : setup.chooseHost();
   const launcher = meetingOpen ? t("进入负责人会议", "Go to lead meeting") : t("开启负责人会议", "Start lead meeting");
-  const shared = { model, now, where, expanded, toggle, act: actions, need };
+  const [allIdle, setAllIdle] = useState(() => localStorage.getItem("happiest.rooms.allIdle") === "1");
+  const forced = !!(ui.state || filter.search?.trim() || ui.group || ui.lead);
+  const chart = ui.mode === "org" ? projectOrg(model, forced || allIdle, ui.idleSpaces ?? []) : {model,idle:[]};
+  const idleCount = chart.idle.reduce((sum, space) => sum + space.count, 0);
+  const listOpen = forced || !!ui.idleList;
+  const toggleIdle = (id:string) => setUi(current => {
+    const ids = current.idleSpaces ?? [];
+    return { ...current, idleSpaces: ids.includes(id) ? ids.filter(key => key !== id) : [...ids,id] };
+  });
+  const fitKey = JSON.stringify([filter,allIdle,ui.idleSpaces]);
+  const shared = { fitKey, model:chart.model, now, where, expanded, toggle, act: actions, need, toggleIdle,
+    reach:model.links.filter(link=>link.kind === "coordination").length, idle:forced || allIdle ? [] : chart.idle };
   return <div className="rooms" ref={root} data-mode={ui.mode} data-narrow={narrow || undefined}>
     {setup.dialog}
     <div className="rooms-bar">
@@ -130,6 +144,12 @@ export function RoomsView({ source, now, scope, setScope, query, ui: [ui, setUi]
         <button type="button" aria-pressed={ui.mode === "list"} onClick={() => set({ mode: "list" })}><Rows3 />{t("列表", "List")}</button>
         <button type="button" aria-pressed={ui.mode === "org"} onClick={() => set({ mode: "org" })}><Network />{t("组织架构", "Org chart")}</button>
       </div>
+      {ui.mode === "org" && !forced && idleCount > 0 && <div className="rooms-mode org-density" role="group" aria-label={t("空闲组织","Idle groups")}>
+        {[false,true].map(all => <button type="button" key={String(all)} aria-pressed={all === allIdle}
+          onClick={() => { setAllIdle(all); set({idleSpaces:[]}); localStorage.setItem("happiest.rooms.allIdle",all ? "1":"0"); }}>
+          {all ? t(`展开全部空闲 ${idleCount}`,`Show all idle (${idleCount})`) : t("活跃优先","Active first")}
+        </button>)}
+      </div>}
       <label className="rooms-search"><Search /><input type="search" value={ui.search} placeholder={search} aria-label={search}
         onChange={event => set({ search: event.target.value })} onKeyDown={event => { if (event.key === "Escape") set({ search: "" }); }} />
         {ui.search && <button type="button" className="icon-button" aria-label={t("清除搜索", "Clear search")} onClick={() => set({ search: "" })}><X /></button>}</label>
@@ -178,8 +198,15 @@ export function RoomsView({ source, now, scope, setScope, query, ui: [ui, setUi]
       {list.map(row => <RoomItem key={row.key} row={row} where={where.get(row.key)} now={now} act={actions} />)}
       {!list.length && !unopened.length && <p className="rooms-hint">{t("当前筛选下没有房间。", "No rooms under this filter.")}</p>}
       {unopened.length > 0 && <>
-        <h4>{t("空闲或无法读取", "Idle or unavailable")}<small>{unopened.length}</small></h4>
-        {unopened.map(row => <RoomItem key={row.key} row={row} where={where.get(row.key)} now={now} act={actions} />)}
+        <button className="rooms-idle-toggle" type="button" aria-expanded={listOpen} disabled={forced}
+          onClick={()=>set({idleList:!listOpen})}><ChevronRight />{t("空闲或无法读取","Idle or unavailable")} · {unopened.length}</button>
+        {listOpen && <div>{unopened.map(row => <article key={row.key} className="rooms-row rooms-idle-row">
+          <button type="button" className="rooms-row-title" onClick={()=>actions.room(row)} title={[row.name,where.get(row.key)?.text,syncText(row,now)].join(" · ")}>
+            <strong>{row.name}</strong><small>{where.get(row.key)?.text}</small>
+            <span>{row.offline ? t("离线","Offline") : row.failed ? t("读取失败","Read failed") : roomState(row).text}</span>
+          </button>
+          <button type="button" className="icon-button" aria-label={t("在设置中编辑","Edit in settings")} onClick={()=>actions.settings(row)}><Settings2 /></button>
+        </article>)}</div>}
       </>}
     </div>}
     {narrow && <div className="rooms-dock">

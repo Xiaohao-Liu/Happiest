@@ -126,7 +126,7 @@ try {
 
   const tabs = [['general', 'main.tsx:4242 → workbench-settings.tsx', 'General', '通用'], ['sessions', 'session-management.tsx', 'Sessions', '会话'],
     ['machines', 'main.tsx:3336 (machineManagement)', 'Machines', '机器'], ['sync', 'lan-sync.tsx', 'LAN sync', '局域网同步'],
-    ['plugins', 'plugin-settings.tsx', 'Plugins', '插件'], ['skills', 'skills-settings.tsx', 'Skills', 'Skills'],
+    ['plugins', 'plugin-settings.tsx', 'Plugins', '插件'],
     ['shortcuts', 'workbench-shortcuts.tsx', 'Shortcuts', '快捷键'], ['about', 'about-settings.tsx', 'About', '关于']];
   for (const q of ['warm', 'warm&language=zh&theme=light']) {
     const suffix = q === 'warm' ? 'en-dark' : 'zh-light';

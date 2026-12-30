@@ -572,10 +572,12 @@ button.room-pill[aria-pressed=true] { border-color: var(--selected-edge); backgr
 }
 @container (max-width: 150px) {
   .tied-group-footer button.room-pill { width: 22px; padding: 0; border-color: transparent; background: transparent; }
+  /* The count sits on the icon's corner and keeps the same 4px from the card frame. */
+  .tied-group-footer button.room-pill.tied-board-button { margin-inline-end: 4px; }
   .tied-group-footer button.room-pill::before, .tied-group-footer .room-pill-text { display: none; }
   .tied-group-footer button.room-pill > svg { display: block; width: 13px; height: 13px; }
   .tied-group-footer .room-pill .room-button-count {
-    position: absolute; top: -4px; right: -5px; display: inline-grid; place-items: center; min-width: 13px; height: 13px; padding: 0 3px;
+    position: absolute; top: 0; right: -3px; display: inline-grid; place-items: center; min-width: 13px; height: 13px; padding: 0 3px;
     border-radius: 7px; background: var(--warning); color: var(--dialog); font-size: 9px; line-height: 1;
   }
   .tied-group-footer .room-pill .room-button-count::before { content: none; }

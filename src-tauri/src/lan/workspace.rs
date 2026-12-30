@@ -448,7 +448,6 @@ pub struct Published {
     pub mac: Option<LocalMac>,
     pub session_catalog: HashMap<String, Vec<SessionRecord>>,
     pub todos: tokio::sync::watch::Sender<Option<crate::todos::SharedTodos>>,
-    pub skills: serde_json::Value,
     pub tied_bridges: serde_json::Value,
     pub tied_bridge_relay: Option<(String, std::time::Instant)>,
     /// Pending Tied Room decision cards, for phone notifications.

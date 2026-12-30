@@ -263,7 +263,7 @@ export function TiedSettings({ group, members, candidates, close, save, inbox, p
               selectFiles(current => ({ ...current, [message.id]: [] }));
               setMessageDrafts((current) => ({ ...current, [message.id]: { original: message.text, text, editing } }));
             }
-            return <article className="tied-inbox-row" key={message.id}>
+            return <article className="tied-inbox-row" tabIndex={-1} data-menu-request={message.id} key={message.id}>
               {routeLabel(message)}
               {editing
                 ? <textarea className="tied-message-draft" rows={3} autoFocus aria-label={uiText("批准前编辑任务", "Edit the task before approving")} maxLength={message.bridge ? 1200 : undefined}

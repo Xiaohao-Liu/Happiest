@@ -3,6 +3,7 @@ import { Check, CheckCheck, ChevronUp, Circle, CircleAlert, CircleStop, LoaderCi
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { isUnreadActivityNotice, type AgentNotice } from "./agent-completions";
 import { useActivity } from "./activity-state";
+import { useSidebarDrawer } from "./sidebar-drawers";
 import { uiText } from "./ui-language";
 
 type ActivitySession = {
@@ -26,7 +27,7 @@ export function SidebarActivity({ active, finished, viewedKey, busy, defaultExpa
 }) {
   const listId = useId();
   const activity = useActivity();
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [expanded, setExpanded] = useSidebarDrawer("activity", defaultExpanded);
   const [index, setIndex] = useState(0);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);

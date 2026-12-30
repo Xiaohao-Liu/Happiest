@@ -119,3 +119,82 @@
   .ov-body .ov-tabs button small { display: none; }
   .ov-body .ov-tabs button { padding-inline: 7px; }
 }
+
+/* O1 (Room T-5): small "Needs me" cards, one "Active now" grid and the idle shelf at the bottom. */
+.ov-chip {
+  display: inline-flex; flex: none; align-items: center; height: 17px; padding: 0 6px; border-radius: 5px;
+  font-size: 10px; font-weight: 650; line-height: 1; white-space: nowrap;
+  background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent);
+}
+.ov-chip[data-kind="wait"] { background: var(--warning-bg); color: var(--warning); }
+.ov-chip[data-kind="session"] { background: var(--online-bg); color: var(--online); }
+.ov-needs h3 .text-button { margin-left: auto; font-size: 12px; font-weight: 560; }
+.ov-need-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 8px; }
+.ov-need {
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; gap: 6px; min-width: 0; min-height: 106px; padding: 10px 12px;
+  border: 1px solid var(--edge); border-radius: 10px; background: var(--ov-panel);
+}
+.ov-need:has(.co button[aria-expanded="true"]), .ov-need[data-open] { grid-column: 1 / -1; }
+.ov-need-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ov-need-head small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
+.ov-body .ov-need-head .ov-plan { width: 22px; height: 22px; min-height: 22px; padding: 0; }
+.ov-body button.ov-need-title {
+  display: flex; align-items: flex-start; gap: 6px; min-height: 0; padding: 0; border: 0; background: transparent; text-align: start;
+}
+.ov-need-title strong {
+  display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  font-size: 12.5px; font-weight: 580; line-height: 1.4; overflow-wrap: anywhere;
+}
+.ov-need-title svg { flex: none; width: 13px; height: 13px; margin-top: 2px; color: var(--muted); }
+.ov-need-title:hover svg { color: var(--accent); }
+.ov-body .ov-need > .co { padding: 0; }
+.ov-body .ov-need .co-row { flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ov-body .ov-need .co .co-row select { width: auto; min-width: 0; max-width: 100%; }
+.ov-body .ov-need .co button, .ov-body .ov-need .co .co-row select { min-height: 24px; height: auto; padding: 2px 8px; font-size: 11.5px; }
+.ov-body .ov-need > .co > .co-row:first-child > button:first-child { background: var(--selected-bg); color: var(--accent); font-weight: 600; }
+.ov-body .ov-need > .co > .co-row:first-child > :not(:first-child) { background: transparent; color: var(--muted); }
+.ov-body .ov-need > .co > .co-row:first-child > :not(:first-child):hover { color: var(--fg); }
+.ov-active-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 8px; }
+.ov-active-grid .ov-project, .ov-body .ov-session-card { border-radius: 10px; }
+.ov-active-grid .ov-summary { padding: 9px 11px; gap: 5px; border-radius: 10px; }
+.ov-active-grid .ov-project[data-expanded=false] .ov-summary { min-height: 82px; }
+.ov-active-grid .ov-title strong { font-size: 13px; }
+.ov-body .ov-active-grid .ov-summary time { max-width: none; white-space: nowrap; }
+.ov-active-grid .ov-title { min-width: 0; }
+.ov-active-grid .ov-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-active-grid .ov-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.ov-active-grid .ov-project[data-expanded=true] .ov-line { white-space: normal; }
+.ov-body button.ov-session-card {
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-content: stretch; gap: 5px;
+  width: 100%; min-width: 0; min-height: 82px; padding: 9px 11px;
+  border: 1px solid var(--hairline); background: var(--ov-panel); text-align: start; font-weight: 400;
+}
+.ov-body button.ov-session-card:hover { border-color: var(--edge-strong); }
+.ov-card-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ov-card-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 620; }
+.ov-card-head time, .ov-card-meta small { flex: none; font-size: 11px; color: var(--muted); }
+.ov-card-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
+.ov-card-meta { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; }
+.ov-active-empty { margin: 0; padding: 6px 2px; font-size: 12px; color: var(--muted); }
+.ov-body button.ov-idle-toggle {
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px;
+  border: 0; border-radius: 10px; background: var(--wash); text-align: start;
+}
+.ov-idle-toggle svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.ov-idle-toggle strong { font-size: 12px; font-weight: 600; }
+.ov-idle-toggle small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
+.ov-idle-list { display: grid; margin-top: 4px; }
+.ov-body button.ov-idle-row {
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; min-height: 32px; padding: 4px 10px;
+  border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: transparent; color: var(--muted); text-align: start; font-weight: 400;
+}
+.ov-body button.ov-idle-row:hover { color: var(--fg); background: var(--wash); }
+.ov-idle-row > svg { flex: none; width: 14px; height: 14px; }
+.ov-idle-row strong { flex: 0 1 auto; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 560; }
+.ov-idle-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.ov-idle-row small, .ov-idle-row time { flex: none; font-size: 11px; }
+.ov-idle-list > .text-button { justify-self: start; margin-top: 4px; }
+.ov-idle-expanded { margin-block: 6px; }
+.mobile-workbench .ov-body :is(button.ov-idle-row, button.ov-idle-toggle) { min-height: 44px; }
+.mobile-workbench .ov-body .ov-need .co button, .mobile-workbench .ov-body .ov-need .co .co-row select { min-height: 36px; }
+.layout-phone .ov-body .ov-need .co button, .layout-phone .ov-body .ov-need .co .co-row select { min-height: 40px; }

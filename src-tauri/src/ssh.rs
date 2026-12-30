@@ -960,22 +960,6 @@ impl Machine {
         Ok(String::from_utf8_lossy(&stdout).into_owned())
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) async fn skills_helper(&self, payload: serde_json::Value) -> Result<serde_json::Value, SshError> {
-        self.require_agent_machine()?;
-        let command = format!("exec python3 -c {}", shell_quote(include_str!("ssh/skills.py")));
-        let input = serde_json::to_vec(&payload).map_err(|_| "无法准备 Skills 操作。")?;
-        let limit = Duration::from_secs(45);
-        let max_output = 34 * 1024 * 1024;
-        let output = if self.is_local() {
-            local::capture_bounded(command, limit, Some(&input), max_output).await?
-        } else {
-            let ssh = self.execution().await?;
-            Self::capture_bounded(&ssh, command, limit, Some(&input), max_output).await?
-        };
-        serde_json::from_str(&output).map_err(|_| "无法读取 Skills 响应。".into())
-    }
-
     pub async fn sessions(&self) -> Result<SessionListing, SshError> {
         if self.is_group_member() {
             self.execution().await?;

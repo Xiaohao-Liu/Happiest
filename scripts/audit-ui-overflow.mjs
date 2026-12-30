@@ -208,6 +208,14 @@ try {
       };
       // Workspace with a session open.
       await step('workspace', async () => { await go(''); await click('.session-row[data-session-key]'); await sleep(400); });
+      // The sidebar Todos drawer opened (T-6): on the phone it is a sheet over the session list.
+      await step('sidebar-todos', async () => {
+        // HD and the phone show Todos synced from a paired Mac.
+        await go('&overview' + (layoutName === 'desktop' ? '' : '&studio&pairedOverview'));
+        if (layoutName !== 'phone') { await click('.session-row[data-session-key]'); await sleep(300); }
+        await wait(() => read("!!document.querySelector('.sidebar-todos-toggle')"));
+        await click('.sidebar-todos-toggle'); await sleep(400);
+      });
       // Every Settings tab.
       await go('');
       let names = [];

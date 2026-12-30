@@ -1411,7 +1411,8 @@ button.history-more { justify-self: center; }
 }
 .panel-resize-left::after { left: 0; }
 .panel-resize-right::after { right: 0; }
-.panel-resize:is(:hover, :focus-visible, [data-dragging="true"])::after { opacity: 1; }
+.panel-resize:is(:hover, :focus-visible:not([data-pointer]), [data-dragging="true"])::after { opacity: 1; }
+.panel-resize[data-pointer]:focus-visible { outline: none; }
 .mobile-workbench .panel-resize { width: 13px; }
 .layout-phone .panel-resize { display: none; }
 @media (max-width: 720px) {
@@ -1666,6 +1667,8 @@ dialog.detail-drawer,
 .tied-session-block[data-active-tie]:not([data-folded]) {
   background-color: color-mix(in srgb, var(--sidebar), var(--accent) 14%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sidebar), var(--accent) 44%);
+  /* Highlights and the Room capsule keep 4px from the 1px frame (spec §13.5). */
+  padding: 2px 4px 4px 0;
 }
 .tied-session-members { grid-column: 2; grid-row: 3; display: grid; grid-auto-rows: auto; min-width: 0; }
 .tied-session-members[hidden] { display: none; }
@@ -1677,9 +1680,7 @@ dialog.detail-drawer,
   content: ""; grid-area: 1 / 1 / 2 / -1; align-self: stretch; margin: -1px -1px 0 0;
   border: 1px solid transparent; border-radius: var(--control-radius); pointer-events: none;
 }
-.tied-session-block[data-active-tie] .tied-session-members .session-item::before {
-  border-radius: var(--control-radius) 0 0 var(--control-radius);
-}
+.tied-session-block[data-active-tie]:not([data-folded]) .tied-session-members .session-item::before { margin-inline-end: 0; }
 .tied-session-members .session-item:has(> :is(.session-row, .session-more):is(:hover, :focus-visible))::before {
   background: var(--surface-hover);
 }

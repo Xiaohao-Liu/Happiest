@@ -6,10 +6,10 @@ import { uiText } from "./ui-language";
 import { sessionGit } from "./worktrees";
 
 type SessionRef = { key: string; title: string; machineId: string; spaceId: string; machineLabel: string };
-export type SettingsPage = "general" | "sessions" | "machines" | "sync" | "plugins" | "skills" | "shortcuts" | "about";
+export type SettingsPage = "general" | "sessions" | "machines" | "sync" | "plugins" | "shortcuts" | "about";
 
 export const settingsPages: [SettingsPage, string, string][] = [["general", "通用", "General"], ["sessions", "会话", "Sessions"], ["machines", "机器", "Machines"],
-    ["sync", "局域网同步", "LAN sync"], ["plugins", "插件", "Plugins"], ["skills", "Skills", "Skills"], ["shortcuts", "快捷键", "Shortcuts"], ["about", "关于", "About"]];
+    ["sync", "局域网同步", "LAN sync"], ["plugins", "插件", "Plugins"], ["shortcuts", "快捷键", "Shortcuts"], ["about", "关于", "About"]];
 
 /** Places other than sessions that ⌘T can jump to. Keys: space ID, Tied group ID, machine ID, session key (worktree),
  * plugin name and settings page. */

@@ -99,8 +99,6 @@ Enable and manage features in **Settings → Plugins**. Bring browsing, paper ed
 
 Plugins share a settings entry point and provide the permissions and interactions their workflow needs. To add your own workflow, use the existing implementations as references: [plugin list components](src/plugin-settings.tsx), [Dia browser](extensions/dia-browser/README.md), and [Overleaf workspace](src/overleaf-workspace.tsx).
 
-**Bring your Skills along, too.** Import Skills in **Settings → Skills**, select destination machines and agents, and inspect sync status or resolve conflicts.
-
 ## Spaces: organize work your way
 
 Give development, research, and writing their own Spaces. Customize each Space's name, color, light or dark appearance, grouping, and tag filter. Sessions, Tied groups, and web previews stay close to the work they belong to.

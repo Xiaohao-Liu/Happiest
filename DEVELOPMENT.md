@@ -41,7 +41,7 @@
 合理的滚动（例如长列表在固定区域内滚动）要显式标注，不能放宽阈值，也不能删掉页面。两种写法：
 
 - 在 `scripts/ui-overflow-allow.json` 加条目，必须写 `reason`。`pages` 是匹配页面 ID 的正则，`layouts` 限定布局，两者都可选。示例：
-  `[{"selector": ".skills-file-list", "pages": "^settings-Skills$", "layouts": ["phone"], "reason": "技能文件清单可能上百行，固定在卡片内滚动"}]`
+  `[{"selector": ".experiment-board", "pages": "^settings-Plugins$", "layouts": ["phone"], "reason": "实验卡片可能上百张，固定在面板内滚动"}]`
   从未匹配到的条目会在输出末尾提示清理。
 - 在元素或其祖先上写 `data-overflow-allowed="原因"`。原因会记入 findings.json。
 
@@ -372,6 +372,8 @@ Dia 设计模式不新增常驻服务。Happiest 在 Mac 上每 30 秒把会话�
 2026-12-13 补充 PhysicalAI PC 实测：Linux x86_64、Codex 0.177.3、tmux 3.4。目标会话全屏但 `mouse=0`、`mouse_sgr_flag=0`、`history_size=0`；0.2.102 仅覆盖鼠标捕获已开启的残留 copy-mode，未覆盖此状态。先在 PC 的独立 tmux 服务器和附着 PTY 中启动真实 Codex，无模型请求；仅设置该 session 的 `mouse on` 后，Codex 自行恢复 SGR 捕获。随后同样设置应用到用户指定的会话，观察到 SGR 从 0 变 1、原 pane PID 不变、全局 mouse 仍为 off。0.2.103 在 Codex 启动、接回和滚动时设置 session 级鼠标支持；全屏且捕获尚未恢复时不再进入空历史或注入鼠标字节。新增原生入口回归先显式设置 session mouse off，再验证接回恢复捕获且不改变全局设置；该测试在 0.2.102 上超时失败。额外测试覆盖没有开启捕获的全屏 Codex 不进入 copy-mode。 对用户指定的真实 PC 会话再以无前台窗口的只读附着 PTY 验证 SGR 向上/向下滚动：对话内容确实移动，反向滚动恢复原浏览位置，输入框保持为空；未提交模型请求。
 
 ### 用户级 Skills（2026-12-09，macOS arm64）
+
+设置里的 Skills 同步功能已于 2026-12-29 移除（Room T-3）。本节只保留各 CLI 用户级目录的实测记录；Happiest 不再读取或写入这些目录，也不删除用户已有的 Skills 和 app 数据里的 `skills-sync.json`。
 
 | CLI | 用户级目录 | 实测 |
 | --- | --- | --- |
@@ -785,3 +787,19 @@ Android ARM64 compilation validates the content-URI save and FileProvider extern
 - 仅已批准的 `propose-end` 调用 `coord_dissolve`。目标机器读取当前轮与留存历史轮，在离开机器前做脱敏。Mac 将快照原子写入 `~/.local/share/happiest/room-archives/<UUID>.json`，设为只读并同步落盘。目标机器在成员锁内再次校验成员、轮次和未脱敏记录的版本摘要才执行 disable。记录超过 24 MiB、出现链接或校验失败则保留组，不能自动退回普通解散。快照存档只包含记录，不读取或打包交付文件本身。
 - 从协调组 Room → 对应解散任务 → 查看只读归档，按轮次和页浏览。`coord_archive_view` 校验协调组、轮次、任务和动作 ID，配对手机通过 Mac 读。`cargo test --lib council_install_and_preview_in_isolated_home` 实测变更拦截、重试回执、物理删除源目录后的历史轮/线程/决策卡读取、错任务拒绝和文件只读权限。`node scripts/test-meeting-room-ui.mjs` 通过真实 Room 任务入口检查中英文、深浅主题及只读控件。
 
+
+## Mac 菜单栏与窗口生命周期 · 2026-12-29
+
+接入前核对了本机锁定版本的 tauri-runtime-wry 事件循环。TaoWindowEvent::Destroyed 移除最后一扇原生窗口后请求退出，lib.rs 的 ExitRequested 只持久化窗口，不调用 prevent_exit。windows::handle_window_destroyed 单独统计工作台，web_preview::window_destroyed 允许独立网页继续存在。因此关闭最后一扇窗口随应用退出。只剩网页窗口时需标注工作台快照可能过期。菜单栏本身不能延长应用寿命。本结论来自源码路径核对，未关闭用户窗口。
+
+0.4.61 使用 AppKit NSStatusItem 和 NSMenu，经现有 Swift 静态库接入。模板图与强调色计数分开绘制。Rust 为每个工作台注册独立 Channel，选一个发布者，关闭时交接。菜单动作投递给最近聚焦的工作台，只有独立网页时重开工作台，订阅后再投递。前端只取已有数据，不复制终端输出。无看板开始时间时，时长从发布者首次观察到该状态起算。500 ms 合并窗口，最短发送间隔 1 秒，哈希相同时仍检查序列化内容，Rust 按发布者和内容二次去重。
+
+验证入口
+- `node --test scripts/menu-bar.test.mjs`，在 src-tauri 下执行 `cargo test --lib menu_bar`。覆盖快照、路由、100 次输入、交接及旧发布者拒绝。
+- 设置 HAPPIEST_TEST_ARTIFACTS 为绝对目录并运行 `node scripts/test-space-workspaces.mjs --menu-bar`。从真实工作台的隔离数据取中英快照，通过模拟 Tauri Channel 验证定位与开关。
+- 在仓库根目录运行 `swiftc src-tauri/src/menu_bar.swift scripts/menu-bar-preview.swift -o "$HAPPIEST_TEST_ARTIFACTS/preview"`，再运行 `"$HAPPIEST_TEST_ARTIFACTS/preview" "$HAPPIEST_TEST_ARTIFACTS"`。复用真实 NSMenu 条目与模板图，离屏绘制示意图，余量使用样例。禁止激活应用，未安装真实系统状态项。实机前台焦点与系统菜单定位需在隔离桌面另验。
+- `node scripts/test-idle-performance.mjs` 逐场景统计 menu_update，静置要求零次。
+
+0.4.62 菜单栏使用 NSStatusBarButton 的普通标题以跟随系统前景色。NSMenu 中只有不可操作的信息区使用 MenuInfo 自绘，带无障碍静态文字标签。可点击行保持系统菜单项及键盘导航。预览脚本直接复用 MenuInfo.paint，覆盖紧凑、空闲、混合计数、离线及所有不可点击行。工作概览切回会话需先同步挂载侧栏，再调用 openTodos，隔离回归从概览检查实际展开的时间线。
+
+T-11 将菜单栏常显区域改成单张 16pt 高、宽度随计数变化的模板图。NSStatusBarButton 使用 imageOnly，避免不同语言占用不同宽度。scripts/menu-bar-preview.swift 以 4 运行、3 待处理为基准，校验相较 0.4.63 离屏内容宽度至少缩减 25%，同时覆盖空闲、关闭数字、单项、多项和多位数。宽度不含系统为状态项添加的外边距。

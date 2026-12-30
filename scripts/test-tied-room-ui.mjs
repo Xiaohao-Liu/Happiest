@@ -340,7 +340,7 @@ try {
     await click('.room-strip-tools button');
     await wait("document.querySelectorAll('.room-node').length === 4", 'chart expands again');
     // The recommended option is preselected; the user picks the other one and submits.
-    assert.equal(await read("document.querySelectorAll('.room-decisions > .room-card').length"), 4);
+    assert.equal(await read("document.querySelectorAll('.room-decisions > [data-menu-card] > .room-card').length"), 4);
     // Only Monitor's card offers Ignore; it explains that the task keeps going.
     assert.equal(await read("document.querySelectorAll('.room-decisions .room-dismiss').length"), 1);
     assert.ok(await read("!!document.querySelector('.room-card[data-source=monitor] .room-card-hint')"));
@@ -349,15 +349,15 @@ try {
     await read("document.querySelectorAll('.room-card')[0].querySelector('.room-primary').click()");
     await wait("calls.some(c => c.operation === 'room_answer')", 'answer sent');
     assert.deepEqual(await read("calls.find(c => c.operation === 'room_answer').payload"), { roomId: 'r1', ask: 'A-1', action: 'answer', note: '', choice: 1, text: '' });
-    await wait("document.querySelectorAll('.room-decisions > .room-card').length === 3", 'answered card leaves');
+    await wait("document.querySelectorAll('.room-decisions > [data-menu-card] > .room-card').length === 3", 'answered card leaves');
     await read("document.querySelector('.room-card[data-source=monitor]').scrollIntoView({ block: 'center' })");
     await shoot(`room-monitor-card-${language}-${theme}`, 1280, 900);
     await read("document.querySelector('.room-card[data-source=monitor] .room-dismiss').click()");
     await wait("calls.some(c => c.operation === 'room_answer' && c.payload.action === 'dismiss')", 'ignore sent');
     assert.deepEqual(await read("calls.find(c => c.operation === 'room_answer' && c.payload.action === 'dismiss').payload"), { roomId: 'r1', ask: 'A-4', action: 'dismiss' });
-    await wait("document.querySelectorAll('.room-decisions > .room-card').length === 2 && !document.querySelector('.room-decisions [data-source=monitor]')", 'ignored card leaves');
+    await wait("document.querySelectorAll('.room-decisions > [data-menu-card] > .room-card').length === 2 && !document.querySelector('.room-decisions [data-source=monitor]')", 'ignored card leaves');
     // Questions need every answer before submit.
-    const questions = "document.querySelectorAll('.room-decisions > .room-card')[0]";
+    const questions = "document.querySelectorAll('.room-decisions > [data-menu-card] > .room-card')[0]";
     assert.equal(await read(questions + ".querySelector('.room-primary').disabled"), true);
     await read(questions + ".querySelectorAll('.room-field textarea')[0].focus()");
     await cdp('Input.insertText', { text: 'NeurIPS' });
@@ -492,7 +492,7 @@ try {
   // T-4 IX-06: a phone starts with the avatar strip, so the summary, the alert and the first decision card are on the first screen.
   await wait("document.querySelectorAll('dialog[open] .room-sheet .room-strip-node').length === 3 && !document.querySelector('.room-sheet .room-node')", 'phone sheet with the avatar strip');
   assert.ok(await read("!document.querySelector('.room-open') && !document.querySelector('.room-settings .room-danger')"));
-  const fold = await read("(()=>{const r=e=>e.getBoundingClientRect();const card=document.querySelector('.room-sheet .room-decisions > .room-card');return {brief:r(document.querySelector('.room-sheet .room-brief')).bottom,need:r(document.querySelector('.room-sheet .room-need')).bottom,card:r(card).top+Math.min(r(card).height,160),choice:r(card.querySelector('label')).bottom,height:innerHeight}})()");
+  const fold = await read("(()=>{const r=e=>e.getBoundingClientRect();const card=document.querySelector('.room-sheet .room-decisions > [data-menu-card] > .room-card');return {brief:r(document.querySelector('.room-sheet .room-brief')).bottom,need:r(document.querySelector('.room-sheet .room-need')).bottom,card:r(card).top+Math.min(r(card).height,160),choice:r(card.querySelector('label')).bottom,height:innerHeight}})()");
   assert.ok(fold.brief < fold.height && fold.need < fold.height && fold.choice < fold.height, 'summary, alert and the first card are above the fold: ' + JSON.stringify(fold));
   // S-04: the strip fades before the expand button, and scrolled to its end the last node clears the fade.
   const edge = await read(`(()=>{const s=document.querySelector('.room-sheet .room-strip');s.scrollLeft=s.scrollWidth;const last=[...s.children].at(-1).getBoundingClientRect(),box=s.getBoundingClientRect();

@@ -419,7 +419,7 @@ button.command-entry:hover:not(:disabled) { background: var(--surface-hover); co
   color: var(--fg); font-weight: 550;
 }
 .app.focus-mode:not(.mobile-workbench) { grid-template-columns: minmax(0,1fr); --sidebar-width: 0px; }
-.app.focus-mode > :is(.sidebar,.sidebar-edge-trigger,.detail-docked,.todos-island),
+.app.focus-mode > :is(.sidebar,.sidebar-edge-trigger,.detail-docked),
 .app.focus-mode .workspace > :is(.terminal-header,.panel-resize) { display: none !important; }
 .app.focus-mode .retained-space-view > .workspace { grid-column: 1 !important; grid-row: 1; }
 .app.native-chrome.focus-mode:not(.is-fullscreen) .workspace { padding-top: 38px; background: var(--terminal-paper); }
@@ -529,7 +529,7 @@ dialog.desktop-palette { width: min(590px, 92vw); padding: 0; border: 1px solid 
   background: transparent; box-shadow: none;
 }
 .app:not(.mobile-workbench) .tied-session-members .session-item:has(> .session-row[aria-current=true])::before {
-  background: color-mix(in srgb, var(--accent) 8%, var(--wash)); border-radius: 8px; margin-right: 3px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--wash)); border-radius: 8px;
 }
 .app:not(.mobile-workbench) .dialog label.experiment-search { display: flex; }
 .app:not(.mobile-workbench) .experiment-search input { flex: 1; padding-inline: 0; }

@@ -127,6 +127,16 @@ mod tests {
     }
 
     #[test]
+    fn a_skills_read_from_an_older_phone_is_refused_without_affecting_other_requests() {
+        // The Skills page was removed (Room T-3); an older phone may still ask for it. The request
+        // becomes Unsupported, which the host answers with an error (see lan::host tests).
+        let legacy = serde_json::json!({"token": null, "op": "read_skills"});
+        assert!(matches!(serde_json::from_value::<Envelope>(legacy).unwrap().request, Request::Unsupported));
+        let current = serde_json::json!({"token": null, "op": "read_experiments"});
+        assert!(matches!(serde_json::from_value::<Envelope>(current).unwrap().request, Request::ReadExperiments));
+    }
+
+    #[test]
     fn manual_target_accepts_an_ipv4_address_with_an_optional_port() {
         let external = Ipv4Addr::new(203, 0, 113, 8);
         assert_eq!(manual_target("203.0.113.8").unwrap(), (external, PORT));
@@ -204,7 +214,6 @@ pub enum Request {
     MacTodos { action: crate::todos::Action },
     WatchMacTodos,
     WatchSharedTodos,
-    ReadSkills,
     ReadExperiments,
     ReadTiedBridges,
     TiedBridgeAction { group: String, operation: String, payload: serde_json::Value },

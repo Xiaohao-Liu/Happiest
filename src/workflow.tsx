@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronLeft, Workflow } from "lucide-react";
-import { Autopilot, checks } from "./autopilot";
-import { column, initial, type Controls, type Coordination, type Flow, type Step } from "./coordination";
+import { Autopilot } from "./autopilot";
+import { initial, type Controls, type Coordination, type Flow, type Step } from "./coordination";
 import { Composer, rank } from "./dispatch";
 import type { OverviewGroup, OverviewMember, OverviewSource } from "./overview-data";
 import { uiText as t } from "./ui-language";
@@ -108,37 +108,18 @@ function Editor({ g, state, controls, fleet }: Props) {
   </article>;
 }
 
-export function Board({ projects, fleet, controls, inboxes, settings, initialId }: {
-  initialId: string;
+/** One Tied group's workflow, opened from its project card or a workflow alert in the overview. */
+export function Board({ id, projects, fleet, controls, inboxes, settings, back }: {
+  id: string;
   projects: OverviewGroup[]; fleet: OverviewMember[]; controls: Controls; inboxes: OverviewSource["inboxes"]; settings: (id: string) => void;
+  back: () => void;
 }) {
-  const [id, choose] = useState(initialId);
-  const [list, toggle] = useState(false);
-  const rows = checks.useRows();
   const active = projects.find(g => g.id === id);
-  const state = (g: OverviewGroup) => inboxes[g.id]?.coordination || initial;
-  const columns = [t("等待", "Waiting"), t("进行中", "Working"), t("阻塞", "Blocked"), t("待验收", "Verify"), t("已完成", "Done")];
-  const card = (g: OverviewGroup) => {
-    const flow = state(g).workflow;
-    const check = rows.find(c => c.id === g.id);
-    return <button key={g.id} className="co-tile" onClick={() => choose(g.id)}>
-      <strong>{g.name}</strong><small>{g.spaceName} · {g.running.length}/{g.members.length} {t("运行", "active")}</small>
-      <span>{flow.steps[flow.index]?.text || g.line || g.members[0]?.session.title}</span>
-      {(list || !!(g.pending + g.issues.length) || !!flow.steps.length) && <small>
-        {list && columns[column(g,flow)] + " · "}{g.pending + g.issues.length} {t("待处理", "requests")}{flow.steps.length ? " · " + flow.index + "/" + flow.steps.length : ""}</small>}
-      {check && <small>Autopilot · {check.interval ? check.interval + " min" : t("暂停", "Paused")} · {check.history[0]?.status}</small>}
-    </button>;
-  };
   return <section className="co">
-    <h3><Workflow />{active ? active.name : t("Tied 看板", "Tied board")}
-      {active ? <><button onClick={() => choose("")}><ChevronLeft />{t("全部", "All")}</button>
-        <button onClick={() => settings(id)}>Tied {t("设置", "settings")}</button></> :
-      <button onClick={() => toggle(!list)}>{list ? t("看板", "Board") : t("列表", "List")}</button>}</h3>
-    {!projects.length && <small>{t("当前范围没有 Tied 组", "No Tied groups in this scope")}</small>}
-    {active ? <Editor key={active.id} {...{ g: active, state: state(active), controls, fleet }} /> :
-      list ? projects.map(card) : <div className="co-board">{columns.map((title,i) => {
-        const group = projects.filter(g => column(g,state(g).workflow) === i);
-        return <div key={title}><h3>{title} <small>{group.length}</small></h3>{group.map(card)}</div>;
-      })}</div>}
+    <h3><Workflow />{active ? active.name : t("工作流", "Workflow")}
+      <button onClick={back}><ChevronLeft />{t("工作概览", "Overview")}</button>
+      {active && <button onClick={() => settings(id)}>Tied {t("设置", "settings")}</button>}</h3>
+    {active ? <Editor key={active.id} {...{ g: active, state: inboxes[active.id]?.coordination || initial, controls, fleet }} />
+      : <small>{t("这个 Tied 组不在当前范围内", "This Tied group is not in the current scope")}</small>}
   </section>;
 }

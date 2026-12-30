@@ -119,7 +119,7 @@ Overleaf视图和审批以[会话,项目]为键，编辑位置再细分路径，
 | Very Happy | 账号/设备/连接状态与重连/退出 | 登录中、403、网络错误、缓存、退出确认；不露敏感token |
 | 设置General | 外观、语言、字号、活动与连接偏好 | 即时保存结果、主题/密度/缩放、自定义Space、失效选项 |
 | 设置Sessions/Machines | 对象管理与入口，不重复其全部详情 | 过滤/空/长表、禁用原因、批量操作、删除确认和进度 |
-| 设置Plugins/Skills | 一致插件行，能力/状态/详情/启停 | 未安装/检查中/启用/关闭/不可用，空库、审核/同步失败 |
+| 设置Plugins | 一致插件行，能力/状态/详情/启停 | 未安装/检查中/启用/关闭/不可用，审核失败（Skills 页已于 2026-12-29 移除） |
 | 设置Shortcuts/About | 按场景分组、当前平台键、应用身份与版本 | 快捷键冲突/重设、长列表；About按现有静态身份与版本展示，版本与包一致，不新增更新或复制功能 |
 | Tied设置5页 | 协作/对外/远程主机/共享/收件箱；草稿与生效分开 | 路由与Monitor建议、自动准入权限、共享边界、待准入与消息空区文案区分 |
 | Tied图/看板/Monitor/新成员 | 成员角色、方向、任务与建议理由 | 大图/无成员/无角色、拖动缩放、建议预览/应用草稿/保存分开、拒绝/超额 |
@@ -250,7 +250,66 @@ Room的组级开合意图，与本轮线程/草稿分开：本轮上下文按Roo
 | 选中底色（`.session-item:has(> .session-row[aria-current="true"]):has(> .tied-member-strip-track)::before`） | `grid-row-end: 3` | 桌面与 HD 一致 | 选中高亮一体包住主行与简介，不割裂 |
 | 组主线摘要（`button.tied-mainline-button`） | `min-height: 20px; font-size: 11px; padding: 0 4px; color: var(--muted); background: transparent`（hover/expanded 用 `--surface-hover`） | HD `min-height: 24px` | 去掉厚重默认填充框，点击仍打开组摘要浮层 |
 
+- **组卡片内边距（T-16，0.4.60）**：激活且展开的组卡片（`.tied-session-block[data-active-tie]:not([data-folded])`）用 1 px 内阴影作边框，内容与边框**内缘**统一留 **4 px**（间距阶梯第一级）。
+  - 成员高亮（选中、悬停、面板打开，均为 `.session-item::before`）上、右、下距内缘 ≥ 4 px，四角统一圆角，不再在右侧切成直角贴边；左侧是 16 px 连线列，不另加内边距。
+  - 组头一行（机器名 · 标签、Monitor 图标、折叠箭头、Room 胶囊）：Room 胶囊距内缘上方 ≥ 4 px、右侧 4 px，不贴边、不被裁切。窄栏下 Room 收成图标时，计数徽标同样距内缘 ≥ 4 px。
+
+| 元素 / 选择器 | 桌面定稿数值 | HD / 手机 / 窄栏边界 | 验收判定 |
+| --- | --- | --- | --- |
+| 激活组卡片 `padding` | `2px 4px 4px 0`；成员高亮 `margin-inline-end: 0`（成员行自带 1 px 内边距，抵消 1 px 边框） | HD（`.android-client`）`padding-block: 5px`（成员行无纵向内边距，Room 胶囊与组头同高 30 px）；普通手机返回列表无卡片边框，不变 | 高亮距内缘：右 4 / 下 4 px；桌面 Room 胶囊上 4.5 / 右 4 px，HD 上 4 / 右 4 px |
+| 窄栏 Room 图标（`@container (max-width: 150px)`） | 胶囊 `margin-inline-end: 4px`；计数徽标 `top: 0; right: -3px` | 180 px 侧栏 | 图标右 7 px、徽标上 5.5 / 右 5 px，组头无横向溢出 |
+| 桌面选中底色 | 去掉原来的 `margin-right: 3px`，与悬停高亮同宽 | — | 选中、悬停高亮右缘一致 |
+
 - **对应回归测试与证据**：
+  - `node scripts/test-space-workspaces.mjs --tied-inset`（T-16：种子数据为 5 成员组且选中最后一个；桌面 252 px / 窄栏 180 px / HD / 手机 × 中英 × 深浅，外加悬停。逐个断言成员高亮距卡片内缘上、右、下 ≥ 4 px，Room 胶囊和计数徽标在内缘内且上、右 ≥ 4 px，组头不溢出；去掉修复后在全部 12 个桌面/窄栏/HD 组合和悬停上失败。证据见 `dist-mobile/reviews/ui-t16/index.md`）。
   - `node scripts/test-space-workspaces.mjs --adaptive-strips`（60 次状态切换观测：桌面 252 px / 窄栏 180 px / HD × 中英 × 深浅，验证原位显隐、同一 DOM 节点、连线中心差 `0 CSS px`、滚动锚定偏移保持 `−3 px`、选中空闲成员仍展示简介、普通手机与 108 px 精简栏不变；旧版 0.4.56 必失败）。
   - `node scripts/test-space-workspaces.mjs --tied-density`（密度、左缘对齐与点击入口回归）。
   - 实测报告与前后对比截图见 `dist-mobile/reviews/ui-t6/index.md`（及 `dist-mobile/reviews/ui-t5/index.md`）。
+
+### 13.6 侧栏底部 Todos 抽屉（Room T-6，方向 B；T-10 改为圆角卡片）
+
+**T-10 圆角卡片（0.4.64）**：
+
+| 元素 / 选择器 | 定稿数值 | 验收判定 |
+| --- | --- | --- |
+| 槽位 `.sidebar-todos` | `padding: 4px 6px`，不画顶部分隔线；桌面 / HD 高度固定为 `var(--todos-head) + 10px`（28 / 40），手机自然高度 | 展开前后会话列表顶边不变 |
+| 卡片 `.sidebar-todos-card` | `border: 1px solid var(--edge)`；`border-radius: var(--control-radius)`（桌面 9 px，其他 8 px）；`background: var(--surface)`；左右距侧栏内容边 6 px | 收起时无阴影，自己的区域能接收点击 |
+| 展开 `[data-state="open"]` | 桌面 / HD 为 `position: absolute; inset: auto 6px 4px`，底边固定，向上长大；`--edge-strong` 边框、`--dialog` 底色、`--dialog-shadow`；`z-index` 高于会话列表 | 卡片底边相对槽位不变；顶边高出槽位 100 px 以上；三处取样点 `elementFromPoint` 都落在卡片内；会话活动位于卡片下方 |
+| 过渡 | `.sidebar-todos-body` 的 `max-height` 和 `opacity` 用 160 ms ease-out；展开用 `@starting-style`，收起时保留 160 ms 再卸载；`prefers-reduced-motion` 下不做过渡 | — |
+| 收起 | Esc 收起，焦点回到卡片头；在卡片外 `pointerdown` 也收起 | 测试分别用真实按键和真实鼠标验证 |
+| 网页预览 | 原生网页预览与展开中的卡片（`.sidebar-todos-card[data-state]`）或 Todos 浮层重叠时，传 `bounds: null` 让网页暂时让位；不重叠时网页照常显示 | 停靠网页时卡片可以真实点击（切到「明天」）；网页 bounds 不覆盖卡片；强制重叠时出现 `bounds: null`，恢复后重新显示 |
+| 手机 | 收起时同样是圆角卡片；展开仍是半屏面板 | — |
+
+以下为 T-6 抽屉的原始规范，T-10 未改动的部分仍然适用。
+
+用户在 A-1 选定方向 B：Todos 停靠在侧栏底部、会话活动正上方，与会话活动共用一套底部抽屉语法；顶部会话列表和 Tied 组不动。原桌面顶部浮岛及其避让终端标题栏的测量逻辑移除；工作概览右栏的今日计划保留。
+
+| 元素 / 选择器 | 桌面定稿数值 | HD / 手机 / 窄栏 / 隐藏侧栏 | 验收判定 |
+| --- | --- | --- | --- |
+| 抽屉容器 `.sidebar-todos` | `flex: none; padding: 4px 6px; border-top: 1px solid`（桌面 `--hairline`，移动端 `--edge`） | 同左 | 位于 `.running-sessions` 之上；插件关闭时不渲染 |
+| 收起条 `button.sidebar-todos-toggle` | 对齐 `running-sessions-toggle`：`min-height: 28px; padding: 3px 5px; gap: 5px; font-size: 11px`；状态点 6 px（逾期 `--warning`、完成 `--muted`）+ 时间（`--accent`，等宽数字）+ 标题（单行省略，600）+ 进度 `n/m`（`--muted`）+ 13 px 箭头 | HD `min-height: 40px; 12px`；手机 `44px; 13px`，底部加 `env(safe-area-inset-bottom)` | 桌面 28 px、HD 40 px、手机 44 px |
+| 展开区 `.sidebar-todos-body` | `max-height: min(240px, 34dvh)`，flex 列；日期切换（24 px）与单行指令框（26 px）`flex: none`，只有 `.todos-panel-scroll` 滚动；时间线每项单行（时间与标题 `nowrap` + 省略），行高与宽栏一致，`min-height: 26px`、标题 12 px；容器宽 ≤ 200 px 时收起条隐藏时间、时间线只显示开始时间（结束时间视觉隐藏，`title` 与读屏保留完整时段） | 手机：`position: fixed` 半屏面板，`height: min(56dvh, 视口−80px)`，顶部 44 px 标题行 + 关闭，遮罩 `--backdrop`，触控行 40 px | 抽屉自身 `scrollHeight ≤ clientHeight`；每项一行且窄栏行高等于宽栏；展开前后会话列表顶边不动；手机面板 ≤ 56% 视口 |
+| 互斥 | Todos 与会话活动一次只展开一个（`src/sidebar-drawers.ts`） | 同左 | 展开一个，另一个 `aria-expanded=false` |
+| 窄栏 `.rail-footer button.todos-popover-button` | — | 108 px 窄栏：24 px 胶囊（状态点 + 进度），在会话活动胶囊上方；浮层 `.todos-panel` 在窄栏右侧，底边对齐按钮 | 浮层在窗口内、不压窄栏 |
+| 隐藏侧栏 `.collapsed-title-controls button.todos-popover-button` | — | 22 px 日历图标；浮层在按钮下方 8 px | 浮层顶边 ≥ 按钮底边 |
+| 浮层 `.todos-panel` | `width: min(400px, 100vw−24px); max-height: min(560px, 可用高度−24px)`；`--dialog` 底、`--dialog-shadow`、`--dialog-radius` | — | 与右侧网页预览重叠时网页暂时隐藏 |
+| 入口路由 `openTodos()` | ⌘T「Todos」与菜单栏 Todos 项：侧栏可见则展开抽屉并聚焦日期切换；侧栏隐藏或窄栏时弹出对应浮层 | 手机终端页没有入口时转到工作概览今日计划 | 抽屉 `aria-expanded=true` 且焦点在抽屉内 |
+
+交互沿用原浮层：草稿保留、回车发送（IME 组字中不发送）、空草稿时按钮请求更新、离线和写入会话不可用时说明原因且保留输入、会话标签打开对应会话（打开前先收起浮层）、Esc 收起并把焦点还给入口。每次打开从「今天」开始并展开当前时段。
+
+- **回归测试**：`node scripts/test-space-workspaces.mjs --todos-drawer`（桌面 252 px / 窄栏 180 px / HD / 手机 × 中英 × 深浅，收起与展开截图；高度、只有时间线滚动、会话列表不动、与会话活动互斥；108 px 窄栏浮层位置；隐藏侧栏标题栏浮层与 ⌘T 两条路径；浮层内回车发送；插件关闭后无任何入口；浮岛已不存在）。`check:overflow` 增加 `sidebar-todos` 页（抽屉展开态）。证据见 `dist-mobile/reviews/todos-drawer-t6/index.md`。
+
+### 13.7 工作概览 O1：等我处理小卡片 + 进行中 + 空闲沉底（Room T-5，0.4.65）
+
+用户确认按方案 O1 实现（对照图 `profiling_guide/drafts/overview-rooms-redesign/shots/overview-compare-zh-dark.png`）。顶部 KPI、环图、柱图与简报不变。
+
+| 区段 | 规则 | 验收 |
+|---|---|---|
+| 等我处理 | `.ov-need-grid`：`repeat(auto-fill, minmax(min(100%,220px),1fr))`，间距 8 px；卡片 `min-height` 106 px、圆角 10 px、1 px `--edge`。头部为类型标签 + 来源 + 带入 Todos，标题最多 2 行可点，底部是主按钮（回复 / 审批 / 去决定）与次要的稍后提醒、归档。展开回复、审批或 Room 卡时占满整行。总览最多 6 张，超出显示「查看全部 N」进入等我处理页；为 0 时整段隐藏 | 张数 ≤ 6；标题 ≤ 2 行；手机 1 列、桌面 ≥ 2 列；卡内无横向溢出 |
+| 进行中 | 活跃 Tied 组：有运行、后台或待确认成员，有未暂存请求，或 Room 未关闭。活跃单会话：运行、后台或等待。两者合为 `minmax(min(100%,260px),1fr)` 卡片，按最近活动倒序，同刻组在前（`src/overview-split.ts`）。组卡带「Tied」标签，原位展开；会话卡带「单会话」标签，点击跳终端 | 分区归类单测；桌面 2 列、手机 1 列；卡片时间不截断 |
+| 无进行中 | 一行「此刻全部空闲，正在等待新任务」，空闲区不展开也先列前 4 项并给「显示全部」 | 不出现空网格 |
+| 近 24 小时完成 | 保留紧凑时间线，位于空闲区之上 | — |
+| 空闲项目与会话 | 底部折叠条，计数摘要「N 个 Tied 组 · M 个单会话」，默认折叠，按设备记在 `happiest.overview.idle.open`；展开为 32 px（触屏 44 px）单行，随页面滚动，不嵌套滚动；从左侧索引定位空闲组时临时展开，不改记忆 | 刷新后保持；行高；无内部滚动容器 |
+| 触控 | 手机卡片按钮最小 40 px，平板 36 px | — |
+
+测试：`node --test scripts/overview-split.test.mjs`；`node scripts/test-space-workspaces.mjs --overview-o1`（桌面 / 窄窗 / HD / 手机 × 中英 × 深浅，含 6 张上限、空态与折叠记忆）。

@@ -91,7 +91,7 @@ const instrument = `(() => {
   window.__perfSnapshot = () => {
     const animations = document.getAnimations().filter(item => item.playState === 'running');
     const live = stats.contexts.filter(item => !item.context.isContextLost() && item.canvas.isConnected);
-    return { by: { ...stats.by }, raf: stats.raf, timers: stats.timers, idle: document.documentElement.hasAttribute('data-idle'),
+    return { menu: window.spaceFixture?.calls.filter(c => c.cmd === "menu_update").length ?? 0, by: { ...stats.by }, raf: stats.raf, timers: stats.timers, idle: document.documentElement.hasAttribute('data-idle'),
       paused: document.getAnimations().filter(item => item.playState === 'paused').length,
       edges: document.querySelectorAll('.tied-graph-edge, .room-edges path').length,
       animations: animations.map(item => ({ name: item.animationName || item.constructor.name,
@@ -173,7 +173,7 @@ try {
     const seconds = (after.at - before.at) / 1000;
     const delta = key => after.metrics[key] - before.metrics[key];
     const running = after.page.animations;
-    const row = { scene: name, seconds: +seconds.toFixed(1),
+    const row = { scene: name, menuUpdates: after.page.menu - before.page.menu, seconds: +seconds.toFixed(1),
       animations: running.length, infinite: running.filter(item => item.infinite).length,
       names: [...new Set(running.map(item => `${item.name}${item.infinite ? '∞' : ''} ${item.target}`.trim()))].slice(0, 8),
       rafPerSecond: +((after.page.raf - before.page.raf) / seconds).toFixed(1),
@@ -192,6 +192,7 @@ try {
     row.onOpen = [...new Set(opened)];
     for (const expected of options.onOpen ?? []) if (!opened.includes(expected)) fail(`${expected} did not play when the scene opened (${opened.join(', ') || 'none'})`);
     if (options.reduced && opened.length) fail(`animations ran with reduced motion: ${opened.join(', ')}`);
+    if (row.menuUpdates) fail("menu rebuilt while idle");
     if (row.infinite) fail(`${row.infinite} infinite animation(s) running while idle: ${row.names.join(', ')}`);
     if (row.animations) fail(`${row.animations} animation(s) still running after ${settle} ms: ${row.names.join(', ')}`);
     if (row.rafPerSecond > 2) fail(`requestAnimationFrame runs ${row.rafPerSecond}/s while idle`);

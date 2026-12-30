@@ -1,68 +1,102 @@
-:root { --todos-bg: black; }
-:root[data-theme="light"] { --todos-bg: white; }
-
-.todos-island {
-  position: fixed;
-  z-index: 61;
-  top: max(7px, env(safe-area-inset-top));
-  left: var(--todos-center, 50%);
-  translate: -50% 0;
-  max-width: min(360px, 32vw);
-  min-height: 32px;
-  padding: 3px 10px;
-  gap: 6px;
-  border-radius: 999px;
-  border-color: var(--edge);
-  white-space: nowrap;
-}
-.todos-island, button.todos-island:hover:not(:disabled) { background: var(--todos-bg); }
-/* A narrow terminal header keeps its title and buttons clear: the island shrinks to its dot, or hides. */
-.todos-island[data-fit="dot"] { width: 32px; padding: 0; justify-content: center; }
-.todos-island[data-fit="dot"] .todos-island-copy { position: absolute; visibility: hidden; pointer-events: none; }
-.todos-island[data-fit="hidden"] { visibility: hidden; }
-.todos-island-copy { position: relative; min-width: 0; width: var(--todos-time-width, auto); }
-.todos-island-summary { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 640; }
-.todos-island-title { position: absolute; inset: 0; opacity: 0; transform: translateY(3px); }
-@media (prefers-reduced-motion: no-preference) {
-  .todos-island, .todos-panel { transition: left 180ms ease; }
-  .todos-island-copy {
-    transition: width 180ms ease;
-    overflow: clip;
-  }
-  .todos-island-summary { transition: opacity 150ms ease, transform 180ms ease; }
-}
-@media (hover: hover) {
-  .todos-island:hover .todos-island-copy:has(.todos-island-title) {
-    width: var(--todos-title-width, auto);
-  }
-  .todos-island:hover .todos-island-copy:has(.todos-island-title) > :first-child {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  .todos-island:hover .todos-island-title { opacity: 1; transform: none; }
-}
-.todos-island:focus-visible .todos-island-copy:has(.todos-island-title) { width: var(--todos-title-width, auto); }
-.todos-island:focus-visible .todos-island-copy:has(.todos-island-title) > :first-child { opacity: 0; transform: translateY(-3px); }
-.todos-island:focus-visible .todos-island-title { opacity: 1; transform: none; }
 .todos-status-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.todos-island[data-status="overdue"] .todos-status-dot { background: var(--warning); }
-.todos-island[data-status="complete"] .todos-status-dot { background: var(--muted); }
+.todos-status-dot[data-status="overdue"] { background: var(--warning); }
+.todos-status-dot[data-status="complete"] { background: var(--muted); }
+
+/* The plan, shared by the sidebar drawer and the popovers: only the timeline scrolls. */
+.todos-board { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.todos-board > .todos-panel-scroll { flex: 1; }
+
+/* A rounded card above session activity (T-10), framed like the Tied group card. Off the phone it keeps its collapsed
+ * height in the sidebar and, expanded, floats upwards over the session list without moving it. */
+.sidebar-todos { --todos-head: 28px; position: relative; z-index: 6; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 4px 6px; }
+.app:not(.layout-phone) .sidebar-todos { height: calc(var(--todos-head) + 10px); }
+.sidebar-todos-card {
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  border: 1px solid var(--edge); border-radius: var(--control-radius); background: var(--surface);
+  transition: box-shadow 160ms ease-out, border-color 160ms ease-out;
+}
+.app:not(.layout-phone) .sidebar-todos-card { position: absolute; inset: auto 6px 4px; }
+.app:not(.layout-phone) .sidebar-todos-card:is([data-state="open"], [data-state="closing"]) { border-color: var(--edge-strong); background: var(--dialog); box-shadow: var(--dialog-shadow); }
+button.sidebar-todos-toggle {
+  flex: none; width: 100%; min-width: 0; height: var(--todos-head); min-height: var(--todos-head); justify-content: flex-start; gap: 5px; overflow: hidden; border-radius: 0;
+  border-color: transparent; background: transparent; padding: 3px 5px; font-size: 11px; text-align: left;
+}
+.sidebar-todos-time, .sidebar-todos-progress { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sidebar-todos-time { color: var(--accent); }
+.sidebar-todos-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sidebar-todos-chevron { flex: none; width: 13px; height: 13px; color: var(--muted); }
+/* In a narrow sidebar the title is worth more than the time range, which the expanded timeline shows. */
+.sidebar-todos { container-type: inline-size; }
+/* Drawer rows stay one line at every width: the title truncates and a narrow drawer keeps only the start time. */
+.sidebar-todos button.todos-item-toggle { position: relative; }
+.sidebar-todos .todos-item-time, .sidebar-todos button.todos-item-toggle strong { overflow: hidden; overflow-wrap: normal; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-todos .todos-item-time { max-width: none; }
+@container (max-width: 200px) {
+  .sidebar-todos-time { display: none; }
+  .sidebar-todos .todos-item-end { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.sidebar-todos-toggle[aria-expanded="true"] .sidebar-todos-chevron { transform: rotate(180deg); }
+.sidebar-todos-body {
+  display: flex; flex-direction: column; min-height: 0; max-height: min(240px, 34dvh); padding: 0 4px 4px;
+  transition: max-height 160ms ease-out, opacity 160ms ease-out;
+}
+.sidebar-todos-body[data-state="closing"] { max-height: 0; opacity: 0; }
+@starting-style { .sidebar-todos-body[data-state="open"] { max-height: 0; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sidebar-todos-card, .sidebar-todos-body { transition: none; } }
+.sidebar-todos-body[hidden], .sidebar-todos-scrim, .sidebar-todos-sheet-head { display: none; }
+.sidebar-todos-body > .todos-board { flex: 1; }
+.sidebar-todos .todos-views { margin-inline: 2px; }
+.sidebar-todos .todos-views > button { min-height: 24px; font-size: 11px; }
+.sidebar-todos .todos-panel-scroll { padding: 4px 2px; }
+.sidebar-todos button.todos-item-toggle { min-height: 26px; padding: 2px 5px; }
+.sidebar-todos button.todos-item-toggle strong { font-size: 12px; }
+.sidebar-todos .todos-item-body { padding: 0 5px 4px 14px; }
+.sidebar-todos .todos-note, .sidebar-todos .todos-item-body li { font-size: 11.5px; }
+.sidebar-todos .todos-composer { padding: 2px 2px 0; }
+.sidebar-todos .todos-composer-entry input { min-height: 26px; font-size: 12px; }
+.sidebar-todos .todos-composer-row > .icon-button { width: 26px; height: 26px; min-height: 26px; }
+/* HD keeps a touch-sized head; the phone docks a bar and opens the plan as a half-screen sheet. */
+.mobile-workbench .sidebar-todos { --todos-head: 40px; }
+.mobile-workbench button.sidebar-todos-toggle { font-size: 12px; }
+.layout-phone .sidebar-todos { padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
+.layout-phone .sidebar-todos { --todos-head: 44px; }
+.layout-phone button.sidebar-todos-toggle { font-size: 13px; }
+.layout-phone .sidebar-todos-scrim { display: block; position: fixed; inset: 0; z-index: 70; border: 0; border-radius: 0; background: var(--backdrop); }
+.layout-phone .sidebar-todos-body:not([hidden]) {
+  position: fixed; inset: auto 0 0; z-index: 71; max-height: none; height: min(56dvh, calc(var(--layout-height, 100dvh) - 80px));
+  padding: 4px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--edge);
+  border-radius: var(--dialog-radius) var(--dialog-radius) 0 0; background: var(--dialog); box-shadow: var(--dialog-shadow);
+}
+.layout-phone .sidebar-todos-sheet-head { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 44px; padding-inline: 4px; }
+.layout-phone .sidebar-todos .todos-views > button, .layout-phone .sidebar-todos button.todos-item-toggle { min-height: 40px; font-size: 13px; }
+.layout-phone .sidebar-todos .todos-composer-entry input { min-height: 40px; font-size: 14px; }
+.layout-phone .sidebar-todos .todos-composer-row > .icon-button { width: 40px; height: 40px; }
+
+/* Narrow sidebar capsule and the title bar icon while the sidebar is hidden. */
+button.todos-popover-button {
+  display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-width: 0; min-height: 24px; padding: 2px 4px;
+  border: 1px solid var(--edge); border-radius: 6px; background: var(--surface);
+  font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+button.todos-popover-button .sidebar-todos-progress { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collapsed-title-controls > button.todos-popover-button { width: 22px; min-height: 22px; padding: 0; margin-inline-end: 4px; border-color: transparent; background: transparent; color: var(--muted); }
+.collapsed-title-controls > button.todos-popover-button svg { width: 14px; height: 14px; }
 .todos-panel {
   position: fixed;
-  inset: max(46px, calc(env(safe-area-inset-top) + 40px)) auto auto var(--todos-center, 50%);
-  translate: -50% 0;
+  inset: auto;
   margin: 0;
   padding: 0;
   border: 1px solid var(--edge);
   border-radius: var(--dialog-radius);
-  background: var(--todos-bg);
+  background: var(--dialog);
   box-shadow: var(--dialog-shadow);
   color: var(--fg);
-  width: min(440px, calc(2 * var(--todos-center, 50%) - 20px));
-  max-height: min(620px, calc(var(--layout-height) - 62px));
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(560px, calc(var(--layout-height, 100dvh) - 24px));
   overflow: hidden;
 }
 .todos-panel:popover-open { display: flex; flex-direction: column; }
+.todos-panel > .todos-board { flex: 1; padding-top: 4px; }
 .todos-panel time, .todos-boundary, .todos-feedback { font-size: 11px; color: var(--muted); }
 .todos-panel-scroll {
   min-width: 0;

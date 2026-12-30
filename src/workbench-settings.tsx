@@ -1,3 +1,4 @@
+import { MenuBarSettings } from "./menu-bar";
 import { uiText, type UiLanguage } from "./ui-language";
 import { ChoiceRow, SwitchRow } from "./setting-controls";
 import { agentNames, type Agent } from "./agents";
@@ -57,6 +58,7 @@ export function WorkbenchSettings({ appearance, theme, setTheme, font, setFont, 
         }} options={interfaceScaleOptions.map((scale) => ({ value: scale, label: scale + "%" }))} />
       </div>}
     </section>
+    {!layout && <MenuBarSettings />}
     <section aria-label={uiText("会话", "Sessions")}>
       <h3>{uiText("会话", "Sessions")}</h3>
       <ChoiceRow label={uiText("新会话默认 Agent", "Default agent for new sessions")} value={preferences.defaultAgent} options={agentNames}

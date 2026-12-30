@@ -74,6 +74,8 @@ export function PanelResize({ side, panel, onResize, collapsed = false, onCollap
     onPointerDown={(event) => {
       if (event.button !== 0) return;
       event.preventDefault();
+      // A drag focuses the handle for the arrow keys but should not leave the keyboard highlight on (T-7).
+      event.currentTarget.dataset.pointer = "true";
       event.currentTarget.focus({ preventScroll: true });
       drag.current = { start: event.clientX, width: measuredWidth(), collapsed: Boolean(left && collapsed) };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -108,7 +110,9 @@ export function PanelResize({ side, panel, onResize, collapsed = false, onCollap
       if (left && collapsed && onCollapseChange) onCollapseChange(false);
       onResize(undefined);
     }}
+    onBlur={(event) => { delete event.currentTarget.dataset.pointer; }}
     onKeyDown={(event) => {
+      delete event.currentTarget.dataset.pointer;
       if (event.key === "Home") {
         event.preventDefault();
         if (left && collapsed && onCollapseChange) onCollapseChange(false);

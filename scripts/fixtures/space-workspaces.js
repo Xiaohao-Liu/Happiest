@@ -1,6 +1,6 @@
 window.isTauri = true;
 const query = new URLSearchParams(location.search);
-const retained = query.has('keepSettings') ? ['happiest.android.terminalCorners','happiest.desktop.appearance']
+const retained = query.has('keepSettings') ? ['happiest.android.terminalCorners','happiest.desktop.appearance','happiest.overview.idle.open']
   .map(key => [key,localStorage.getItem(key)]) : [];
 localStorage.clear();
 if (query.has('nativeSidebar')) localStorage.setItem('happiest.desktop.appearance', JSON.stringify({nativeList:true,terminal:'light'}));
@@ -47,7 +47,7 @@ if (query.has('overview')) {
     const indexes = [[0,1],[2,3],[4,5],[6,7]][i];
     const members = indexes.map((n,j) => {
       const role = [['交互设计','服务端'],['主笔','审校'],['Android','测试'],['数据','分析']][i][j];
-      Object.assign(sessions[n],{title:name+' · '+role,agent:j?'claude':'codex',activity: n===0?'waiting':n===3?'background':j?'idle':'running',
+      Object.assign(sessions[n],{title:name+' · '+role,agent:j?'claude':'codex',activity: query.has('allIdle')?'idle':query.has('manyNeeds')?'waiting':query.has('idleSome')&&i>=2?'idle':n===0?'waiting':n===3?'background':j?'idle':'running',
         instruction:n===0?'默认搜索当前地图区域，还是全部城市？':['优化检索接口','复核图表和引用','处理断线重连','检查导出结果'][i]});
       demo.assignments[keys[n]]={space:spaces[i%2],session:{...sessions[n],machineId:overviewMachine}};
       return {key:keys[n],role};
@@ -63,6 +63,22 @@ if (query.has('overview')) {
     if (query.has('autoReview') && i === 1) sessions[3].activity = 'idle';
     return {id,tags:[name],members,...(query.has('approval') && !query.has('autoReview') ? {autoMode:false} : {})};
   });
+  // O1 overview states (T-5): the single sessions after the four groups, idle, running or waiting.
+  for (const n of [8]) if (sessions[n]) sessions[n].activity = query.has('manyNeeds') ? 'waiting' : query.has('idleSome') ? 'running' : 'idle';
+  // One five-member group with its Room, the last member selectable while idle (T-16 card inset).
+  if (query.has('tiedFive')) {
+    const five = [0,1,2,3,4], roles = ['Dev','Audit','UI Design','Git Sync','Dev2'];
+    const titles = ['编写 Coding Agent 管理器','Dev agent 协作系统框架','Antigravity · happiest','Happiest Tied team','Happiest 的 Orca 五项新功能'];
+    five.forEach((n,j) => {
+      Object.assign(sessions[n], {title:titles[j], agent:['codex','claude','antigravity','claude','claude'][j], activity:j===1?'running':'idle',
+        instruction:j===4?'上次：T-12 浅色模式验收':'处理 '+roles[j]});
+      demo.assignments[keys[n]] = {space:spaces[0], session:{...sessions[n], machineId:overviewMachine}};
+    });
+    demo.ties[1].members = five.map((n,j) => ({key:keys[n], role:roles[j]}));
+    overviewData['tied-1'].board.members = five.map((n,j) => ({id:ids[n], role:roles[j], state:sessions[n].activity, doing:sessions[n].instruction, todaySeconds:600, turnStartedAt:now-300}));
+    demo.ties = [demo.ties[1], demo.ties[3]];
+    delete overviewData['tied-0']; delete overviewData['tied-2'];
+  }
   if (query.has('relay')) {
     demo.ties[0].external = {name:'Origin', description:'', liaison:keys[0], targets:['tied-1']};
     demo.ties[1].external = {name:'Recipient', description:'', liaison:keys[3], targets:[]};
@@ -72,7 +88,7 @@ if (query.has('overview')) {
   sessions[8].title='日程助手';
   demo.assignments[keys[8]]={space:spaces[2],session:{...sessions[8],machineId:overviewMachine}};
   localStorage.setItem('happiest.spaces',JSON.stringify(demo));
-  localStorage.setItem('happiest.todos.settings', JSON.stringify({enabled:true,writer:keys[8],model:'off',scheduled:false,time:'09:00'}));
+  localStorage.setItem('happiest.todos.settings', JSON.stringify({enabled:!query.has('todosOff'),writer:keys[8],model:'off',scheduled:false,time:'09:00'}));
 }
 const listing = {sessions, agents: {codex: true, claude: true, antigravity: true}, tmuxInstall: null};
 const source = query.has('pdfDesign')
@@ -149,6 +165,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
   async invoke(cmd, args = {}) {
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
+    if (cmd === 'menu_subscribe') {
+      f.menu = args.events;
+      f.menu.onmessage(['publish']);
+      return;
+    }
+    if (cmd === 'menu_update') { f.snapshot = args.snapshot; return; }
     if (cmd === 'android_background_sync') return args.enabled ?? true;
     if (cmd === 'lan_background_cache') {
       if (args.workspace) f.pending = args.workspace;

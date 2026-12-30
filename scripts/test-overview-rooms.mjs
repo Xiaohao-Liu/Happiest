@@ -89,8 +89,47 @@ try {
   await cdp('Page.enable');
   await cdp('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Singapore' });
 
+  for (const lang of ["zh","en"]) for (const theme of ["dark","light"]) {
+    await open("seed=14&offline=R&org&lang="+lang+"&theme="+theme);
+    const size = () => read("document.querySelector('.org-canvas .room-canvas-layer').style.transform");
+    console.log(lang,theme,await size(),await count(".org-group"));
+    await shot("r1-"+lang+"-"+theme);
+    check(await count(".org-group") === 4, "14 groups show coordinator, open, paused and running only");
+  }
+  const bridgeCount = () => count('.org-edges path[data-kind=bridge]:not(.org-hit)');
+  check(await bridgeCount() === 1 && await count('.org-idle-summary button') === 3, 'only visible bridges and three idle spaces');
+  check(await read("document.querySelector('.org-idle-tail small').textContent === '1'"), 'bridge count on hidden group');
+  check(await read("document.querySelector('.org-idle-tail button').offsetWidth===260 && document.querySelector('.org-idle-tail button').offsetHeight===32"),'natural pill size');
+  await click('.org-idle-tail button');
+  check(await bridgeCount() === 2 && await count('.org-group') === 5,'bridge restored');
+  await click('.org-idle-tail button');
+  await click('.org-idle-summary button');
+  check(await count('.org-group') === 7,'idle space expands');
+  await click('.org-density button','Show all');
+  await open('seed=14&org');
+  check(await count('.org-group') === 14, 'remembers all idle locally');
+  await click('.org-density button','活跃优先');
+  const queryIdle = async term => {
+    await read(`(() => { const input = document.querySelector('.rooms-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${q(term)}); input.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+    await sleep(150);
+  };
+  await click('.room-canvas-tools button');
+  await queryIdle("Personal");
+  check((await texts(".org-group-name")).join() === "Personal","search reveals idle group");
+  await queryIdle("");
+  check(await count(".org-group") === 4,"clearing search restores folds");
+  await click('.rooms-chips button','全部');
+  check(await count(".org-group") === 14,"All shows all groups");
+  await open('seed=14&org&lang=en',390,844,true);
+  check(await count('.org-outline-group')===4, 'outline also defaults to active');
+  await click('.org-outline .org-idle-pill');
+  check(await count('.org-outline-group')===5, 'outline can open an idle group');
+  await shot('r1-outline');
   // P0-01: S0 list, then the org chart.
   await open('seed=s0');
+  check(await count('.rooms-idle-row') === 0,'idle rows start folded');
+  await click('.rooms-idle-toggle');
+  check(await read("document.querySelector('.rooms-idle-row').offsetHeight") === 44,'compact idle list');
   const names = await texts('.rooms-row-title strong');
   check(JSON.stringify(names.slice(0, 4)) === JSON.stringify(['FusionA', 'FusionB', 'KBL', 'ModelCollapse']), 'S0 list rows: ' + names.join(', '));
   check(names.at(-1) === 'Sandbox', 'E (no room) is listed apart: ' + names.join(', '));
@@ -119,6 +158,7 @@ try {
   check(!(await read('document.body.innerText')).match(/邀请|批量检查对接人|设置对接人后可/), 'no invitation or liaison gate');
 
   await click('.rooms-mode button', '组织架构');
+  await click('.org-idle-pill');
   await wait(() => read("document.querySelectorAll('.org-group').length >= 6"), 'org chart');
   await sleep(200);
   check((await texts('.org-user'))[0]?.includes('3 项待决定'), 'you: 3 decisions: ' + (await texts('.org-user'))[0]);
@@ -208,8 +248,10 @@ try {
   await open('seed=s0&nocoord');
   await click('.rooms-mode button', '组织架构');
   await sleep(200);
+  await click('.org-density button','展开全部');
   check(await count('.org-group[data-kind=coordinator]') === 0 && await count('.org-group') === 6, 'without a coordinator P is an ordinary group and the chart still draws');
 
+  await click('.org-density button','活跃优先');
   // Records of meetings held with the old invitation flow sit on the coordinator card, read-only.
   await open('seed=s0&records');
   check((await texts('.rooms-coordinator .rooms-records'))[0] === '旧会议记录（2）', 'records entry on the coordinator card: ' + (await texts('.rooms-coordinator .rooms-records')).join('|'));
@@ -270,7 +312,7 @@ try {
     check((await texts('.rooms-coordinator .org-host-state'))[0] === (zh ? '运行中' : 'Running'), 'running coordinator card: ' + (await texts('.rooms-coordinator .org-host-state')).join('|'));
     await shot('coordinator-running-list-' + tag);
     await click('.rooms-mode button', zh ? '组织架构' : 'Org chart');
-    await wait(() => read("document.querySelectorAll('.org-group').length >= 6"), 'org chart');
+    await wait(() => read("document.querySelectorAll('.org-group').length === 5"), 'org chart');
     await sleep(200);
     check((await texts('.org-group[data-kind=coordinator] .org-host-state'))[0] === (zh ? '运行中' : 'Running'), 'running coordinator node');
     await shot('coordinator-running-org-' + tag);

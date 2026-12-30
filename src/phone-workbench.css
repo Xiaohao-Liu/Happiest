@@ -41,6 +41,8 @@
 .android-client .tied-session-members { grid-auto-rows: auto; }
 .android-client .tied-session-members .session-item { padding-block: 0; }
 .android-client .tied-session-members .session-item::before { margin-block: 0; }
+/* Members carry no block padding here and the Room capsule fills the head, so the frame adds 1px for the 4px inset. */
+.android-client .tied-session-block[data-active-tie]:not([data-folded]) { padding-block: 5px; }
 .android-client .tied-session-members .session-item > :is(.session-row, .session-more) {
   min-height: 44px; padding-block: 2px;
 }

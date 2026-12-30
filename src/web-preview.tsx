@@ -232,7 +232,8 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
     let frame = 0;
     let lastLayout = "";
     let pending: Promise<void> | undefined;
-    const todosSelector = ".todos-island, .todos-panel";
+    // The Todos popover and the sidebar Todos card, which floats over its neighbours while expanded (T-10).
+    const todosSelector = ".todos-panel, .sidebar-todos-card";
     function schedule() {
       if (disposed || frame) return;
       frame = requestAnimationFrame(update);
@@ -242,14 +243,14 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
       if (disposed || pending || !surface) return;
       const rect = surface.getBoundingClientRect();
       // The native child WebView is above the app's HTML, including the popover top layer.
-      const island = !standalone ? document.querySelector(".todos-island")?.getBoundingClientRect() : undefined;
-      const panel = !standalone ? document.querySelector(".todos-panel:popover-open")?.getBoundingClientRect() : undefined;
+      const panels = !standalone ? [...document.querySelectorAll(".todos-panel:popover-open, .sidebar-todos-card[data-state]")]
+        .map((node) => node.getBoundingClientRect()) : [];
       const x = Math.max(0, Math.round(rect.left));
-      const y = Math.max(0, Math.round(rect.top), island && overlaps(rect, island) ? Math.ceil(island.bottom) : 0);
+      const y = Math.max(0, Math.round(rect.top));
       const width = Math.min(window.innerWidth, Math.round(rect.right)) - x;
       const height = Math.min(window.innerHeight, Math.round(rect.bottom)) - y;
       const bounds = width > 0 && height > 0 && !document.hidden && !document.querySelector("dialog:modal") &&
-        !(panel && overlaps(rect, panel))
+        !panels.some((panel) => overlaps(rect, panel))
         ? { x, y, width, height } : null;
       const layout = JSON.stringify(bounds);
       if (layout === lastLayout) return;
@@ -279,17 +280,15 @@ export function WebPreview({ url, source, storageKey, activation, standalone = f
             (change.attributeName === "open" ? change.target instanceof HTMLDialogElement : change.target.contains(surface));
         }
         if (!standalone) {
-          for (const node of change.addedNodes) {
-            if (node instanceof Element && node.matches(todosSelector)) {
-              resize.observe(node);
-              todosChanged = true;
-            }
+          const todos = (node: Node) => node instanceof Element
+            ? [...(node.matches(todosSelector) ? [node] : []), ...node.querySelectorAll(todosSelector)] : [];
+          for (const node of [...change.addedNodes].flatMap(todos)) {
+            resize.observe(node);
+            todosChanged = true;
           }
-          for (const node of change.removedNodes) {
-            if (node instanceof Element && node.matches(todosSelector)) {
-              resize.unobserve(node);
-              todosChanged = true;
-            }
+          for (const node of [...change.removedNodes].flatMap(todos)) {
+            resize.unobserve(node);
+            todosChanged = true;
           }
         }
         return [...change.addedNodes, ...change.removedNodes].some((node) =>
