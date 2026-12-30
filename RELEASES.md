@@ -1,5 +1,58 @@
 # Releases
 
+## 0.4.65 — 2026-12-29
+
+- 总览移除「协作看板」「指令投递」「设计验收」三个视图，保留工作概览、等我处理、Rooms、运行中、项目待做、最近完成六个视图。单个 Tied 组的工作流改为从项目卡或提醒进入，带返回按钮。设计预览、Dia 和 Overleaf PDF 批注不再登记验收批次（T-2）。
+- 工作概览改为方案 O1（T-5）。顶部指标、环图、柱图与简报不变，下方依次为：
+  - 「等我处理」：小卡片，最多 6 张，超出时显示「查看全部 N」，没有待处理时整段隐藏。展开回复、审批或 Room 卡时，该卡片占满整行。
+  - 「进行中」：活跃的 Tied 组与单会话合成双列卡片，按最近活动排序。点组卡原位展开，点会话卡跳到终端。
+  - 近 24 小时完成。
+  - 底部「空闲项目与会话」折叠条：默认折叠，本机记住展开状态，展开后每项一行。没有进行中的工作时只显示一行空态，并预览前 4 项空闲内容。
+- Rooms 组织架构默认活跃优先（R1，T-6，Dev）。只完整显示活跃组织和全局协调组，空闲组织收为每个空间栏底部的「+N 个空闲组织」胶囊；全部空闲的空间收进右侧汇总列。顶部可切换「展开全部空闲」，本机记住；搜索命中空闲组时会自动展开。组织间连线不变。
+- 检查记录：[三视图移除](dist-mobile/reviews/overview-trim-t2/index.md)、[工作概览 O1](dist-mobile/reviews/overview-o1-t5/index.md)、[Rooms R1](dist-mobile/reviews/rooms-r1-t6/index.md)。
+  - 测试：O1 分区单测 4 项，加总览单测共 11 项；O1 界面测试覆盖桌面、窄窗、HD、手机 × 中英 × 深浅，以及 6 张上限、空态和折叠记忆，前后对照截图都在检查记录里。组织架构单测 13 项、`test-overview-rooms`（含 50 组用时）、完整工作台回归 24 段、`cargo test --lib`（142 通过、36 忽略）均通过。
+  - 规则检查、布局巡检（快速 98 次、HD 50 次，0 问题）、前端构建均通过。
+  - 打包验证通过：Mac 临时签名、ZIP 解压副本和个人签名副本；Android ARM64 包名、versionCode 4065、原证书 v2 签名；构建前后源码摘要一致。
+- Artifacts 包括 `src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.65/Happiest-macOS.zip`（SHA-256 `2001696a…8bd1`）和 `dist-mobile/releases/0.4.65/Happiest-Android-arm64.apk`（SHA-256 `c10ebeda…3334`）。个人签名副本位于 `~/Library/Application Support/Happiest Local Builds/0.4.65/Happiest.app`。
+
+## 0.4.64 — 2026-12-29
+
+- 侧栏左下角的 Todos 改为独立的圆角卡片，与侧栏左右各留 6 px，和 Tied 组卡片属于同一套视觉。展开时卡片原位向上长大，浮起并带阴影，覆盖在会话列表之上，不推挤列表。展开和收起用高度加淡入淡出过渡，开启减少动态效果时直接切换。点卡片外部或按 Esc 收起，每次打开都从「今天」开始。网页预览与卡片重叠时网页暂时让位，卡片始终在最上层。
+- Mac 菜单栏常显内容由文字改为模板图标加数字，零值隐藏，宽度从约 128–161 pt 缩到 78 pt（T-11，Dev）。
+- [检查记录](dist-mobile/reviews/todos-card-t10/index.md)、[菜单栏记录](dist-mobile/reviews/menu-bar-t11/index.md)：
+  - 抽屉回归通过：覆盖 4 种布局 × 中英 × 深浅；断言卡片距侧栏 6 px 且圆角取自变量、展开后会话列表不动、卡片在最上层可点击、真实 Esc 与外部点击都能收起；另外覆盖停靠网页预览时的点击和让位。
+  - 完整工作台回归 24 段、菜单栏跳转、主副窗口 Todos、规则检查、布局巡检（快速 100 次、HD 52 次）、前端构建均通过。
+  - 打包验证通过：Mac 临时签名、ZIP 解压副本和个人签名副本；Android ARM64 包名、versionCode 4064、原证书 v2 签名；构建前后源码摘要一致。
+- Artifacts 包括 `src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.64/Happiest-macOS.zip` 和 `dist-mobile/releases/0.4.64/Happiest-Android-arm64.apk`。
+
+## 0.4.63 — 2026-12-29
+
+- 汇总本房间「优化 Todos」：移除「设置 → Skills」及其 Mac / SSH 实现和全局搜索入口，机器上已有的 Skills 保持不动；Mac 菜单栏（0.4.61–0.4.62）；Todos 从顶部浮岛移到侧栏底部抽屉，位于会话活动上方，与会话活动一次只展开一个。窄栏、隐藏侧栏、HD 和手机各有对应入口，⌘T 与菜单栏 Todos 项都会打开它。
+- 窄侧栏（不足 200 px）里抽屉的时间线每项一行，只显示开始时间，标题省略，行高与宽栏一致；完整时段保留在悬停提示和读屏中。
+- 修复拖动侧栏宽度后拖拽手柄一直亮着蓝色焦点条的问题；键盘调整宽度时仍显示焦点。
+- [检查记录](dist-mobile/reviews/todos-narrow-t7/index.md) 抽屉回归（4 种布局 × 中英 × 深浅，含单行几何和手柄焦点）、完整工作台回归 24 段（Room 手机弹层断言改为当前结构）、菜单栏跳转、主副窗口 Todos、规则检查、快速布局巡检 100 次与 HD 52 次、前端构建通过。Mac 临时签名、ZIP 解压副本和个人签名副本，Android ARM64 包名、versionCode 4063、原证书 v2 签名通过，构建前后源码摘要一致。
+- Artifacts 包括 `src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.63/Happiest-macOS.zip` 和 `dist-mobile/releases/0.4.63/Happiest-Android-arm64.apk`。
+
+## 0.4.62 — 2026-12-29
+
+- Mac 菜单栏直接显示运行、待处理和离线数量。关闭「显示数字」可恢复紧凑图标。展开后使用三格摘要、更清晰的分区和会话名称，以及带百分比的余量条。
+- 包含当前工作区的 Todos 侧栏抽屉。修复从工作概览点击菜单栏 Todos 时侧栏尚未挂载、无法展开时间线的问题。
+- [检查记录](dist-mobile/reviews/menu-bar-t5-v2/index.md) 规则、前端构建、7 项前端单测、100 个布局检查点、抽屉和菜单跳转通过。11 个空闲场景均无菜单更新。Rust 142 通过、36 忽略。中英文深浅色菜单已离屏检查。Mac 临时签名、ZIP 解压与个人签名复验通过，Android ARM64 版本码 4062、包名和签名通过。两端源码摘要一致。
+- Artifacts 包括 `src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.62/Happiest-macOS.zip` 和 `dist-mobile/releases/0.4.62/Happiest-Android-arm64.apk`。个人签名副本位于 `~/Library/Application Support/Happiest Local Builds/0.4.62/Happiest.app`。
+
+## 0.4.61 — 2026-12-29
+
+- Mac 新增菜单栏图标。静态圆点表示有任务运行，数字表示等你处理的事项。点击可查看跨空间会话、Room 决策和告警、Tied 审批、Todos 与余量，也可搜索或新建会话。点击审批只定位。图标和数字可在「设置 → 通用 → 菜单栏」分别关闭。
+- 同步包含设置和全局搜索移除 Skills 管理的改动，保留机器上已有的 Skills。
+- [检查记录](dist-mobile/reviews/menu-bar-t5/index.md) 规则、96 个布局检查点、前端构建、菜单快照与多窗口交接、隔离工作台跳转、中英文深浅色离屏预览、空闲预算和站点测试通过。Rust 142 通过，36 忽略。Mac 临时签名、归档解压复验及独立个人签名通过，Android ARM64 包名、版本码 4061 和 v2 签名通过。源码摘要一致。
+- Artifacts 包括 `src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.61/Happiest-macOS.zip` 和 `dist-mobile/releases/0.4.61/Happiest-Android-arm64.apk`。个人签名副本位于 `~/Library/Application Support/Happiest Local Builds/0.4.61/Happiest.app`，未放入归档。
+
+## 0.4.60 — 2026-12-29
+
+- 侧栏激活 Tied 组卡片内留出 4px 边距：成员的选中与悬停高亮（包括最后一行带简介时）不再顶到边框，右上角 Room 胶囊也不再贴着上边和右边。窄栏下 Room 收成图标时，计数徽标同样留出边距。连线、行高、字号和颜色不变。规范补入 `docs/ui-design/unified-spec.md` §13.5。
+- [复核记录](dist-mobile/reviews/ui-t16/index.md) 新增 `--tied-inset` 几何回归，覆盖桌面、窄栏、HD、手机 × 中英 × 深浅和悬停；去掉修复后失败。Tied 密度、自适应简介、完整工作台、规则检查、快速布局巡检 100 次和前端构建通过。Mac 临时签名、ZIP 解压副本及个人签名副本，Android ARM64 包名、原证书 v2 签名及 versionCode 4060，构建前后源码摘要一致。
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`、`dist-mobile/releases/0.4.60/Happiest-macOS.zip`、`dist-mobile/releases/0.4.60/Happiest-Android-arm64.apk`。个人签名版位于 `~/Library/Application Support/Happiest Local Builds/0.4.60/Happiest.app`。
+
 ## 0.4.59 — 2026-12-29
 
 - 修复总览组织图的跨组连线。同列的组沿侧边直连，不再绕到顶部折回。同一空间相邻列之间的连线改走列间空隙，多条连线错开显示。

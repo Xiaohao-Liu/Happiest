@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef } from "react";
 import type { DesignTarget } from "./design-targets";
 import { uiText } from "./ui-language";
-import { reviewBatch, track } from "./work-log";
+import { track } from "./work-log";
 import { gitTools } from "./worktrees";
 
 export type { DesignTarget };
@@ -96,7 +96,7 @@ export function designPointer(path: string, count: number, source?: DesignSource
     `Apply the ${count} web design change request${count === 1 ? "" : "s"} in ${path} (from ${sourceName(source)}, with ${context}).`);
 }
 
-export type DesignDelivery = { reviewId?: string; preparedId?: string; instruction: string; filled: boolean; fillError?: string; omittedShots: number };
+export type DesignDelivery = { preparedId?: string; instruction: string; filled: boolean; fillError?: string; omittedShots: number };
 
 /** Leave room for request.md under the helper's 16 MiB decoded limit and for JSON in transit. */
 export function limitDesignScreenshots<T extends DesignItem>(items: T[]): T[] {
@@ -184,11 +184,7 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
         });
       };
       async function submit(batch: DesignBatch, delivery: DesignDelivery) {
-        const result = await fillDesign(batch.target, delivery, fill);
-        if (result.filled) result.reviewId = reviewBatch(batch.target, source === "dia" ? "Dia" : "Web",
-          batch.page.title || batch.page.path || batch.page.url?.split("?")[0] || "", delivery.instruction,
-          batch.items.map(i => ({ label: i.selector || i.tag || "", note: i.note })));
-        return result;
+        return await fillDesign(batch.target, delivery, fill);
       }
       if (input?.preparedId) {
         const entry = saved.get(input.preparedId);

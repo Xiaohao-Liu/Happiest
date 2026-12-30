@@ -1,9 +1,9 @@
 import { cleanSyncedSessions, withoutRemovedKeys, withoutRemovedSessions, type SyncedSessionData } from "./sync-cleanup";
 import { readPinRecords, pinRecordsKey, newerPin, type SessionRecord, type RecentSession, type PinRecord } from "./session-pins";
+import { useMenuBar, revealMenuItem } from "./menu-bar";
 import { useOverview, overviewId, overviewSpace, OverviewButton } from "./overview";
 import { AnnotationEditor } from "./preview-annotation-notes";
 import { AboutSettings } from "./about-settings";
-import { SkillsSettings, useSkills } from "./skills-settings";
 import { getUiLanguage, setUiLanguage, uiText, type UiLanguage } from "./ui-language";
 import { Channel, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -77,7 +77,7 @@ import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
 import { createAgentSession, SessionRotation, type SessionTie } from "./session-rotation";
 import { SessionAgentChoices } from "./session-agent-choices";
 import { VeryHappyProbe, useVeryHappy } from "./very-happy";
-import { PluginsSettings, TodosIsland } from "./todos";
+import { PluginsSettings } from "./todos"; import { openTodos, SidebarTodos, TodosPopover } from "./todos-drawer";
 import { useOverleaf } from "./overleaf-controller";
 import { OverleafChooser, OverleafIcon } from "./overleaf-settings";
 import { OverleafDivider, OverleafEditor, OverleafPdf, useOverleafWorkspace } from "./overleaf-workspace";
@@ -471,9 +471,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const connectedId = connectedMachine ? endpointId(connectedMachine) : null;
   const tmuxInstall = connectedId ? listings[connectedId]?.tmuxInstall : null;
   const connectedProfiles = profiles.filter((machine) => Boolean(listings[endpointId(machine)]) && !unreachable.has(endpointId(machine)));
-  const skills = useSkills(nativeChrome, settingsTab === "skills", profiles.filter(profile => agentMachine(profile) && !profile.syncMac).map(profile => ({
-    id: endpointId(profile), label: machineName(profile), online: connectedProfiles.includes(profile),
-  })));
   const topLevelMachines = profiles.filter(agentMachine);
   const temporaryMachines = connectedProfiles.filter((machine) => agentMachine(machine) && !machine.syncMac);
   const syncedDetails = Object.fromEntries(Object.entries(syncedSessionData.details ?? {}).flatMap(([key, detail]) => {
@@ -3423,6 +3420,19 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       return { machines: results.filter(r => r.status === "rejected").length, projects: await refreshInboxes() }; },
     todo: todos, open: openSidebarActivity, group: openTiedSettings, settings: () => setSettingsTab("todos"),
     back: () => focusSpace(storedSpaces.active), rail: railMode, compact: singleOverview || desktop.focused || sidebarHidden || railMode, native: nativeChrome });
+  useMenuBar(nativeChrome, { active: activeSessionsInSidebar, title: titleOf, space: key => spaces.items.find(s => s.id === sessionSpace(spaces,key))?.name ?? "",
+    prepareNew: () => { if (!onOverview && spaces.active !== archiveSpace) return false; flushSync(() => focusSpace(storedSpaces.active === archiveSpace ? defaultSpace : storedSpaces.active)); return true; },
+    fleet, ties, name: roomName, inboxes: tiedInboxes, queue: tiedQueue, messages: requestsFor, members: memberRequests.list, todos,
+    member: key => { const s = sessions.find(s => sessionKey(s) === key); return s && titleOf(s); }, jump: ([action,id="",round="",card]) => {
+      if (action === "session") openSidebarActivity(id);
+      if (action === "room") { showRoom(id,false,round,true); if (card) revealMenuItem(`[data-menu-card="${CSS.escape(JSON.stringify([id,round,card]))}"]`); }
+      if (action === "inbox") { openTiedSettings(id,"inbox"); revealMenuItem(`[data-menu-request="${CSS.escape(round)}"]`); }
+      if (action === "attention") { focusSpace(overviewId); overview.attention(); }
+      if (action === "todos") { if (onOverview) flushSync(() => setOverviewOrigin(undefined)); openTodos(); }
+      if (action === "search") setSearchingSessions(true);
+      if (action === "new") { if (readyMachines.length) openSessionForm(); else openMachineForm("add"); }
+      if (action === "settings") setSettingsTab("general");
+    } });
   const welcome = connections && !profiles.length && !syncPaired && !syncAddress && <MobileConnections {...connections} welcome />;
   const quotas = <SpaceQuotas desktop={!mobileClient} targets={quotaTargets}
     enabled={!spacePreview && (mobileClient ? sideBySide || !showTerminal : sidebarVisible)} />;
@@ -3437,7 +3447,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   return (
     <main ref={spaceSwipePanel} style={{ ...dimensions, ...overleafWorkspace.dimensions }} data-space-color={previewSpaceColor} className={"app" + (desktop.focused ? " focus-mode" : "") + (railMode ? " sidebar-rail" : sidebarHidden ? " sidebar-hidden" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (overleafMode ? " with-overleaf" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
       {desktop.overlay}
-      {overview.councilPanel}{!mobileClient && !onOverview && <TodosIsland meeting={overview.openCouncilSource} todo={todos} leftRegion={withRightPanel ? workspacePanel : undefined} header={workspacePanel} />}
+      {overview.councilPanel}
       {searchingSessions && <SessionSearch sessions={sessions} keyOf={sessionKey} titleOf={titleOf} contextOf={activityContext}
         summaryOf={(session) => [session.instruction, tiedInboxes[tiedByKey.get(sessionKey(session))?.id ?? ""]?.board?.members.find(({ id }) => id === session.id)?.doing]}
         close={() => setSearchingSessions(false)} select={(session) => { revealTiedMember(session); void run(() => selectSession(session)); }}
@@ -3454,10 +3464,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           else if (place.kind === "settings") setSettingsTab(place.key as SettingsPage);
           else if (place.key === "experiments") experiments.show();
           else if (place.key === "overleaf") overleaf.open();
-          else if (mobileClient || onOverview) {
+          else if (!openTodos()) {
             focusSpace(overviewId);
             requestAnimationFrame(() => document.querySelector(".ov-day")?.scrollIntoView({ block: "start" }));
-          } else document.querySelector<HTMLElement>("button.todos-island")?.click();
+          }
         }} />}
       {sidebarHidden && <button type="button" className="sidebar-edge-trigger" aria-label={uiText("显示侧栏", "Reveal sidebar")}
         onPointerEnter={sidebarReveal.approach} onPointerLeave={sidebarReveal.leave}
@@ -3973,7 +3983,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               onClick={() => openTiedSettings(nextTiedRequest.group.id, "inbox")}>
               <Link2 aria-hidden="true" /><span>{tiedQueue.length}</span>
             </button>}
-            <RailActivityPopover
+            <TodosPopover todo={todos} meeting={overview.openCouncilSource} placement="side" /><RailActivityPopover
               active={sidebarActivity}
               finished={noticeItems}
               viewedKey={viewedKey}
@@ -4002,7 +4012,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             <Link2 aria-hidden="true" />{uiText("Tied 收件箱", "Tied inbox")}
             <span>{tiedQueue.length}</span>
           </button>}
-          <SidebarActivity key={defaults.activityLayout} defaultExpanded={defaults.activityLayout === "expanded"}
+          <SidebarTodos todo={todos} meeting={overview.openCouncilSource} /><SidebarActivity key={defaults.activityLayout} defaultExpanded={defaults.activityLayout === "expanded"}
             animateStatus={defaults.activityAnimation} viewedKey={viewedKey} busy={busy} finished={noticeItems}
             active={sidebarActivity}
             onSelect={openSidebarActivity} markRead={agentCompletions.acknowledgeAll} />
@@ -4030,7 +4040,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             <button className="icon-button mobile back" aria-label={uiText("返回会话列表", "Back to sessions")} title={uiText("返回", "Back")}
               disabled={busy} onClick={backToSessions}><ArrowLeft /></button>
             {sidebarHidden && <div className="collapsed-title-controls">
-              <RailActivityPopover active={sidebarActivity} finished={noticeItems} viewedKey={viewedKey}
+              <TodosPopover todo={todos} meeting={overview.openCouncilSource} placement="below" /><RailActivityPopover active={sidebarActivity} finished={noticeItems} viewedKey={viewedKey}
                 busy={busy} animate={railAnimate} onSelect={openSidebarActivity} markRead={agentCompletions.acknowledgeAll} placement="below" />
             </div>}
             {hasTerminal && <span data-live={link === "live" && !readOnly && !terminalBrowsing && !currentSession?.exited} title={terminalStatus} className={"nav-icon terminal-agent " + (currentSession?.agent ?? temporaryShell?.agent ?? "")}>
@@ -4249,7 +4259,6 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 const machine = profiles.find(item => item.veryHappy === id);
                 if (machine) inspect(machine, tab);
               }} newAgent={onOverview || spaces.active === archiveSpace || busy ? undefined : id => openSessionForm("agent", id)} todo={todos} dia={nativeChrome} experiments={nativeChrome || androidClient ? experiments : undefined} openSync={() => setSettingsTab("sync")} />
-            : settingsTab === "skills" ? <SkillsSettings controller={skills} />
             : settingsTab === "shortcuts" ? <ShortcutSettings settings={shortcuts} change={setShortcuts} split={layoutSupported} />
             : settingsTab === "about" ? <AboutSettings />
             : mobileClient

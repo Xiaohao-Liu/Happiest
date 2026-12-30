@@ -96,7 +96,11 @@ try {
     spaceFixture.emit('trackpad-space-scroll', {stage, dx, dy, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
   };`);
   const warmUrl = 'http://127.0.0.1:'+server.address().port+'/index.html?warm';
-  if (process.argv.includes('--adaptive-strips')) {
+  if (process.argv.includes('--menu-bar')) {
+    const {menuBar}=await import('./test-menu-bar.mjs');
+    await menuBar({cdp,read,wait,click,warmUrl,screenshot,artifacts});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--adaptive-strips')) {
     const {adaptiveStrips}=await import('./test-adaptive-strips.mjs');
     await adaptiveStrips({cdp,read,wait,click,warmUrl,screenshot,artifacts});
     if(errors.length)throw Error(errors.join());
@@ -107,6 +111,18 @@ try {
   } else if (process.argv.includes('--tied-density')) {
     const {tiedDensity}=await import('./test-tied-density.mjs');
     await tiedDensity({cdp,read,wait,click,warmUrl,screenshot,artifacts});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--overview-o1')) {
+    const {overviewO1}=await import('./test-overview-o1.mjs');
+    await overviewO1({cdp,read,wait,click,warmUrl,screenshot,artifacts});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--todos-drawer')) {
+    const {todosDrawer}=await import('./test-todos-drawer.mjs');
+    await todosDrawer({cdp,read,wait,click,warmUrl,screenshot,artifacts});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--tied-inset')) {
+    const {tiedInset}=await import('./test-tied-inset.mjs');
+    await tiedInset({cdp,read,wait,click,warmUrl,screenshot,artifacts});
     if(errors.length)throw Error(errors.join());
   } else if (process.argv.includes('--divider-probe')) {
     const {testDivider}=await import('./test-divider.mjs');
@@ -236,15 +252,8 @@ try {
     await read("[...document.querySelectorAll('.session-row[data-session-key]')].find(b=>b.dataset.sessionKey.includes(spaceFixture.ids[2])&&b.getClientRects().length).click()");
     await wait(()=>read("!!document.querySelector('.terminal-actions .room-header-button')"));
     await check("(()=>{const p=document.querySelector('.terminal-actions .room-header-button');return p.textContent==='Room1'&&p.getBoundingClientRect().width>50&&getComputedStyle(p.querySelector('.room-pill-text')).display!=='none'&&getComputedStyle(p.querySelector('svg')).display==='none'})()","the terminal header shows a labelled Room capsule");
-    // Where the header title's visible text ends (its box stretches to the buttons).
-    const textRight = `const textRight=el=>{let r=el.getBoundingClientRect().left;const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),g=document.createRange();
-      for(let n=w.nextNode();n;n=w.nextNode()){if(!n.data.trim())continue;g.selectNodeContents(n);const b=g.getBoundingClientRect();if(b.width)r=Math.max(r,Math.min(b.right,n.parentElement.getBoundingClientRect().right));}return r;};`;
-    // R-01: a wide terminal keeps the full Todos island between the title text and the buttons.
-    const wideIsland = `(()=>{${textRight}const i=document.querySelector('.todos-island'),h=[...document.querySelectorAll('.workspace > .terminal-header')].find(e=>e.getClientRects().length);if(!i)return 'no island';
-      const r=i.getBoundingClientRect(),from=textRight(h.querySelector('.terminal-title')),to=h.querySelector('.terminal-actions').getBoundingClientRect().left;
-      return !i.dataset.fit&&getComputedStyle(i).visibility!=='hidden'&&r.left>=from&&r.right<=to?'ok':JSON.stringify({fit:i.dataset.fit,vis:getComputedStyle(i).visibility,left:r.left,right:r.right,from,to,style:i.getAttribute('style'),label:i.querySelector('.todos-island-copy')?.getAttribute('style')})})()`;
-    let wide; for (let i=0;i<50&&(wide=await read(wideIsland))!=='ok';i++) await sleep(60);
-    if (wide !== 'ok') throw Error('R-01 a wide terminal hides or squeezes the Todos island: '+wide);
+    // T-6: Todos moved into the sidebar drawer; nothing floats over the terminal header any more.
+    await check("!document.querySelector('.todos-island')&&!!document.querySelector('.sidebar .sidebar-todos-toggle')?.getClientRects().length",'Todos sits in the sidebar drawer, not over the header');
     // S-01: beside Monitor and the Room capsule the active group's name keeps a readable width; Monitor is an icon.
     const nameRoom = await read("(()=>{const b=document.querySelector('.tied-session-block[data-active-tie]');const m=b.querySelector('.tied-group-meta');return {tags:b.querySelector('.tied-group-tags')?.getBoundingClientRect().width??-1,machine:m.querySelector('.tied-group-machine').getBoundingClientRect().width,monitor:!m.querySelector('.tied-monitor-time')?'none':!!m.querySelector('.tied-monitor-time svg')&&!m.querySelector('.tied-monitor-time').textContent.trim()}})()");
     if (!(nameRoom.machine >= 18 && (nameRoom.tags < 0 || nameRoom.tags >= 40) && nameRoom.monitor)) throw Error('S-01 group name squeezed: '+JSON.stringify(nameRoom));
@@ -261,29 +270,8 @@ try {
     await cdp('Emulation.setDeviceMetricsOverride',{width:960,height:900,deviceScaleFactor:1,mobile:false});
     await wait(()=>read("(()=>{const w=[...document.querySelectorAll('.workspace')].find(e=>e.getClientRects().length).getBoundingClientRect().width;return w>0&&w<480})()"));
     await check("(()=>{const p=document.querySelector('.terminal-actions .room-header-button');return getComputedStyle(p.querySelector('.room-pill-text')).display==='none'&&getComputedStyle(p.querySelector('svg')).display!=='none'&&getComputedStyle(p.querySelector('.room-button-count')).position==='absolute'&&p.getBoundingClientRect().width<=30})()","a narrow terminal keeps the icon and the count");
-    // R-01: the Todos island over the header leaves the title, the Room icon and the buttons clear. The control checks
-    // that the full island cannot fit between the title and the buttons here, so it must shrink or hide.
-    const islandClear = `(()=>{${textRight}const i=document.querySelector('.todos-island');if(!i)return 'no island';const h=[...document.querySelectorAll('.workspace > .terminal-header')].find(e=>e.getClientRects().length);
-      const boxes=[...h.querySelectorAll('.terminal-actions > *, .workspace-heading h2')].map(e=>e.getBoundingClientRect()).filter(b=>b.width);
-      const hits=r=>boxes.some(b=>b.left<r.right&&b.right>r.left&&b.top<r.bottom&&b.bottom>r.top);
-      const label=parseFloat(i.querySelector('.todos-island-copy').style.getPropertyValue('--todos-time-width'))+36,r0=i.getBoundingClientRect();
-      const from=textRight(h.querySelector('.terminal-title')),to=h.querySelector('.terminal-actions').getBoundingClientRect().left;
-      if(!(to-from<label))return 'control: the full island fits between the title and the buttons ('+[from,to,label]+')';if(getComputedStyle(i).visibility==='hidden')return 'hidden';
-      const p=document.querySelector('.terminal-actions .room-header-button').getBoundingClientRect();
-      if(hits(r0)||!document.elementFromPoint(p.left+p.width/2,p.top+p.height/2)?.closest('.room-header-button'))return 'covers';return i.dataset.fit||'full'})()`;
-    const narrowIsland = await read(islandClear);
-    if (!['dot','hidden'].includes(narrowIsland)) throw Error('R-01 Todos island in a narrow terminal: '+narrowIsland);
     await screenshot(`room-entry-narrow-${language}-${theme}`);
-    // Between narrow and wide the island shrinks to its dot, still clear of the title and the buttons.
-    for (const width of [1000,1040,1080,1120,1160,1200,1240]) {
-      await cdp('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
-      await sleep(250);
-      const fit = await read(islandClear);
-      if (fit === 'covers') throw Error('R-01 Todos island covers the header at '+width+'px');
-      if (fit === 'dot') { await screenshot(`room-entry-dot-${language}-${theme}`); console.log('R-01 dot island at', width, language, theme); break; }
-    }
     await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
-    await wait(()=>read("(()=>{const e=document.querySelector('.todos-island');if(getComputedStyle(e).visibility==='hidden')return true;const i=e.getBoundingClientRect();return [...[...document.querySelectorAll('.workspace > .terminal-header')].find(e=>e.getClientRects().length).querySelectorAll(':is(.terminal-actions > *, .workspace-heading h2)')].every(e=>{const b=e.getBoundingClientRect();return !b.width||b.right<=i.left||b.left>=i.right})})()"));
     // Command bar: Rooms and the org chart plus each group's room.
     if(!await read("[...document.querySelectorAll('.command-entry')].some(e=>e.getClientRects().length)")) await click('.toolbar-more');
     await click('.command-entry');
@@ -313,7 +301,7 @@ try {
     await screenshot(`room-entry-phone-${language}-${theme}`);
     await read("[...document.querySelectorAll('.tied-group-footer .room-pill')].find(p=>p.dataset.state==='open').click()");
     await wait(()=>read("!!document.querySelector('dialog[open] .room-sheet .room-brief') && document.querySelectorAll('dialog[open] .room-sheet .room-strip-node').length===2"));
-    await check("document.querySelector('dialog[open] .room-sheet .room-decisions > .room-card').getBoundingClientRect().top<innerHeight","the first decision card is on the first screen");
+    await check("document.querySelector('dialog[open] .room-sheet .room-decisions > [data-menu-card] > .room-card').getBoundingClientRect().top<innerHeight","the first decision card is on the first screen");
     await screenshot(`room-entry-phone-sheet-${language}-${theme}`);
     // T-13 on the phone: Rooms' docked "lead meeting" button opens the coordinator's room sheet over the overview.
     await cdp('Page.navigate',{url:warmUrl+'&overview&room&coordinator&layout=phone&studio&language='+language+'&theme='+theme});
@@ -357,10 +345,13 @@ try {
   await click('.ov-attention summary');
   await coClick("恢复");
   await check("!!document.querySelector('.ov-alert')","restore decision");
-  await click('.ov-index [data-view=board]');
-  await check("document.querySelectorAll('.co-tile').length===4","tied groups only");
-  await screenshot('workflow-board');
-  await click('.co-tile');
+  // T-2: the Workflows board, Deliveries and Acceptance views are gone; a group's workflow opens from its project card.
+  await click('.ov-index [data-view=all]');
+  await check("JSON.stringify([...document.querySelectorAll('.ov-index [data-view]')].map(b=>b.dataset.view))===JSON.stringify(['all','attention','rooms','working','open','finished'])","the overview keeps six views");
+  await check("!document.querySelector('[data-view=board],[data-view=outbox],[data-view=accept],.co-tile,.co-board,.co-link')&&!/协作看板|指令投递|设计验收/.test(document.body.textContent)","no Workflows board, Deliveries or Acceptance entry remains");
+  await click('.ov-project .ov-summary');
+  await read(`[...document.querySelectorAll('.ov-project[data-expanded=true] footer button')].find(b=>b.textContent.trim()==='工作流').click()`);
+  await wait(()=>read("!!document.querySelector('.co h3')&&document.querySelector('.ov-body h2')?.textContent==='工作流'"));
   await coClick("让 Monitor 制定");
   await check("!document.querySelector('.co-step') && document.querySelector('.co').textContent.includes('载入草稿')","draft not automatically applied");
   await coClick("载入草稿");
@@ -377,21 +368,11 @@ try {
   await coClick("立即检查");
   await check("document.querySelector('.co').textContent.includes('Checked fixture group')","reviewed script result");
   await screenshot('autopilot');
-  await click('.ov-index [data-view=outbox]');
-  await read(`(()=>{const e=document.querySelector('.co textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,"测试排队");e.dispatchEvent(new Event("input",{bubbles:true}))})()`);
-  await coClick("空闲后填入");
-  await check("document.querySelector('.co').textContent.includes('取消排队')","queued, no Enter");
-  await coClick("取消排队");
-  await read(`localStorage.setItem("happiest.work.review.test",JSON.stringify({id:"test",at:Date.now(),key:keys[0],page:"地图检索",source:"Web",instruction:"request.md",items:[{label:"header",note:"调整标题对齐"},{label:"button",note:"统一操作按钮高度"}]}))`);
-  await click('.ov-index [data-view=accept]');
-  await coClick("通过");
-  await read("[...document.querySelectorAll('.co button')].filter(b=>b.textContent==='返工')[1].click()");
-  await sleep(80);
-  await coClick("只重发返工项");
-  await check("document.querySelector('.co textarea').value.includes('统一操作按钮高度') && !document.querySelector('.co textarea').value.includes('调整标题对齐')","returned annotations only");
-  await screenshot('acceptance');
+  // Back from a workflow returns to the overview.
+  await read(`[...document.querySelectorAll('.co h3 button')].find(b=>b.textContent.includes('工作概览')).click()`);
+  await wait(()=>read("document.querySelector('.ov-index [data-view=all]').getAttribute('aria-pressed')==='true'&&!document.querySelector('.co-stack')"));
   if(errors.length)throw Error(errors.join('\n'));
-  console.log('PASS: decision archiving, editable Monitor draft, verification, script consent, queue and selective design rework.');
+  console.log('PASS: decision archiving, editable Monitor draft, verification, script consent and the removed overview views.');
   // Cross-space overview and explicit plan delivery.
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?overview&dashboard&resources&meters&language=zh&theme=light'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
@@ -474,10 +455,10 @@ try {
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
   await click('.overview-button');
   await wait(()=>read("document.querySelectorAll('.ov-project').length===4 && document.querySelectorAll('.ov-task').length===4 && !!document.querySelector('.ov-finished')"));
-  await check("!document.querySelector('.sidebar .session-row') && !localStorage.getItem('happiest.spaces').includes('@overview') && document.querySelectorAll('.ov-alert').length===1","global overview replaces session navigation without changing synced spaces");
+  await check("!document.querySelector('.sidebar .session-row') && !localStorage.getItem('happiest.spaces').includes('@overview') && document.querySelectorAll('.ov-need').length===1 && !document.querySelector('.ov-alert')","global overview replaces session navigation without changing synced spaces; Needs me shows as cards");
   await screenshot('overview');
   await click('.ov-index [data-filter=paper]');
-  await check("document.querySelectorAll('.ov-project').length===2 && !document.querySelector('.ov-alert')","scope filters projects and pending actions");
+  await check("document.querySelectorAll('.ov-project').length===2 && !document.querySelector('.ov-need, .ov-needs')","scope filters projects and pending actions");
   await click('.ov-index [data-view=working]');
   await check("document.querySelectorAll('.ov-member').length===3","running includes background members in scope");
   await click('.ov-index [data-filter=paper]');
@@ -485,7 +466,7 @@ try {
   await click('.ov-summary');
   await check("document.querySelectorAll('.ov-member').length===2 && document.querySelectorAll('.ov-card').length===2","expanding a project shows members and monitor tasks");
   await screenshot('project');
-  await click('.ov-alert .ov-plan');
+  await click('.ov-need .ov-plan');
   await check("document.querySelector('.ov-entry textarea').value.includes('全部城市') && !spaceFixture.plan","drafting a Todos action never sends it automatically");
   await screenshot('draft');
   await read("spaceFixture.failPlan=true");
@@ -1376,6 +1357,10 @@ try {
   await cdp('Input.insertText', {text:'a'});
   await check("[...document.querySelectorAll('.session-search [role=option]')].some(e=>e.textContent.includes('Settings → About'))&&[...document.querySelectorAll('.session-search [role=option]')].some(e=>e.textContent.includes('Alpha'))",'⌘T lists spaces and settings pages beside sessions');
   await screenshot('jump-places');
+  // T-3: the Skills settings page is gone, so ⌘T no longer offers it.
+  await read("(()=>{const e=document.querySelector('.session-search input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'');e.dispatchEvent(new Event('input',{bubbles:true}))})()");
+  await cdp('Input.insertText', {text:'Skills'});
+  await check("![...document.querySelectorAll('.session-search [role=option]')].some(e=>/Settings → Skills|设置 → Skills/.test(e.textContent))",'⌘T no longer lists the removed Skills settings page');
   for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
   await wait(()=>read("!document.querySelector('.session-search[open]')"));
   await space('Paper');
@@ -1699,6 +1684,7 @@ try {
   await read("[...document.querySelectorAll('.session-row')].find(row=>row.dataset.sessionKey===spaceFixture.keys[0]).click()");
   await wait(()=>read("!!document.querySelector('[data-retained-space=default] .terminal-actions')"));
   await settings();
+  await check("JSON.stringify([...document.querySelectorAll('dialog[open] .settings-nav button')].map(e=>e.textContent.trim()))===JSON.stringify(['General','Sessions','Machines','LAN sync','Plugins','Shortcuts','About'])&&!spaceFixture.calls.some(c=>/skills/i.test(c.cmd||''))",'settings show seven pages without Skills and nothing calls the removed Skills command');
   await read("[...document.querySelectorAll('dialog[open] .settings-nav button')].find(e=>e.textContent.trim()==='Plugins').click()");
   await read("[...document.querySelectorAll('dialog[open] .plugin-entry')].find(e=>e.textContent.includes('Experiments')).querySelector('button.compact').click()");
   await click('dialog[open] .dialog-header button[aria-label="Close"]');
@@ -1888,14 +1874,16 @@ try {
   await cdp('Page.navigate',{url:warmUrl+'&overview&pairedOverview&layout=phone&studio&meters&language=zh'});
   await wait(()=>read("document.querySelectorAll('.session-row[data-session-key]').length>0"));
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='todos_phone_watch')"));
-  await check("!document.querySelector('.todos-island')","phone shows shared Todos only in Overview");
+  await check("!document.querySelector('.todos-island')","the phone has no floating Todos island");
   await click('.overview-button');
-  await wait(()=>read("document.querySelectorAll('.ov-project').length===4 && !!document.querySelector('.ov-alert .ov-plan') && !!document.querySelector('.ov-finished')"));
+  await wait(()=>read("document.querySelectorAll('.ov-project').length===4 && !!document.querySelector('.ov-need .ov-plan') && !!document.querySelector('.ov-finished')"));
   await screenshot('zh-phone');
   if(errors.length)throw Error(errors.join('\n'));
-  await click('.ov-tabs [data-view=board]');
+  await check("!document.querySelector('.ov-tabs [data-view=board],.ov-tabs [data-view=outbox],.ov-tabs [data-view=accept]')","the phone tabs have no removed views");
   await screenshot('workflow-phone');
-  await click('.co-tile');
+  await click('.ov-project .ov-summary');
+  await read(`[...document.querySelectorAll('.ov-project[data-expanded=true] footer button')].find(b=>/^(工作流|Workflow)$/.test(b.textContent.trim())).click()`);
+  await wait(()=>read("!!document.querySelector('.co-stack')"));
   await check("!document.querySelector('.co').textContent.includes('Autopilot') && document.querySelector('.co').scrollWidth<=document.querySelector('.co').clientWidth+1","Android workflow editor fits without local automation");
   await screenshot('workflow-phone-group');
   await click('.ov-tabs [data-view=attention]');
@@ -1921,7 +1909,7 @@ try {
   await click('.ov-open-agenda');
   await check("document.querySelector('.ov-day header').getBoundingClientRect().top<innerHeight","phone calendar jumps across the feed to today's plan");
   await screenshot('zh-phone-day');
-  await click('.ov-alert .ov-plan');
+  await click('.ov-need .ov-plan');
   await screenshot('zh-phone-writer');
   await click('.ov-entry button');
   await wait(()=>read("document.querySelector('.ov-day').textContent.includes('更新后的计划')"));

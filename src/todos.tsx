@@ -1,8 +1,7 @@
 import { MeetingLink, type OpenMeeting } from "./council-source";
 import { VeryHappyEntry, VeryHappySettings, type VeryHappyActions } from "./very-happy";
 import { ArrowLeft, Bookmark, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Dot, Link2, RefreshCw, Send } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useId, useRef, useState } from "react";
 import { AgentLogo } from "./agent-logo";
 import { PluginDetail, PluginEntry, PluginList } from "./plugin-settings";
 import { ExperimentSettings, ExperimentSettingsEntry } from "./experiments";
@@ -13,7 +12,6 @@ import { DiaBrowserSettings } from "./dia-browser";
 import { SelectField } from "./select-field";
 import { SwitchRow } from "./setting-controls";
 import { uiText } from "./ui-language";
-import { interfaceScale } from "./workbench-scale";
 import type { TodosController } from "./todos-controller";
 import { groupMemberFor, todosDayOn, todosLocalDate, type ActionMatch, type ModelMatch, type TodoTarget, type TodosProvider } from "./todos-data";
 import { shortPlanDate, TodosFortnight, todoViews, TodoViewPicker, type TodoView } from "./todos-calendar";
@@ -170,24 +168,6 @@ function TodosPrompt({ todo }: { todo: TodosController }) {
   </div>;
 }
 
-function TodosIslandLabels({ time, title, measured }: { time: string; title: string; measured?: () => void }) {
-  const copy = useRef<HTMLSpanElement>(null);
-  const timeText = useRef<HTMLSpanElement>(null);
-  const titleText = useRef<HTMLSpanElement>(null);
-  const hasTitle = time !== title;
-  useLayoutEffect(() => {
-    if (!copy.current || !timeText.current) return;
-    const scale = interfaceScale();
-    copy.current.style.setProperty("--todos-time-width", Math.ceil(timeText.current.getBoundingClientRect().width / scale) + "px");
-    if (titleText.current) copy.current.style.setProperty("--todos-title-width", Math.ceil(titleText.current.getBoundingClientRect().width / scale) + "px");
-    measured?.();
-  }, [time, title]);
-  return <span className="todos-island-copy" ref={copy} aria-hidden="true">
-    <span className="todos-island-summary"><span ref={timeText}>{time}</span></span>
-    {hasTitle && <span className="todos-island-summary todos-island-title"><span ref={titleText}>{title}</span></span>}
-  </span>;
-}
-
 function Feedback({ todo }: { todo: TodosController }) {
   return <>
     {todo.failure && <p className="todos-feedback" role="alert">{todo.failure}</p>}
@@ -227,114 +207,65 @@ function ActionTags({ action, open }: { action?: ResolvedAction; open: TodosCont
   </span>;
 }
 
-type IslandPlace = { panel: number; island: number; fit?: "dot" | "hidden" };
-
-/** Where an element's visible text and icons end. Its own box may stretch to fill the header, and text cut off with an
- * ellipsis ends at its clipping parent. */
-function contentRight(element: HTMLElement) {
-  let right = element.getBoundingClientRect().left;
-  const range = document.createRange();
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    let box: DOMRect;
-    if (node instanceof Text) {
-      if (!node.data.trim() || !node.parentElement) continue;
-      range.selectNodeContents(node);
-      box = range.getBoundingClientRect();
-      if (box.width) right = Math.max(right, Math.min(box.right, node.parentElement.getBoundingClientRect().right));
-    } else if (node instanceof SVGSVGElement || node instanceof HTMLImageElement) {
-      box = node.getBoundingClientRect();
-      if (box.width) right = Math.max(right, box.right);
-    }
-  }
-  return right;
+/** What the Todos entries show while closed: the current or next item, its time and today's progress. */
+export function todosSummary(todo: TodosController) {
+  const { content, position, done, today, now } = todo;
+  const todayPlan = todosDayOn(content, today), tomorrowPlan = todosDayOn(content, todosLocalDate(now, 1));
+  const items = todayPlan?.items ?? [];
+  const hasTodayItems = items.length > 0;
+  const status = hasTodayItems ? position.state : "upcoming";
+  const item = hasTodayItems ? position.display ?? position.current : tomorrowPlan?.items?.[0];
+  const heading = item?.title || (hasTodayItems && status === "complete" && uiText("今日完成", "Today complete")) ||
+    todayPlan?.summary || tomorrowPlan?.summary || uiText("查看计划", "View plan");
+  const time = item?.time.trim() ? (hasTodayItems ? "" : uiText("明天 ", "Tomorrow ")) + item.time.trim() : "";
+  const progress = hasTodayItems ? `${items.filter(({ id }) => done.has(id)).length}/${items.length}` : "";
+  const label = ["Todos", time, heading, progress && uiText("已完成 ", "done ") + progress].filter(Boolean).join(" · ");
+  const title = [heading, todo.shared && !todo.shared.live && sharedStatus(todo.shared)].filter(Boolean).join(" · ");
+  return { status, time, heading, progress, label, title };
 }
 
-/** `leftRegion` centres the island on that region instead of the window; `header` is the workspace whose terminal header
- * the island must leave clear. */
-export function TodosIsland({ todo, leftRegion, header, meeting }: { meeting?: OpenMeeting;
-  todo: TodosController; leftRegion?: RefObject<HTMLElement | null>; header?: RefObject<HTMLElement | null>;
-}) {
+/** The plan itself: day views, the timeline and the one-line instruction box. Mounted only while an entry is open, so
+ * each opening starts on today with the current item expanded. `close` runs before a session tag opens its session. */
+/** The start time stays visible in a narrow drawer; the rest of the range stays readable for assistive technology and on hover. */
+function ItemTime({ time }: { time: string }) {
+  const match = /^(\s*\d{1,2}:\d{2})(\s*[-–—~至到].*)$/.exec(time);
+  return <span className="todos-item-time" title={time}>{match ? <>{match[1]}<span className="todos-item-end">{match[2]}</span></> : time}</span>;
+}
+
+export function TodosBoard({ todo, meeting, close, autoFocus }: { todo: TodosController; meeting?: OpenMeeting; close?: () => void; autoFocus?: boolean }) {
   const id = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const board = useRef<HTMLDivElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const fortnightOffset = useRef(0);
+  const { content, position, done, today, now } = todo;
   const [view, setView] = useState<TodoView>("today");
   const [detailDate, setDetailDate] = useState<string>();
   const [direction, setDirection] = useState<"forward" | "back">();
-  const [opened, setOpened] = useState(new Set<string>());
-  const [place, setPlace] = useState<IslandPlace>();
-  const remeasure = useRef<() => void>(undefined);
-  useEffect(() => {
-    const workspace = leftRegion?.current ?? header?.current;
-    if (!workspace || !todo.settings.enabled) { setPlace(undefined); remeasure.current = undefined; return; }
-    const bar = header?.current?.querySelector<HTMLElement>(":scope > .terminal-header");
-    const title = bar?.querySelector<HTMLElement>(":scope > .terminal-title"), actions = bar?.querySelector<HTMLElement>(":scope > .terminal-actions");
-    // The island floats over the terminal header but never over its title or buttons: where the gap between them is
-    // too narrow for the time label it shrinks to its status dot, and where even the dot does not fit it hides. The
-    // label's width is measured once (TodosIslandLabels), so hovering, which widens the island, does not change this.
-    const measure = () => {
-      const width = window.innerWidth, right = workspace.getBoundingClientRect().right;
-      if (!(right > 0 && width)) { setPlace(undefined); return; }
-      const scale = interfaceScale(), copy = trigger.current?.querySelector<HTMLElement>(".todos-island-copy");
-      const preferred = leftRegion?.current ? Math.min(width, right) / 2 : width / 2;
-      let fit: IslandPlace["fit"], center = preferred;
-      if (bar?.getClientRects().length && title && actions) {
-        const from = contentRight(title) + 8 * scale, to = actions.getBoundingClientRect().left - 8 * scale;
-        const label = parseFloat(copy?.style.getPropertyValue("--todos-time-width") ?? "") || 120;
-        const full = (label + 36) * scale, dot = 34 * scale;
-        fit = to - from >= full ? undefined : to - from >= dot ? "dot" : "hidden";
-        const size = fit ? dot : full;
-        if (fit !== "hidden") center = Math.min(Math.max(preferred, from + size / 2), to - size / 2);
-      }
-      const next = { panel: 100 * preferred / width, island: 100 * center / width, fit };
-      setPlace(old => old && old.fit === next.fit && Math.abs(old.island - next.island) < .05 && Math.abs(old.panel - next.panel) < .05 ? old : next);
-    };
-    measure();
-    remeasure.current = measure;
-    const observer = new ResizeObserver(measure);
-    for (const element of [workspace, workspace.parentElement, bar, title, actions]) if (element) observer.observe(element);
-    // A new session's title changes the text but not the stretched title box.
-    const edits = new MutationObserver(measure);
-    if (title) edits.observe(title, { childList: true, subtree: true, characterData: true });
-    return () => { observer.disconnect(); edits.disconnect(); remeasure.current = undefined; };
-  }, [leftRegion, header, todo.settings.enabled]);
-  const { content, position, done, today, now } = todo;
+  const [opened, setOpened] = useState(() => new Set<string>(position.current ? [position.current.id] : []));
   const tomorrow = todosLocalDate(now, 1);
   const dayDate = detailDate ?? (view === "tomorrow" ? tomorrow : view === "today" ? today : undefined);
   const day = dayDate ? todosDayOn(content, dayDate) : undefined;
   const current = dayDate === today ? position.current : undefined;
-  const todayPlan = todosDayOn(content, today);
-  const tomorrowPlan = todosDayOn(content, tomorrow);
   useEffect(() => {
     todo.setPreviewDate(dayDate ?? null);
     return () => todo.setPreviewDate(undefined);
   }, [dayDate, todo.setPreviewDate]);
   useEffect(() => {
-    if (current && panel.current?.matches(":popover-open")) {
-      setOpened((previous) => new Set([...previous, current.id]));
-    }
+    if (current) setOpened((previous) => new Set([...previous, current.id]));
   }, [current?.id]);
-  if (!todo.settings.enabled) return null;
-  const hasTodayItems = Boolean(todayPlan?.items?.length);
-  const status = hasTodayItems ? position.state : "upcoming";
-  const item = hasTodayItems ? position.display ?? position.current : tomorrowPlan?.items?.[0];
-  const heading = item?.title || (hasTodayItems && status === "complete" && uiText("今日完成", "Today complete")) ||
-    todayPlan?.summary || tomorrowPlan?.summary || uiText("查看计划", "View plan");
-  const timeLabel = item?.time.trim() ? (hasTodayItems ? "" : uiText("明天 ", "Tomorrow ")) + item.time.trim() : heading;
-  const close = (focus = false) => { panel.current?.hidePopover(); if (focus) trigger.current?.focus(); };
-  function openTarget(target: TodoTarget, text: string) { close(); todo.open(target, text); }
-  function changeView(next: TodoView, detail?: string, animate = true) {
-    if (animate && view === next && detailDate === detail) return;
+  useEffect(() => {
+    if (autoFocus) board.current?.querySelector<HTMLButtonElement>(".todos-views button")?.focus({ preventScroll: true });
+  }, []);
+  function openTarget(target: TodoTarget, text: string) { close?.(); todo.open(target, text); }
+  function changeView(next: TodoView, detail?: string) {
+    if (view === next && detailDate === detail) return;
     const returnDate = next === "fortnight" && view === "fortnight" && !detail ? detailDate : undefined;
     if (detail && view === "fortnight" && !detailDate) fortnightOffset.current = timeline.current?.scrollTop ?? 0;
     setView(next);
     setDetailDate(detail);
     const previousIndex = todoViews.indexOf(view);
     const nextIndex = todoViews.indexOf(next);
-    setDirection(animate ? (nextIndex === previousIndex ? detail ? "forward" : "back"
-      : nextIndex > previousIndex ? "forward" : "back") : undefined);
+    setDirection(nextIndex === previousIndex ? detail ? "forward" : "back" : nextIndex > previousIndex ? "forward" : "back");
     const selectedDate = detail ?? (next === "tomorrow" ? tomorrow : next === "today" ? today : undefined);
     const plan = selectedDate ? todosDayOn(content, selectedDate) : undefined;
     const first = selectedDate === today ? position.current : plan?.items?.[0];
@@ -343,24 +274,11 @@ export function TodosIsland({ todo, leftRegion, header, meeting }: { meeting?: O
       const list = timeline.current;
       if (!list) return;
       list.scrollTop = returnDate ? fortnightOffset.current : 0;
-      if (detail) panel.current?.querySelector<HTMLButtonElement>(".todos-calendar-back")?.focus({ preventScroll: true });
+      if (detail) board.current?.querySelector<HTMLButtonElement>(".todos-calendar-back")?.focus({ preventScroll: true });
       else if (returnDate) list.querySelector<HTMLButtonElement>(`[data-plan-date="${CSS.escape(returnDate)}"]`)?.focus({ preventScroll: true });
     });
   }
-  const placement = place ? { "--todos-center": place.panel + "%" } as CSSProperties : undefined;
-  return createPortal(<>
-    <button ref={trigger} type="button" className="todos-island" style={place && { "--todos-center": place.island + "%" } as CSSProperties} popoverTarget={id} data-fit={place?.fit}
-      aria-label={["Todos", timeLabel === heading ? "" : timeLabel, heading].filter(Boolean).join(" · ")}
-      title={[heading, todo.shared && !todo.shared.live && sharedStatus(todo.shared)].filter(Boolean).join(" · ")} data-status={status}>
-      <span className="todos-status-dot" aria-hidden="true" />
-      <TodosIslandLabels key={timeLabel === heading ? "one" : "two"} time={timeLabel} title={heading} measured={() => remeasure.current?.()} />
-    </button>
-    <div id={id} className="todos-panel" style={placement} popover="auto" role="region" aria-label="Todos" ref={panel}
-      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); } }}
-      onToggle={(event) => {
-        changeView("today", undefined, false);
-        if (event.newState === "open") panel.current?.querySelector<HTMLButtonElement>(".todos-views button")?.focus({ preventScroll: true });
-      }}>
+  return <div className="todos-board" ref={board}>
       <TodoViewPicker view={view} change={changeView} />
       <div className="todos-panel-scroll" ref={timeline} tabIndex={0}
         aria-label={view === "fortnight" && !dayDate ? uiText("两周规划", "Two-week plan") : uiText("时间线", "Timeline")}>
@@ -394,7 +312,7 @@ export function TodosIsland({ todo, leftRegion, header, meeting }: { meeting?: O
                           return next;
                         })}>
                         {done.has(item.id) && <Check className="todos-item-check" aria-label={uiText("已完成", "Completed")} />}
-                        <span className="todos-item-time">{item.time}</span><strong>{item.title}</strong>
+                        <ItemTime time={item.time} /><strong title={item.title}>{item.title}</strong>
                         {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
                       </button>
                     </div>
@@ -414,6 +332,5 @@ export function TodosIsland({ todo, leftRegion, header, meeting }: { meeting?: O
         </div>
       </div>
       <TodosPrompt todo={todo} />
-    </div>
-  </>, document.body);
+  </div>;
 }

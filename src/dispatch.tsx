@@ -3,7 +3,7 @@ import { spaceQuota } from "./agent-usage";
 import { minimum, remaining } from "./space-quotas";
 import type { OverviewMember } from "./overview-data";
 import type { Controls } from "./coordination";
-import { deliveries, enqueue, reviews, corrections, type ReviewItem } from "./work-log";
+import { enqueue } from "./work-log";
 import { uiText as t } from "./ui-language";
 
 export function rank(members: OverviewMember[], fleet = members) {
@@ -57,71 +57,4 @@ export function Composer({ members, controls, text = "", target, fleet, fixed, o
       <small>{notice || t("检查后按回车提交", "Review and press Enter")}</small>
     </div>
   </div>;
-}
-
-type Props = { members: OverviewMember[]; controls: Controls; open: (key: string) => void };
-export function Outbox({ members, controls, open }: Props) {
-  const rows = deliveries.useRows();
-  const names = { queued: t("等空闲", "Queued"), uncertain: t("待核实", "Uncertain"), filled: t("已填入 · 待核实", "Filled · verify"),
-    confirmed: t("已确认", "Confirmed") };
-  const [retry, setRetry] = useState("");
-  return <section className="co">
-    <h3>{t("按可用性、余量和负载推荐", "Suggested by availability, quota and load")}</h3>
-    <Composer {...{ members, controls }} />
-    <h3>{t("本机投递记录", "Local deliveries")}</h3>
-    {!rows.length && <small>{t("暂无记录", "No deliveries yet")}</small>}
-    {rows.map(r => {
-      const m = members.find(m => m.session.key === r.key);
-      return <article key={r.id}>
-        <div className="co-row"><strong>{names[r.state]}</strong><small>{r.source} · {new Date(r.at).toLocaleString()}</small>
-          {m && <button onClick={() => open(r.key)}>{m.session.title} ↗</button>}</div>
-        <p>{r.text}</p>
-        {r.error && <small>{r.error}</small>}
-        <div className="co-row">
-          {r.state !== "confirmed" && r.state !== "queued" && <>
-            <button onClick={() => deliveries.put({ ...r, state: "confirmed" })}>{t("我已核实", "Mark verified")}</button>
-            {m && r.source !== "Todos" && r.source !== "Tied" && <button onClick={() => setRetry(retry === r.id ? "" : r.id)}>{t("检查后重试", "Review and retry")}</button>}
-          </>}
-          <button onClick={() => deliveries.remove(r.id)}>{r.state === "queued" ? t("取消排队", "Cancel") : t("移除记录", "Remove")}</button>
-        </div>
-        {retry === r.id && <Composer members={members} controls={controls} fixed target={r.key} text={r.text} onSent={() => deliveries.remove(r.id)} />}
-      </article>;
-    })}
-  </section>;
-}
-
-export function Acceptance({ members, controls, open }: Props) {
-  const batches = reviews.useRows();
-  const [retry, setRetry] = useState("");
-  return <section className="co">
-    <h3>{t("设计逐条验收", "Design acceptance")} <small>Web · Dia · Overleaf</small></h3>
-    {!batches.length && <p>{t("设计批注填入终端后会出现在这里。", "Design notes appear here after filling the terminal.")}</p>}
-    {batches.map(batch => {
-      const m = members.find(m => m.session.key === batch.key);
-      const count = batch.items.filter(i => i.result === "accept").length;
-      const update = (index: number, patch: Partial<ReviewItem>) => {
-        const latest = reviews.read(batch.id);
-        if (latest) reviews.put({ ...latest, items: latest.items.map((row, i) => i === index ? { ...row, ...patch } : row) });
-        setRetry("");
-      };
-      const correction = corrections(batch);
-      return <details key={batch.id} open={count < batch.items.length}>
-        <summary>{batch.source} · {batch.page} · {count}/{batch.items.length}</summary>
-        <div className="co-row"><small>{new Date(batch.at).toLocaleString()}</small>
-          {m && <button onClick={() => open(batch.key)}>{m.session.title} ↗</button>}</div>
-        {batch.items.map((item, i) => <article key={i}>
-          <small>#{i+1} · {item.label}</small><p>{item.note}</p>
-          <div className="co-row">
-            <button aria-pressed={item.result === "accept"} onClick={() => update(i, { result: item.result === "accept" ? undefined : "accept" })}>{t("通过", "Accept")}</button>
-            <button aria-pressed={item.result === "return"} onClick={() => update(i, { result: item.result === "return" ? undefined : "return" })}>{t("返工", "Rework")}</button>
-          </div>
-          {item.result === "return" && <input value={item.reason ?? ""} placeholder={t("说明哪里需要调整", "What needs changing?")} onChange={e => update(i, { reason: e.target.value })} />}
-        </article>)}
-        {count === batch.items.length && <button onClick={() => reviews.remove(batch.id)}>{t("移除已验收记录", "Remove completed review")}</button>}
-        {correction && <button onClick={() => setRetry(retry === batch.id ? "" : batch.id)}>{t("只重发返工项", "Resend only returned notes")}</button>}
-        {retry === batch.id && <Composer members={members} controls={controls} fixed target={batch.key} text={correction}
-          onSent={() => { reviews.put({ ...batch, items: batch.items.map(i => i.result === "return" ? { ...i, result: undefined } : i) }); setRetry(""); }} />}
-      </details>;
-    })}
-  </section>;
 }

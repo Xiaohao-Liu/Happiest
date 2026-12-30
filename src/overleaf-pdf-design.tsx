@@ -5,8 +5,6 @@ import { gitTools } from "./worktrees";
 import { invoke } from "./native";
 import { overleaf, type OverleafBinding } from "./overleaf-controller";
 import { Fragment } from "react";
-import { NoteAcceptance } from "./note-acceptance";
-import { reviewBatch } from "./work-log";
 import { sessionKey } from "./machines";
 import { Marks } from "./overleaf-pdf-marks";
 import { pdfInstructions, replaceNote, type NoteBook, type PdfNote } from "./overleaf-pdf-notes";
@@ -179,9 +177,7 @@ export function PdfDesign({ options, pdf, revision, current, children, reveal }:
         hint(t("已复制 Agent 指令", "Agent instructions copied"));
       } else {
         await stage(text);
-        const receipt = reviewBatch(sessionKey({ machineId: "local", id: session }), "Overleaf", binding.name + " · " + binding.project, text,
-          batch.map(n => ({ label: "p." + n.page + " · " + (n.source || n.quote.slice(0, 160)), note: n.message })));
-        batch.forEach((item,index) => { item.staged = true; item.review = receipt ? { batch: receipt, index } : undefined; });
+        batch.forEach(item => { item.staged = true; });
         setList(false);
         hint(t("已填入当前终端，按回车提交", "Ready in the terminal. Press Enter to submit."));
       }
@@ -229,7 +225,7 @@ export function PdfDesign({ options, pdf, revision, current, children, reveal }:
         <small>{i + 1} · {pageLabel(item)} · {tool(item.mode)}{item.revision !== valid && " · " + old}
           {item.staged && t(" · 已填入", " · Staged")}</small>
         <span>{item.message}</span>
-      </button>{item.staged && item.review && <NoteAcceptance reference={item.review} note={item.message} />}</Fragment>)}
+      </button></Fragment>)}
     </div>}
     {mode && draft && <div className="pdf-design-editor overleaf-pdf-float"
       onKeyDown={event => {

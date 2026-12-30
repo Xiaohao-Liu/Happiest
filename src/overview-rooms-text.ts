@@ -13,6 +13,7 @@ export function roomState(row: RoomRow): { text: string; tone: Tone } {
     return { text: row.state === "open" ? t("进行中 · 缓存", "Open · cached") : t("已暂停 · 缓存", "Paused · cached"), tone: "cached" };
   if (row.state === "open") return { text: t("进行中", "Open"), tone: "open" };
   if (row.state === "paused") return { text: t("已暂停", "Paused"), tone: "paused" };
+  if (row.state === "none" && row.activity === "running") return { text: t("成员运行中", "Member running"), tone: "open" };
   if (row.state === "none") return { text: t("空闲 · 未开任务", "Idle · no tasks"), tone: "none" };
   return { text: row.failed ? t("读取失败", "Read failed") : t("状态未知", "Unknown"), tone: "unknown" };
 }

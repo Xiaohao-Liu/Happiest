@@ -744,7 +744,7 @@ async fn handle(
         Request::AndroidDownload { id } => shared.devices.download(&mut stream, token, id).await,
         Request::MacTerminal { .. } | Request::MacFiles { .. } | Request::MacTodos { .. }
             | Request::WatchMacTodos | Request::WatchSharedTodos | Request::SendSharedTodo { .. }
-            | Request::ReadExperiments | Request::ReadSkills | Request::ReadTiedBridges | Request::TiedBridgeAction { .. } | Request::TiedSettings { .. } if !terminal_allowed => {
+            | Request::ReadExperiments | Request::ReadTiedBridges | Request::TiedBridgeAction { .. } | Request::TiedSettings { .. } if !terminal_allowed => {
             protocol::send(
                 &mut stream,
                 &Reply::Err("请重新扫描 Mac 二维码，授权访问本机终端。".into()),
@@ -820,11 +820,6 @@ async fn handle(
                 Err(error) => Err(error),
             };
             protocol::send(&mut stream, &reply).await
-        }
-        Request::ReadSkills => {
-            let preview = shared.published.lock().unwrap().skills.clone();
-            stream.codec_mut().set_max_frame_length(protocol::LARGE_FRAME);
-            protocol::send(&mut stream, &Reply::Ok(preview)).await
         }
         Request::ReadTiedBridges => {
             let board = shared.published.lock().unwrap().tied_bridges.clone();

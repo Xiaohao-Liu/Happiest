@@ -329,3 +329,24 @@ test("shiftPath moves every command of chartLayout's paths", () => {
   assert.equal(shiftPath("M10,20V40Q10,48 18,48H60C1,2 3,4 5,6", 5, -10), "M15,10V30Q15,38 23,38H65C6,-8 8,-6 10,-4");
   assert.equal(orgUser, "you");
 });
+
+const { activeOrg, projectOrg } = await load("src/overview-org-idle.ts");
+test("idle projection preserves active groups and restores original routes", () => {
+  const row = (id, fields={}) => ({id,key:id,members:[],state:"none",activity:"online",...fields});
+  for (const active of [{state:"open"},{state:"paused"},{blocked:2},{pending:1},{activity:"running"},{coordinator:true}])
+    assert.equal(activeOrg(row("a",active)),true);
+  for (const idle of [{},{state:"closed",blocked:1},{activity:"offline"}])
+    assert.equal(activeOrg(row("i",idle)),false);
+  const model={coordinator:row("c",{coordinator:true}),spaces:[
+    {id:"s",name:"S",groups:[row("a",{activity:"running"}),row("i")]},
+    {id:"t",name:"T",groups:[row("j",{offline:true})]}],
+    links:[{kind:"coordination",from:"c",to:"a"},{kind:"bridge",from:"i",to:"a"},{kind:"bridge",from:"j",to:"i"}]};
+  const folded=projectOrg(model,false,[]);
+  assert.deepEqual(folded.idle.map(s=>[s.summary,s.offline,s.bridges]),[[false,0,1],[true,1,0]]);
+  const layout = m => orgLayout(m,()=>false);
+  assert.deepEqual(layout(folded.model).nodes.map(n=>n.id),["you","c","a"]);
+  assert.deepEqual(layout(folded.model).edges.filter(e=>e.kind==="bridge"),[]);
+  assert.equal(layout(projectOrg(model,false,["s"]).model).edges.filter(e=>e.kind==="bridge").length,1);
+  assert.deepEqual(layout(projectOrg(model,false,["s","t"]).model),layout(model));
+  assert.deepEqual(layout(projectOrg(model,true,[]).model),layout(model));
+});

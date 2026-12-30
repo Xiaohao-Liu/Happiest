@@ -19,7 +19,7 @@ const now = Math.floor(Date.parse("2027-01-04T09:00:00+08:00") / 1000) + (query.
 const readAt = (machine: string) => offline.has(machine) ? now - 1200 : now - 10;
 const machines: Record<string, { id: string; name: string }> = { M: { id: "local", name: "MacBook Pro" }, R: { id: "lab-r", name: "lab-r" } };
 const offline = new Set(query.get("offline")?.split(",") ?? []);
-const spaces = query.get("seed") === "50"
+const spaces = ["50","14"].includes(query.get("seed") ?? "")
   ? Array.from({ length: 5 }, (_, i) => ({ id: "s" + i, name: ["论文", "实验", "评审", "数据", "运维"][i] }))
   : query.get("seed") === "main" ? [{ id: "main", name: "Main" }, { id: "paper", name: "Paper" }, { id: "lab", name: "Lab" }]
   : [{ id: "mgmt", name: "管理" }, { id: "paper", name: "论文" }, { id: "lab", name: "实验" }];
@@ -58,7 +58,16 @@ function group(id: string, seed: { tags: string[]; name: string; space: string; 
   roomReads.set(id, { syncedAt: read, readFailed: offline.has(seed.machine) || undefined });
 }
 
-if (query.get("seed") === "50") {
+if (query.get("seed") === "14") {
+  const names = ["Council","Fusion","Search","Review","Camera","Build","Metrics","Model","Lab","Plots","QA","Infra","Archive","Personal"];
+  names.forEach((name, i) => group(name, {
+    name, tags: [name], space: "s" + Math.floor(i/3), machine: i === 11 ? "R" : "M",
+    roles: [["Lead","claude", i === 3 ? "running" : "idle"], ["Reviewer","codex"]], liaison: 0,
+    targets: i === 1 ? ["Search","Review"] : [],
+    ...(i === 0 ? {council:{scope:{mode:"groups",ids:names.slice(1)}}} : {}),
+    ...(i === 1 || i === 4 ? {room:{id:"round-"+i,state:i === 1 ? "open" : "paused",goal:name,lead:0,done:1,total:3}} : {}),
+  }));
+} else if (query.get("seed") === "50") {
   for (let i = 0; i < 50; i++) {
     const id = "G" + String(i + 1).padStart(2, "0");
     group(id, { tags: [id], name: id, space: "s" + Math.floor(i / 10), machine: i % 2 ? "R" : "M", liaison: 1, monitor: i !== 48,

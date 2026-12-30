@@ -140,7 +140,7 @@ export function useTiedMemberRequests({ member, inbox, adopt, stage, allowed, en
         ? <SpawnCard key={request.id + (request.createdMember ?? "")} request={request} from={title(request.sender)} busy={busy === request.id} disabled={Boolean(busy)}
           error={errors[request.id]} progress={stageText[request.id]} full={group.members.length >= spawnMemberLimit} directed={group.routes !== undefined}
           approve={(edits) => void approveSpawn(group, request, edits)} reject={() => void reject(group, request)} />
-        : <article className="tied-inbox-row tied-member-request" key={request.id}>
+        : <article tabIndex={-1} data-menu-request={request.id} className="tied-inbox-row tied-member-request" key={request.id}>
           <p className="tied-route-label"><UserMinus aria-hidden="true" />{uiText("结束成员请求", "Request to end a member")} · {title(request.sender)} → {title(request.member)}</p>
           <p className="tied-message-preview">{request.text}</p>
           {errors[request.id] && <p className="form-error" role="alert">{errors[request.id]}</p>}
@@ -186,7 +186,7 @@ function SpawnCard({ request, from, busy, disabled, error, progress, full, direc
   const bound = Boolean(request.createdMember);
   const uncertain = Boolean(request.receipt);
   const locked = disabled || pending;
-  return <article className="tied-inbox-row tied-member-request">
+  return <article tabIndex={-1} data-menu-request={request.id} className="tied-inbox-row tied-member-request">
     <p className="tied-route-label"><UserPlus aria-hidden="true" />{uiText("新成员请求", "New member request")} · {from}</p>
     {bound ? <>
       <strong>{request.role} · {agentNames[agentOf(request.agent)]}</strong>

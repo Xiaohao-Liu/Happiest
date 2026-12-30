@@ -17,7 +17,7 @@
 | 审批 | Tied、Room、协调组、设计批注与 Overleaf 逐项核对目标和版本。拒绝零写入，手动填入不代按回车，丢回复不重投，保留草稿 | test-android-room-cards.mjs、test-meeting-room-ui.mjs、test-preview-design-ui.mjs；模拟超时、重复点击、换窗 |
 | 右栏 | 文件路径跳转、预览、手动刷新、编辑、删除及覆盖确认。网页随空间恢复，独立窗口不随空间；回右侧落在聚焦工作台。全局浮层无穿透 | web_preview.rs、test-space-workspaces.mjs；分隔线拖动中切换和网页双指缩放另测 |
 | 搜索与设置 | ⌘T、过滤、最近项、无结果新建、回车和 Esc、焦点返还。中英文、深浅色、减少动态、VoiceOver 读序、弹层阻止背景操作 | session-search.tsx、jump-search.ts、desktop.tsx；真实辅助功能树需原生验证 |
-| 概览与插件 | Rooms 内原地开会，点成员才切换。机器详情留在同层，连接中、离线、权限不足有可恢复反馈。Todos、实验、Skills、Dia、Overleaf 分别保留开关、草稿、滚动位置和审批 | test-overview-rooms.mjs、现有插件夹具与人工逐页对照 |
+| 概览与插件 | Rooms 内原地开会，点成员才切换。机器详情留在同层，连接中、离线、权限不足有可恢复反馈。Todos、实验、Dia、Overleaf 分别保留开关、草稿、滚动位置和审批 | test-overview-rooms.mjs、现有插件夹具与人工逐页对照 |
 | 安卓保护 | 手机与 HD 使用同一配对协议；侧栏无 Mac 隐藏手势，分层返回、键盘收起、Room 触摸提交、终端网格正常 | Android 无头布局、配对回环与 APK 隔离设备测试 |
 
 ## 试点建议门槛

@@ -60,16 +60,16 @@ async function openWindow(port, label, waitingForSessions) {
 
 async function checkTodos(read, label) {
   const titles = snapshot.content.items.map(({ title }) => title);
-  await wait(() => read(`${JSON.stringify(titles)}.includes(document.querySelector('.todos-island')?.title)`), `${label}: the floating island never received a plan`);
-  await read("document.querySelector('.todos-island').click()");
-  await wait(() => read("!!document.querySelector('.todos-panel:popover-open')"), `${label}: popover did not open`);
+  await wait(() => read(`${JSON.stringify(titles)}.includes(document.querySelector('.sidebar-todos-toggle')?.title)`), `${label}: the sidebar drawer never received a plan`);
+  await read("document.querySelector('.sidebar-todos-toggle').click()");
+  await wait(() => read("!!document.querySelector('.sidebar-todos[data-expanded] .todos-timeline')"), `${label}: drawer did not open`);
   assert.equal(await read("document.querySelectorAll('.todos-timeline .todos-item').length"), snapshot.content.items.length, label + " today");
   await read("document.querySelectorAll('.todos-views button')[2].click()");
   const day = `[data-plan-date="${future.date}"]`;
   await wait(() => read(`!!document.querySelector(${JSON.stringify(day)})`), `${label}: future plan is missing`);
   await read(`document.querySelector(${JSON.stringify(day)}).click()`);
   await wait(() => read(`document.querySelector('.todos-day-summary')?.textContent === ${JSON.stringify(future.summary)}`), label + " future day");
-  await read("document.querySelector('.todos-panel').hidePopover()");
+  await read("document.querySelector('.sidebar-todos-toggle').click()");
 }
 
 try {
@@ -79,7 +79,7 @@ try {
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { useTodos } from "./src/todos-controller";
-import { TodosIsland } from "./src/todos";
+import { SidebarTodos } from "./src/todos-drawer";
 import { setUiLanguage } from "./src/ui-language";
 const snapshot = ${JSON.stringify(snapshot)};
 const parameters = new URLSearchParams(location.search);
@@ -107,7 +107,7 @@ window.__TAURI_INTERNALS__ = {
 function App() {
   const [sessions] = useState(() => parameters.get("waiting") === "1" ? [] : [writer]);
   const todos = useTodos({sessions, ties:[], jump() {}});
-  return <TodosIsland todo={todos} alignRight={false} />;
+  return <SidebarTodos todo={todos} />;
 }
 createRoot(document.getElementById("root")).render(<App />);
 ` },
@@ -127,7 +127,7 @@ createRoot(document.getElementById("root")).render(<App />);
   const secondary = await openWindow(port, "workbench-fixture", true);
   await checkTodos(secondary, "secondary before session discovery");
   await checkTodos(main, "main with secondary open");
-  console.log("The Todos island, today, and future plans render in the main and secondary windows.");
+  console.log("The sidebar Todos drawer, today, and future plans render in the main and secondary windows.");
 } finally {
   for (const socket of sockets) socket.close();
   if (browser?.pid && browser.exitCode === null && browser.signalCode === null) {

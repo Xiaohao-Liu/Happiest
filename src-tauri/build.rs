@@ -8,6 +8,7 @@ fn main() {
             "x86_64" => "x86_64",
             _ => panic!("Unsupported macOS architecture"),
         };
+        println!("cargo:rerun-if-changed=src/menu_bar.swift");
         println!("cargo:rerun-if-changed=src/mac_panels.swift");
         let target = format!("{arch}-apple-macosx11.0");
         println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
@@ -23,7 +24,7 @@ fn main() {
         } else {
             println!("cargo:warning=Liquid Glass needs macOS SDK 26 or later. Using the classic Mac controls.");
         }
-        let status = swift.args(["src/mac_panels.swift", "-o", &format!("{out}/libMacPanels.a")])
+        let status = swift.args(["src/mac_panels.swift", "src/menu_bar.swift", "-o", &format!("{out}/libMacPanels.a")])
             .status().expect("Swift compiler required for macOS");
         assert!(status.success(), "Could not compile Mac panels");
         println!("cargo:rustc-link-search=native={out}");

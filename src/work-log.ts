@@ -129,19 +129,3 @@ export function useDeliveryQueue(lookup: (key: string) => Target | undefined) {
     return () => clearInterval(timer);
   }, [context]);
 }
-
-export type ReviewItem = { label: string; note: string; result?: "accept" | "return"; reason?: string };
-type Batch = { id: string; at: number; key: string; page: string; items: ReviewItem[]; source: string; instruction: string };
-export const reviews = shelf<Batch>("review", 24, batch => batch.items.some(i => i.result !== "accept"));
-export function reviewBatch(key: string, source: string, page: string, instruction: string, items: ReviewItem[]) {
-  const id = crypto.randomUUID();
-  try { reviews.put({ id, at: Date.now(), key, source, page, instruction, items }); return id; }
-  catch { return undefined; } // A history write must not turn a successful paste into a retry.
-}
-export function corrections(batch: Batch) {
-  const lines = batch.items.flatMap((item, i) => item.result !== "return" ? [] :
-    [`#${i+1} ${item.label} · ${item.note}\n${item.reason || ""}`]);
-  return lines.length ? [t("仅返工下列批注，先前要求仅用作定位参考。", "Rework only the listed annotations. Earlier requirements are for context only."),
-    batch.page, ...lines, batch.instruction.match(/(?:\/|~\/)[^\n]*?request\.md/)?.[0],
-    batch.source === "Overleaf" ? t("核对项目 ID 后用 propose 提交修改建议，等待审批。", "Verify the project ID, use propose and wait for approval.") : ""].filter(Boolean).join("\n") : "";
-}

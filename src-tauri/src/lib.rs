@@ -30,11 +30,11 @@ mod overview_brief;
 #[cfg(target_os = "macos")]
 mod autopilot;
 #[cfg(target_os = "macos")]
-mod skills;
-#[cfg(target_os = "macos")]
 mod trackpad;
 #[cfg(target_os = "macos")]
 mod mac_panels;
+#[cfg(target_os = "macos")]
+mod menu_bar;
 #[cfg(target_os = "macos")]
 mod space_keys;
 #[cfg(target_os = "macos")]
@@ -1304,7 +1304,7 @@ pub fn run() {
     let builder = builder.manage(forwarding::Tunnels::default()).manage(todos::Watch::default()).manage(todos_model::Monitor::default())
         .manage(overview_brief::BriefGate::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.manage(skills::Skills::default()).manage(web_preview::PreviewWindows::default()).manage(web_preview_design::PreviewDesign::default()).manage(web_preview_note::PreviewNotes::default()).manage(space_keys::SpaceKeys::default());
+    let builder = builder.manage(menu_bar::MenuBar::default()).manage(web_preview::PreviewWindows::default()).manage(web_preview_design::PreviewDesign::default()).manage(web_preview_note::PreviewNotes::default()).manage(space_keys::SpaceKeys::default());
     #[cfg(target_os = "macos")]
     let builder = builder.manage(overleaf::Overleaf::default());
 
@@ -1426,6 +1426,8 @@ pub fn run() {
                         #[cfg(target_os = "macos")]
                         space_keys::forget(window.app_handle(), label);
                         let remaining = windows::handle_window_destroyed(window.app_handle(), label);
+                        #[cfg(target_os = "macos")]
+                        menu_bar::closed(window.app_handle(), label, remaining);
                         if remaining == 0 {
                             window.state::<forwarding::Tunnels>().clear();
                         }
@@ -1488,8 +1490,6 @@ pub fn run() {
             overview_brief::overview_brief,
             #[cfg(target_os = "macos")]
             autopilot::autopilot_check,
-            #[cfg(target_os = "macos")]
-            skills::skills_action,
             lan::lan_mac_file_preview,
             lan::room_artifact_preview,
             lan::room_artifact_action,
@@ -1542,6 +1542,10 @@ pub fn run() {
             web_preview::web_preview_history,
             #[cfg(target_os = "macos")]
             web_preview_design::web_preview_design,
+            #[cfg(target_os = "macos")]
+            menu_bar::menu_subscribe,
+            #[cfg(target_os = "macos")]
+            menu_bar::menu_update,
             #[cfg(target_os = "macos")]
             mac_panels::mac_panel,
             #[cfg(target_os = "macos")]

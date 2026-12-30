@@ -1,8 +1,10 @@
-import { Fragment, memo, useId, useMemo, useState, type FocusEvent, type MouseEvent, type PointerEvent } from "react";
+import { Fragment, memo, useId, useLayoutEffect, useMemo, useState, type FocusEvent, type MouseEvent, type PointerEvent } from "react";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Minus, Plus, Settings2 } from "lucide-react";
 import { AgentLogo } from "./agent-logo";
 import { orgLayout, orgUser, type OrgLayout, type OrgNode } from "./overview-org-chart";
 import { memberState, monitorText, progressText, roomState, roundLabel, syncText, type Where } from "./overview-rooms-text";
+import { IdlePill } from "./overview-idle";
+import { withIdleSpace, type IdleSpace } from "./overview-org-idle";
 import { usePanZoom } from "./pan-zoom";
 import type { OrgMember, OrgModel, RoomRow } from "./rooms-data";
 import { decisionTally, decisionText, type DecisionTally } from "./room-decisions";
@@ -17,6 +19,10 @@ type Props = {
   model: OrgModel; now: number; where: Map<string, Where>; expanded: (row: RoomRow) => boolean; toggle: (row: RoomRow) => void; act: OrgActions;
   /** The tally behind the Needs-me chip; without it the "you" node counts the rooms on the chart. */
   need?: DecisionTally;
+  idle: IdleSpace[];
+  toggleIdle: (id: string) => void;
+  reach: number;
+  fitKey: string;
 };
 
 const edgeName: Record<string, [string, string]> = {
@@ -42,7 +48,7 @@ export const HostState = ({ activity }: { activity: GroupActivity }) =>
 type Card = { id: string; kind: string; [field: string]: any };
 function display(model: OrgModel, layout: OrgLayout, props: Props): Card[] {
   const rows = new Map(allRows(model).map(row => [row.key, row]));
-  const scope = model.links.filter(link => link.kind === "coordination").length;
+  const scope = props.reach;
   return layout.nodes.map(node => {
     const row = node.key ? rows.get(node.key) : undefined;
     if (node.kind === "user") { const need = needsYou(model, props.need); return { id: node.id, kind: node.kind, pending: need.total, text: need.text }; }
@@ -178,12 +184,16 @@ export function OrgChart(props: Props & { expandAll: () => void; collapseAll: ()
   const marker = useId().replace(/:/g, "") + "-arrow";
   const structure = JSON.stringify([model.spaces.map(space => [space.id, space.name, space.groups.map(group =>
     [group.key, group.id, group.lead, group.routes, group.members.map(member => member.id), expanded(group)])]),
-    model.coordinator?.key, model.links]);
-  const layout = useMemo(() => orgLayout(model, expanded), [structure]);
+    model.coordinator?.key, model.links, props.idle]);
+  const layout = useMemo(() => withIdleSpace(orgLayout(model, expanded), props.idle), [structure]);
   const cards = display(model, layout, props);
+  const summary = layout.summary;
   const signature = JSON.stringify(cards);
   const { viewport, layer, fit, zoom, hold, handlers } = usePanZoom(layout, { min: 0.15 });
   const [tip, setTip] = useState<string>();
+  // A search hit or a newly opened idle column may be outside a manually panned viewport.
+  // Activity refreshes and member toggles must still keep the user's zoom.
+  useLayoutEffect(() => { fit(); setTip(undefined); }, [props.fitKey]);
   const rows = new Map(allRows(model).map(row => [row.key, row]));
   const act = (event: MouseEvent<HTMLDivElement>) => {
     const target = (event.target as Element).closest<HTMLElement>("[data-act]");
@@ -209,7 +219,18 @@ export function OrgChart(props: Props & { expandAll: () => void; collapseAll: ()
   return <div className="org-chart">
     <div ref={viewport} className="room-canvas org-canvas" {...handlers} onClick={act} onPointerOver={hover} onFocus={hover}
       onPointerLeave={() => setTip(undefined)} onBlur={() => setTip(undefined)} role="group" aria-label={t("组织架构", "Org chart")}>
-      <div ref={layer} className="room-canvas-layer"><StableScene layout={layout} cards={cards} marker={marker} signature={signature} /></div>
+      <div ref={layer} className="room-canvas-layer"><StableScene layout={layout} cards={cards} marker={marker} signature={signature} />
+        {props.idle.map(item => {
+          const col = layout.columns.find(c=>c.id===item.id);
+          return col && <div className="org-idle-tail" key={item.id} style={{ left:col.x+(col.width-260)/2, top:col.y+col.height-48 }}>
+            <IdlePill item={item} toggle={props.toggleIdle} />
+          </div>;
+        })}
+        {summary && <div className="org-idle-summary" style={{left:summary.x,top:summary.y}}>
+          <strong>{t("其余空闲空间","Other idle spaces")}</strong>
+          {props.idle.filter(item=>item.summary).map(item=><IdlePill key={item.id} item={item} toggle={props.toggleIdle} />)}
+        </div>}
+      </div>
       <div className="room-canvas-tools">
         <button type="button" className="icon-button" aria-label={t("放大", "Zoom in")} title={t("放大", "Zoom in")} onClick={() => zoom(1.2)}><Plus /></button>
         <button type="button" className="icon-button" aria-label={t("缩小", "Zoom out")} title={t("缩小", "Zoom out")} onClick={() => zoom(1 / 1.2)}><Minus /></button>
@@ -247,7 +268,7 @@ export function OrgOutline(props: Props) {
           <strong>{row.name}{coordinator ? <><em className="org-badge">{t("全局协调组", "Coordinator")}</em><HostState activity={row.activity} /></>
             : <span className="org-state" data-tone={state.tone}>{state.text}</span>}</strong>
           <small data-ambiguous={place?.ambiguous || undefined}>{[place?.text, roundLabel(row)].filter(Boolean).join(" · ")}</small>
-          <small><Items items={[coordinator && t(`可联系 ${coordinated.size} 个项目组`, `Reaches ${coordinated.size} groups`), row.leadRole && t("负责 ", "Lead ") + row.leadRole,
+          <small><Items items={[coordinator && t(`可联系 ${props.reach} 个项目组`, `Reaches ${props.reach} groups`), row.leadRole && t("负责 ", "Lead ") + row.leadRole,
             row.liaisonRole && t("对接 ", "Liaison ") + row.liaisonRole, progressText(row), row.blocked ? t("阻塞 ", "Blocked ") + row.blocked : "",
             row.pending ? t("待决策 ", "To decide ") + row.pending : "", row.offline ? t("机器离线", "Offline") : row.failed ? t("读取失败", "Read failed") : monitorText(row),
             syncText(row, now)]} /></small>
@@ -279,7 +300,9 @@ export function OrgOutline(props: Props) {
       {model.spaces.map(space => <li key={space.id} className="org-outline-space">
         <h4>{space.name || t("未分配空间", "No space")}<small>{space.groups.length}</small></h4>
         <ul>{space.groups.map(row => group(row))}</ul>
+        {props.idle.filter(item=>item.id===space.id).map(item=><IdlePill key={item.id} item={item} toggle={props.toggleIdle} />)}
       </li>)}
+      {props.idle.filter(item=>item.summary).map(item=><li key={item.id}><IdlePill item={item} toggle={props.toggleIdle} /></li>)}
     </ul>
   </div>;
 }

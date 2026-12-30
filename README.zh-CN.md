@@ -99,8 +99,6 @@ Happiest 在 Mac 上负责跨组中转，跨机器时 Mac 需要保持在线。�
 
 插件由同一套设置入口管理，各自提供所需的权限和交互。要接入自己的工作流，可以参考现有插件源码扩展 Happiest：[插件列表组件](src/plugin-settings.tsx)、[Dia 浏览器](extensions/dia-browser/README.md)、[Overleaf 工作区](src/overleaf-workspace.tsx)。
 
-**Skills 也能一起带过去。** 在「设置 → Skills」导入你的 Skills，选择机器与 Agent 后分发，查看同步状态并处理冲突。
-
 ## Space：按你的工作方式组织
 
 把开发、研究、写作分别放进 Space。每个空间可以设置名称、配色、明暗外观、分组方式和标签筛选；会话、Tied 组与网页预览围绕当前工作展开。
