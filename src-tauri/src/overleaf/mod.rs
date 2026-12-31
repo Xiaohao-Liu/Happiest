@@ -398,6 +398,8 @@ pub enum Ui {
         #[serde(rename = "grantId")]
         grant_id: uuid::Uuid,
         id: uuid::Uuid,
+        #[serde(default)]
+        structured: bool,
     },
     Tree {
         session: String,
@@ -671,7 +673,8 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             session,
             grant_id,
             id,
-        } => feedback::read(&service.grant(&session)?, grant_id, id),
+            structured,
+        } => feedback::read(&service.grant(&session)?, grant_id, id, structured),
         Ui::Tree { session } => {
             let grant = service.grant(&session)?;
             let mut result = tree(&grant).await?;

@@ -87,7 +87,7 @@ const Paper = memo(function Paper({ document, revision, page, box, renderZoom, d
       const top = viewport.viewBox[3]!;
       onSource({ revision: info.revision, page, h: h!, v: top - y! });
     }} />
-    <PageMarks pdf={document} page={page} width={box.width} />
+    <PageMarks pdf={document} page={page} width={box.width} height={box.height} />
     {error && <p role="status">{t("无法渲染此页。", "This page could not be rendered.")}</p>}
   </div>;
 });
@@ -300,14 +300,24 @@ export default function OverleafPdfReader({ bytes, revision, design, initialPosi
     report.current?.(anchor.current);
   }
 
-  function reveal(index: number, x: number, y: number) {
-    const box = pages[index - 1];
+  // Opening the review panel can resize the paper in either axis. Consume a
+  // reveal only after the reader and the DOM agree on the new page geometry.
+  const target = useRef<{ index: number; x: number; y: number; revision?: string } | undefined>(undefined);
+  const applyReveal = useCallback(() => {
     const element = scroller.current;
-    if (!element || !box) return;
-    element.scrollTop = box.top + box.height * y - element.clientHeight * 0.32;
-    element.scrollLeft = (layout.width - box.width) / 2 + box.width * x - element.clientWidth / 2;
-    scroll();
-  }
+    const point = target.current;
+    if (!element || !point || element.clientWidth !== viewport.width || element.clientHeight !== viewport.height) return;
+    target.current = undefined;
+    const box = pages[point.index - 1];
+    if (!box || activePdf?.revision !== point.revision) return;
+    element.scrollTop = box.top + box.height * point.y - element.clientHeight * 0.32;
+    element.scrollLeft = (layout.width - box.width) / 2 + box.width * point.x - element.clientWidth / 2;
+  }, [pages, viewport, layout.width, activePdf?.revision]);
+  useLayoutEffect(applyReveal, [applyReveal]);
+  const reveal = useCallback((index: number, x: number, y: number) => {
+    target.current = { index, x, y, revision: activePdf?.revision };
+    applyReveal();
+  }, [applyReveal, activePdf?.revision]);
 
   return <PdfDesign pdf={activePdf?.document} options={design} revision={activePdf?.revision} current={revision} reveal={reveal} onSource={onSource}>
     <div className="overleaf-pdf-scroll" ref={scroller} aria-label={t("滚动阅读 PDF", "Scroll PDF")} tabIndex={0} onScroll={scroll}>

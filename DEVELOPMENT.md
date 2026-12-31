@@ -585,6 +585,10 @@ CLI 对话历史由远端 CLI 保存，终端画面由 tmux 维持。应用侧�
 
 ## Overleaf
 
+2026-12-31，在 Happiest 0.4.65 上按 [Stet 调研及交互取舍](docs/overleaf-paper-review.md) 更新 PDF 审阅区。验证环境为 macOS 27.3.1 arm64、Python 3.9.6、tmux 3.8a、Node 24.21.0、Rust 1.100.1，未打包。用独立 HOME 和含 `overleaf` 的专用 TMUX_TMPDIR 运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib isolated_agent_cli_obeys_session_boundaries_and_revocation -- --ignored`。先验证旧 CLI 无法提供选项。更新后在真实隔离 PTY 运行 `happiest-overleaf.py feedback "$replyId" --option '限定结论' --option '补充实验' < answer.txt`，得到 `answered`，审批计数仍为零。相同回复再次提交仍成功，替换方案或撤销授权后提交被拒绝。旧调用读纯文本，显式请求结构化回复时取得正文和有序选项。有待回复问题时，`context` 才提示这个参数。另在隔离 PTY 跑通终端暂存测试。
+
+验收使用无头 Chromium 和临时 Playwright 1.66.1 WebKit 27.2，均运行 `scripts/test-overleaf-paper.mjs` 的同一组操作。WebKit 通过临时运行器把测试的鼠标、键盘、视口和截图请求映射到 Playwright，未给项目添加依赖。复现旧的回复到达时移除输入框问题，验证延迟回复和手动重试、选项转草稿、两轮追问、撤回未发草稿、页边编号、暂缓和恢复、搜索、局部快捷键、240 像素宽的编辑区、展开后手动调整宽度、过期提示和回到阅读模式。截图使用测试项目，见使用说明。沿用人工确认的 CLI 填入、原有编译与逐段审批流程。Node 全套、Rust 常规测试及工作台回归另行执行。
+
 2026-12-31，macOS 27.3.1 arm64、Python 3.9.6、tmux 3.8a、Node 24.21.0、Rust 1.100.1，以 Happiest 0.4.65 为基线，未打包。[PDF 评阅和改稿](docs/overleaf-paper-review.md) 在原有批注中加入任务选择、跨页对照、评语回传、建议关联与新旧选区比较。绑定接口只为当前会话附加已回复的问题 ID，正文按需读取。评语不能写稿或产生审批。批注发送复用受保护的手动填入路径，短指令的通用投递记录仅存条数，长指令保留暂存路径。
 
 在隔离的 HOME、TMUX_TMPDIR 和模拟论文中，实跑 `happiest-overleaf.py context`、`--json context`、`read main.tex`、`feedback "$replyId" < answer.txt`（同样从 stdin 管道输入中英文评语）及 `propose`。未登记和撤权后的回答均被拒绝，重复提交同一评语返回同一回执，评语没有进入审批队列。另用隔离的 tmux 终端验证无前台客户端时的手动填入。Rust 测试分别为 `isolated_agent_cli_obeys_session_boundaries_and_revocation` 和 `agent_stages_to_the_pane_without_a_terminal_client`，需显式指定 `-- --ignored`。

@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { pageBox, type Box, type NoteBook, type PdfNote } from "./overleaf-pdf-notes";
+import { noteState, pageBox, pinRows, type Box, type NoteBook, type PdfNote } from "./overleaf-pdf-notes";
 import { uiText as t } from "./ui-language";
 
 type Tool = PdfNote["mode"];
 export const Marks = createContext<{
-  mode: Tool; revision: string; book: NoteBook;
-  edit: (note: PdfNote, range: { top: number; bottom: number }) => void;
+  mode: Tool; revision: string; book: NoteBook; replies?: string[];
+  edit: (note: PdfNote) => void;
+  highlight?: string; hover: (id?: string) => void; locked: boolean;
   hint: (value: string) => void;
 } | null>(null);
 
@@ -119,19 +120,12 @@ function AreaSelection({ select }: { select: (boxes: Box[], quote: string) => vo
   </div>;
 }
 
-export function PageMarks({ pdf, page, width }: { pdf: PDFDocumentProxy; page: number; width: number }) {
+export function PageMarks({ pdf, page, width, height }: { pdf: PDFDocumentProxy; page: number; width: number; height: number }) {
   const state = useContext(Marks);
   const root = useRef<HTMLDivElement>(null);
   if (!state) return null;
-  const { mode, book, revision, edit, hint } = state;
+  const { mode, book, revision, edit, hint, highlight, hover, locked } = state;
   const { notes, draft } = book;
-  function open(note: PdfNote) {
-    const r = root.current!.getBoundingClientRect();
-    edit(note, {
-      top: r.top + Math.min(...note.boxes.map(b => b.y)) * r.height,
-      bottom: r.top + Math.max(...note.boxes.map(b => b.y + b.height)) * r.height,
-    });
-  }
   function select(boxes: Box[], quote: string) {
     const canvas = root.current?.parentElement?.querySelector("canvas");
     if (canvas?.dataset.revision !== revision || (book.draft && !book.pick) || book.busy) return;
@@ -151,7 +145,16 @@ export function PageMarks({ pdf, page, width }: { pdf: PDFDocumentProxy; page: n
       }
       quote = quote.trim().slice(0, 600);
     }
-    open({ id: crypto.randomUUID(), page, revision, mode, boxes, quote, crop, message: "" });
+    edit({ id: crypto.randomUUID(), page, revision, mode, boxes, quote, crop, message: "" });
+  }
+  const visible = notes.filter(item => !item.resolved && item.id !== draft?.id && item.revision === revision && item.page === page);
+  if (draft?.revision === revision && draft.page === page) visible.push(draft);
+  const right = (note: PdfNote) => note.boxes[0]!.x >= .5;
+  const pins = new Map<string, number>();
+  for (const side of [false, true]) {
+    const items = visible.filter(item => right(item) === side);
+    const rows = pinRows(items.map(item => item.boxes[0]!.y + item.boxes[0]!.height / 2), height);
+    items.forEach((item, i) => pins.set(item.id, rows[i]!));
   }
   return <div ref={root} className="pdf-page-marks" data-locked={Boolean((draft && !book.pick) || book.busy)}>
     <TextSelection {...{ pdf, page, width, select, hint }} />
@@ -160,14 +163,14 @@ export function PageMarks({ pdf, page, width }: { pdf: PDFDocumentProxy; page: n
       <div key={item.id}>{item.boxes.map((box, j) => <span key={j} className="pdf-note-box" data-mode="evidence" style={style(box)} />)}</div>)}
     {book.comparison?.revision === revision && book.comparison.page === page &&
       book.comparison.boxes.map((box, j) => <span key={j} className="pdf-note-box" data-mode={book.comparison!.mode} style={style(box)} />)}
-    {[...notes, draft].map((item, i) => {
-      if (!item || item.revision !== revision || item.page !== page || item !== draft && (item.id === draft?.id || item.resolved)) return null;
-      const first = item.boxes[0]!;
-      return <div key={item.id} data-staged={item.staged && item !== draft}>
+    {visible.map(item => {
+      const label = t("批注 ", "Note ") + item.serial + " · " + (item.message || item.quote || t("框选区域", "Selected area"));
+      return <div key={item.id} data-state={noteState(item, state.replies)} data-highlighted={item.id === highlight || item === draft}>
         {item.boxes.map((box, j) => <span key={j} className="pdf-note-box" data-mode={item.mode} style={style(box)} />)}
-        {item !== draft && <button type="button" className="pdf-note-pin" title={item.message || item.quote} aria-label={item.message || item.quote || String(i + 1)}
-          style={{ left: "max(19px, " + first.x * 100 + "%)", top: "max(12px, " + first.y * 100 + "%)" }}
-          disabled={Boolean(draft || book.busy)} onClick={() => open({ ...item })}>{i + 1}</button>}
+        {item.serial && !book.pick && <button type="button" className="pdf-note-pin" title={label} aria-label={label}
+          style={{ [right(item) ? "right" : "left"]: 3, top: pins.get(item.id) }}
+          onMouseEnter={() => hover(item.id)} onMouseLeave={() => hover()} onFocus={() => hover(item.id)} onBlur={() => hover()}
+          aria-current={item === draft} disabled={locked || item === draft} onClick={() => edit(item)}>{item.serial}</button>}
       </div>;
     })}
   </div>;

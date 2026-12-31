@@ -488,7 +488,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         if (f.grantChanged || op.grantId !== f.bindings[op.session]?.binding.grantId) throw Error('Grant changed');
         return true;
       }
-      if (op.kind === 'pdfReply') return f.answers?.[op.id];
+      if (op.kind === 'pdfReply') {
+        if (op.grantId !== f.bindings[op.session]?.binding.grantId || f.rejectAnswer) throw Error('Feedback unavailable');
+        const answer = f.answers?.[op.id];
+        if (f.delayAnswer) return new Promise(resolve => { f.finishAnswer = () => resolve(answer); });
+        return answer;
+      }
       if (op.kind === 'tree' && f.noTree) throw Error("Offline tree");
       if (op.kind === 'liveRead') return {version, text:source, writable:true, cursors:[]};
       if (op.kind === 'syncPdf') return [{path:'main.tex',line:3,column:1}];
@@ -507,7 +512,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       if (op.kind === 'read') return {version, text: source};
       if (op.kind === 'compile') {
         const pdfRevision = f.pdfRevision || 'pdf-1';
-        return {version, sourceVersion: version, pdfRevision, stale: false, log: '', pdf: op.known === pdfRevision ? undefined : f.revised ? samplePdf(true) : pdf};
+        return {version, sourceVersion: version, pdfRevision, stale: !!f.stalePaper, log: '', pdf: op.known === pdfRevision ? undefined : f.revised ? samplePdf(true) : pdf};
       }
       if (op.kind === 'exportPdf') { f.pdfExport = op; return true; }
       return null;

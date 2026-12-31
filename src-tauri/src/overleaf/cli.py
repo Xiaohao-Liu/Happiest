@@ -16,6 +16,8 @@ def main():
     commands.add_parser("tree")
     feedback = commands.add_parser("feedback", help="Reply to a PDF question with plain text from stdin")
     feedback.add_argument("id", help="Question UUID supplied by the PDF note")
+    feedback.add_argument("--option", action="append", metavar="CHOICE",
+                          help="Optional: repeat for 2 to 4 alternatives, recommended first (240 UTF-8 bytes each)")
     commands.add_parser("read").add_argument("path")
     commands.add_parser("status").add_argument("id")
     propose = commands.add_parser("propose")
@@ -38,6 +40,10 @@ def main():
     args = parser.parse_args()
     request = {"kind": args.kind}
     if args.kind == "feedback":
+        if args.option:
+            if not 2 <= len(args.option) <= 4:
+                feedback.error("supply 2 to 4 choices or omit --option")
+            request["options"] = args.option
         data = sys.stdin.buffer.read(8193)
         if len(data) > 8192:
             feedback.error("feedback exceeds 8192 UTF-8 bytes")
@@ -114,6 +120,9 @@ def main():
         if "feedback" in result.get("commands", []):
             print(f"  {cli} feedback <question-id> < answer.txt")
             print("  Reply only to a requested PDF review. Use plain text (up to 8192 UTF-8 bytes). This does not edit the paper.")
+            if result.get("feedbackOptions"):
+                print("  For an author decision, add --option 'Recommended change' --option 'Alternative' before < answer.txt.")
+                print("  Supply 2 to 4 distinct, single-line choices (up to 240 UTF-8 bytes each), recommended first.")
         if result["canProposeTextChanges"]:
             print(f"  {cli} propose <id> <revision-from-read> '<summary>' replace <file> < revised-source.tex")
             print(f"  {cli} upload --folder <destination-folder> <id> '<summary>' <file1> <file2>")

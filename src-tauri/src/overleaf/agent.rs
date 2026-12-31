@@ -28,6 +28,8 @@ enum Request {
     Feedback {
         id: uuid::Uuid,
         text: String,
+        #[serde(default)]
+        options: Vec<String>,
     },
     Upload {
         id: String,
@@ -181,7 +183,8 @@ async fn request(service: &Overleaf, pid: i32, command: Request) -> Result<Value
             let binding = &grant.binding;
             let can_propose = binding.live && binding.writable;
             let mut commands = vec!["context", "tree", "read", "status"];
-            if grant.feedback.lock().unwrap().awaiting_reply() {
+            let awaiting = grant.feedback.lock().unwrap().awaiting_reply();
+            if awaiting {
                 commands.push("feedback");
             }
             if can_propose {
@@ -189,15 +192,21 @@ async fn request(service: &Overleaf, pid: i32, command: Request) -> Result<Value
             }
             let writing_guide: Value = serde_json::from_str(WRITING_GUIDE)
                 .map_err(|_| "The Overleaf writing guide is unavailable.")?;
-            Ok(json!({
+            let mut context = json!({
                 "project": {"id":binding.project,"name":binding.name,"url":binding.url},
                 "canProposeTextChanges":can_propose,
                 "requiresApproval":true,
                 "writingGuide":writing_guide,
                 "commands":commands,
-            }))
+            });
+            if awaiting {
+                context["feedbackOptions"] = json!(true);
+            }
+            Ok(context)
         }
-        Request::Feedback { id, text } => super::feedback::reply(&grant, id, text),
+        Request::Feedback { id, text, options } => {
+            super::feedback::reply(&grant, id, text, options)
+        }
         Request::Upload {
             id,
             folder,
@@ -453,6 +462,7 @@ mod tests {
         assert_eq!(context["requiresApproval"], true);
         assert_eq!(context["canProposeTextChanges"], true);
         assert!(context.get("cookie").is_none());
+        assert!(context.get("feedbackOptions").is_none());
         let guide = context["writingGuide"].as_array().unwrap();
         assert!(guide
             .iter()
@@ -481,6 +491,7 @@ mod tests {
             .await
             .unwrap();
         let invited = from_pane(tmux, &id, home.path(), &script, "plain:context", 17).await;
+        assert!(invited.as_str().unwrap().contains("--option"));
         assert!(invited
             .as_str()
             .unwrap()
@@ -488,7 +499,7 @@ mod tests {
         let answer = from_pane(tmux, &id, home.path(), &script, &message, 12).await;
         assert_eq!(answer["status"], "answered");
         assert_eq!(
-            feedback::read(&current, expected, ticket).unwrap(),
+            feedback::read(&current, expected, ticket, false).unwrap(),
             "Evidence: Fig. 2. 需要补充对照。"
         );
         assert_eq!(service.bindings(Some(&id))[&id]["pending"], 0);
@@ -501,6 +512,33 @@ mod tests {
         let message_file = format!("plain:feedback {ticket} < '{}'", path.display());
         let plain_reply = from_pane(tmux, &id, home.path(), &script, &message_file, 16).await;
         assert_eq!(plain_reply, format!("{ticket} answered\n"));
+        let choice = uuid::Uuid::new_v4();
+        feedback::prepare(&service, &id, expected, &[choice], true)
+            .await
+            .unwrap();
+        let alternatives = format!(
+            "feedback {choice} --option '限定结论' --option '补充实验' < '{}'",
+            path.display()
+        );
+        let answered = from_pane(tmux, &id, home.path(), &script, &alternatives, 19).await;
+        assert_eq!(answered["status"], "answered");
+        assert_eq!(
+            from_pane(tmux, &id, home.path(), &script, &alternatives, 20).await,
+            answered
+        );
+        let conflict = alternatives.replace("补充实验", "换个论点");
+        assert!(
+            from_pane(tmux, &id, home.path(), &script, &conflict, 21).await["error"].is_string()
+        );
+        assert_eq!(
+            feedback::read(&current, expected, choice, true).unwrap(),
+            json!({"text":"Evidence: Fig. 2. 需要补充对照。", "options":["限定结论","补充实验"]})
+        );
+        assert_eq!(
+            feedback::read(&current, expected, choice, false).unwrap(),
+            "Evidence: Fig. 2. 需要补充对照。"
+        );
+        assert_eq!(service.bindings(Some(&id))[&id]["pending"], 0);
         let granted = from_pane(tmux, &id, home.path(), &script, "read main.tex", 3).await;
         assert_eq!(granted["text"], "First version\n");
         let version = granted["version"].as_str().unwrap();
@@ -603,6 +641,11 @@ mod tests {
         )
         .await;
         assert!(revoked["error"].is_string());
+        assert!(
+            from_pane(tmux, &id, home.path(), &script, &alternatives, 22).await["error"]
+                .is_string()
+        );
+        assert!(feedback::read(&current, expected, choice, true).is_err());
         let _ = Command::new(tmux)
             .args(["-L", "happiest-prototype", "kill-session", "-t", &id])
             .status()

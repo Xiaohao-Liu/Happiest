@@ -25,7 +25,7 @@ function ReviewNotes({ notes }: { notes: PdfNote[] }) {
   return <aside className="overleaf-paper-links" aria-label={t("关联批注", "Linked notes")}>
     {notes.map(note => <details key={note.id}>
       <summary>
-        <strong>PDF · {page(note.page)}{note.task && " · " + paperTask(note.task, zh).label}</strong>
+        <strong>PDF{note.serial && " #" + note.serial} · {page(note.page)}{note.task && " · " + paperTask(note.task, zh).label}</strong>
         <span>{note.quote || note.message || t("框选区域", "Selected area")}</span>
       </summary>
       {note.quote && <p><strong>{t("选区", "Selection")}</strong>{note.quote}</p>}

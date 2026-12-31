@@ -7,9 +7,16 @@ use uuid::Uuid;
 
 const CAPACITY: usize = 128;
 const MAX_BYTES: usize = 8192;
+const MAX_OPTION_BYTES: usize = 240;
+
+#[derive(PartialEq, serde::Serialize)]
+struct Answer {
+    text: String,
+    options: Vec<String>,
+}
 
 #[derive(Default)]
-pub(super) struct Inbox(VecDeque<(Uuid, Option<String>)>);
+pub(super) struct Inbox(VecDeque<(Uuid, Option<Answer>)>);
 
 impl Inbox {
     pub(super) fn awaiting_reply(&self) -> bool {
@@ -73,7 +80,7 @@ pub(super) async fn prepare(
     Ok(json!(true))
 }
 
-pub(super) fn reply(grant: &Grant, id: Uuid, text: String) -> Result<Value> {
+pub(super) fn reply(grant: &Grant, id: Uuid, text: String, options: Vec<String>) -> Result<Value> {
     if text.len() > MAX_BYTES
         || text.trim().is_empty()
         || text
@@ -82,30 +89,55 @@ pub(super) fn reply(grant: &Grant, id: Uuid, text: String) -> Result<Value> {
     {
         return Err("Send a plain text answer of 1 to 8192 UTF-8 bytes.".into());
     }
+    if !options.is_empty() && !(2..=4).contains(&options.len()) {
+        return Err("Supply 2 to 4 choices or omit --option.".into());
+    }
+    let mut answer = Answer {
+        text: text.trim().to_owned(),
+        options: Vec::new(),
+    };
+    for option in options {
+        let value = option.trim();
+        if value.is_empty()
+            || option.len() > MAX_OPTION_BYTES
+            || option
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+            || answer.options.iter().any(|other| other == value)
+        {
+            return Err("Use distinct single-line choices of 1 to 240 UTF-8 bytes each.".into());
+        }
+        answer.options.push(value.to_owned());
+    }
     let mut inbox = grant.feedback.lock().unwrap();
     grant.check()?;
     let (_, slot) =
         inbox.0.iter_mut().find(|(key, _)| *key == id).ok_or(
             "Unknown or expired PDF question in this session. Reply in the terminal instead.",
         )?;
-    if slot.as_deref().is_some_and(|saved| saved != text.trim()) {
+    if slot.as_ref().is_some_and(|saved| saved != &answer) {
         return Err(
             "This question already has an answer. Request a new review to replace it.".into(),
         );
     }
-    *slot = Some(text.trim().to_owned());
+    *slot = Some(answer);
     Ok(json!({"id":id,"status":"answered"}))
 }
 
-pub(super) fn read(grant: &Grant, expected: Uuid, id: Uuid) -> Result<Value> {
+pub(super) fn read(grant: &Grant, expected: Uuid, id: Uuid, structured: bool) -> Result<Value> {
     let inbox = grant.feedback.lock().unwrap();
     check(grant, expected)?;
-    let (_, text) = inbox
+    let (_, answer) = inbox
         .0
         .iter()
         .find(|(key, _)| *key == id)
         .ok_or("Unknown or expired PDF question.")?;
-    Ok(json!(text))
+    // Earlier frontends read the plain answer. Only return alternatives on request.
+    Ok(if structured {
+        json!(answer)
+    } else {
+        json!(answer.as_ref().map(|a| &a.text))
+    })
 }
 
 #[cfg(test)]
@@ -115,6 +147,8 @@ mod tests {
 
     #[test]
     fn answers_are_private_to_a_grant_and_never_create_approvals() {
+        let reply = |g: &Grant, id, text| super::reply(g, id, text, vec![]);
+        let read = |g: &Grant, expected, id| super::read(g, expected, id, false);
         let service = Overleaf::default();
         let a = grant();
         let mut b = grant();
@@ -142,6 +176,53 @@ mod tests {
         service.revoke("a");
         assert!(read(&a, a.binding.grant_id, id).is_err());
         assert!(reply(&a, id, "Answer".into()).is_err());
+    }
+
+    #[test]
+    fn alternatives_are_optional_bounded_and_part_of_the_immutable_answer() {
+        let g = grant();
+        let id = Uuid::new_v4();
+        let expected = g.binding.grant_id;
+        g.feedback.lock().unwrap().invite(&[id]).unwrap();
+        for options in [
+            vec!["one"],
+            vec!["a", "b", "c", "d", "e"],
+            vec!["  ", "a"],
+            vec!["X", " X "],
+            vec!["a", "b\nc"],
+            vec!["a", "\u{1b}"],
+            vec!["a", "\u{2028}x"],
+            vec!["a", &"答".repeat(81)],
+        ] {
+            assert!(reply(
+                &g,
+                id,
+                "Evidence".into(),
+                options.into_iter().map(str::to_owned).collect()
+            )
+            .is_err());
+            assert!(read(&g, expected, id, true).unwrap().is_null());
+        }
+        let options = vec![
+            "A".to_owned(),
+            "B".to_owned(),
+            "C".to_owned(),
+            "答".repeat(80),
+        ];
+        reply(&g, id, "Evidence".into(), options.clone()).unwrap();
+        assert_eq!(
+            read(&g, expected, id, true).unwrap(),
+            json!({"text":"Evidence","options":options})
+        );
+        assert!(reply(&g, id, "Evidence".into(), vec![]).is_err());
+        assert!(reply(
+            &g,
+            id,
+            "Evidence".into(),
+            options.into_iter().rev().collect()
+        )
+        .is_err());
+        assert!(read(&g, Uuid::new_v4(), id, true).is_err());
     }
 
     #[test]

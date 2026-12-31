@@ -58,7 +58,6 @@ export function useOverleafWorkspace(controller: OverleafController, workspace: 
   const positionTimer = useRef<number | undefined>(undefined);
   const [initialSize] = useState(() => readPreference<PaneSize>(sizeKey, { editor: 42, tree: 25, pdf: 36 }));
   const [savedSize, setSize] = useSpaceState(workspace, initialSize, sizeKey + ".spaces");
-  const size = { ...savedSize, pdf: pdfShare(savedSize.pdf) };
   const [autos, setAutos] = useState(() => readPreference<Record<string, boolean>>(autoKey, {}));
   const [, setRevision] = useState(0);
   const update = () => setRevision((value) => value + 1);
@@ -67,6 +66,9 @@ export function useOverleafWorkspace(controller: OverleafController, workspace: 
   const viewKey = key ? JSON.stringify([session, key]) : "";
   if (viewKey && !projects.current.has(viewKey)) projects.current.set(viewKey, createView());
   const project = projects.current.get(viewKey);
+  // Reading at the larger size is temporary. Only dragging or keyboard resizing
+  // the real divider should change the author's saved split.
+  const size = { ...savedSize, pdf: project?.book.expanded ? 200 / 3 : pdfShare(savedSize.pdf) };
   const automatic = useRef(new Map<string, string>());
   const viewRef = useRef({ project, session, binding });
   viewRef.current = { project, session, binding };
@@ -471,7 +473,7 @@ export function useOverleafWorkspace(controller: OverleafController, workspace: 
   };
 
   const reviewBlocked = () => !document.hasFocus() ||
-    document.querySelector("dialog:modal, [data-retained-space]:not([hidden]) :is(.pdf-design-editor,.pdf-design-picking)");
+    document.querySelector("dialog:modal, [data-retained-space]:not([hidden]) :is(.pdf-design-editor,.pdf-design-picking,.paper-search:focus-within)");
 
   async function openSuggestion(item: Suggestion, cancelled?: () => boolean) {
     setReviewError("");
@@ -525,7 +527,11 @@ export function useOverleafWorkspace(controller: OverleafController, workspace: 
     "--overleaf-pdf-size": size.pdf } as CSSProperties;
   return { project, key, workspace, session, stageNotes, binding, draft, size, dimensions, writable: binding?.writable !== false, waiting, selectedReview, reviewError, auto,
     replies: session ? controller.bindings[session]?.pdfReplies : undefined,
+    expandReview(expanded: boolean) {
+      if (project) { project.book.expanded = expanded; update(); }
+    },
     resize(axis: keyof PaneSize, value: number) {
+      if (axis === "pdf" && project) project.book.expanded = false;
       setSize((current) => {
         const next = { ...current, [axis]: axis === "pdf" ? pdfShare(value) : Math.round(Math.max(20, Math.min(axis === "editor" ? 65 : 52, value))) };
         localStorage.setItem(sizeKey, JSON.stringify(next));
@@ -808,7 +814,7 @@ export function OverleafPdf({ model }: { model: Workspace }) {
     {project.pdf ? <Suspense fallback={<p className="overleaf-pdf-empty" role="status">{t("正在加载 PDF…", "Loading PDF…")}</p>}>
       <PdfReader key={JSON.stringify([model.session, model.key])} bytes={project.pdf}
         design={model.binding && model.session ? { book: project.book, binding: model.binding, session: model.session,
-          stage: model.stageNotes, replies: model.replies, stale: stalePdf(project) } : undefined}
+          stage: model.stageNotes, expand: model.expandReview, replies: model.replies, stale: stalePdf(project) } : undefined}
         revision={project.build?.pdfRevision} onSource={model.jumpToPdfSource} initialPosition={position.current[JSON.stringify([model.session, model.key])] ?? position.current[model.key]} onPosition={(value) => {
         ownedPositions.current[JSON.stringify([model.session, model.key])] = true;
         position.current[JSON.stringify([model.session, model.key])] = value;
