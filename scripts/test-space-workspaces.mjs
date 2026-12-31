@@ -100,6 +100,10 @@ try {
     const {menuBar}=await import('./test-menu-bar.mjs');
     await menuBar({cdp,read,wait,click,warmUrl,screenshot,artifacts});
     if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--overleaf-paper')) {
+    const {testOverleafPaper}=await import('./test-overleaf-paper.mjs');
+    await testOverleafPaper({cdp,read,wait,check,click,space,open,warmUrl,screenshot});
+    if(errors.length)throw Error(errors.join());
   } else if (process.argv.includes('--adaptive-strips')) {
     const {adaptiveStrips}=await import('./test-adaptive-strips.mjs');
     await adaptiveStrips({cdp,read,wait,click,warmUrl,screenshot,artifacts});
@@ -581,7 +585,7 @@ try {
   await read("spaceFixture.noTree=true;spaceFixture.suggest('change-1','明确标题中的研究对象')");
   await wait(()=>read("!!document.querySelector('.overleaf-suggestion')"));
   await check("!document.querySelector('.overleaf-review-description') && !!document.querySelector('.pdf-design-editor')","new proposal does not interrupt a PDF draft");
-  await click('.pdf-design-editor header button');
+  await click('.pdf-design-editor header .icon-button');
   await click('.pdf-design-exit');
   await wait(()=>read("!!document.querySelector('.overleaf-review-description')"));
   await check("document.querySelector('.overleaf-review-description')?.textContent==='明确标题中的研究对象'",'local Agent proposals reach approval even when the project tree is unavailable');

@@ -25,6 +25,10 @@ const WRITING_GUIDE: &str = include_str!("writing-guide.json");
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
     Context {},
+    Feedback {
+        id: uuid::Uuid,
+        text: String,
+    },
     Upload {
         id: String,
         folder: String,
@@ -177,6 +181,9 @@ async fn request(service: &Overleaf, pid: i32, command: Request) -> Result<Value
             let binding = &grant.binding;
             let can_propose = binding.live && binding.writable;
             let mut commands = vec!["context", "tree", "read", "status"];
+            if grant.feedback.lock().unwrap().awaiting_reply() {
+                commands.push("feedback");
+            }
             if can_propose {
                 commands.extend(["propose", "upload", "delete"]);
             }
@@ -190,6 +197,7 @@ async fn request(service: &Overleaf, pid: i32, command: Request) -> Result<Value
                 "commands":commands,
             }))
         }
+        Request::Feedback { id, text } => super::feedback::reply(&grant, id, text),
         Request::Upload {
             id,
             folder,
@@ -456,16 +464,56 @@ mod tests {
         let plain = plain.as_str().unwrap();
         assert!(plain.contains("Writing collaboration guide:"));
         assert!(plain.contains("Use the approval dialog as the single confirmation"));
+        assert!(!plain.contains(" feedback <question-id>"));
+        let ticket = uuid::Uuid::new_v4();
+        let message = format!("printf 'Evidence: Fig. 2. 需要补充对照。\\n' | feedback {ticket}");
+        let missing = from_pane(tmux, &id, home.path(), &script, &message, 15).await;
+        assert!(missing["error"].is_string());
+        let current = service.grant(&id).unwrap();
+        let expected = current.binding.grant_id;
+        use crate::overleaf::feedback;
+        assert!(
+            feedback::prepare(&service, &id, uuid::Uuid::new_v4(), &[ticket], true)
+                .await
+                .is_err()
+        );
+        feedback::prepare(&service, &id, expected, &[ticket], true)
+            .await
+            .unwrap();
+        let invited = from_pane(tmux, &id, home.path(), &script, "plain:context", 17).await;
+        assert!(invited
+            .as_str()
+            .unwrap()
+            .contains(" feedback <question-id>"));
+        let answer = from_pane(tmux, &id, home.path(), &script, &message, 12).await;
+        assert_eq!(answer["status"], "answered");
+        assert_eq!(
+            feedback::read(&current, expected, ticket).unwrap(),
+            "Evidence: Fig. 2. 需要补充对照。"
+        );
+        assert_eq!(service.bindings(Some(&id))[&id]["pending"], 0);
+        let closed = from_pane(tmux, &id, home.path(), &script, "plain:context", 18).await;
+        assert!(!closed.as_str().unwrap().contains(" feedback <question-id>"));
+        let replay = from_pane(tmux, &id, home.path(), &script, &message, 13).await;
+        assert_eq!(answer, replay);
+        let path = home.path().join("answer.txt");
+        std::fs::write(&path, "Evidence: Fig. 2. 需要补充对照。\n").unwrap();
+        let message_file = format!("plain:feedback {ticket} < '{}'", path.display());
+        let plain_reply = from_pane(tmux, &id, home.path(), &script, &message_file, 16).await;
+        assert_eq!(plain_reply, format!("{ticket} answered\n"));
         let granted = from_pane(tmux, &id, home.path(), &script, "read main.tex", 3).await;
         assert_eq!(granted["text"], "First version\n");
         let version = granted["version"].as_str().unwrap();
-        let command = format!("printf 'Revised version\\n' | propose change-1 {version} 'Revise note' replace main.tex");
+        let description = "[PDF-c95e7f649bf44bc1] Revise note";
+        let command = format!("printf 'Revised version\\n' | propose change-1 {version} '{description}' replace main.tex");
         let proposed = from_pane(tmux, &id, home.path(), &script, &command, 4).await;
         assert_eq!(proposed["status"], "pending");
         // A proposal must be available before any tree refresh.
         let active = service.bindings(Some(&id));
         assert_eq!(active[&id]["pending"], 1);
         assert_eq!(active[&id]["suggestions"][0]["id"], "change-1");
+        assert_eq!(active[&id]["suggestions"][0]["description"], description);
+        assert_eq!(active[&id]["suggestions"][0]["author"], id);
         let background = service.bindings(None);
         assert_eq!(background[&id]["pending"], 1);
         assert!(background[&id].get("suggestions").is_none());
@@ -543,6 +591,8 @@ mod tests {
             "Give a deletion reason for each Overleaf file."
         );
         service.revoke(&id);
+        let denied = from_pane(tmux, &id, home.path(), &script, &message, 14).await;
+        assert!(denied["error"].is_string());
         let revoked = from_pane(
             tmux,
             &id,

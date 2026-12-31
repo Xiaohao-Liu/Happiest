@@ -306,3 +306,17 @@ button.overleaf-manager-entry { flex: 1; min-width: 0; justify-content: flex-sta
 .overleaf-upload-files span { color: var(--muted); font-size: 11px; }
 
 .overleaf-upload-files small { display: block; margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
+
+.overleaf-paper-links, .overleaf-paper-checks { padding: 7px 9px; background: var(--canvas); border-radius: 7px; font-size: 12px; }
+.overleaf-paper-links { overflow: auto; max-height: min(23vh, 15em); overscroll-behavior: contain; }
+.overleaf-paper-links summary { cursor: pointer; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.overleaf-paper-links summary span { color: var(--fg); }
+.overleaf-paper-links details[open] summary span { display: none; }
+.overleaf-paper-links strong { margin-right: 8px; font-weight: 550; }
+.overleaf-paper-links details + details { margin-top: 5px; }
+.overleaf-paper-links p { margin: 5px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.45; user-select: text; }
+.overleaf-paper-links p strong { color: var(--muted); }
+.overleaf-paper-checks summary { color: var(--accent); font-weight: 550; cursor: pointer; }
+.overleaf-paper-checks small { display: block; padding-top: 6px; overflow-wrap: anywhere; color: var(--muted); }
+.overleaf-paper-checks > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; padding-top: 5px; }
+.overleaf-paper-checks code { overflow: auto; max-height: 5em; overflow-wrap: anywhere; font-size: 11px; }

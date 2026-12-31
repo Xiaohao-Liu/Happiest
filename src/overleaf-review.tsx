@@ -2,7 +2,10 @@ import { FileUp, Trash2 } from "lucide-react";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Dialog } from "./dialog";
 import type { ReviewBlock, ReviewDecision, Suggestion } from "./overleaf-controller";
-import { uiText as t } from "./ui-language";
+import { getUiLanguage, uiText as t } from "./ui-language";
+import { linkedNotes, proposalTag, type PdfNote } from "./overleaf-pdf-notes";
+import { paperTask } from "./overleaf-writing";
+import { paperChecks, unindexedCitations } from "./overleaf-paper-checks";
 import type { Index } from "./overleaf-tex-index";
 import { wordChanges, wordMarks } from "./overleaf-word-diff";
 
@@ -14,6 +17,45 @@ export function displayStatus(status: Suggestion["status"]) {
     pending: t("待批准", "Pending approval"), unconfirmed: t("待核对", "Unconfirmed"), conflicted: t("有冲突", "Conflict"),
     rejected: t("已拒绝", "Rejected"), applied: t("已应用", "Applied"),
   })[status];
+}
+
+function ReviewNotes({ notes }: { notes: PdfNote[] }) {
+  const zh = getUiLanguage() === "zh";
+  const page = (n: number) => t("第 " + n + " 页", "p. " + n);
+  return <aside className="overleaf-paper-links" aria-label={t("关联批注", "Linked notes")}>
+    {notes.map(note => <details key={note.id}>
+      <summary>
+        <strong>PDF · {page(note.page)}{note.task && " · " + paperTask(note.task, zh).label}</strong>
+        <span>{note.quote || note.message || t("框选区域", "Selected area")}</span>
+      </summary>
+      {note.quote && <p><strong>{t("选区", "Selection")}</strong>{note.quote}</p>}
+      {note.evidence?.map(item => <p key={item.id}><strong>{t("对照", "Evidence")} · {page(item.page)}</strong>{item.quote}</p>)}
+      {note.priorReview && <>
+        <p><strong>{t("原问题", "Question")}</strong>{note.priorReview.question}</p>
+        <p><strong>{t("评语", "Feedback")}</strong>{note.priorReview.reply}</p>
+      </>}
+      {note.task && <p><strong>{t("任务", "Task")}</strong>{paperTask(note.task, zh).instruction}</p>}
+      {note.message && <p><strong>{t("要求", "Request")}</strong>{note.message}</p>}
+    </details>)}
+  </aside>;
+}
+
+function ReviewChecks({ before, after, indexes }: { before: string; after: string; indexes: Map<string, Index> }) {
+  const checks = useMemo(() => paperChecks(before, after), [before, after]);
+  const [expanded, expand] = useState(false);
+  if (!checks) return <small>{t("段落过长或结构复杂，请手动核对数值、引用和公式。", "Long or complex paragraph. Check values, references and math manually.")}</small>;
+  if (!checks.length) return null;
+  const missing = expanded ? unindexedCitations(checks, indexes) : [];
+  const names = { numbers: t("数值", "Values"), citations: t("引用键", "Citations"),
+    references: t("交叉引用", "References"), math: t("公式", "Math") };
+  return <details className="overleaf-paper-checks" onToggle={e => expand(e.currentTarget.open)}>
+    <summary>{t("建议核对", "Check changes to")} · {checks.map(c => names[c.kind]).join(" · ")}</summary>
+    {checks.map(check => <div key={check.kind}><strong>{names[check.kind]}</strong>
+      <code>{check.before.join(" · ") || "—"}</code><span>→</span><code>{check.after.join(" · ") || "—"}</code>
+    </div>)}
+    {!missing ? <small>{t("尚未载入 .bib 索引，请手动核对新增引用。", "No .bib index loaded. Check new citations manually.")}</small>
+      : !!missing.length && <small>{t("已载入的 .bib 索引中未找到以下新增键", "New keys not found in loaded .bib indexes")} · {missing.join(", ")}</small>}
+  </details>;
 }
 
 function ParagraphDiff({ block }: { block: ReviewBlock }) {
@@ -94,6 +136,7 @@ function ParagraphEditors({ block, text, revision, dark, paths, indexes, busy, o
 
 type ReviewProps = {
   suggestion: Suggestion; busy: boolean; error?: string;
+  notes?: PdfNote[];
   dark: boolean; paths: string[]; indexes: Map<string, Index>;
   decide: (decision: ReviewDecision) => Promise<boolean>; close: () => void;
 };
@@ -144,7 +187,9 @@ export function OverleafReview(props: ReviewProps) {
   return <TextReview {...props} />;
 }
 
-function TextReview({ suggestion, busy, error, decide, close, dark, paths, indexes }: ReviewProps) {
+function TextReview({ suggestion, busy, error, decide, close, dark, paths, indexes, notes }: ReviewProps) {
+  const linked = linkedNotes(notes ?? [], suggestion.description);
+  const description = linked.reduce((text, note) => text.replaceAll(proposalTag(note)!, ""), suggestion.description).trim();
   const [editing, setEditing] = useState<{ id: number; text: string }>();
   const changes = suggestion.blocks ?? [];
   const pending = changes.filter((block) => block.status === "pending");
@@ -165,7 +210,8 @@ function TextReview({ suggestion, busy, error, decide, close, dark, paths, index
         <code title={suggestion.path}>{suggestion.path}</code>
         <span role="status">{displayStatus(suggestion.status)} · {t(`${applied}/${changes.length} 段已应用`, `${applied}/${changes.length} applied`)}</span>
       </div>
-      <p className="overleaf-review-description">{suggestion.description}</p>
+      {description && <p className="overleaf-review-description">{description}</p>}
+      {!!linked.length && <ReviewNotes notes={linked} />}
       {conflicted && <p className="detail-inline-error" role="alert">{t("线上版本已变化。请让 Agent 读取最新内容后重新提交。", "The online version changed. Ask the Agent to read it again and submit a new suggestion.")}</p>}
       {suggestion.status === "unconfirmed" && <p className="detail-inline-error" role="status">{t("Overleaf 未确认结果。核对只会读取线上内容。", "Overleaf did not confirm the result. Verification only reads the online source.")}</p>}
       {error && <p className="detail-inline-error" role="alert">{error}</p>}
@@ -192,7 +238,10 @@ function TextReview({ suggestion, busy, error, decide, close, dark, paths, index
                 {t("更新差分", "Update diff")}
               </button>
             </div>
-          </> : <ParagraphDiff block={block} />}
+          </> : <>
+            {!!linked.length && <ReviewChecks before={block.before ?? ""} after={block.after ?? ""} indexes={indexes} />}
+            <ParagraphDiff block={block} />
+          </>}
         </section>)}
       </div>
       <footer className="dialog-actions overleaf-review-actions">

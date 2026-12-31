@@ -95,10 +95,12 @@ const source = query.has('pdfDesign')
   ? '\\documentclass{article}\n\\begin{document}\n\\section{Understanding visual attention}\nWe compare three methods for tracking visual attention.\nAccuracy increases with the size of the training set.\n\\end{document}\n'
   : '\\documentclass{article}\n\\begin{document}\n\\section{Retained workspace}\nA draft stays in its own space.\n\\end{document}\n';
 const binding = {account: 'fixture', project: 'paper', name: 'Retained paper', writable: true, live: query.has('pdfDesign')};
+if (query.has("paperReview")) binding.grantId = "1bc87939-3425-44d9-aed3-d1e19c9cb126";
 const version = '1'.repeat(40);
-function samplePdf() {
+function samplePdf(revised = false) {
   const stream = query.has('pdfDesign') ? [
-    'BT /F1 24 Tf 60 690 Td (Understanding visual attention) Tj ET',
+    revised ? 'BT /F1 24 Tf 60 690 Td (Understanding visual attention in images) Tj ET' :
+      'BT /F1 24 Tf 60 690 Td (Understanding visual attention) Tj ET',
     'BT /F1 14 Tf 60 650 Td (We compare three methods for tracking visual attention.) Tj ET',
     'BT /F1 14 Tf 60 628 Td (Accuracy increases with the size of the training set.) Tj ET',
     '0.91 g 60 433 475 156 re f 0.36 g 93 448 80 62 re f 230 448 80 90 re f 367 448 80 120 re f 0 g',
@@ -107,10 +109,15 @@ function samplePdf() {
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
+  if (query.has("paperReview")) {
+    const results = 'BT /F1 16 Tf 60 690 Td (Table 1. Accuracy: 84.2 percent on 300 samples.) Tj ET';
+    objects[1] = '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>';
+    objects.push(objects[2].replace('5 0 R', '7 0 R'), `<< /Length ${results.length} >>\nstream\n${results}\nendstream`);
+  }
   let text = '%PDF-1.4\n'; const offsets = [0];
   objects.forEach((object, index) => { offsets.push(text.length); text += `${index + 1} 0 obj\n${object}\nendobj\n`; });
   const start = text.length;
-  text += `xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(n => String(n).padStart(10, '0')+' 00000 n \n').join('')}trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n${start}\n%%EOF\n`;
+  text += `xref\n0 ${offsets.length}\n0000000000 65535 f \n${offsets.slice(1).map(n => String(n).padStart(10, '0')+' 00000 n \n').join('')}trailer\n<< /Root 1 0 R /Size ${offsets.length} >>\nstartxref\n${start}\n%%EOF\n`;
   return btoa(text);
 }
 const pdf = samplePdf();
@@ -273,6 +280,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return true;
     }
     if (cmd === 'terminal_stage_tied') {
+      if (query.has("paperReview") && f.loseReceipt) throw Error("Lost reply");
       if (f.rejectNextStage) { f.rejectNextStage=false; return false; }
       if (f.rejectStage) return false;
       f.staged=args;return true;
@@ -476,19 +484,30 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     if (cmd === 'overleaf_ui') {
       const op = args.operation;
       if (op.kind === 'bindings') return structuredClone(f.bindings);
+      if (op.kind === 'preparePdfNotes') {
+        if (f.grantChanged || op.grantId !== f.bindings[op.session]?.binding.grantId) throw Error('Grant changed');
+        return true;
+      }
+      if (op.kind === 'pdfReply') return f.answers?.[op.id];
       if (op.kind === 'tree' && f.noTree) throw Error("Offline tree");
       if (op.kind === 'liveRead') return {version, text:source, writable:true, cursors:[]};
       if (op.kind === 'syncPdf') return [{path:'main.tex',line:3,column:1}];
       if (op.kind === 'inspect') {
         const item = f.bindings[op.session]?.suggestions?.find(row=>row.id===op.id);
         if (!item) throw Error("Unknown suggestion");
+        if (f.paperBlock) return {...item, blocks:[f.paperBlock]};
         return {...item,blocks:[{id:0,line:3,status:'pending',before:'\\section{Understanding visual attention}',after:'\\section{Visual attention in image classification}'}]};
       }
-      if (op.kind === 'tree') return {version, files: [{path: 'main.tex', text: true}], suggestions: []};
+      if (op.kind === 'tree') {
+        const files = [{path: 'main.tex', text: true}];
+        if (query.has('paperReview')) files.push({path:'refs.bib',text:true});
+        return {version, files, suggestions: []};
+      }
+      if (op.kind === 'read' && op.path === 'refs.bib') return {version, text: '@article{original, title={Visual attention}}'};
       if (op.kind === 'read') return {version, text: source};
       if (op.kind === 'compile') {
         const pdfRevision = f.pdfRevision || 'pdf-1';
-        return {version, sourceVersion: version, pdfRevision, stale: false, log: '', pdf: op.known === pdfRevision ? undefined : pdf};
+        return {version, sourceVersion: version, pdfRevision, stale: false, log: '', pdf: op.known === pdfRevision ? undefined : f.revised ? samplePdf(true) : pdf};
       }
       if (op.kind === 'exportPdf') { f.pdfExport = op; return true; }
       return null;

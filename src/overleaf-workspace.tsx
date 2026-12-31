@@ -11,6 +11,7 @@ import { uiText as t } from "./ui-language";
 import { displayStatus, OverleafReview } from "./overleaf-review";
 import { sessionKey } from "./machines";
 import type { NoteBook } from "./overleaf-pdf-notes";
+import { deliverNotes, type CurrentTerminal, type NoteDelivery, type StageNotes } from "./overleaf-pdf-delivery";
 import type { PdfPoint, PdfPosition } from "./overleaf-pdf-reader";
 import { OverleafAgentBriefButton } from "./overleaf-agent-brief";
 import { OverleafFilePreview, previewFormat } from "./overleaf-file-preview";
@@ -45,7 +46,12 @@ function createView(): ProjectView {
   return { book: { notes: [] }, tabs: [], folders: new Set(), drafts: new Map(), indexes: new Map(), inProgress: new Set(), loaded: new Map(), live: new Map(), sourceEpoch: 0, compiledEpoch: 0 };
 }
 
-export function useOverleafWorkspace(controller: OverleafController, workspace: string, stage: (key: string, text: string) => Promise<void>) {
+function stalePdf(view: ProjectView) {
+  return Boolean(view.build?.stale || view.sourceEpoch > view.compiledEpoch ||
+    [...view.drafts.values()].some(item => item.text !== item.clean));
+}
+
+export function useOverleafWorkspace(controller: OverleafController, workspace: string, stage: StageNotes, terminal: CurrentTerminal) {
   const { active: binding, session } = controller;
   const projects = useRef(new Map<string, ProjectView>());
   const editorPositions = useRef(readPreference<Record<string, EditorPosition>>(editorKey, {}));
@@ -62,8 +68,8 @@ export function useOverleafWorkspace(controller: OverleafController, workspace: 
   if (viewKey && !projects.current.has(viewKey)) projects.current.set(viewKey, createView());
   const project = projects.current.get(viewKey);
   const automatic = useRef(new Map<string, string>());
-  const viewRef = useRef({ project, session });
-  viewRef.current = { project, session };
+  const viewRef = useRef({ project, session, binding });
+  viewRef.current = { project, session, binding };
   const [review, setReview] = useSpaceState<{ key: string; session: string; suggestion: Suggestion } | undefined>(JSON.stringify([session, key]), undefined);
   const seenReviews = useRef(new Set<string>());
   const [reviewError, setReviewError] = useSpaceState(JSON.stringify([session, key]), "");
@@ -451,19 +457,21 @@ export function useOverleafWorkspace(controller: OverleafController, workspace: 
 
   const waiting = controller.waiting ?? [];
 
-  async function stageNotes(text: string) {
-    if (session && project) {
-      const status = (await overleaf<OverleafController["bindings"]>({ kind: "bindings" }))[session];
-      if (viewRef.current.session === session && viewRef.current.project === project &&
-          status?.binding.live && status.binding.writable && projectKey(status.binding) === key) {
-        return stage(sessionKey({ machineId: "local", id: session }), text);
-      }
-    }
-    throw Error(t("会话、项目或权限已改变，请重新确认。", "Check the current session, project and permissions."));
-  }
+  const stageNotes: NoteDelivery = async (notes, revision, copy) => {
+    if (!session || !project || !binding) throw Error(t("请重新打开项目。", "Reopen the project."));
+    const current = () => {
+      const view = viewRef.current;
+      return view.session === session && view.project === project && view.binding?.grantId === binding.grantId &&
+        (copy || Boolean(view.binding?.live && view.binding.writable)) &&
+        (!revision || (project.build?.pdfRevision === revision && !stalePdf(project)));
+    };
+    await deliverNotes(notes, revision, copy, {
+      session, key: sessionKey({ machineId: "local", id: session }), binding, terminal, current, stage,
+    });
+  };
 
   const reviewBlocked = () => !document.hasFocus() ||
-    document.querySelector("dialog:modal, [data-retained-space]:not([hidden]) .pdf-design-editor");
+    document.querySelector("dialog:modal, [data-retained-space]:not([hidden]) :is(.pdf-design-editor,.pdf-design-picking)");
 
   async function openSuggestion(item: Suggestion, cancelled?: () => boolean) {
     setReviewError("");
@@ -516,6 +524,7 @@ export function useOverleafWorkspace(controller: OverleafController, workspace: 
   const dimensions = { "--overleaf-editor-size": size.editor + "%", "--overleaf-tree-size": size.tree + "%",
     "--overleaf-pdf-size": size.pdf } as CSSProperties;
   return { project, key, workspace, session, stageNotes, binding, draft, size, dimensions, writable: binding?.writable !== false, waiting, selectedReview, reviewError, auto,
+    replies: session ? controller.bindings[session]?.pdfReplies : undefined,
     resize(axis: keyof PaneSize, value: number) {
       setSize((current) => {
         const next = { ...current, [axis]: axis === "pdf" ? pdfShare(value) : Math.round(Math.max(20, Math.min(axis === "editor" ? 65 : 52, value))) };
@@ -758,6 +767,7 @@ export function OverleafEditor({ model, dark, name }: { model: Workspace; dark: 
       writable={model.live && model.writable} close={() => setManager(undefined)} queue={model.queueFileAction}
       openFile={(file) => { setManager(undefined); void model.openFile(file); }} />}
     {selectedReview && <OverleafReview key={selectedReview.id} suggestion={selectedReview}
+      notes={selectedReview.author === model.session ? project.book.notes : undefined}
       busy={project.inProgress.has("decide")} error={model.reviewError} close={model.closeReview} decide={model.decide}
       dark={dark} paths={project.tree?.files.map((item) => item.path) ?? []} indexes={project.indexes} />}
   </>;
@@ -798,7 +808,7 @@ export function OverleafPdf({ model }: { model: Workspace }) {
     {project.pdf ? <Suspense fallback={<p className="overleaf-pdf-empty" role="status">{t("正在加载 PDF…", "Loading PDF…")}</p>}>
       <PdfReader key={JSON.stringify([model.session, model.key])} bytes={project.pdf}
         design={model.binding && model.session ? { book: project.book, binding: model.binding, session: model.session,
-          stage: model.stageNotes, stale: Boolean(stale || [...project.drafts.values()].some(item => item.text !== item.clean)) } : undefined}
+          stage: model.stageNotes, replies: model.replies, stale: stalePdf(project) } : undefined}
         revision={project.build?.pdfRevision} onSource={model.jumpToPdfSource} initialPosition={position.current[JSON.stringify([model.session, model.key])] ?? position.current[model.key]} onPosition={(value) => {
         ownedPositions.current[JSON.stringify([model.session, model.key])] = true;
         position.current[JSON.stringify([model.session, model.key])] = value;

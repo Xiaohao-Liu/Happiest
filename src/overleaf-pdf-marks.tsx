@@ -134,7 +134,7 @@ export function PageMarks({ pdf, page, width }: { pdf: PDFDocumentProxy; page: n
   }
   function select(boxes: Box[], quote: string) {
     const canvas = root.current?.parentElement?.querySelector("canvas");
-    if (canvas?.dataset.revision !== revision || book.draft || book.busy) return;
+    if (canvas?.dataset.revision !== revision || (book.draft && !book.pick) || book.busy) return;
     let crop: string | undefined;
     if (mode === "area" && root.current) {
       // Include nearby captions for figures and tables, even if only whitespace was marked.
@@ -153,17 +153,21 @@ export function PageMarks({ pdf, page, width }: { pdf: PDFDocumentProxy; page: n
     }
     open({ id: crypto.randomUUID(), page, revision, mode, boxes, quote, crop, message: "" });
   }
-  return <div ref={root} className="pdf-page-marks" data-locked={Boolean(draft)}>
+  return <div ref={root} className="pdf-page-marks" data-locked={Boolean((draft && !book.pick) || book.busy)}>
     <TextSelection {...{ pdf, page, width, select, hint }} />
     {mode === "area" && <AreaSelection select={select} />}
+    {draft?.evidence?.filter(item => item.revision === revision && item.page === page).map(item =>
+      <div key={item.id}>{item.boxes.map((box, j) => <span key={j} className="pdf-note-box" data-mode="evidence" style={style(box)} />)}</div>)}
+    {book.comparison?.revision === revision && book.comparison.page === page &&
+      book.comparison.boxes.map((box, j) => <span key={j} className="pdf-note-box" data-mode={book.comparison!.mode} style={style(box)} />)}
     {[...notes, draft].map((item, i) => {
-      if (!item || item.revision !== revision || item.page !== page || item !== draft && item.id === draft?.id) return null;
+      if (!item || item.revision !== revision || item.page !== page || item !== draft && (item.id === draft?.id || item.resolved)) return null;
       const first = item.boxes[0]!;
       return <div key={item.id} data-staged={item.staged && item !== draft}>
         {item.boxes.map((box, j) => <span key={j} className="pdf-note-box" data-mode={item.mode} style={style(box)} />)}
-        {item !== draft && <button type="button" className="pdf-note-pin" title={item.message} aria-label={item.message}
+        {item !== draft && <button type="button" className="pdf-note-pin" title={item.message || item.quote} aria-label={item.message || item.quote || String(i + 1)}
           style={{ left: "max(19px, " + first.x * 100 + "%)", top: "max(12px, " + first.y * 100 + "%)" }}
-          disabled={Boolean(draft)} onClick={() => open({ ...item })}>{i + 1}</button>}
+          disabled={Boolean(draft || book.busy)} onClick={() => open({ ...item })}>{i + 1}</button>}
       </div>;
     })}
   </div>;

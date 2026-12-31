@@ -309,7 +309,7 @@ export default function OverleafPdfReader({ bytes, revision, design, initialPosi
     scroll();
   }
 
-  return <PdfDesign pdf={activePdf?.document} options={design} revision={activePdf?.revision} current={revision} reveal={reveal}>
+  return <PdfDesign pdf={activePdf?.document} options={design} revision={activePdf?.revision} current={revision} reveal={reveal} onSource={onSource}>
     <div className="overleaf-pdf-scroll" ref={scroller} aria-label={t("滚动阅读 PDF", "Scroll PDF")} tabIndex={0} onScroll={scroll}>
       {!activePdf && !error && <p className="overleaf-pdf-empty" role="status">{t("正在加载 PDF…", "Loading PDF…")}</p>}
       {activePdf && <div className="overleaf-pdf-stack" style={{ width: layout.width, height: layout.height } as CSSProperties}>

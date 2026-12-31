@@ -14,6 +14,8 @@ def main():
     commands = parser.add_subparsers(dest="kind", required=True)
     commands.add_parser("context", help="Identify the linked project and available commands")
     commands.add_parser("tree")
+    feedback = commands.add_parser("feedback", help="Reply to a PDF question with plain text from stdin")
+    feedback.add_argument("id", help="Question UUID supplied by the PDF note")
     commands.add_parser("read").add_argument("path")
     commands.add_parser("status").add_argument("id")
     propose = commands.add_parser("propose")
@@ -35,6 +37,14 @@ def main():
                         help="Repeat for each file in a batch")
     args = parser.parse_args()
     request = {"kind": args.kind}
+    if args.kind == "feedback":
+        data = sys.stdin.buffer.read(8193)
+        if len(data) > 8192:
+            feedback.error("feedback exceeds 8192 UTF-8 bytes")
+        try:
+            request.update(id=args.id, text=data.decode("utf-8"))
+        except UnicodeDecodeError:
+            feedback.error("feedback must be UTF-8 text")
     if args.kind == "read":
         request["path"] = args.path
     if args.kind in ("status", "propose", "upload", "delete"):
@@ -101,6 +111,9 @@ def main():
         print("Available commands in this session:")
         print(f"  {cli} tree")
         print(f"  {cli} --json read <file>")
+        if "feedback" in result.get("commands", []):
+            print(f"  {cli} feedback <question-id> < answer.txt")
+            print("  Reply only to a requested PDF review. Use plain text (up to 8192 UTF-8 bytes). This does not edit the paper.")
         if result["canProposeTextChanges"]:
             print(f"  {cli} propose <id> <revision-from-read> '<summary>' replace <file> < revised-source.tex")
             print(f"  {cli} upload --folder <destination-folder> <id> '<summary>' <file1> <file2>")
