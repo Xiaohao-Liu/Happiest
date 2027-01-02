@@ -248,18 +248,19 @@ try {
       // Dialogs: new session and resume history.
       await step('dialog-resume', async () => { await go('&cov=history-ok'); await click('.toolbar-create'); await sleep(500); });
       await step('dialog-new-session', async () => { await read(`[...document.querySelectorAll('button[aria-pressed]')].find(b=>/^(New session|新建会话)$/.test(b.textContent.trim()))?.click()`); await sleep(400); });
-      // Overview pages, then the Rooms view.
-      await go('&overview&room');
-      const views = await read("[...document.querySelectorAll('.ov-index [data-view]')].map(e=>e.dataset.view)").catch(() => []);
-      if (!views.length) await click('.overview-button').catch(() => {});
-      const ovViews = await read("[...document.querySelectorAll('.ov-index [data-view]')].map(e=>e.dataset.view)").catch(() => []);
-      if (!ovViews.length) await step('overview', async () => {});
-      // Quick mode keeps one view per overview layout: the shared feed + rail, Rooms (feed only) and the board.
-      for (const view of quick ? ovViews.filter((v) => ['all', 'rooms', 'board'].includes(v)) : ovViews)
-        await step('overview-' + view, async () => {
-          if (!await read("!!document.querySelector('.ov-index')")) await click('.overview-button');
-          await read(`document.querySelector('.ov-index [data-view=${JSON.stringify(view)}]').click()`); await sleep(500);
-        });
+      // The compact layout uses header tabs. Follow the same path through the
+      // visible controls on both surfaces and include the project inspector.
+      await go('&overview&room&project' + (layoutName === 'desktop' ? '' : '&studio&pairedOverview'));
+      await step('overview-all', async () => {
+        if (!await read("!!document.querySelector('.pc-shell')")) await click('.overview-button');
+        await click('[data-view=all]');
+      });
+      await step('overview-project', async () => { await click('.pc-open'); });
+      await step('overview-inspector', async () => { await click('.pc-node[data-kind=agent] .pc-caption'); });
+      await step('overview-rooms', async () => {
+        await click('.pc-back');
+        await click('[data-view=rooms]');
+      });
       // Room panel for the first Tied group.
       await step('room', async () => {
         await go('&overview&room');

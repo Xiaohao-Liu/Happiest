@@ -184,7 +184,7 @@ function AgentSetup({ machine, onInstall }: { machine: FleetMachine; onInstall?:
   );
 }
 
-function machineStatus(machineId: string, pairedMac?: boolean) {
+export function machineStatus(machineId: string, pairedMac?: boolean) {
   return pairedMac ? macTerminal<MachineStatus>("machineStatus") : invoke<MachineStatus>("machine_status", { machineId });
 }
 

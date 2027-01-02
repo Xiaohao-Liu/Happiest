@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {setTimeout as sleep} from "node:timers/promises";
 
-export async function workspaceUI({cdp, read, wait, settings, open, warmUrl, screenshot, errors}) {
+export async function workspaceUI({cdp, read, wait, click, settings, open, warmUrl, screenshot, errors}) {
   const go = async (options, mobile = false) => {
     if (mobile) {
       await cdp("Network.setUserAgentOverride",{platform:"Linux armv8l",userAgent:"Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile"});
@@ -165,6 +165,37 @@ export async function workspaceUI({cdp, read, wait, settings, open, warmUrl, scr
     assert.equal(await read("spaceFixture.remote.some(r=>r.command==='workspace_schedule')"),false);
     await screenshot("restored-after-return");
     console.log("PASS  returning to the cleared Mac with its live processes still allows a separately confirmed offline restore");
+    for (const role of ["owner", "view"]) {
+      await go("overview&project&theme=light&role="+role);
+      await wait(()=>read("spaceFixture.remote.some(r=>r.command==='local_machine')"));
+      await click('.overview-button');
+      await wait(()=>read("!!document.querySelector('.pc-open')"));
+      await click('[data-project="group:tied-1"] .pc-open');
+      await click('.pc-write');
+      await read("(()=>{const input=document.querySelector('.pc-form textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Private canvas text');input.dispatchEvent(new Event('input',{bubbles:true}))})()");
+      await button('保存便签');
+      assert.ok(await read("Object.keys(localStorage).some(k=>k.startsWith('happiest.remote.')&&k.endsWith('happiest.projects.v1.group:tied-1')&&localStorage.getItem(k).includes('Private canvas text'))"));
+      assert.equal(await read("localStorage.getItem('happiest.projects.v1.group:tied-1')"),null);
+      await click('.pc-toolbar [aria-label="全部文件"]');
+      if (role==='owner') {
+        await click('.pc-roots button');
+        await button('载入下一页');
+        await click('.pc-file .icon-button');
+        await wait(()=>read("!!document.querySelector('.pc-preview-content')"));
+        assert.ok(await read("spaceFixture.remote.some(r=>r.command==='remote_directory'&&r.params.cursor==='second'&&r.params.root==='/fixture')"));
+        assert.ok(await read("spaceFixture.remote.some(r=>r.command==='remote_preview'&&r.params.path==='/fixture/results.md')"));
+      } else {
+        assert.equal(await read("document.querySelectorAll('.pc-roots button:enabled').length"),0);
+        assert.ok(await read("!document.querySelector('.pc-files').innerHTML.includes('/fixture')"),'viewer cannot inspect session directories');
+        await click('.pc-inspector .pc-close');
+        await click('.pc-node[data-kind=agent] .pc-hand');
+        assert.ok(await read("!document.querySelector('.pc-stage:enabled')"));
+        assert.ok(await read("!spaceFixture.remote.some(r=>['terminal_stage_tied','remote_directory','remote_preview','upload_session_file'].includes(r.command))"));
+      }
+      await allowed();
+      assert.equal(await read("JSON.stringify(spaceFixture.remote).includes('Private canvas text')"),false);
+    }
+    console.log("PASS  hosted project pagination, private notes and viewer permissions");
     await go("offline");
     await wait(()=>read("!!document.querySelector('.workspace-notice')"));
     await screenshot("disconnected");

@@ -29,14 +29,14 @@ export async function menuBar({cdp,read,wait,click,warmUrl,screenshot,artifacts}
   assert.ok(await read("!spaceFixture.calls.some(c=>['ack','room_answer','reject'].includes(c.args.operation))"));
   const en=await load("en","light");
   assert.ok(!en.zh);
-  await jump(["attention"],"!!document.querySelector('.ov-index [data-view=attention][aria-pressed=true]')");
+  await jump(["attention"],"!!document.querySelector('.pc-drawer[data-panel=attention]')");
   await jump(en.todo.target,"!!document.querySelector('.sidebar-todos[data-expanded] .todos-timeline')?.getClientRects().length");
   await screenshot("todos-jump");
   await click(".sidebar-todos-toggle");
   await jump(["search"],"!!document.querySelector('.session-search input')");
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await wait(()=>read("!document.querySelector('.session-search input')"));
-  await jump(["attention"],"!!document.querySelector('.ov-index [data-view=attention][aria-pressed=true]')");
+  await jump(["attention"],"!!document.querySelector('.pc-drawer[data-panel=attention]')");
   await jump(["new"],"!!document.querySelector('dialog[open] form fieldset')");
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await wait(()=>read("!document.querySelector('dialog[open]')"));

@@ -10,7 +10,7 @@ if (query.has('vh') && query.get('vh') !== 'login') localStorage.setItem('happie
 if (layout) localStorage.setItem('happiest.mobileLayout', JSON.stringify(layout));
 localStorage.setItem('happiest.language', query.get('language') || 'en');
 localStorage.setItem('happiest.theme', JSON.stringify(query.get('theme') || 'dark'));
-const ids = query.has('auditScroll') ? Array.from({length:60},(_,i)=>'codex-10000000-0000-4000-8000-'+String(i+1).padStart(12,'0')) : (query.has('overview') ? [1,2,3,4,5,6,7,8,9] : query.has('warm') ? [1,2,3,4,5,6] : [1,2,3]).map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
+const ids = query.has('auditScroll') || query.has('projectStress') ? Array.from({length:query.has('projectStress')?20:60},(_,i)=>'codex-10000000-0000-4000-8000-'+String(i+1).padStart(12,'0')) : (query.has('overview') ? [1,2,3,4,5,6,7,8,9] : query.has('warm') ? [1,2,3,4,5,6] : [1,2,3]).map(i => 'codex-10000000-0000-4000-8000-00000000000' + i);
 const overviewMachine = query.has('overview') && query.has('studio') ? JSON.stringify(['studio.example.test',22,'demo']) : 'local';
 const keys = ids.map(id => JSON.stringify([overviewMachine, id]));
 const sessions = ids.map((id, i) => ({ id, title: query.has('warm') ? 'Session '+i : ['Alpha CLI', 'Paper CLI', 'Gamma CLI'][i], agent: 'codex', cwd: '/fixture',
@@ -163,6 +163,17 @@ if (query.has('room') && overviewData['tied-1']) {
     members: {[ids[2]]: {queued: 0, waking: false, staged: false, awaiting: false, flag: null, task: 'T-1', lastWakeAt: null},
       [ids[3]]: {queued: 1, waking: true, staged: false, awaiting: false, flag: null, task: 'T-2', lastWakeAt: null}}};
 }
+if (query.has('projectStress')) {
+  overviewData['tied-1'].room.activity=Array.from({length:1000},(_,i)=>({t:1700000000+i,by:ids[2],kind:'say',text:'Activity '+i}));
+}
+if (query.has('project')) {
+  localStorage.setItem('happiest.sessionOutputs',JSON.stringify([
+    {session:keys[2],target:'/fixture/results.md',openedAt:1780000000000,kind:'file'},
+    {session:keys[2],target:'/unrelated/private',openedAt:1780000000000,kind:'file'},
+    {session:keys[7],target:'/fixture/other-group.txt',openedAt:1780000000000,kind:'file'},
+  ]));
+  if (overviewData['tied-1']?.room) overviewData['tied-1'].room.deliverables=['论文附录'];
+}
 window.spaceFixture = {ids, keys, overviewData, tailscaleState: 'missing', tailscalePeers, archives: {}, calls: [], attachments: {}, writes: [], owners: {}, bindings: query.has("overview") ? {} : {[ids[1]]: {binding}},
   emit(event, payload) { const id = events.get(event); if (id) handlers.get(id)?.({event, id, payload}); },
   data(id, text) { this.attachments[id]?.events.onmessage({kind: 'data', data: btoa(text)}); },
@@ -280,6 +291,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return true;
     }
     if (cmd === 'terminal_stage_tied') {
+      if (query.has("project") && f.loseReceipt) throw Error("Lost CLI receipt");
       if (query.has("paperReview") && f.loseReceipt) throw Error("Lost reply");
       if (f.rejectNextStage) { f.rejectNextStage=false; return false; }
       if (f.rejectStage) return false;
@@ -518,6 +530,17 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return null;
     }
     if (cmd === 'machine_status') return {os: 'Fixture OS', arch: 'arm64', cores: 8, uptime: 60, load: 0, memoryTotal: 17179869184, memoryUsed: 1073741824, gpus: []};
+    if (query.has("project") && ["remote_directory","remote_browse_path","remote_preview"].includes(cmd)) {
+      const content = new TextEncoder().encode("# 训练结果\n\n第 8,400 步 · Top-1 为 75.8%\n距离最终采样还差 3,600 步。\n\n|Step|Top-1|\n|---|---|\n|8400|75.8%|\n");
+      const entry = {name:"results.md",path:"/fixture/results.md",kind:"file",size:content.length,modifiedAt:f.fileTime || 1780000000};
+      if (cmd === "remote_directory" && f.projectSearch) return {path:"/fixture",root:"/fixture",partial:false,
+        entries:Array.from({length:1000},(_,i)=>({name:"match"+i,path:"/fixture/match"+i,kind:"file",size:1,modifiedAt:1}))};
+      if(cmd === "remote_directory") return {path:"/fixture", root:"/fixture", partial:!args.cursor, next:args.cursor ? undefined : "second",
+        entries:args.cursor ? [entry] : [{name:".hidden",path:"/fixture/.hidden",kind:"file",size:1,modifiedAt:1},
+          {name:"other",path:"/fixture/other",kind:"symlink",size:1,modifiedAt:1}]};
+      if(args.path !== entry.path || args.root !== "/fixture") throw Error("Outside project");
+      return cmd === "remote_preview" ? [...content] : {kind:"file",value:entry};
+    }
     if (cmd === 'remote_directory') return {path: '/fixture', partial: false, entries: [
       {name:'sample.py',path:'/fixture/sample.py',kind:'file',size:64,modifiedAt:null},
       {name:'中文 #.html',path:'/fixture/中文 #.html',kind:'file',size:100,modifiedAt:null},

@@ -1,6 +1,6 @@
 import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { ChevronRight, Archive, DoorOpen, Layers, Network, Rows3, Search, Settings2, UserRound, UsersRound, X } from "lucide-react";
+import { ChevronRight, Archive, LayoutDashboard, DoorOpen, Layers, Network, Rows3, Search, Settings2, UserRound, UsersRound, X } from "lucide-react";
 import { useCoordinatorHost } from "./council-setup";
 import { HostState, Items, OrgChart, OrgOutline, type OrgActions } from "./overview-org";
 import { decisionTally } from "./room-decisions";
@@ -19,7 +19,7 @@ export type RoomsState = {
 };
 export const useRoomsState = () => useState<RoomsState>({ mode: "list", group: "", lead: "", search: "", open: {} });
 
-type Act = { openRoom?: (id: string, roomId?: string, inPlace?: boolean) => void; open: (key: string) => void; settings: (id: string, tab?: "external") => void; needsMe: () => void };
+type Act = { canvas?: (id: string) => void; openRoom?: (id: string, roomId?: string, inPlace?: boolean) => void; open: (key: string) => void; settings: (id: string, tab?: "external") => void; needsMe: () => void };
 type Props = {
   source: OverviewSource; now: number; scope: string; setScope: (id: string) => void; query: string;
   ui: [RoomsState, Dispatch<SetStateAction<RoomsState>>]; act: Act;
@@ -86,6 +86,7 @@ function RoomItem({ row, where, now, act }: { row: RoomRow; where?: Where; now: 
     <div className="rooms-row-side">
       <time data-stale={row.stale || undefined}>{syncText(row, now)}</time>
       <button type="button" className="compact" onClick={() => act.room(row)}><DoorOpen />{action}</button>
+      {act.canvas && <button type="button" className="icon-button rooms-canvas" aria-label={t("在画布查看", "Show on canvas")} title={t("在画布查看", "Show on canvas")} onClick={() => act.canvas!(row)}><LayoutDashboard /></button>}
       <button type="button" className="icon-button" aria-label={settings} title={settings} onClick={() => act.settings(row)}><Settings2 /></button>
     </div>
   </article>;
@@ -109,6 +110,7 @@ export function RoomsView({ source, now, scope, setScope, query, ui: [ui, setUi]
   const expandAll = (open: boolean) => set({ open: { ...ui.open, ...Object.fromEntries(groupsOf(model).map(row => [row.key, open])) } });
   const setup = useCoordinatorHost(source, every, id => act.settings(id, "external"));
   const actions: OrgActions = {
+    canvas: act.canvas && (row => act.canvas!(row.id)),
     room: row => act.openRoom?.(row.id, row.roomId), settings: row => act.settings(row.id), you: act.needsMe,
     member: (_row, member) => act.open(member.key),
   };
@@ -206,6 +208,7 @@ export function RoomsView({ source, now, scope, setScope, query, ui: [ui, setUi]
             <strong>{row.name}</strong><small>{where.get(row.key)?.text}</small>
             <span>{row.offline ? t("离线","Offline") : row.failed ? t("读取失败","Read failed") : roomState(row).text}</span>
           </button>
+          {actions.canvas && <button type="button" className="icon-button rooms-canvas" aria-label={t("在画布查看", "Show on canvas")} onClick={() => actions.canvas!(row)}><LayoutDashboard /></button>}
           <button type="button" className="icon-button" aria-label={t("在设置中编辑","Edit in settings")} onClick={()=>actions.settings(row)}><Settings2 /></button>
         </article>)}</div>}
       </>}
