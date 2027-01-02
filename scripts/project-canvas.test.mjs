@@ -11,7 +11,7 @@ const mocks = {
   'terminal-tools': 'export const fileData=async f=>Buffer.from(await f.arrayBuffer()).toString("base64");',
 };
 const result = await build({bundle:true,format:'esm',write:false,stdin:{resolveDir:process.cwd(),contents:[
-  'projects/model','projects/wires','projects/graph','projects/delivery','projects/file-source','workspace-storage','workspace-keys','tied-delivery'
+  'projects/world','projects/model','projects/wires','projects/graph','projects/delivery','projects/file-source','workspace-storage','workspace-keys','tied-delivery'
 ].map(file=>'export * from "./src/'+file+'"').join('\n')},plugins:[{name:'platform',setup(build){
   build.onResolve({filter:/\/(native|workspace-client|markdown-preview|terminal-tools)$/},args=>({namespace:'stub',path:args.path.split('/').at(-1)}));
   build.onLoad({filter:/.*/,namespace:'stub'},args=>({contents:mocks[args.path]}));
@@ -315,4 +315,72 @@ test('directory paging validates each source and canonical child before use',asy
   listing.entries[0].path='/private/tmp-2/x';
   await assert.rejects(api.directoryPage(s,s.cwd),/changed/);
   await assert.rejects(api.directoryPage(s,'/private'),/changed/);
+});
+
+test('world uses a separate key, preserves legacy frames, hidden nodes, links and reversible defaults',()=>{
+  const {doc}=setup();
+  const original=workspaceStorage.getItem(projectPrefix+doc.id);
+  const tree=(id,live=0)=>({p:{doc:{...doc,id,title:id,layout:{...doc.layout,hidden:['n1']}},name:id,spaces:[]},
+    graph:{nodes:[{id:'n1',detail:'hidden'},{id:'n2',title:'Two',detail:'Some Evidence'}]},warn:0,live});
+  const trees=api.order([tree('project:a'),tree('project:b',1)]);
+  assert.equal(trees[0].p.name,'project:b');
+  const w=api.migrate(api.readWorld(null),trees);
+  assert.deepEqual(w.collapsed,[api.uid('project:a')]);
+  const hits=api.search(trees,'evIDENCE');
+  assert.equal(hits.length,2);
+  assert.deepEqual(api.search(trees,'hidden'),[]);
+  assert.equal(api.layout(trees,w,[],false).all.size,3);
+  assert.equal(api.layout(trees,w,[],false,hits).all.size,4);
+  assert.equal(api.layout(trees,w,[],false).all.size,3);
+  assert.equal(api.worldKey,'happiest.projects.world.v1');
+  workspaceStorage.setItem(api.worldKey,JSON.stringify(w));
+  assert.equal(workspaceStorage.getItem(projectPrefix+doc.id),original);
+  assert.deepEqual([.47,.48,.849,.85].map(api.lod),['far','mid','mid','near']);
+  assert.throws(()=>api.readWorld('{"anchors":null}'));
+});
+test('50 project tidy trees maintain disjoint clusters including pinned roots and manual offsets',()=>{
+  const trees=Array.from({length:50},(_,i)=>({p:{doc:emptyProject('project:'+i,[]),name:'Development',spaces:[]},
+    graph:{nodes:Array.from({length:15},(_,j)=>({id:'n'+j,title:'Work',kind:['agent','note','machine'][j%3]}))},live:1,warn:0}));
+  const w=api.migrate(api.readWorld(null),trees);
+  w.anchors['project:4']={x:5,y:5,pinned:true};
+  w.nodeOffsets[api.uid('project:0','n1')]={x:24,y:2};
+  const {clusters,all}=api.layout(trees,w,['Team','Files','Limits'],false);
+  assert.equal(all.size,950);
+  assert.equal(clusters[4].x,5);
+  for(const [i,c] of clusters.entries()){
+    for(const d of clusters.slice(i+1))assert.ok(!api.touches(c,d,64,48));
+    for(const [j,b] of c.boxes.entries())for(const d of c.boxes.slice(j+1))assert.ok(!api.touches(b,d));
+  }
+});
+test('mixed project handoff checks material against its source and target independently',()=>{
+  const {draft,source,doc}=setup();
+  const other={...doc,id:'project:other'};
+  const store=()=>workspaceStorage.setItem(projectPrefix+other.id,serialize(other));
+  store();
+  draft.items[0]={...draft.items[0],originProject:other.id,id:api.uid(other.id,'note:n')};
+  api.authorize(draft,source);
+  other.archived=true;store();
+  assert.throws(()=>api.authorize(draft,source));
+  other.archived=false;other.notes=[];store();
+  assert.throws(()=>api.authorize(draft,source));
+});
+
+test('semantic zoom preserves type size and keeps all far roots disjoint without altering saved positions',()=>{
+  const trees = Array.from({length:50},(_,i)=>({p:{doc:emptyProject('project:'+i,[]),name:'Project '+i,spaces:[]},
+    graph:{nodes:[]},live:0,warn:0}));
+  const {clusters}=api.layout(trees,api.readWorld(null),[],false);
+  const original=JSON.stringify(clusters);
+  for(const z of [.12,.2,.41,.4799]){
+    const roots=api.farRoots(clusters,z);
+    assert.equal(roots.length,50);
+    assert.ok(api.labelScale(z)*z*12.5>=12);
+    for(const [i,r] of roots.entries()){
+      assert.ok(Math.abs(r.h*z-36)<.001);
+      for(const other of roots.slice(i+1))assert.ok(!api.touches(r,other,4/z));
+    }
+  }
+  assert.equal(JSON.stringify(clusters),original);
+  for(const z of [.48,.51,.72,.8499])assert.ok(api.labelScale(z)*z*11.5>=10);
+  assert.equal(api.labelScale(1),1);
+  assert.equal(api.caption({note:{text:'Evidence 0 · 1\nbody'}}),'Evidence 0 · 1');
 });

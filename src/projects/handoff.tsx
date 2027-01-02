@@ -11,7 +11,7 @@ import { sessionIdentity, type ProjectFile } from "./model";
 import { errorMessage, when, type Context } from "./types";
 
 export type Selection = { items: Material[]; recipient?: string };
-type Props = { ctx: Context; graph: Graph; selection: Selection; change: (selection: Selection) => void; done: () => void };
+type Props = { projectPicker?:(items:Material[])=>React.ReactNode; ctx: Context; graph: Graph; selection: Selection; change: (selection: Selection) => void; done: () => void };
 export function Handoff(props: Props) {
   const { ctx, graph, selection } = props;
   const [failure, report] = useState("");
@@ -28,6 +28,7 @@ export function Handoff(props: Props) {
   }
   const choose = <div className="pc-target">
     {failure && <p role="alert">{failure}</p>}
+    {props.projectPicker?.(items)}
     <label>{t("接收会话", "Recipient")}
       <select value={selection.recipient || ""} onChange={e => change({ ...selection, recipient: e.target.value })}>
         <option value="">{t("选择一名 Agent", "Choose an agent")}</option>

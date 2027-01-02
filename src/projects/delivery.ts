@@ -12,7 +12,7 @@ import { fileKey, fileName, fileVersion, parseProject, projectPrefix, sessionIde
 import { errorMessage, seconds, unique, type Context, type ProjectSource } from "./types";
 import type { Item } from "./graph";
 
-export type Material = { id: string; version?: string; title: string; text: string; file?: ProjectFile; note?: string; group?: string; run?: string; owner?: string; ownerIdentity?: string };
+export type Material = { originProject?:string; id: string; version?: string; title: string; text: string; file?: ProjectFile; note?: string; group?: string; run?: string; owner?: string; ownerIdentity?: string };
 export type Draft = { target: OverviewSession; items: Material[]; project: string; epoch: string };
 export type Notice = HandoffRecord & { attachment?: string; text: string; error: boolean };
 export const changed = () => Error(t("项目、接收会话或资料有变化，请重新核对。", "Project, recipient or materials changed. Review the draft again."));
@@ -24,7 +24,7 @@ function runText(run: Experiment) {
 export function material(node: Item): Material {
   const { file, note, run } = node;
   const text = run ? runText(run) : node.detail;
-  return { id: node.id, version: node.version, title: node.title, file, text: file ? "" : text,
+  return { id: node.id, originProject:node.originProject, version: node.version, title: node.title, file, text: file ? "" : text,
     note: note?.id, group: node.group?.id || (node.kind === "jobs" ? node.member?.group?.id : undefined), run: run?.meta.id,
     owner: node.member?.session.key, ownerIdentity: node.member && sessionIdentity(node.member.session) };
 }
@@ -102,20 +102,23 @@ export function authorize(draft: Draft, source: ProjectSource) {
   const attached = source.terminal(target.key);
   if (attached?.active.current?.readOnly || attached?.browsing.current) throw Error(t("请先确认终端可输入并退出历史滚动。", "Check write access and exit terminal scrollback first."));
   for (const m of items) {
-    if (m.note && !doc.notes.some(n => n.id === m.note && n.text === m.text && String(n.at) === m.version)) throw changed();
+    const origin = m.originProject;
+    const ownerDoc = origin ? parseProject(workspaceStorage.getItem(projectPrefix + origin) || "", origin) : doc;
+    if (!ownerDoc || ownerDoc.archived) throw changed();
+    if (m.note && !ownerDoc.notes.some(n => n.id === m.note && n.text === m.text && String(n.at) === m.version)) throw changed();
     if (m.file) {
-      if (fileKey(m.file) !== m.id || fileVersion(m.file) !== m.version || m.owner !== m.file.owner ||
-          !doc.files.some(f => fileKey(f) === m.id && fileVersion(f) === m.version && f.root === m.file!.root)) throw fileChanged();
+      if ((origin ? JSON.stringify([origin,fileKey(m.file)]) : fileKey(m.file)) !== m.id || fileVersion(m.file) !== m.version || m.owner !== m.file.owner ||
+          !ownerDoc.files.some(f => fileKey(f) === m.id && fileVersion(f) === m.version && f.root === m.file!.root)) throw fileChanged();
       const sender = source.sessions().find(s => s.key === m.file!.owner);
       if (!sender || sessionIdentity(sender) !== m.file.instance || sender.cwd !== m.file.root) throw changed();
-      member(doc, source, sender);
+      member(ownerDoc, source, sender);
     }
     if (!m.file && (m.owner || m.run)) {
       const sender = source.sessions().find(s => s.key === m.owner);
       if (!sender || sessionIdentity(sender) !== m.ownerIdentity) throw changed();
-      member(doc, source, sender);
+      member(ownerDoc, source, sender);
     }
-    if (m.group && (!doc.groups.includes(m.group) || !source.inboxes[m.group]?.monitor?.enabled ||
+    if (m.group && (!ownerDoc.groups.includes(m.group) || !source.inboxes[m.group]?.monitor?.enabled ||
         String(source.inboxes[m.group]?.board?.updatedAt) !== m.version ||
         !source.ties.some(g => g.id === m.group && (!m.owner || g.members.some(s => s.key === m.owner))))) throw changed();
     if (m.run && (!source.experiments.enabled || !source.experiments.entries.some(r => !r.mark &&

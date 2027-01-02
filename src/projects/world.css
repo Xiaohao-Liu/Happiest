@@ -1,0 +1,435 @@
+.ov-body .mm-world {
+  --mm-line: color-mix(in srgb, var(--edge-strong) 66%, var(--canvas));
+}
+.mm-world .pc-toolbar {
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 7px 12px;
+}
+.mm-toolbar .pc-search {
+  flex: 1 1 145px;
+  max-width: 340px;
+  margin-right: auto;
+  min-width: 0;
+}
+.mm-toolbar .pc-search:focus-within {
+  border-color: var(--accent);
+}
+.mm-toolbar input {
+  min-width: 0;
+}
+.mm-world .mm-host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  outline: none;
+  user-select: none;
+  cursor: grab;
+  background: radial-gradient(circle, var(--hairline) 0.8px, transparent 1px) 0 0/18px 18px, var(--canvas);
+}
+.mm-world .mm-host:active {
+  cursor: grabbing;
+}
+.mm-world .mm-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.mm-host .mm-edges {
+  overflow: visible;
+  width: 1px;
+  height: 1px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.mm-edges path {
+  stroke: var(--mm-line);
+  stroke-width: 1.35;
+  fill: none;
+}
+.mm-edges g path {
+  stroke: var(--accent);
+  stroke-dasharray: 4 4;
+  opacity: 0.62;
+}
+.mm-edges .mm-annotation path {
+  stroke: var(--warning);
+}
+.mm-edges g[data-hot="true"] path {
+  opacity: 1;
+  stroke-width: 2;
+}
+.mm-edges text {
+  font-size: 10px;
+  fill: var(--fg);
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--canvas);
+  stroke-width: 4px;
+}
+.mm-world .mm-pill {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px 0 4px;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--fg);
+  font-weight: 500;
+  font-size: 11.5px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: var(--pc-depth);
+  white-space: nowrap;
+}
+.mm-world .mm-pill > span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex: 1;
+}
+.mm-world .mm-root {
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 650;
+  padding-inline: 8px 6px;
+  border: 1.5px solid var(--selected-edge);
+}
+.mm-pill[data-tone="live"],
+.mm-map [data-tone="live"],
+.mm-pill b[data-tone="live"] {
+  --tone: var(--online);
+}
+.mm-pill[data-tone="warn"],
+.mm-map [data-tone="warn"],
+.mm-pill b[data-tone="warn"] {
+  --tone: var(--warning);
+}
+.mm-world .mm-root[data-tone="warn"] {
+  border-color: var(--warning);
+}
+.mm-world .mm-root[data-tone="muted"] {
+  opacity: 0.78;
+  border-color: var(--edge);
+}
+.mm-world .mm-branch {
+  border-radius: 999px;
+  background: var(--toolbar);
+  padding-left: 9px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+.mm-world .mm-icon {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  flex: none;
+  color: var(--ink, var(--accent));
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.mm-world .mm-icon :is(.agent-logo, svg) {
+  width: 13px;
+  height: 13px;
+}
+.mm-world [data-kind="agent"] {
+  --ink: var(--codex);
+}
+.mm-world :is([data-kind="file"], [data-kind="machine"]) {
+  --ink: var(--muted);
+}
+.mm-world :is([data-kind="quota"], [data-kind="workflow"], [data-kind="run"]) {
+  --ink: var(--online);
+}
+.mm-world :is([data-kind="todo"], [data-kind="note"]) {
+  --ink: var(--warning);
+}
+.mm-world [data-kind="jobs"] {
+  --ink: var(--danger);
+}
+.mm-world [data-kind="note"] {
+  background: var(--warning-bg);
+  border-color: var(--warning-edge);
+}
+.mm-world .mm-pill b {
+  color: var(--tone, var(--muted));
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  padding: 0 4px;
+  border-radius: 5px;
+  line-height: 15px;
+  font-size: 9.5px;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mm-world .mm-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone, var(--offline));
+}
+.mm-world .mm-pill[data-hit="false"] {
+  opacity: 0.28;
+}
+.mm-world .mm-pill:is([data-hit="true"], [aria-pressed="true"], :hover, :focus-visible) {
+  border-color: var(--accent);
+  opacity: 1;
+  z-index: 2;
+}
+.mm-world .mm-pill[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--selected-bg);
+}
+.mm-world .mm-pill .mm-picked {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 14px;
+  height: 14px;
+  padding: 2px;
+  border-radius: 50%;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.mm-world :is(.mm-host, .mm-wire) button,
+.mm-more summary {
+  min-height: 24px;
+  min-width: 24px;
+  padding: 3px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--muted);
+}
+.mm-world .mm-host button:hover,
+.mm-more summary:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+.mm-world button.mm-fold {
+  min-width: 14px;
+  padding: 0;
+  min-height: 16px;
+}
+.mm-world button.mm-fold svg {
+  width: 12px;
+}
+.mm-fold[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.mm-world .mm-short {
+  position: absolute;
+  left: calc(100% - 6px);
+  padding-left: 6px;
+  display: none;
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--pc-depth);
+}
+.mm-pill:hover .mm-short,
+.mm-pill:focus-within .mm-short {
+  display: flex;
+}
+.mm-world .mm-controls,
+.mm-world .mm-map,
+.mm-more > div,
+.mm-wire {
+  position: absolute;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--dialog);
+  box-shadow: var(--pc-depth);
+  z-index: 3;
+}
+.mm-world svg.mm-map {
+  width: 156px;
+  height: 92px;
+  right: 14px;
+  bottom: 52px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.mm-map rect {
+  fill: color-mix(in srgb, var(--tone, var(--offline)) 36%, transparent);
+}
+.mm-map rect.mm-window,
+.mm-world .mm-box {
+  fill: color-mix(in srgb, var(--accent) 10%, transparent);
+  stroke: var(--accent);
+}
+.mm-world .mm-box {
+  position: absolute;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+.mm-world .mm-controls {
+  display: flex;
+  right: 14px;
+  bottom: 14px;
+  padding: 3px;
+  gap: 3px;
+}
+.mm-more > div {
+  right: 12px;
+  top: 42px;
+  padding: 8px;
+  display: grid;
+  z-index: 10;
+  font-size: 12px;
+  max-height: 65%;
+  overflow: auto;
+}
+.mm-more label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px;
+}
+.mm-wire {
+  display: flex;
+  top: 10%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 95%;
+  padding: 8px;
+}
+.mm-wire input {
+  min-width: 0;
+}
+.mm-world .mm-inspection {
+  display: contents;
+}
+.pc-shell .mm-world.pc-canvas .pc-inspector {
+  position: relative;
+  inset: auto;
+  width: clamp(320px, 32%, 380px);
+}
+.pc-shell .mm-world.pc-canvas .pc-desk:has([data-pane="preview"]) .pc-inspector {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+}
+.mm-world .mm-host[data-list="true"] {
+  overflow: auto;
+  touch-action: pan-y;
+  background: var(--canvas);
+  padding: 8px 10px 70px;
+}
+.mm-host[data-list="true"] .mm-stage {
+  position: static;
+  transform: none !important;
+}
+.mm-host[data-list="true"] .mm-pill {
+  position: relative;
+  min-height: 44px;
+  margin-block: 3px;
+  font-size: 13px;
+}
+.mm-host[data-list="true"] button.mm-fold {
+  min-width: 40px;
+  min-height: 40px;
+}
+@container overview (width >= 660px) {
+  .pc-shell .mm-world.pc-canvas .pc-field {
+    visibility: visible;
+  }
+}
+@container overview (width < 660px) {
+  .pc-shell .mm-world.pc-canvas .pc-inspector {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+  }
+  .mm-world .mm-toolbar {
+    padding: 5px 8px;
+  }
+  .mm-world .mm-toolbar .pc-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .mm-world .mm-toolbar button {
+    min-width: 30px;
+    min-height: 34px;
+    padding: 3px;
+  }
+}
+@container project (width < 460px) {
+  .mm-world .pc-selection {
+    bottom: 52px;
+  }
+  .mm-world .mm-map {
+    bottom: 98px;
+  }
+}
+.mm-outline {
+  display: contents;
+}
+.mm-world .mm-pill[data-hit="true"] {
+  opacity: 1;
+}
+.mm-world .mm-pill[data-hit="false"]:not(:hover) {
+  opacity: 0.28;
+}
+.mm-world .mm-pill[data-kind="note"] .mm-icon {
+  color: var(--warning);
+}
+.mm-world .mm-host[data-lod="far"] .mm-root {
+  transform-origin: top left;
+}
+.mm-world .mm-node > span {
+  font-weight: 500;
+}
+.mm-world .mm-host .mm-root[data-context="true"] {
+  opacity: 1;
+  border-color: var(--selected-edge);
+}
+.mm-world .mm-host[data-lod="far"] .mm-root b {
+  font-size: 11px;
+  line-height: 18px;
+  max-width: none;
+  flex: none;
+}
+.mm-world .mm-host[data-lod="mid"] .mm-pill {
+  line-height: 1.1;
+  gap: 4px;
+}
+.mm-world .mm-host[data-lod="mid"] .mm-branch {
+  padding-inline: 5px;
+}
+.mm-world .mm-host[data-dense] .mm-branch > span {
+  display: none;
+}
+.mm-world .mm-host[data-dense] .mm-branch {
+  justify-content: center;
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}
+.mm-world .mm-host[data-dense] .mm-branch::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 1.35px;
+  background: var(--mm-line);
+}
+.mm-world .mm-host[data-dense] .mm-branch .mm-fold {
+  z-index: 1;
+  width: 26px;
+  height: 26px;
+  background: var(--surface);
+}
+.mm-world .mm-host[data-dense] .mm-branch .mm-fold svg {
+  width: 20px;
+  height: 20px;
+}

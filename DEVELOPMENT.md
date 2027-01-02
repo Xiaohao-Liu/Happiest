@@ -925,3 +925,16 @@ T-11 将菜单栏常显区域改成单张 16pt 高、宽度随计数变化的模
 - Android 手机和 HD 复用同一系统文档选择器。核对 tauri-plugin-dialog 2.8.4 的 DialogPlugin.kt，ACTION_CREATE_DOCUMENT 返回 content URI，用户可选系统「下载」或其他可访问的文档位置。先在应用缓存完整接收，最后才写入文档。取消接收会释放临时文件。文档提供方可能在选择位置时就创建空文件，应用不会擅自删除目标 URI。最终复制阶段不可取消，提供方写入失败时无法保证原子替换。
 - 直连复用现有 SFTP，本机沿用本机文件后端。经 Mac 读取使用已配对连接和会话文件访问校验，按帧读取，无需另开服务。取消或长度不符时丢弃暂存文件。
 - 在仓库根目录运行 node scripts/test-space-workspaces.mjs --downloads 复核界面，运行 python3 scripts/test-download-sftp.py 复核隔离 SSH（需 asyncssh）。在 src-tauri 运行 cargo test --lib file_download -- --nocapture 和 TMUX_TMPDIR="$(mktemp -d /tmp/hp-dl.XXXXXX)" cargo test --lib paired_phone_drives_a_mac_session_without_ssh -- --ignored。使用独立 tmux 和回环地址。界面测试使用模拟系统响应，原生保存窗口、Finder 和 Android 文档提供方仍需设备验证。
+
+### 全局项目画布 · T-18（0.4.69）
+
+- 只使用工作区已有的 projectList 和 buildGraph。全局布局键 happiest.projects.world.v1 通过 workspaceStorage 按工作区隔离，未加入共享键。旧文档的文件、便签、隐藏项、连线和交接记录按项目 ID 投影，旧卡片坐标不参与树布局。跨窗口写入前比较原始值，冲突时重读布局，保留检查器草稿。
+- world.ts 为每棵树按叶序排位，分类和根节点在对应区间居中。树间优先放置用户固定的锚点，再按包围盒避让。拖动叶子持久化相对偏移。world-stage.tsx 在相机移动时直接更新变换，越出缓存区时重新裁剪，175 ms 后保存视口。详情才挂载机器、余量或终端组件。
+- 交接按目标项目校验接收者，按每份材料的原项目复核所有者、版本与归档状态。项目和节点组成引用键，避免同名便签混淆。确认、跨机器复制、重复点击与回执判断继续走 delivery.ts。
+- 在主目录运行 node --test scripts/project-canvas.test.mjs、node scripts/test-space-workspaces.mjs --world、node scripts/test-space-workspaces.mjs --project-canvas。无头场景使用隔离存储和模拟终端。--world 额外生成 50 个项目，每个含 15 个材料节点，使用 PerformanceObserver 检查连续 120 帧合成滚轮事件中的长任务。最长同步事件处理耗时不等于整帧耗时。结果只代表该 Chromium 场景，未覆盖 Mac WebKit 或 Android 真机的触控板和 GPU 性能。未引入新 CLI 参数。
+
+### 全局画布缩放 · T-19（0.4.70）
+
+`src/projects/world.ts` 中的 farRoots 只投影根节点的副本。原始坐标继续用于保存、撤销和定位，远景小地图和边界限制使用投影坐标。中景按 0.89 / z 补偿文字，不放大整棵树。大纲与画布共用 projectTrees，搜索使用完整首行，在显示层限制宽度。
+
+用 `node --test scripts/project-canvas.test.mjs` 核对边界值、50 个项目的间距与原始坐标。用 `HAPPIEST_TEST_ARTIFACTS="$PWD/dist-mobile/reviews/canvas-t19" node scripts/test-space-workspaces.mjs --world` 核对实际屏幕字号（计算字号乘变换比例）、徽标文案、搜索、交互和大图。检查四种语言主题组合的截图。性能读数记录同步事件处理与浏览器长任务，不能推导真机刷新率。

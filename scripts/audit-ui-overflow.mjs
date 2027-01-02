@@ -265,6 +265,7 @@ try {
         if (!await read("!!document.querySelector('.pc-shell')")) await click('.overview-button');
         await click('[data-view=all]');
       });
+      await step('overview-library', async () => { await click('.mm-toolbar button'); });
       await step('overview-project', async () => { await click('.pc-open'); });
       await step('overview-inspector', async () => { await click('.pc-node[data-kind=agent] .pc-caption'); });
       await step('overview-rooms', async () => {

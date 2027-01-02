@@ -16,7 +16,8 @@ export async function overviewO1({cdp,read,wait,click,warmUrl,screenshot,artifac
     const url=warmUrl+'&overview&dashboard&'+state+'&language='+lang+'&theme='+theme+(mobile?'&studio&pairedOverview&layout='+layout:'')+'&capture=o1-'+[layout,lang,theme,state].join('-');
     await cdp('Page.navigate',{url});
     await wait(()=>read('location.href==='+JSON.stringify(url)+"&&!!document.querySelector('.session-row[data-session-key]')"));
-    if(!await read("!!document.querySelector('.ov-feed')")) await click('.overview-button');
+    if(!await read("!!document.querySelector('.pc-shell')")) await click('.overview-button');
+    if (await read("!!document.querySelector('.mm-toolbar')")) await click('.mm-toolbar button');
     await wait(()=>read("!!document.querySelector('.ov-feed .ov-stats, .ov-feed section')"));
     await sleep(400);
   };

@@ -1,3 +1,4 @@
+import { workspaceState } from "./workspace-client";
 import { useCouncilRecords, type RecordsOptions } from "./council-records";
 import { Workflow, DoorOpen } from "lucide-react";
 import { RoomCardView } from "./tied-room-cards";
@@ -25,6 +26,7 @@ import type { TodosController } from "./todos-controller";
 import { getUiLanguage, uiText as t } from "./ui-language";
 import { RoomsView, roomsCount, useRoomsState } from "./overview-rooms";
 import { useRoomsRequest } from "./rooms-entry";
+import { ProjectWorld,projectTrees } from "./projects/world-view";
 import { ProjectHome, ProjectEditor, type Filter } from "./projects/home";
 import { ProjectCanvas, type CanvasHandle, type CanvasMemory } from "./projects/canvas";
 import { useLibrary } from "./projects/library";
@@ -84,6 +86,9 @@ export function useOverview(options: Options) {
   const { controls } = options;
   const [digest, setDigest] = useState<Digest>({ provider: "codex" });
   const [view, setView] = useState<View>("all");
+  const [mapMode,mapView]=useState(true);
+  const [newFocus,focusNew]=useState("");
+  const outline=useRef<(id:string)=>void>(null);
   const library = useLibrary(options.visible);
   const current = useRef<ProjectSource>(options);
   current.current = options;
@@ -96,9 +101,10 @@ export function useOverview(options: Options) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const rooms = useRoomsState();
-  const [receipt, setReceipt] = useState<import("./projects/delivery").Notice>();
+  const [receipt, setReceipt] = useState<import("./projects/delivery").Notice | {key:string; instance:string; attachment?:undefined; text:string; error:false}>();
   const canvas = useRef<CanvasHandle>(null);
   const memory = useRef(new Map<string, CanvasMemory>());
+  const worldMemory=useMemo(()=>new Map<string,CanvasMemory>(),[workspaceState().epoch]);
   const feed = useRef<HTMLDivElement>(null);
   const scroll = useRef({ rooms: 0, all: 0 });
   const layer = useRef<HTMLDivElement>(null);
@@ -145,11 +151,14 @@ export function useOverview(options: Options) {
   const catalog = projectList(library.documents, groups, members);
   const project = catalog.find(p => p.doc.id === projectId);
   const viewingRooms = view === "rooms";
+  const mapping=mapMode&&!viewingRooms&&!project;
   const scopeId = viewingRooms ? roomScope : scope;
   const selectScope = viewingRooms ? setRoomScope : setScope;
   const activeScope = spaces.find(s => s.id === scopeId);
+  const trees = mapping ? projectTrees(catalog.filter(p=>!activeScope||p.spaces.includes(activeScope.id)),options) : [];
+  const nodeCounts = new Map(trees.map(({p,graph})=>[p.doc.id,graph.nodes.filter(n=>!p.doc.layout.hidden.includes(n.id)).length]));
   const workflow = (id: string) => { setChoice(id); setPanel("board"); };
-  const room = (id: string) => { setPanel(undefined); options.openRoom?.(id, options.inboxes[id]?.room?.id, !!project); };
+  const room = (id: string) => { setPanel(undefined); options.openRoom?.(id, options.inboxes[id]?.room?.id, !!project || mapping); };
   const actions: Actions = { open, openSpace: options.openSpace, group, now, ignore, workflow, room, plan: todo.settings.enabled ?
     (title, text) => {
       const value = planInstruction(title, text);
@@ -170,13 +179,13 @@ export function useOverview(options: Options) {
     if (!editing || !library.save(editing, doc => projectSettings(doc) !== projectSettings(editing) ? undefined : ({ ...doc, title: next.title, goal: next.goal, stage: next.stage, acceptance: next.acceptance, primary: next.primary, lead: next.lead, starred: next.starred,
       groups: next.groups, sessions: next.sessions, instances: next.instances, archived: next.archived, visited: doc.visited || Date.now() }))) return;
     if (next.archived && projectId === next.id) setProjectId("");
-    if (isNew) setProjectId(next.id);
+    if (isNew) { if(mapping){setScope(""); focusNew(next.id);}else setProjectId(next.id); }
     setPanel(undefined);
   }
-  function recordHandoff(row: import("./projects/delivery").Notice) {
+  function recordHandoff(row: import("./projects/delivery").Notice, target: Project | undefined=project) {
     setReceipt(row);
     const { key, instance, at, count, result } = row;
-    if (project) library.save(project.doc, d => ({
+    if (target) library.save(target.doc, d => ({
       ...d, history: [...d.history ?? [], { key, instance, at, count, result }].slice(-120),
     }));
   }
@@ -277,12 +286,15 @@ export function useOverview(options: Options) {
           <i data-space-color={s.color ?? "default"} /><span>{s.name}</span><small>{s.count}</small>
         </button>)}
       </nav>
-      <h3>{t("项目", "Projects")}</h3>
-      <nav>{catalog.filter(p => !p.doc.archived && matchesProject(p, activeScope?.id || "", viewingRooms ? "" : query)).map(p =>
-        <button key={p.doc.id} title={p.name} onClick={() => enter(p)}>
+      {(mapping?[true,false]:[true]).map(running=>{
+        const list = mapping ? trees.filter(({p,warn,live})=>running===!!(p.doc.starred||warn||live)).map(v=>v.p)
+          : catalog.filter(p=>!p.doc.archived && matchesProject(p,activeScope?.id||"",viewingRooms?"":query));
+        return list.length?<div key={String(running)} className="mm-outline"><h3>{!mapping?t("项目","Projects"):running?t("进行中与置顶","Active & pinned"):t("空闲项目","Idle projects")}</h3>
+      <nav>{list.map(p =>
+        <button key={p.doc.id} title={p.name} onClick={() => mapping?outline.current?.(p.doc.id):enter(p)}>
           <i className="ov-dot" data-attention={p.groups.some(g => g.pending || g.issues.length)} data-running={p.members.some(m => m.running)} />
-          <span>{p.name}</span><small>{p.members.length}</small>
-        </button>)}</nav></>)}
+          <span>{p.name}</span><small>{nodeCounts.get(p.doc.id)??p.members.length}</small>
+        </button>)}</nav></div>:null})}</>)}
     <button className="ov-return" onClick={back} title={t("返回工作区", "Back to workspace")}><ArrowLeft /><span>{t("返回工作区", "Back to workspace")}</span></button>
   </div>;
   const today = new Date(now * 1000).toLocaleDateString(getUiLanguage() === "zh" ? "zh-CN" : "en-US",
@@ -293,7 +305,7 @@ export function useOverview(options: Options) {
     brief: t("项目简报", "Project brief"), edit: t("项目设置", "Project settings"), chooseRoom: t("选择房间", "Choose a room"), chooseProject: t("选择项目", "Choose a project"),
   };
   const close = () => setPanel(undefined);
-  const title = viewingRooms ? "Rooms" : t("工作概览", "Overview");
+  const title = viewingRooms ? "Rooms" : mapping ? t("全局项目画布","Project map") : t("工作概览", "Overview");
   const refresh = async () => {
     const [result] = await Promise.all([options.refresh(), refreshLimits.current?.(), council.refresh()]);
     return result;
@@ -310,6 +322,7 @@ export function useOverview(options: Options) {
         <><h2>{title}</h2>
           {activeScope && <button className="ov-scope" onClick={() => selectScope("")}>{activeScope.name}<X /></button>}
           <time>{today}</time></>}
+      {!mapping&&!project&&!viewingRooms&&<button className="icon-button mm-return" title={t("全局画布","Project map")} onClick={()=>mapView(true)}><LayoutDashboard/></button>}
       <RefreshButton refresh={refresh} />
       {options.focus && <button className="icon-button ov-immersive" aria-label={t("看板大屏", "Expand dashboard")}
         title={t("看板大屏", "Expand dashboard")} onClick={options.focus}><Maximize2 /></button>}
@@ -322,6 +335,14 @@ export function useOverview(options: Options) {
       value={activeScope?.id ?? ""} onChange={e => selectScope(e.target.value)}><option value="">{t("全部空间", "All spaces")}</option>
       {counts.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label></nav>}
     <div className="ov-layout" data-view={view} inert={!!project || !!panel} data-covered={!!project}>
+      {mapping?<ProjectWorld key={workspaceState().epoch} ref={canvas} memory={worldMemory} outline={outline} focusProject={newFocus}
+        trees={trees} covered={!!panel}
+        library={()=>mapView(false)} context={{source:options,current,actions:{...actions,open:key=>{
+          const session=options.sessions().find(row=>row.key===key);
+          if(session)setReceipt({key,instance:sessionIdentity(session),text:t("来自项目画布","From project map"),error:false});
+          open(key);
+        }},save:library.save,receipt:recordHandoff,
+          desktop:!todo.shared,edit,resources:showResources,attention:showInbox}}/>:
       <div className="ov-feed" ref={feed} key={view} onScroll={e => { scroll.current[view] = e.currentTarget.scrollTop; }}>
         {viewingRooms ? <RoomsView source={options} now={now}
           records={{ count: council.count, open: council.open }} scope={roomScope} setScope={setRoomScope} query="" ui={rooms}
@@ -339,7 +360,7 @@ export function useOverview(options: Options) {
               brief={!!groups.length && <button className="pc-brief" title={labels.brief} aria-label={labels.brief} onClick={() => setPanel("brief")}>
                 <Sparkles /><span>{labels.brief}</span></button>} />
           </div>}
-      </div>
+      </div>}
     </div>
     {project && <ProjectCanvas key={project.doc.id} ref={canvas} memory={memory.current} context={{ project, source: options, current, actions,
       save: library.save, receipt: recordHandoff, desktop: !todo.shared, edit, resources: showResources, attention: showInbox }} covered={!!panel} />}
