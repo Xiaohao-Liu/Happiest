@@ -237,6 +237,9 @@ pub enum Request {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MacFileAction {
+    ProjectList { path: String, cursor: Option<String> },
+    ProjectBrowse { path: String },
+    ProjectPreview { path: String },
     RoomPreview { request: super::RoomArtifact },
     RoomDownload { request: super::RoomArtifact },
     List { path: String },

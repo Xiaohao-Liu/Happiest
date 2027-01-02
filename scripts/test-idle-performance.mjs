@@ -232,7 +232,7 @@ try {
     await navigate('/index.html?warm&overview&room&running');
     await wait(() => read("spaceFixture.calls.some(c=>c.cmd==='tied_room_claim')"), 'room');
     await click('.overview-button');
-    await click('.ov-index [data-view=attention]');
+    await click('.pc-inbox');
     await wait(() => read("[...document.querySelectorAll('.ov-attention button')].some(b=>b.textContent.includes('图表编号'))"), 'attention');
     await clickText('.ov-attention button', '图表编号');
     await wait(() => read("document.querySelectorAll('.room-panel .room-node').length===3"), 'room panel');
@@ -261,6 +261,23 @@ try {
     await navigate('/index.html?warm&overview&room&running');
     await wait(() => read("spaceFixture.calls.some(c=>c.cmd==='tied_room_claim')"), 'room');
     await click('.overview-button');
+  });
+  // Additional nodes are outside the viewport and must not attach terminals,
+  // perform file I/O or schedule a render loop.
+  await measure('project-canvas', async () => {
+    await navigate('/index.html?warm&overview&room&running&project');
+    await wait(() => read("!!document.querySelector('.overview-button')"), 'projects');
+    await click('.overview-button');
+    await click('[data-project="group:tied-1"] .pc-open');
+    await wait(() => read("!!document.querySelector('.pc-viewport')"), 'project canvas');
+    await read(`(()=>{
+      const key='happiest.projects.v1.group:tied-1',doc=JSON.parse(localStorage.getItem(key));
+      doc.notes=Array.from({length:100},(_,i)=>({id:String(i),text:'Observation '+i,at:1700000000+i,done:false}));
+      localStorage.setItem(key,JSON.stringify(doc));
+      window.dispatchEvent(new StorageEvent('storage',{key}));
+    })()`);
+    await wait(() => read("Object.keys(JSON.parse(localStorage.getItem('happiest.projects.v1.group:tied-1')).layout.frames).length>=100"), 'large project');
+    if (await read("document.querySelectorAll('.pc-node').length>=50")) throw Error('offscreen project nodes rendered');
   });
   // 5b. Overview → Rooms → org chart: a pannable canvas that must stay still once drawn.
   await measure('rooms-org', async () => {

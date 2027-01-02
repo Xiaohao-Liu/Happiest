@@ -32,7 +32,7 @@ const SCAN_ENTRY_LIMIT: usize = 8_000;
 const RECENT_LIMIT: usize = 160;
 pub(crate) const PREVIEW_LIMIT: u64 = 24 * 1024 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum FileKind {
     Directory,
@@ -57,6 +57,8 @@ pub struct Directory {
     root: Option<String>,
     entries: Vec<RemoteEntry>,
     partial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -141,28 +143,52 @@ async fn entries(sftp: &SftpSession, path: &str) -> Result<Vec<RemoteEntry>, Ssh
         .collect())
 }
 
+#[cfg(any(not(happiest_server), test))]
 pub async fn list(
     machine: &Machine,
     path: &str,
     root: Option<&str>,
 ) -> Result<Directory, SshError> {
-    let connection = machine.sftp().await?;
-    let (path, root) = resolve(&connection.sftp, path, root).await?;
-    directory(&connection.sftp, path, root).await
+    list_page(machine, path, root, None).await
 }
 
-async fn directory(sftp: &SftpSession, path: String, root: Option<String>) -> Result<Directory, SshError> {
-    let mut entries = entries(sftp, &path).await?;
-    entries
-        .sort_by_cached_key(|entry| (entry.kind != FileKind::Directory, entry.name.to_lowercase()));
-    let partial = entries.len() > DIRECTORY_LIMIT;
-    entries.truncate(DIRECTORY_LIMIT);
-    Ok(Directory {
-        path,
-        root,
-        entries,
-        partial,
-    })
+pub async fn list_page(
+    machine: &Machine,
+    path: &str,
+    root: Option<&str>,
+    cursor: Option<&str>,
+) -> Result<Directory, SshError> {
+    let connection = machine.sftp().await?;
+    let (path, root) = resolve(&connection.sftp, path, root).await?;
+    let rows = entries(&connection.sftp, &path).await?;
+    directory_page(path, root, rows, cursor)
+}
+
+// Re-read with the same root check on every request. This cursor identifies the
+// ordered listing, not a capability. Appending to a log does not change the order.
+fn directory_page(path: String, root: Option<String>, mut entries: Vec<RemoteEntry>, cursor: Option<&str>) -> Result<Directory, SshError> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    entries.sort_by_cached_key(|e| (e.kind != FileKind::Directory, e.name.to_lowercase(), e.name.clone()));
+    let mut hash = DefaultHasher::new();
+    (&path, &root).hash(&mut hash);
+    for entry in &entries {
+        (&entry.name, entry.kind).hash(&mut hash);
+    }
+    let version = format!("{:016x}", hash.finish());
+    let start = match cursor {
+        None => 0,
+        Some(value) => value.split_once(':')
+            .filter(|(id, _)| *id == version)
+            .and_then(|(_, offset)| offset.parse::<usize>().ok())
+            .filter(|n| *n != 0 && *n < entries.len() && *n % DIRECTORY_LIMIT == 0)
+            .ok_or("目录内容已变化，请刷新后重试。")?,
+    };
+    let end = start + DIRECTORY_LIMIT;
+    let partial = end < entries.len();
+    let next = partial.then(|| format!("{version}:{end}"));
+    entries.truncate(end);
+    entries.drain(..start);
+    Ok(Directory { path, root, entries, partial, next })
 }
 
 pub async fn browse_path(
@@ -185,7 +211,8 @@ pub async fn browse_path(
     let (path, root) = resolve(sftp, &requested, root).await?;
     let attrs = sftp.metadata(&path).await.map_err(|error| format!("无法读取路径：{error}"))?;
     if attrs.is_dir() {
-        return Ok(BrowsePath::Directory(directory(sftp, path, root).await?));
+        let rows = entries(sftp, &path).await?;
+        return Ok(BrowsePath::Directory(directory_page(path, root, rows, None)?));
     }
     if !attrs.is_regular() {
         return Err("只能打开目录或普通文件。".into());
@@ -287,6 +314,7 @@ pub async fn recent(machine: &Machine, root: &str, since: u64) -> Result<Directo
         path,
         entries: matches,
         partial,
+        next: None,
     })
 }
 
@@ -500,6 +528,31 @@ mod tests {
         assert!(within("/work/app/data", "/work/app"));
         assert!(within("/work", "/"));
         assert!(!within("/work/app-backup/data", "/work/app"));
+    }
+
+    #[test]
+    fn directory_pages_are_stable_bounded_and_scoped() {
+        let rows = || (0..2500).rev().map(|i| RemoteEntry {
+            name: format!("file-{i:04}"), path: format!("/root/file-{i:04}"),
+            kind: FileKind::File, size: Some(1), modified_at: None,
+        }).collect::<Vec<_>>();
+        let page = |rows, cursor| directory_page("/root".into(), Some("/root".into()), rows, cursor).unwrap();
+        let first = page(rows(), None);
+        assert_eq!(first.entries.len(), 1000);
+        let next = first.next.as_deref();
+        let mut reversed = rows();
+        reversed.reverse();
+        let second = page(reversed, next);
+        assert_eq!(second.entries[0].name, "file-1000");
+        let last = page(rows(), second.next.as_deref());
+        assert_eq!(last.entries.len(), 500);
+        assert_eq!(last.entries[499].name, "file-2499");
+        assert!(!last.partial && last.next.is_none());
+        let mut changed = rows();
+        changed.pop();
+        assert!(directory_page("/root".into(), Some("/root".into()), changed, next).is_err());
+        assert!(directory_page("/root".into(), None, rows(), next).is_err());
+        assert!(directory_page("/root".into(), Some("/root".into()), rows(), Some("invalid")).is_err());
     }
 
     #[tokio::test]

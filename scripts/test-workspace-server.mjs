@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
@@ -119,6 +119,29 @@ try {
   assert.equal((await a.call("local_machine")).listing.sessions.length,0);
   assert.deepEqual(await a.call("overleaf_ui",{operation:{kind:"accounts"}}),[]);
   console.log("PASS  single-use pairing, permissions, command boundary, Linux host");
+
+  // The same paginated SFTP operations used by a hosted project must preserve
+  // the session root and the viewer restriction across the JSON/Rust bridge.
+  const projectRoot = join(root,"project");
+  mkdirSync(projectRoot);
+  for (let i=0;i<2500;i++) writeFileSync(join(projectRoot,"result-"+String(i).padStart(4,"0")+".csv"),String(i));
+  const directory = { machineId:"local", root:projectRoot, path:projectRoot };
+  await assert.rejects(b.call("remote_directory",directory));
+  const first = await a.call("remote_directory",directory);
+  const second = await c.call("remote_directory",{...directory,cursor:first.next});
+  const last = await a.call("remote_directory",{...directory,cursor:second.next});
+  assert.deepEqual([first.entries.length, second.entries.length, last.entries.length],[1000,1000,500]);
+  assert.equal(last.partial,false);
+  assert.equal(last.entries.at(-1).name,"result-2499.csv");
+  const preview = { ...directory, path:last.entries.at(-1).path };
+  assert.equal(Buffer.from(await c.call("remote_preview",preview),"base64").toString(),"2499");
+  await assert.rejects(b.call("remote_preview",preview));
+  const link = join(projectRoot,"outside");
+  writeFileSync(join(root,"other.txt"),"unrelated");
+  symlinkSync(join(root,"other.txt"),link);
+  await assert.rejects(a.call("remote_preview",{...directory,path:link}));
+  await assert.rejects(a.call("remote_directory",{...directory,cursor:first.next}));
+  console.log("PASS  project cursor through host engine, 2500 files, viewer denial, out-of-root link and expired cursor");
 
   const migrate = async params => {
     const p = await open(code,auth,"migration");

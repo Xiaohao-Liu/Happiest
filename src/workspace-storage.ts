@@ -44,6 +44,7 @@ export class WorkspaceStorage implements Storage {
     if (this.prefix && !cacheOnly) return [...new Set([...keys.filter(key => !sharedKey(key)), ...Object.keys(this.values)])];
     return keys;
   }
+  keysWithPrefix(prefix: string) { return this.keys().filter(key => key.startsWith(prefix)); }
   get length() { return this.keys().length; }
   key(index: number) { return this.keys()[index] ?? null; }
   getItem(key: string) {

@@ -20,7 +20,7 @@ export function useSpaceSwipe(enabled: boolean, spaces: Space[], active: string,
       const { spaces, active } = latest.current;
       if (event.touches.length !== 1 || spaces.length < (active === archiveSpace ? 1 : 2)) return;
       if (!(event.target instanceof Element) || !event.target.closest(".session-section, .archive-dashboard") ||
-          event.target.closest("input, select, textarea, [popover], .ov-tabs")) return;
+          event.target.closest("input, select, textarea, [popover], .ov-tabs, .pc-viewport")) return;
       const touch = event.touches[0];
       start = { id: touch.identifier, x: touch.clientX, y: touch.clientY };
     }

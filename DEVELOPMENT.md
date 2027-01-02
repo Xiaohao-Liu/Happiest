@@ -1,5 +1,16 @@
 # Happiest 软件开发文档
 
+## 2027-01-02 项目画布（未打包）
+
+[使用说明和界面截图](docs/project-canvas.md) 取自演示工作台。总览继续按原始组和会话统计。项目只引用已有的组、会话、监控和实验记录，不增加调度器。设备上的项目和草稿使用 `workspaceStorage` 隔离工作区，排除在共享键和迁移键之外。
+
+- `src/projects/model.ts` 校验版本、关联实例、修订和布局，`library.ts` 检查并发修改。`graph.ts` 生成节点、连线和记录。`viewport.tsx` 只渲染可见区域附近的节点。顺序阅读用内容高度排版，切换视图保留滚动位置。
+- `file-source.ts` 从关联会话目录解析文件，按需调用 Happiest 预览。`remote_files.rs` 在每次翻页时重新验证根目录和有序列表。手机配对路径由 Mac 根据当前会话确定根目录。旧版文件列表调用仍能读取第一页。
+- `delivery.ts` 经现有 `stageIntoSession` 和 `stageAttachedDraft` 填入一个会话。每次尝试填入前校验接收人、材料、权限与连接。日志使用私人草稿占位文本，未新增 CLI 选项。
+- macOS arm64、Node.js 24.21.0、tmux 3.8a。运行 `npm run build`、`npm run server:check`、`node --test scripts/*.test.mjs` 和 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib`。用单独的 `TMUX_TMPDIR` 复测 `browse_path_resolves_files_and_folders_within_the_root`、`paired_phone_drives_a_mac_session_without_ssh`、`agent_stages_to_the_pane_without_a_terminal_client`。本机隔离主机运行 `test-workspace-server.mjs`、`test-workspace-pty.py`，覆盖 2,500 项目录末页、过期游标、越界链接和只读角色。
+- 无头 Chromium 运行 `node scripts/test-space-workspaces.mjs`，再分别加 `--project-canvas`、`--workspace`、`--overview-o1`、`--menu-bar`。另运行 `node scripts/test-overview-rooms.mjs` 和 `npm run check:overflow`。含中英文、两种主题、桌面、窄窗、HD 和手机。覆盖选材、拖到 Agent、输入法、草稿冲突、回执丢失、返回和滚动恢复。未在实体 Android 设备或 WSL2 上验证。
+- `--project-canvas` 用 20 个会话、100 张便签和超过 1,000 条记录反复打开 30 次并平移。核对画布不会额外附着终端、扫描目录、生成简报或填入 CLI。用 `HAPPIEST_PERF_SCENES=project-canvas,overview,rooms-org,room-panel node scripts/test-idle-performance.mjs` 检查空闲预算。画布稳定后的 9 秒采样中无持续动画、动画帧回调或 WebGL 上下文。
+
 ## 0.4.66 远程工作区与 Happiest Server
 
 [部署、配对、迁移和恢复手册](docs/remote-workspace.md) 覆盖 Linux 和 WSL2。远程工作区复用原工作台。设备保留视图和交互状态，主机管理持久数据、机器、登录、终端、后台调度及投递回执。

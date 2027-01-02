@@ -311,6 +311,16 @@ pub async fn serve_files(
                 let bytes = request.read(&machine).await?;
                 return Ok((serde_json::json!(bytes.len()), Some(bytes)));
             }
+            MacFileAction::ProjectList { path, cursor } => serde_json::to_value(remote_files::list_page(
+                &machine, &path, Some(&cwd), cursor.as_deref(),
+            ).await?),
+            MacFileAction::ProjectBrowse { path } => serde_json::to_value(remote_files::browse_path(
+                &machine, &path, &cwd, Some(&cwd),
+            ).await?),
+            MacFileAction::ProjectPreview { path } => {
+                let bytes = remote_files::preview(&machine, &path, Some(&cwd)).await?;
+                return Ok((serde_json::json!(bytes.len()), Some(bytes)));
+            }
             MacFileAction::List { path } => serde_json::to_value(remote_files::list(
                 &machine, if path.is_empty() { &cwd } else { &path }, None,
             ).await?),

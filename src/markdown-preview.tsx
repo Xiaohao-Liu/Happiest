@@ -7,7 +7,7 @@ import "katex/dist/katex.min.css";
 import { invoke } from "./native";
 import { uiText } from "./ui-language";
 
-export type PreviewSource = { machineId: string; root: string | null; macSessionId?: string };
+export type PreviewSource = { machineId: string; root: string | null; macSessionId?: string; project?: boolean };
 
 const MermaidPreview = lazy(() => import("./mermaid-preview"));
 
@@ -22,9 +22,9 @@ export function imageMime(name: string) {
   return Object.hasOwn(imageTypes, extension) ? imageTypes[extension] : undefined;
 }
 
-export async function readPreviewBytes({ machineId, root, macSessionId }: PreviewSource, path: string) {
+export async function readPreviewBytes({ machineId, root, macSessionId, project }: PreviewSource, path: string) {
   const data = macSessionId
-    ? await invoke<ArrayBuffer | number[]>("lan_mac_file_preview", { sessionId: macSessionId, path })
+    ? await invoke<ArrayBuffer | number[]>("lan_mac_file_preview", { sessionId: macSessionId, path, project })
     : await invoke<ArrayBuffer | number[]>("remote_preview", { machineId, path, root });
   return Array.isArray(data) ? Uint8Array.from(data) : new Uint8Array(data);
 }

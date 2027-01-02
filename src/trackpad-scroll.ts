@@ -9,7 +9,7 @@ const boundaryMargin = 8;
 // Swipes start from the session sidebar or Archive. The full Overview page keeps horizontal swipes to itself.
 const sidebar = ".sidebar, .archive-dashboard";
 const wheelIdle = 135;
-const excluded = "dialog:modal, [popover]:popover-open, select, input, textarea, [contenteditable]";
+const excluded = "dialog:modal, [popover]:popover-open, select, input, textarea, [contenteditable], .pc-viewport";
 
 type ScrollSample = { stage: "begin" | "move" | "end" | "cancel" | "wheel" | "momentum-start" | "momentum-end"; x: number | null; y: number | null; dx: number; dy: number };
 type Gesture = {

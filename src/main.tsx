@@ -439,7 +439,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const [error, setError] = useState("");
   const [sessionShown, setShowTerminal] = useSpaceState(spaces.active, false), showTerminal = !onOverview && sessionShown;
   useAndroidBackNavigation(() => {
-    if (onOverview) { focusSpace(storedSpaces.active); return true; }
+    if (onOverview) { if (!overview.goBack()) focusSpace(storedSpaces.active); return true; }
     if (!showTerminal) return false;
     if (!busy && !controlBusy.current) backToSessions();
     return true;
@@ -3397,10 +3397,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const s = sessions.find(s => sessionKey(s) === key && !archivedKey(spaces, key));
     return s && { ...s, paired: !!s.machine.syncMac, idle: !busy && !tiedBusy && !s.exited && !s.needsConnection && s.activitySource === "cli" && s.activity === "idle" };
   });
-  const overview = useOverview({ saveCouncil, endpointOf, controls: { reviewing: review.messages, stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
+  const overview = useOverview({ saveCouncil, endpointOf, experiments, writable: workspaceWritable, refreshTarget: refreshMachine, openSpace: focusSpace,
+    terminal: key => allPanes.find(p => p.active.current?.sessionKey === key && p.active.current.ready), controls: { reviewing: review.messages, stage: stageIntoSession, requests: requestsFor, resolve: resolveTiedRequest, error: tiedError, busy: tiedBusy,
     save: async (g, payload) => { if (!await editTiedMemory(g, "coordinate", payload)) throw Error(uiText("未保存，请检查连接或刷新后重试。", "Not saved. Check the connection or refresh.")); } }, visible: onOverview || previewOverview, spaces: displaySpaces, ties, inboxes: tiedInboxes, queue: tiedQueue, roomReads, assignments: spaces.assignments,
-    sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s), directory: groupingDirectory(sessionKey(s),s.cwd), createdAt: s.createdAt, completionToken: s.completionToken, machineId: s.machineId, paired: !!s.machine.syncMac,
-      space: sessionSpace(spaces, sessionKey(s)), machine: machineName(s.machine), agent: s.agent, waitingReason: s.waitingReason,
+    sessions: () => sessions.filter(s => !archivedKey(spaces, sessionKey(s))).map(s => ({ ...tiedBoardSession(s), key: sessionKey(s), directory: groupingDirectory(sessionKey(s),s.cwd), cwd: s.cwd, agentSessionId: s.agentSessionId, createdAt: s.createdAt, completionToken: s.completionToken, machineId: s.machineId, paired: !!s.machine.syncMac,
+      space: sessionSpace(spaces, sessionKey(s)), machine: machineName(s.machine), agent: s.agent, waitingReason: s.waitingReason, overleaf: s.machineId === "local" ? overleaf.bindings[s.id]?.binding.name : undefined,
       approval: s.machineId === "local" && overleaf.bindings[s.id]?.pending ? overleaf.bindings[s.id]?.binding.name : undefined })),
     resources: { machines: fleet, fleet: openFleet, pairedReady: syncPaired && syncConnection === "online" && macTerminalAccess === true,
       details: id => { const machine = profiles.find(p => endpointId(p) === id); if (machine) showMachineDetails(machine); } },
@@ -3409,6 +3410,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       return { machines: results.filter(r => r.status === "rejected").length, projects: await refreshInboxes() }; },
     todo: todos, open: openSidebarActivity, group: openTiedSettings, settings: () => setSettingsTab("todos"),
     back: () => focusSpace(storedSpaces.active), rail: railMode, compact: singleOverview || desktop.focused || sidebarHidden || railMode, native: nativeChrome });
+  const projectReceipt = overview.receipt?.key === contextKey ? overview.receipt : undefined;
   useMenuBar(nativeChrome, { active: activeSessionsInSidebar, title: titleOf, space: key => spaces.items.find(s => s.id === sessionSpace(spaces,key))?.name ?? "",
     prepareNew: () => { if (!onOverview && spaces.active !== archiveSpace) return false; flushSync(() => focusSpace(storedSpaces.active === archiveSpace ? defaultSpace : storedSpaces.active)); return true; },
     fleet, ties, name: roomName, inboxes: tiedInboxes, queue: tiedQueue, messages: requestsFor, members: memberRequests.list, todos,
@@ -4122,10 +4124,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         {hasTerminal && !readOnly && (link === "closed" || link === "opening") && (
           <p className="terminal-readonly-notice" role="status">{uiText("连接恢复前，输入不会发送。", "Input is unavailable until the terminal reconnects.")}</p>
         )}
-        {currentTip && (
-          <div className="terminal-tip" role="status">
-            <span>{currentTip}</span>
-            <button type="button" className="icon-button" aria-label={uiText("关闭终端提示", "Dismiss terminal notice")} onClick={() => setTerminalTip(null)}><X /></button>
+        {(currentTip || projectReceipt) && (
+          <div className="terminal-tip" role={projectReceipt?.error ? "alert" : "status"}>
+            <span>{projectReceipt?.text || currentTip}</span>
+            {projectReceipt && <button className="text-button" onClick={() => { overview.dismiss(); setTerminalTip(null); focusSpace(overviewId); }}>{uiText("返回画布", "Back to canvas")}</button>}
+            <button type="button" className="icon-button" aria-label={uiText("关闭终端提示", "Dismiss terminal notice")} onClick={() => { overview.dismiss(); setTerminalTip(null); }}><X /></button>
           </div>
         )}
         {contextKey && <ContextFileList key={contextKey} files={currentFiles} canInsert={canCompose}

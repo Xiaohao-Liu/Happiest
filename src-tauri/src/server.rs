@@ -375,7 +375,7 @@ impl Engine {
                 value(terminal_scroll_history(s, attachment()?, arg!("lines")).await?)
             }
             "remote_directory" => {
-                value(remote_directory(s, machine()?, arg!("path"), arg!("root")).await?)
+                value(remote_directory(s, machine()?, arg!("path"), arg!("root"), arg!("cursor")).await?)
             }
             "remote_browse_path" => value(
                 remote_browse_path(s, machine()?, arg!("path"), arg!("base"), arg!("root")).await?,

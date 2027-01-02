@@ -1,5 +1,5 @@
 import { Fragment, memo, useId, useLayoutEffect, useMemo, useState, type FocusEvent, type MouseEvent, type PointerEvent } from "react";
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Minus, Plus, Settings2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutDashboard, Maximize2, Minus, Plus, Settings2 } from "lucide-react";
 import { AgentLogo } from "./agent-logo";
 import { orgLayout, orgUser, type OrgLayout, type OrgNode } from "./overview-org-chart";
 import { memberState, monitorText, progressText, roomState, roundLabel, syncText, type Where } from "./overview-rooms-text";
@@ -13,6 +13,7 @@ import { uiText as t } from "./ui-language";
 
 /** What the chart can do. Navigation always goes by the row's stable ids, never by its name. */
 export type OrgActions = {
+  canvas?: (row: RoomRow) => void;
   room: (row: RoomRow) => void; member: (row: RoomRow, member: OrgMember) => void; settings: (row: RoomRow) => void; you: () => void;
 };
 type Props = {
@@ -63,7 +64,7 @@ function display(model: OrgModel, layout: OrgLayout, props: Props): Card[] {
     return { id: node.id, kind: node.kind, key: row.key, name: row.name, where: where?.text, ambiguous: where?.ambiguous, round: roundLabel(row),
       state: roomState(row), activity: row.activity, lead: row.leadRole, liaison: row.liaisonRole, progress: progressText(row), blocked: row.blocked ?? 0,
       pending: row.pending, monitor: monitorText(row), full: syncText(row, props.now), stale: row.stale, offline: row.offline, failed: row.failed,
-      expanded: node.expanded, members: row.members.length, scope };
+      canvas: !!props.act.canvas, expanded: node.expanded, members: row.members.length, scope };
   });
 }
 
@@ -78,6 +79,8 @@ function GroupCard({ node, card }: { node: OrgNode; card: Card }) {
       {coordinator ? <><em className="org-badge">{t("全局协调组", "Coordinator")}</em>{!card.offline && <HostState activity={card.activity} />}</>
         : card.offline || card.failed ? <span className="org-state" data-tone="warn">{card.offline ? t("机器离线", "Offline") : t("读取失败", "Read failed")}</span>
         : <span className="org-state" data-tone={card.state.tone}>{card.state.text}</span>}
+      {card.canvas && <button type="button" className="icon-button" data-act="canvas" data-key={card.key}
+        aria-label={t("在画布查看", "Show on canvas")} title={t("在画布查看", "Show on canvas")}><LayoutDashboard /></button>}
       <button type="button" className="icon-button" data-act="settings" data-key={card.key} aria-label={settings} title={settings}><Settings2 /></button>
     </header>
     <p className="org-where" data-ambiguous={card.ambiguous || undefined} title={[card.where, card.round].filter(Boolean).join(" · ")}>
@@ -203,6 +206,7 @@ export function OrgChart(props: Props & { expandAll: () => void; collapseAll: ()
     if (kind === "you") return props.act.you();
     if (!row) return;
     if (kind === "room") props.act.room(row);
+    else if (kind === "canvas") props.act.canvas?.(row);
     else if (kind === "settings") props.act.settings(row);
     else if (kind === "toggle") { hold(); props.toggle(row); }
     else if (kind === "member") {
@@ -278,6 +282,8 @@ export function OrgOutline(props: Props) {
 </small>}
         </button>
         </div>
+        {act.canvas && <button type="button" className="icon-button rooms-canvas" aria-label={t("在画布查看", "Show on canvas")}
+          onClick={() => act.canvas!(row)}><LayoutDashboard /></button>}
         {!coordinator && row.members.length > 0 && <button type="button" className="icon-button" aria-expanded={open}
           aria-label={open ? t("折叠成员", "Collapse members") : t("展开成员", "Expand members")} onClick={() => toggle(row)}>
           {open ? <ChevronDown /> : <ChevronRight />}</button>}
