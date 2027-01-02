@@ -9,7 +9,7 @@ import type { ProjectSource } from "./types";
 
 export type Kind = "goal" | "agent" | "run" | "jobs" | "room" | "workflow" | "todo" | "machine" | "quota" | "note" | "file" | "brief";
 export type Item = Tile & {
-  kind: Kind; title: string; subtitle: string; detail: string; status?: string; tone?: "live" | "warn" | "muted";
+  originProject?:string; kind: Kind; title: string; subtitle: string; detail: string; status?: string; tone?: "live" | "warn" | "muted";
   member?: OverviewMember; group?: OverviewGroup; run?: Experiment; room?: RoomSummary; file?: ProjectFile; note?: ProjectNote;
   machine?: FleetMachine; at?: number; version?: string;
 };

@@ -170,6 +170,7 @@ export async function workspaceUI({cdp, read, wait, click, settings, open, warmU
       await go("overview&project&theme=light&role="+role);
       await wait(()=>read("spaceFixture.remote.some(r=>r.command==='local_machine')"));
       await click('.overview-button');
+      if (await read("!!document.querySelector('.mm-toolbar')")) await click('.mm-toolbar button');
       await wait(()=>read("!!document.querySelector('.pc-open')"));
       await click('[data-project="group:tied-1"] .pc-open');
       await click('.pc-write');

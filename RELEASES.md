@@ -1,5 +1,19 @@
 # Releases
 
+## 0.4.70 — 2027-01-03
+
+- 全局画布缩到远景时，项目名与状态保持固定大小，项目自动留出间距。中景放大叶节点文字，近景减轻字重。
+- 空闲项目的大纲与折叠数量统一按未隐藏节点统计。搜索结果保留项目名，便签首行能看到更多内容。
+- 检查通过。前端构建、规则检查、118 次布局扫描、18 项项目测试、Rust 库测试（163 通过，41 默认跳过）、全局与原画布回归、16 组总览布局。无头 Chromium 增加 50 × 15 条便签后连续平移缩放 120 帧，未观察到超过 50ms 的长任务。未做真机手势测试。[截图与验证](dist-mobile/reviews/canvas-t19/index.md)
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`（4070），归档 `dist-mobile/releases/0.4.70/`。独立个人签名副本 `~/Library/Application Support/Happiest Local Builds/0.4.70/Happiest.app`。版本、签名、归档摘要均已验证。
+
+## 0.4.69 — 2027-01-03
+
+- 总览的「项目」默认展示全局思维导图。空闲项目自动折叠，支持三级缩放、小地图、⌘F 定位、大纲和右侧详情。项目列表、统计和原单项目画布仍可打开。
+- 支持框选、拖动调整、命名关联和撤销布局。跨项目交接会分别核对材料来源和接收会话，填入后仍由用户按回车。新布局独立保存，保留旧项目数据。
+- 检查通过。前端构建与规则检查、118 次布局扫描、17 项项目测试、Rust 库测试（163 通过、41 默认跳过），以及全局画布、原画布、总览与隔离远程工作区回归。无头 Chromium 增加 50 × 15 节点后连续 120 帧平移缩放，未记录超过 50 ms 的长任务。未做真机手势测试。[截图与验证](dist-mobile/reviews/canvas-t18/index.md)
+- Artifacts：`src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`（4069），归档 `dist-mobile/releases/0.4.69/`。独立个人签名副本 `~/Library/Application Support/Happiest Local Builds/0.4.69/Happiest.app`。版本、签名、归档摘要均已验证。
+
 ## 0.4.68 — 2027-01-02
 
 本版把两次只在本地构建过的版本（本地 0.4.66 文件下载、本地 0.4.67 弱网修复）移植到 origin/main `4675016`（含远端 0.4.66 远程工作区与 Happiest Server、项目画布、Room 决策引用和手机设置），两边功能都保留。移植清单和冲突处理见 [合并记录](dist-mobile/reviews/merge-0.4.68/index.md)。

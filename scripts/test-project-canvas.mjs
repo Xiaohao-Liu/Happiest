@@ -32,6 +32,7 @@ export async function projectCanvas({cdp, read, wait, click, check, warmUrl, scr
   await cdp('Page.navigate',{url});
   await wait(()=>read('location.href==='+value(url)+"&&!!document.querySelector('.session-row[data-session-key]')"));
   await click('.overview-button');
+  if(await read("!!document.querySelector('.mm-world')"))await click('.mm-toolbar button');
   await exists(project);
   await sleep(320);
   await screenshot('project-home');
@@ -79,6 +80,7 @@ export async function projectCanvas({cdp, read, wait, click, check, warmUrl, scr
   await click('.pc-space-focus button');
   await wait(()=>read("!document.querySelector('.pc-shell')"));
   await click('.overview-button');
+  if(await read("!!document.querySelector('.mm-world')"))await click('.mm-toolbar button');
   await exists('.pc-space-focus button');
   await click('.pc-inspector .pc-close');
   await click('.pc-toolbar [aria-label="全部文件"]');
@@ -232,6 +234,7 @@ async function largeProject({cdp, read, wait, click, warmUrl, exists, check, scr
   await cdp('Page.navigate',{url});
   await wait(()=>read("spaceFixture.ids.length===20&&!!document.querySelector('.session-row[data-session-key]')"));
   await click('.overview-button');
+  if(await read("!!document.querySelector('.mm-world')"))await click('.mm-toolbar button');
   const open='[data-project="group:tied-1"] .pc-open';
   await exists(open);
   await click(open);
@@ -289,6 +292,7 @@ async function phoneProject({cdp, read, wait, click, warmUrl, exists, check, scr
   await wait(()=>read('location.href==='+JSON.stringify(url)+"&&!!document.querySelector('.session-row[data-session-key]')"));
   const back=async()=>{await read("spaceFixture.calls.find(c=>c.cmd==='plugin:app|register_listener'&&c.args.event==='back-button').args.handler.onmessage({canGoBack:false})");await sleep(90)};
   await click('.overview-button');
+  if(await read("!!document.querySelector('.mm-world')"))await click('.mm-toolbar button');
   await click('[data-project="group:tied-1"] .pc-open');
   await exists('.pc-stream');
   await check("Array.from(document.querySelectorAll('.pc-stream .pc-node'),n=>n.getBoundingClientRect()).every((r,i,a)=>!i||r.top>=a[i-1].bottom+8)","phone list gives every card enough space for its actions");

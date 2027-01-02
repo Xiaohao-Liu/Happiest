@@ -2,7 +2,30 @@
 
 [English quick start](#project-canvas)
 
-在最左边的「总览 → 项目」打开一个 Tied 组即可开始。首页上方的统计和收件箱始终覆盖整个工作区。搜索、状态和 Space 只筛选下面的项目列表。切到 **Rooms** 可以继续看组织架构、开会和处理房间里的决定。
+「总览 → 项目」默认显示整个工作区的思维导图。每个项目从左到右展开，左侧大纲可以定位项目或筛选空间。置顶、进行中和待处理的项目优先显示。空闲项目默认折叠，点箭头或双击项目名切换。布局菜单可以关闭自动折叠，或去掉分类枝干。点「项目列表」查看统计、独立会话、归档和原单项目画布，点标题栏的画布图标返回。收件箱仍覆盖整个工作区。
+
+![全局项目画布](images/world-zh.png)
+
+缩到 48% 以下，项目名和状态保持固定大小。空闲项目上的「+N」与大纲数字都表示未隐藏的节点数。远景会自动让开相邻项目，放大后保留原来的布局。
+
+## 在全局画布中操作
+
+| 操作 | 结果 |
+| --- | --- |
+| 单击节点 | 右侧显示详情。点项目根节点查看节点清单，包括隐藏节点。 |
+| 双击 | Agent 回原终端，实验打开看板，文件打开大预览，Room 打开房间。按住 Option 双击项目根节点聚焦整棵树。 |
+| 拖动空白处、滚轮、捏合 | 平移或缩放。按住 ⌘ 或 Ctrl 滚轮缩放。低于 48% 只看项目，48% 到 85% 看简图，85% 起显示计数、选材角标与快捷操作。 |
+| ⌘F、Enter、Shift+Enter | 定位项目、角色、会话名、文件、便签、待做或实验。搜索会暂时展开命中分支，Esc 清除搜索。 |
+| 方向键、Tab、Enter、⌘Enter | 在树中查找父子及同级节点、切换项目、打开详情或直达来源。空格展开或折叠，Shift+空格选材。输入法组合期间保留输入法按键。 |
+| 0、1、M | 适应全图、聚焦当前项目、开关小地图。点击或拖动地图移动视口。 |
+| Shift+点击、Shift+拖空白 | 选择材料或项目，批量整理、锁定或清空。也可切换到框选工具。 |
+| 拖动与连线 | 拖项目根移动整棵树，拖叶子调整偏移。拖便签到同项目节点上改挂批注，拖到 Agent 上优先打开交接草稿。拖动节点边缘的关联图标可创建命名连线，布局菜单中可改名或移除。 |
+| ⌘Z | 撤销最近 24 步全局布局更改。便签正文、原项目数据和终端操作单独管理。 |
+| 项目记录 | 可切换当前项目和全部项目，点击有来源的记录定位。 |
+
+宽度小于 660 像素时默认显示同构大纲，详情占满内容区。工具栏可切换回画布。Android 返回键先退出当前详情。全局布局保存在设备上按工作区隔离的 `happiest.projects.world.v1`，原项目坐标、便签、关联、历史和保存的视图保留在原位置。打开全图不写入旧项目。跨项目选材后可以切换接收项目，需要重新选择接收会话。
+
+## 项目列表与单项目视图
 
 ![总览首页显示全局统计、完成分布、项目列表和关联的 Room](images/project-home-zh.png)
 
@@ -38,7 +61,7 @@
 
 ## Project canvas
 
-Open **Overview → Projects** and choose a Tied group, or create a project from groups and sessions across Spaces. You can also start with a blank project. The dashboard and inbox remain global when you filter the project list. **Rooms** keeps its own list, org chart, meetings and decisions.
+Open **Overview → Projects** for the workspace map. Below 48% zoom, project names and status labels stay at a fixed screen size. An idle project’s +N matches the outline count of non-hidden nodes. Spacing adjustments at this zoom leave saved positions intact. Click a node to inspect it or double-click an agent to return to its terminal. Double-click a project to fold it. Search with Command+F and cycle with Enter or Shift+Enter. Use 0 to fit, 1 to focus and M for the minimap. Drag a reference onto an agent to prepare a draft, or Shift-drag to select multiple references. Changing the recipient project clears the recipient. Narrow screens start in outline mode. **Library** opens metrics, archived projects and the original single-project views. You can also start with a blank project. The dashboard and inbox remain global when you filter the project list. **Rooms** keeps its own list, org chart, meetings and decisions.
 
 1. In **All files**, choose a linked session’s working directory. Open a file in Happiest, pin it, and annotate the result. The annotation tracks the observed size and modification time. This cannot detect edits that preserve both values.
 2. Select files, notes, tasks or experiment results and choose **Hand off** on one agent. Review the exact draft. For a different machine, provide an excerpt or separately confirm a copy of up to 24 MiB. A copy remains in the destination folder after cancellation. A paired Mac recipient supports excerpts only.

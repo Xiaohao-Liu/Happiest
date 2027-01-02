@@ -268,6 +268,7 @@ try {
     await navigate('/index.html?warm&overview&room&running&project');
     await wait(() => read("!!document.querySelector('.overview-button')"), 'projects');
     await click('.overview-button');
+    if (await read("!!document.querySelector('.mm-toolbar')")) await click('.mm-toolbar button');
     await click('[data-project="group:tied-1"] .pc-open');
     await wait(() => read("!!document.querySelector('.pc-viewport')"), 'project canvas');
     await read(`(()=>{

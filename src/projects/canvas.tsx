@@ -17,11 +17,18 @@ type NoteDraft = { text: string; anchor?: string; existing?: ProjectNote };
 type State = { pane?: Pane; selected?: string; picked: string[]; scope: string; handoff?: Selection; list?: boolean; note?: NoteDraft };
 export type CanvasMemory = { state: State; files: FileMemory; scroll?: number };
 export type CanvasHandle = { back: () => boolean; show: (kind: "nodes" | "files" | "timeline" | "agent", id?: string) => void };
-type Props = { context: Context; ref: Ref<CanvasHandle>; memory: Map<string, CanvasMemory>; covered: boolean };
+export type WorldRequest = { pane: Pane; id?:string; selection?:Selection };
+export type Inspector = {
+  targets:(items:Selection["items"])=>React.ReactNode; request:WorldRequest; reveal:(id:string)=>void; close:()=>void; picked:string[];
+  toggle:(id:string)=>void; send:(id:string)=>void; clear:()=>void;
+  graph:()=>ReturnType<typeof buildGraph>; global:boolean; timeline:React.ReactNode;
+  locked:(id:string)=>boolean; lock:(id:string)=>void;
+};
+type Props = { world?:Inspector; context: Context; ref: Ref<CanvasHandle>; memory: Map<string, CanvasMemory>; covered: boolean };
 const toggled = (ids: string[], id: string) => ids.includes(id) ? ids.filter(k => k !== id) : [...ids, id];
 const empty: State = { picked: [], scope: "" };
 
-export function ProjectCanvas({ context, ref, memory, covered }: Props) {
+export function ProjectCanvas({ context, ref, memory, covered, world }: Props) {
   const { project: p, save, source, actions } = context;
   const { doc } = p, { layout } = doc;
   const store = useMemo<CanvasMemory>(() => memory.get(doc.id) || { state: empty, files: { current: {} } }, [memory, doc.id]);
@@ -59,7 +66,7 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
   const materials = picked.filter(isMaterial);
   const shown = nodes.filter(n => !layout.hidden.includes(n.id));
   const signature = JSON.stringify(shown.map(n => [n.id, n.w, n.h]));
-  const frames = useMemo(() => place(shown, layout.frames), [layout.frames, signature]);
+  const frames = useMemo(() => world ? new Map<string, Frame>() : place(shown, layout.frames), [layout.frames, signature]);
   const list = ui.list ?? narrow;
   const { pane } = ui;
   const exposed = !!source.active && !covered;
@@ -84,7 +91,7 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
   }, [list, store]);
   // Store real boxes once. A newly observed job cannot reshuffle previous nodes.
   useEffect(() => {
-    if (source.active && shown.some(n => !layout.frames[n.id])) saveLayout(l => ({
+    if (!world && source.active && shown.some(n => !layout.frames[n.id])) saveLayout(l => ({
       ...l, frames: { ...Object.fromEntries(frames), ...l.frames },
     }), false);
   }, [signature, source.active]);
@@ -93,13 +100,14 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
     if (pane === "files" && store.files.back) { store.files.back(); return true; }
     if (pane) {
       if (pane === "preview" || pane === "link" || pane === "note" && selected || pane === "draft" && selected) change({ pane: selected ? "detail" : undefined });
-      else change({ pane: undefined, selected: undefined, scope: "" });
+      else { change({ pane: undefined, selected: undefined, scope: "" }); world?.close(); }
       return true;
     }
     if (ui.picked.length || ui.scope || selected) { change({ picked: [], scope: "", selected: undefined }); return true; }
     return false;
   }
   const reveal = (id: string) => {
+    if (world) return world.reveal(id);
     requestAnimationFrame(() => {
       if (viewport.current) viewport.current.reveal(id);
       else if (surface.current) {
@@ -119,6 +127,15 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
     setMirror(""); changedOnly(false); more(80); find(""); change({ pane: kind, scope: id ?? "", selected: undefined });
   };
   useImperativeHandle(ref, () => ({ back, show }));
+  useLayoutEffect(() => {
+    if (!world) return;
+    const {pane,id,selection} = world.request;
+    setMirror("");
+    if (pane === "note") { change({selected:undefined}); note(); }
+    else if (pane === "draft") change({pane,selected:id,handoff:selection});
+    else if (id) go(id,pane,false);
+    else show(pane as "files"|"timeline"|"nodes");
+  }, [world?.request]);
   function move(id: string, frame: Frame) {
     if (!layout.locked.includes(id)) saveLayout(l => ({ ...l, frames: { ...l.frames, [id]: frame } }));
   }
@@ -165,12 +182,14 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
   }
   function unpin(id: string) {
     if (!save(doc, d => ({ ...d, files: d.files.filter(f => fileKey(f) !== id) }))) return;
-    change({ pane: undefined, selected: undefined, picked: ui.picked.filter(k => k !== id) });
+    world?.close(); change({ pane: undefined, selected: undefined, picked: ui.picked.filter(k => k !== id) });
   }
-  function toggle(id: string) { change({ picked: toggled(ui.picked, id) }); }
+  function toggle(id: string) { if(world)return world.toggle(id); change({ picked: toggled(ui.picked, id) }); }
   function hide(id: string) {
-    if (saveLayout(l => ({ ...l, hidden: toggled(l.hidden, id) })))
+    if (saveLayout(l => ({ ...l, hidden: toggled(l.hidden, id) }))) {
+      if(selected?.id===id) world?.close();
       change({ ...(selected?.id === id && { selected: undefined, pane: undefined }), picked: ui.picked.filter(k => k !== id) });
+  }
   }
   const pick: PickNode = (n, action) => {
     if (action === "add") return toggle(n.id);
@@ -203,44 +222,9 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
   const entries = since ? pending : timeline;
   const matches = nodes.filter(n => (!ui.scope || n.member?.session.space === ui.scope || n.group?.members.some(m => m.session.space === ui.scope)) &&
     [n.title, n.subtitle, n.detail, n.member?.session.title, n.member?.spaceName, n.run?.meta.id].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
-  const locked = selected && layout.locked.includes(selected.id);
+  const locked = selected && (world ? world.locked(selected.id) : layout.locked.includes(selected.id));
   const related = selected && wires.filter(w => w.from === selected.id || w.to === selected.id);
-  return <div className="pc-canvas" ref={surface} inert={covered} data-list={list} data-overlay={pane === "preview"}>
-    <div className="pc-toolbar">
-      <button className="pc-change" aria-label={labels.timeline} onClick={() => { show("timeline"); changedOnly(!!doc.lastSeen); }}>
-        <History /><span>{doc.lastSeen ? t("未读记录", "Unread activity") : labels.timeline}</span>{pending.length > 0 && <b>{pending.length}</b>}
-      </button>
-      <button title={labels.files} aria-label={labels.files} onClick={() => show("files")}><FolderOpen /><span>{labels.files}</span></button>
-      <button title={labels.nodes} aria-label={labels.nodes} onClick={() => show("nodes")}><Search /><span>{t("查找", "Find")}</span></button>
-      <button className="pc-write" title={t("写便签", "Write note")} aria-label={t("写便签", "Write note")} onClick={() => note()}><StickyNote /><span>{t("写便签", "Write note")}</span></button>
-      {!list && <button title={t("整理位置", "Arrange nodes")} aria-label={t("整理位置", "Arrange nodes")} onClick={arrange}><Grid2X2 /><span>{t("整理", "Arrange")}</span></button>}
-      <button disabled={!undo.length} title={t("撤销布局更改", "Undo layout change")} aria-label={t("撤销布局更改", "Undo layout change")}
-        onClick={() => { const previous = undo.at(-1); if (previous && saveLayout(l => ({ ...previous, camera: l.camera }), false)) undo.pop(); }}><Undo2 /></button>
-      <button aria-label={list ? t("切换到画布", "Canvas view") : t("顺序阅读", "List view")} title={list ? t("切换到画布", "Canvas view") : t("顺序阅读", "List view")}
-        onClick={() => change({ list: !list })}>{list ? <LayoutDashboard /> : <Rows3 />}</button>
-      <button aria-pressed={!!pane} title={t("切换详情", "Toggle inspector")} aria-label={t("切换详情", "Toggle inspector")} onClick={() =>
-        change({ pane: pane ? undefined : selected ? "detail" : "nodes" })}><PanelRight /></button>
-    </div>
-    <div className="pc-desk">
-      <div className="pc-field" inert={!!pane && (narrow || pane === "preview")}>
-        {list ? <div className="pc-stream" ref={stream} onScroll={e => {
-          store.scroll = e.currentTarget.scrollTop; memory.set(doc.id, store);
-        }}>{shown.map(node => <Card key={node.id} {...{ ctx, node, pick }}
-          selected={selected?.id === node.id} added={ui.picked.includes(node.id)} locked={false} simple={false} detail={false} list muted={false} />)}</div> :
-          <Viewport ref={viewport} {...{ ctx, graph, pick, frames, move }} nodes={shown} selected={selected?.id} scope={ui.scope} added={ui.picked}
-            hand={(item, agent) => draft([...materials, item], agent)} blank={() => change({ selected: undefined, pane: undefined, scope: "" })}
-            saveCamera={camera => saveLayout(l => ({ ...l, camera }), false)} />}
-        {!shown.length && <div className="pc-blank">
-          <LayoutDashboard /><p>{t("写下第一条便签，或添加会话和文件。", "Write a note, or add sessions and files.")}</p>
-          <button className="compact" onClick={() => ctx.edit(doc)}>{t("项目设置", "Project settings")}</button>
-          {!!nodes.length && <button className="compact" onClick={() => show("nodes")}>{labels.nodes}</button>}
-        </div>}
-        {!!picked.length && <div className="pc-selection">
-          <button onClick={() => change({ picked: [] })}><X />{picked.length}</button>
-          {!list && <button aria-label={t("聚焦所选", "Fit selection")} onClick={() => viewport.current?.fit(ui.picked)}><Maximize2 /></button>}
-          {!!materials.length && <button onClick={() => draft(materials)}><Send />{labels.draft} · {materials.length}</button>}
-        </div>}
-      </div>
+  const inspector = <>
       {pane && <aside className="pc-inspector" data-pane={pane} aria-label={labels[pane]}>
         <header><strong>{labels[pane]}</strong>
           {pane === "detail" && selected?.file && <button className="icon-button" title={labels.preview} onClick={() => change({ pane: "preview" })}><Maximize2 /></button>}
@@ -265,7 +249,7 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
                 {layout.hidden.includes(n.id) ? <EyeOff /> : <Eye />}</button>
             </div>)}
             {!matches.length && <p>{t("未找到匹配节点。", "No matching nodes.")}</p>}
-            {!list && <details className="pc-views"><summary>{t("保存的视图", "Saved views")}</summary>
+            {!world && !list && <details className="pc-views"><summary>{t("保存的视图", "Saved views")}</summary>
               {layout.views?.map((v, i) => <div key={i} className="pc-relation">
                 <button className="pc-choice" onClick={() => { change({ pane: undefined }); viewport.current?.restore(v.camera); }}>{v.name}</button>
                 <button className="icon-button" onClick={() => saveLayout(l => ({ ...l, views: l.views?.filter(x => x !== v) }))}><X /></button></div>)}
@@ -279,6 +263,7 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
             </details>}
           </>}
           {pane === "timeline" && <>
+            {world?.timeline}{!world?.global&&<>
             <div className="pc-actions"><button aria-pressed={!since} onClick={() => changedOnly(false)}>{t("全部", "All")}</button>
               <button aria-pressed={since} onClick={() => changedOnly(true)}><Clock3 />{t("未读", "Unread")} · {pending.length}</button>
               <button onClick={() => save(doc, d => ({ ...d, lastSeen: seconds() }))}><Check />{t("全部已读", "Mark read")}</button></div>
@@ -286,10 +271,10 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
             {entries.slice(0, pageSize).map((e, i) => <button key={i} className="pc-event" disabled={!e.id} data-fresh={e.at > doc.lastSeen} onClick={() => go(e.id)}>
               <small>{when(e.at)} · {e.title}</small><span>{e.text}</span></button>)}
             {entries.length > pageSize && <button className="compact" onClick={() => more(pageSize + 80)}>{t("载入更多记录", "Load more events")}</button>}
-          </>}
+          </>}</>}
 
-          {pane === "draft" && ui.handoff && <Handoff {...{ ctx, graph }} selection={ui.handoff}
-            change={handoff => change({ handoff })} done={() => change({ handoff: undefined, picked: [], pane: undefined })} />}
+          {pane === "draft" && ui.handoff && <Handoff projectPicker={world?.targets} ctx={ctx} graph={world?.graph() ?? graph} selection={ui.handoff}
+            change={handoff => change({ handoff })} done={() => { change({ handoff: undefined, picked: [], pane: undefined });world?.clear();world?.close(); }} />}
           {pane === "note" && ui.note && <form className="pc-form" onSubmit={e => { e.preventDefault(); saveNote(); }}>
             {ui.note.anchor && <small><Link2 /> {byId.get(ui.note.anchor)?.title || t("来源失联", "Disconnected")}</small>}
             <small>{t("私人便签 · 仅此设备", "Private note · this device only")}</small>
@@ -344,7 +329,7 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
             <div className="pc-actions">
               <button onClick={() => note(selected.id)}><StickyNote />{t("添加批注", "Annotate")}</button>
               <button onClick={() => { link(""); describe(""); change({ pane: "link" }); }}><Link2 />{labels.link}</button>
-              <button onClick={() => saveLayout(l => ({ ...l, locked: toggled(l.locked, selected.id) }))}>
+              <button onClick={() => world ? world.lock(selected.id) : saveLayout(l => ({ ...l, locked: toggled(l.locked, selected.id) }))}>
                 {locked ? <Unlock /> : <Lock />}{locked ? t("解锁", "Unlock") : t("锁定位置", "Lock position")}</button>
               <button onClick={() => hide(selected.id)}><EyeOff />{t("移出画布", "Hide node")}</button>
             </div>
@@ -353,12 +338,51 @@ export function ProjectCanvas({ context, ref, memory, covered }: Props) {
         </div>
         {pane === "detail" && selected && (isMaterial(selected) || selected.kind === "agent") &&
           <footer>
-            {isMaterial(selected) && <button aria-pressed={ui.picked.includes(selected.id)} onClick={() => toggle(selected.id)}>
-              {ui.picked.includes(selected.id) ? <Check /> : <Plus />}{t("选材", "Select")}</button>}
-            <button className="primary compact" onClick={() => draft([...materials, selected], selected.kind === "agent" ? selected : undefined)}>
+            {isMaterial(selected) && <button aria-pressed={(world?.picked ?? ui.picked).includes(selected.id)} onClick={() => toggle(selected.id)}>
+              {(world?.picked ?? ui.picked).includes(selected.id) ? <Check /> : <Plus />}{t("选材", "Select")}</button>}
+            <button className="primary compact" onClick={() => world ? world.send(selected.id) : draft([...materials, selected], selected.kind === "agent" ? selected : undefined)}>
               <Send />{labels.draft}</button>
           </footer>}
       </aside>}
+  </>;
+  if (world) return <div ref={surface} className="mm-inspection" data-pane={pane} inert={covered}>{inspector}</div>;
+  return <div className="pc-canvas" ref={surface} inert={covered} data-list={list} data-overlay={pane === "preview"}>
+    <div className="pc-toolbar">
+      <button className="pc-change" aria-label={labels.timeline} onClick={() => { show("timeline"); changedOnly(!!doc.lastSeen); }}>
+        <History /><span>{doc.lastSeen ? t("未读记录", "Unread activity") : labels.timeline}</span>{pending.length > 0 && <b>{pending.length}</b>}
+      </button>
+      <button title={labels.files} aria-label={labels.files} onClick={() => show("files")}><FolderOpen /><span>{labels.files}</span></button>
+      <button title={labels.nodes} aria-label={labels.nodes} onClick={() => show("nodes")}><Search /><span>{t("查找", "Find")}</span></button>
+      <button className="pc-write" title={t("写便签", "Write note")} aria-label={t("写便签", "Write note")} onClick={() => note()}><StickyNote /><span>{t("写便签", "Write note")}</span></button>
+      {!list && <button title={t("整理位置", "Arrange nodes")} aria-label={t("整理位置", "Arrange nodes")} onClick={arrange}><Grid2X2 /><span>{t("整理", "Arrange")}</span></button>}
+      <button disabled={!undo.length} title={t("撤销布局更改", "Undo layout change")} aria-label={t("撤销布局更改", "Undo layout change")}
+        onClick={() => { const previous = undo.at(-1); if (previous && saveLayout(l => ({ ...previous, camera: l.camera }), false)) undo.pop(); }}><Undo2 /></button>
+      <button aria-label={list ? t("切换到画布", "Canvas view") : t("顺序阅读", "List view")} title={list ? t("切换到画布", "Canvas view") : t("顺序阅读", "List view")}
+        onClick={() => change({ list: !list })}>{list ? <LayoutDashboard /> : <Rows3 />}</button>
+      <button aria-pressed={!!pane} title={t("切换详情", "Toggle inspector")} aria-label={t("切换详情", "Toggle inspector")} onClick={() =>
+        change({ pane: pane ? undefined : selected ? "detail" : "nodes" })}><PanelRight /></button>
+    </div>
+    <div className="pc-desk">
+      <div className="pc-field" inert={!!pane && (narrow || pane === "preview")}>
+        {list ? <div className="pc-stream" ref={stream} onScroll={e => {
+          store.scroll = e.currentTarget.scrollTop; memory.set(doc.id, store);
+        }}>{shown.map(node => <Card key={node.id} {...{ ctx, node, pick }}
+          selected={selected?.id === node.id} added={ui.picked.includes(node.id)} locked={false} simple={false} detail={false} list muted={false} />)}</div> :
+          <Viewport ref={viewport} {...{ ctx, graph, pick, frames, move }} nodes={shown} selected={selected?.id} scope={ui.scope} added={ui.picked}
+            hand={(item, agent) => draft([...materials, item], agent)} blank={() => change({ selected: undefined, pane: undefined, scope: "" })}
+            saveCamera={camera => saveLayout(l => ({ ...l, camera }), false)} />}
+        {!shown.length && <div className="pc-blank">
+          <LayoutDashboard /><p>{t("写下第一条便签，或添加会话和文件。", "Write a note, or add sessions and files.")}</p>
+          <button className="compact" onClick={() => ctx.edit(doc)}>{t("项目设置", "Project settings")}</button>
+          {!!nodes.length && <button className="compact" onClick={() => show("nodes")}>{labels.nodes}</button>}
+        </div>}
+        {!!picked.length && <div className="pc-selection">
+          <button onClick={() => change({ picked: [] })}><X />{picked.length}</button>
+          {!list && <button aria-label={t("聚焦所选", "Fit selection")} onClick={() => viewport.current?.fit(ui.picked)}><Maximize2 /></button>}
+          {!!materials.length && <button onClick={() => draft(materials)}><Send />{labels.draft} · {materials.length}</button>}
+        </div>}
+      </div>
+      {inspector}
     </div>
   </div>;
 }

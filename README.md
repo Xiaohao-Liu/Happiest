@@ -15,7 +15,7 @@ Shape your workspace with Spaces and plugins for browsing, papers, and plans. Wh
 
 | Core feature | What you can do |
 | --- | --- |
-| **[Project canvas](docs/project-canvas.md#project-canvas)** | Open a Tied group or link sessions across Spaces. Pin files, annotate results, and review the exact draft before filling one agent’s CLI. |
+| **[Project canvas](docs/project-canvas.md#project-canvas)** | Explore the project map or link sessions across Spaces. Pin files, annotate results, and review the exact draft before filling one agent’s CLI. |
 | **Tied groups and cross-group collaboration** | Mix agents and connect teams across projects and machines through Happiest. |
 | **Tied Auto Mode** | Mac fills idle terminals by default. Turn it off per group for manual review. Press Enter to submit. |
 | **Plugins for your workflow** | Enable Dia browser, Overleaf, and Todos, or develop plugins for the way you work. |

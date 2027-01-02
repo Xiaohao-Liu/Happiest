@@ -110,6 +110,10 @@ try {
   } else if (process.argv.includes('--phone-settings')) {
     const {phoneSettings}=await import('./test-phone-settings.mjs');
     await phoneSettings({cdp,read,wait,check,warmUrl,screenshot});
+  } else if (process.argv.includes('--world')) {
+    const {worldUI}=await import('./test-world-ui.mjs');
+    await worldUI({cdp,read,wait,click,check,warmUrl,screenshot});
+    if(errors.length)throw Error(errors.join());
   } else if (process.argv.includes('--downloads')) {
     const {downloads}=await import('./test-file-download.mjs');
     await downloads({cdp,read,wait,click,warmUrl,screenshot});
@@ -373,6 +377,7 @@ try {
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?overview&dashboard&resources&meters&language=zh&theme=light'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
   await click('.overview-button');
+  await click('.mm-toolbar button'); // Project library and metrics
   await wait(()=>read("document.querySelectorAll('.pc-project').length===4"));
   const coClick = async label => {
     await read(`[...document.querySelectorAll('.co button')].find(b=>b.textContent.trim().startsWith(${JSON.stringify(label)})).click()`);
@@ -416,6 +421,7 @@ try {
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?overview&dashboard&resources&meters&language=zh&theme=light'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
   await click('.overview-button');
+  await click('.mm-toolbar button'); // Project library and metrics
   await click('.ov-open-resources');
   await wait(()=>read("document.querySelector('.or-agent[data-agent=codex] .or-row')?.textContent.includes('12%') && document.querySelectorAll('.or-machine').length===3"));
   await check("[...document.querySelectorAll('.or-agent[data-agent=codex] .or-value')].map(v=>v.textContent).join('|')==='12%|40%|75%' && !!document.querySelector('.or-value[data-low=true]')","lowest known value per quota window across connected machines");
@@ -456,6 +462,7 @@ try {
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?overview&dashboard&language=zh&theme=light'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
   await click('.overview-button');
+  await click('.mm-toolbar button'); // Project library and metrics
   await wait(()=>read("document.querySelector('.ov-kpis [data-metric=finished] strong')?.textContent==='36'"));
   await check("!!document.querySelector('.overview-button .overview-icon') && !!document.querySelector('.ov-index [data-view=all] svg')","the overview strip and Projects navigation have icons");
   await check("document.querySelector('.ov-ring strong').textContent==='10h 37m' && [...document.querySelectorAll('.ov-bars [data-count]')].reduce((n,b)=>n+Number(b.dataset.count),0)===36","dashboard sums Agent time and rolling hourly completions");
@@ -502,6 +509,7 @@ try {
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?overview&language=zh&theme=light'});
   await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
   await click('.overview-button');
+  await click('.mm-toolbar button'); // Project library and metrics
   await wait(()=>read("document.querySelectorAll('.pc-project').length===4 && document.querySelector('[data-metric=finished] strong').textContent==='4'"));
   await check("!document.querySelector('.sidebar .session-row') && !localStorage.getItem('happiest.spaces').includes('@overview') && document.querySelector('[data-metric=attention] strong').textContent==='1' && !document.querySelector('.ov-alert,.ov-agenda')","overview replaces session navigation without changing synced spaces, drawers are lazy");
   await screenshot('overview');
@@ -1939,6 +1947,7 @@ try {
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='todos_phone_watch')"));
   await check("!document.querySelector('.todos-island')","the phone has no floating Todos island");
   await click('.overview-button');
+  await click('.mm-toolbar button'); // Project library and metrics
   await wait(()=>read("document.querySelectorAll('.pc-project').length===4 && !!document.querySelector('[data-metric=attention]') && !!document.querySelector('[data-metric=finished]')"));
   await screenshot('zh-phone');
   if(errors.length)throw Error(errors.join('\n'));
