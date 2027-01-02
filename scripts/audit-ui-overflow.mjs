@@ -183,8 +183,10 @@ try {
     for (const [lang, theme] of looks) {
       const look = `&language=${lang}&theme=${theme}`;
       const go = async (q) => { await cdp('Page.navigate', { url: base + 'warm' + layout.q + look + q }); await wait(() => read("!!document.querySelector('.session-row, .overview, .workspace')")); await sleep(quick ? 300 : 500); };
-      const settings = async () => { await click('.toolbar-more'); await click('.tools-panel .settings-toggle'); await wait(() => read("!!document.querySelector('.settings-nav')"), 60); };
-      const tabs = async () => read("[...document.querySelectorAll('.settings-nav:not(.tied-settings-nav) button')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())");
+      const tabSelector = layout.mobile ? '.mobile-settings-index [data-settings-page]' : '.settings-nav:not(.tied-settings-nav) button';
+      const settings = async () => { await click('.toolbar-more'); await click('.tools-panel .settings-toggle'); await wait(() => read(`!!${visible(tabSelector)}`), 60); };
+      const tabs = async () => read(`[...document.querySelectorAll('${tabSelector}')].map(e=>e.dataset.settingsPage||e.textContent.trim())`);
+      const machines = async () => layout.mobile ? click('[data-settings-page=machines]') : clickText(tabSelector, lang === 'zh' ? '机器' : 'Machines');
       const scan = async (page) => {
         // Fonts loaded and two frames painted; the short pause lets transitions finish.
         await read('document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))).then(()=>true)');
@@ -219,19 +221,27 @@ try {
       // Every Settings tab.
       await go('');
       let names = [];
-      try { await settings(); names = await tabs(); } catch (e) { failures.push({ layout: layoutName, lang, theme, page: 'settings', error: String(e.message || e) }); }
+      try {
+        await settings();
+        names = await tabs();
+        if (names.length !== 8) throw Error('Expected all 8 settings categories, got ' + names.length);
+        if (layout.mobile) await scan('settings-index');
+      } catch (e) { failures.push({ layout: layoutName, lang, theme, page: 'settings', error: String(e.message || e) }); }
       for (let i = 0; i < names.length; i++) await step('settings-' + names[i], async () => {
-        if (!await read("!!document.querySelector('.settings-nav')")) await settings();
-        await read(`[...document.querySelectorAll('.settings-nav:not(.tied-settings-nav) button')].filter(e=>e.getClientRects().length)[${i}].click()`); await sleep(300);
+        if (!await read(`!!${visible(tabSelector)}`)) await click('.settings-dialog .dialog-header-back');
+        if (layout.mobile) {
+          await click('[data-settings-page=' + names[i] + ']');
+          await wait(() => read(`!!${visible('.settings-body[data-page=' + names[i] + ']')}`), 60);
+        } else await clickText(tabSelector, names[i]);
       });
       // Settings → Machines with 2, 4 and 8 saved machines (the user's named case), and a machine group.
       for (const n of quick ? [2, 8] : [2, 4, 8]) await step(`settings-machines-${n}`, async () => {
         await go(`&machines=${n}`); await settings();
-        await read(`[...document.querySelectorAll('.settings-nav:not(.tied-settings-nav) button')].filter(e=>e.getClientRects().length).find(e=>/Machines|机器/.test(e.textContent)).click()`); await sleep(400);
+        await machines();
       });
       await step('settings-machines-group', async () => {
         await go('&cov=group'); await settings();
-        await read(`[...document.querySelectorAll('.settings-nav:not(.tied-settings-nav) button')].filter(e=>e.getClientRects().length).find(e=>/Machines|机器/.test(e.textContent)).click()`); await sleep(400);
+        await machines();
       });
       await step('machine-details', async () => { await click('.details-button'); await sleep(700); });
       // File details: the session details panel, Files list with 2, 12 and 40 entries (the other named case).

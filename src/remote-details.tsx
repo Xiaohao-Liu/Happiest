@@ -102,7 +102,7 @@ function MachineSessions({ stats }: { stats: SessionStats }) {
   ];
   const total = counts.reduce((sum, item) => sum + item.value, 0);
   return <section className="machine-session-stats" aria-label={uiText("会话统计", "Session statistics")}>
-    <header><h3>{uiText("会话统计", "Session statistics")}</h3><strong>{total} 个</strong>{!stats.current && <span>{uiText("已知记录", "Known sessions")}</span>}</header>
+    <header><h3>{uiText("会话统计", "Session statistics")}</h3><strong>{uiText(total + " 个", String(total))}</strong>{!stats.current && <span>{uiText("已知记录", "Known sessions")}</span>}</header>
     <div className="session-stat-bar" aria-hidden="true">
       {counts.filter(({ value }) => value > 0).map(({ key, value }) =>
         <span key={key} data-status={key} style={{ flexGrow: value }} />)}

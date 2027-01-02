@@ -20,7 +20,8 @@ export async function workspaceUI({cdp, read, wait, click, settings, open, warmU
   };
   const work = async () => {
     await settings();
-    await button("工作区");
+    if(await read("!!document.querySelector('.mobile-settings-index')"))await click('[data-settings-page=workspace]');
+    else await button("工作区");
     await wait(()=>read("!!document.querySelector('.workspace-settings')"));
   };
   const allowed = async () => {
@@ -205,6 +206,16 @@ export async function workspaceUI({cdp, read, wait, click, settings, open, warmU
     await allowed();
     await go("layout=phone&role=view&theme=light", true);
     await wait(()=>read("!!document.querySelector('.session-row[data-session-key]')"));
+    await settings();
+    assert.equal(await read("document.querySelectorAll('.mobile-settings-index [data-settings-page]').length"),7);
+    assert.equal(await read("!!document.querySelector('[data-settings-page=sync]')"),false,"LAN sync is local only");
+    await screenshot("phone-remote-settings");
+    await read("document.querySelector('.mobile-settings-search input').focus()");
+    await cdp("Input.insertText",{text:"后台同步"});
+    await wait(()=>read("!!document.querySelector('.mobile-settings-empty')"));
+    await click(".settings-dialog .dialog-header-actions button");
+    await wait(()=>read("!document.querySelector('.settings-dialog[open]')"));
+    await allowed();
     await open();
     await wait(()=>read("spaceFixture.remote.some(r=>r.command==='attach')"));
     assert.equal(await read("spaceFixture.remote.find(r=>r.command==='attach').params.readOnly"),true);

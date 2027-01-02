@@ -22,7 +22,17 @@
 .mobile-workbench :is(.sidebar,.workspace) .toolbar-panel :is(.toolbar-item,.space-item,.space-archive,.command-entry) {
   min-height: 43px; font-size: 15px; padding-inline: 12px; margin: 0;
 }
-.mobile-workbench :is(.sidebar,.workspace) .toolbar-panel .settings-toggle { border-top: 1px solid var(--hairline); }
+/* Settings stays reachable at the bottom of a scrolling actions list in landscape. */
+.mobile-workbench .tools-panel { scroll-padding-block-end: max(52px, calc(52px / var(--interface-scale, 1))); }
+.mobile-workbench :is(.sidebar,.workspace) :is(.tools-panel .settings-toggle, .terminal-menu .toolbar-item) {
+  min-height: max(48px, calc(48px / var(--interface-scale, 1)));
+}
+.mobile-workbench .sidebar .tools-panel .settings-toggle {
+  position: sticky;
+  bottom: 0;
+  border-top: 1px solid var(--hairline);
+  background: var(--dialog);
+}
 .mobile-workbench .space-strip { margin: 0; padding: 0 13px 4px; height: 40px; }
 .mobile-workbench .space-dots button { flex-basis: 30px; min-height: 36px; }
 .mobile-workbench .space-strip .space-quota-button { min-width: 36px; min-height: 36px; }
