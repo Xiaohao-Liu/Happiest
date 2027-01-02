@@ -3,8 +3,9 @@
 //! Read-only takeovers, drafts and busy CLIs are left alone; the room keeps their events queued.
 use crate::{ssh::Paste, AppState, SshError};
 use serde_json::Value;
+#[cfg(not(happiest_server))]
 use std::{sync::Mutex, time::{Duration, Instant}};
-use tauri::State;
+use crate::State;
 use uuid::Uuid;
 
 const OPERATIONS: &[&str] = &[
@@ -12,6 +13,7 @@ const OPERATIONS: &[&str] = &[
     "room_wake_begin", "room_wake_finish", "room_wake_release", "room_import", "room_queue",
 ];
 /// The phone may read and decide; only the Mac schedules wakes.
+#[cfg(not(happiest_server))]
 pub(crate) const PHONE_OPERATIONS: &[&str] = &["coord_retry", "room_state", "room_user", "room_answer", "room_view"];
 
 pub(crate) fn is_operation(operation: &str) -> bool {
@@ -76,10 +78,12 @@ pub(crate) fn checked_payload(operation: &str, payload: Value) -> Result<Value, 
     Ok(payload)
 }
 
+#[cfg(not(happiest_server))]
 #[derive(Default)]
 pub(crate) struct Scheduler(Mutex<Option<(String, Instant)>>);
 
 /// One workbench window runs the scheduler at a time; a window that stops renewing loses it after 20 s.
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub(crate) fn tied_room_claim(scheduler: State<'_, Scheduler>, window: tauri::Window) -> bool {
     let mut owner = scheduler.0.lock().unwrap();
@@ -91,6 +95,7 @@ pub(crate) fn tied_room_claim(scheduler: State<'_, Scheduler>, window: tauri::Wi
     true
 }
 
+#[cfg(not(happiest_server))]
 impl Scheduler {
     pub(crate) fn owns(&self, window: &str) -> bool {
         self.0.lock().unwrap().as_ref().is_some_and(|(label, _)| label == window)
@@ -98,6 +103,7 @@ impl Scheduler {
 }
 
 /// Phone notification feed: at most 40 pending cards with short plain fields.
+#[cfg(not(happiest_server))]
 pub(crate) fn checked_room_asks(asks: Value) -> Result<Value, SshError> {
     let items = asks.as_array().filter(|items| items.len() <= 40).ok_or("无效的决策卡列表。")?;
     let mut result = Vec::with_capacity(items.len());
@@ -133,6 +139,7 @@ pub(crate) fn room_notifications(seen: Option<&[String]>, asks: &Value) -> (Vec<
     (keys, fresh)
 }
 
+#[cfg(not(happiest_server))]
 pub(crate) fn release(scheduler: &Scheduler, window: &str) {
     let mut owner = scheduler.0.lock().unwrap();
     if owner.as_ref().is_some_and(|(label, _)| label == window) {
@@ -142,12 +149,12 @@ pub(crate) fn release(scheduler: &Scheduler, window: &str) {
 
 /// A window showing this terminal read-only means another device holds its input: leave it alone.
 fn read_only(state: &AppState, key: &str) -> bool {
-    state.terminal.lock().unwrap().values().any(|item| item.session_key.as_deref() == Some(key) && item.read_only)
+    !cfg!(happiest_server) && state.terminal.lock().unwrap().values().any(|item| item.session_key.as_deref() == Some(key) && item.read_only)
 }
 
 /// Writes a wake packet and submits it. A terminal the user is watching is written too: the paste waits for a
 /// quiet second and Enter is skipped if the user types meanwhile (`filled`), and a draft refuses it (`busy`).
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub(crate) async fn tied_room_wake(
     state: State<'_, AppState>,
     machine_id: String,

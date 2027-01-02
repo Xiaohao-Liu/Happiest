@@ -310,12 +310,23 @@ impl Host {
     }
 }
 
+// Suspend the local relay without changing its saved pairing or pause bit.
+pub(crate) async fn suspend_for_workspace(app: &AppHandle) {
+    let state = app.state::<LanState>();
+    let mut current = state.host.lock().await;
+    if let Some(host) = current.take() {
+        host.shared.authorization.lock().unwrap().stopped = true;
+        let _ = host.stop.send(true);
+    }
+}
+
 pub async fn restore_host(app: AppHandle) {
     let Ok(path) = storage(&app, HOST_RECORD) else {
         return;
     };
     let state = app.state::<LanState>();
     let mut host = state.host.lock().await;
+    if app.state::<crate::remote_workspace::Remote>().active() { return; }
     let Ok(Some(identity)) = Identity::load(&path) else { return };
     if identity.paused {
         return;
@@ -372,6 +383,11 @@ pub async fn lan_host_revoke(app: AppHandle, state: State<'_, LanState>, id: uui
         identity.revoke(&path, id)?;
     }
     Ok(())
+}
+
+pub(crate) fn reload_workspace(app: &AppHandle) {
+    *app.state::<LanState>().published.lock().unwrap() = Published::default();
+    load_workspace(app);
 }
 
 pub fn load_workspace(app: &AppHandle) {

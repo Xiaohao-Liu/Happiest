@@ -1,3 +1,4 @@
+import { hosted, canScheduleLocally } from "./workspace-client";
 import { useEffect, useRef, useState } from "react";
 import { pollWhileVisible } from "./activity-state";
 import { androidClient, invoke } from "./native";
@@ -11,7 +12,7 @@ export function usePhoneWorkspace<T>(paired: boolean, ready: boolean, revision: 
     setEnabled(await invoke<boolean>("android_background_sync", { enabled: value }));
   }
   useEffect(() => {
-    if (!androidClient) return;
+    if (!androidClient || hosted()) return;
     let active = true;
     void invoke<boolean>("android_background_sync", { enabled: null }).then(value => {
       if (active) setEnabled(value);

@@ -46,6 +46,7 @@ fn dismissible_model_notice(screen: &str) -> bool {
 }
 
 impl Machine {
+    #[cfg(not(happiest_server))]
     pub(crate) async fn stage_antigravity_tied(
         &self,
         id: &str,

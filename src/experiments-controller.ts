@@ -1,5 +1,7 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "./native";
+import { merge, modelPlan, applyAnalysis, collectMachine } from "./experiments-runtime";
 import { readPreference } from "./preferences";
 import type { MonitorProvider } from "./tied-monitor";
 import { getUiLanguage, uiText as t, type UiLanguage } from "./ui-language";
@@ -14,11 +16,11 @@ type Sample = {
   remoteContext?: Partial<Registered["meta"]>;
   gpus?: { name: string; memoryMiB?: number; totalMiB?: number; utilization?: number }[];
 };
-type Analysis = { at?: number; attemptedAt?: number; failed?: boolean; result?: {
+export type Analysis = { at?: number; attemptedAt?: number; failed?: boolean; result?: {
   progress?: Progress | null; eta: string; metrics: Metrics; health: "ok" | "warn" | "fail";
   vsExpect: "符合" | "偏离" | "无法判断"; note: string; evidence: number[]; excerpts?: { line: number; text: string }[];
 } };
-type Registered = {
+export type Registered = {
   meta: { id: string; session: string; name: string; goal: string; expect: string; watch: string; log: string;
     startedAt: number; command: string; cwd: string; commit: string; dirty: boolean;
     configPath: string; config: string; devices: string; host: string; total?: number; unit: string; language?: UiLanguage };
@@ -30,13 +32,13 @@ export type Experiment = Registered & {
   modelHistory?: { at: number; note: string }[];
   analysis?: Analysis; analysisInput?: string; notice?: { at: number; kind: "completed" | "failed" | "stalled" | "deviation" };
 };
-type Packet = { records: Registered[]; sessions: Record<string, boolean>; next?: number | null };
+export type Packet = { records: Registered[]; sessions: Record<string, boolean>; next?: number | null };
 type BatchResult = { collected: number; missed: number; unavailable: number };
-type BatchUpdate = { includes: (record: Experiment) => boolean; result: BatchResult };
-type Settings = { enabled: boolean; provider: MonitorProvider; language?: UiLanguage };
+export type BatchUpdate = { includes: (record: Experiment) => boolean; result: BatchResult };
+export type Settings = { enabled: boolean; provider: MonitorProvider; language?: UiLanguage };
 type Mirror = { enabled: boolean; records: Experiment[] };
 const tenMinutes = 600_000;
-const fifteenMinutes = 900_000;
+
 const emptySettings: Settings = { enabled: false, provider: "claude" };
 const stateKey = "happiest.experiments.records";
 const settingsKey = "happiest.experiments.settings";
@@ -55,24 +57,6 @@ export const metricValues = (record: Experiment) => ({
 });
 const action = <T,>(machineId: string, action: string, payload: object = {}) =>
   invoke<T>("experiments_action", { machineId, action, payload });
-
-function sameSample(before: Sample | undefined, next: Sample | undefined) {
-  return before?.modified === next?.modified && before?.size === next?.size;
-}
-
-function merge(machine: string, record: Registered, previous?: Experiment): Experiment {
-  const inspected = record.sample;
-  const sample = inspected?.state === "unknown" ? previous?.sample ?? inspected : inspected ?? previous?.sample;
-  const exit = record.exit ?? inspected?.exit ?? previous?.exit;
-  const phase = record.outcome?.phase ?? (exit ? exit.code === 0 ? "completed" : "failed" : inspected?.state ?? previous?.phase ?? "running");
-  const metricKey = previous?.metricKey ?? Object.keys(inspected?.metrics ?? {})[0];
-  const primary = metricKey ? inspected?.metrics?.[metricKey] : undefined;
-  const history = primary !== undefined && !sameSample(previous?.sample, inspected)
-    ? [...previous?.history ?? [], primary].slice(-50) : previous?.history ?? [];
-  const notice = phase !== previous?.phase && ["completed", "failed", "stalled"].includes(phase)
-    ? { at: Date.now(), kind: phase as "completed" | "failed" | "stalled" } : previous?.notice;
-  return { ...previous, ...record, meta: { ...record.meta, ...sample?.remoteContext }, machine, sample, exit, phase, history, metricKey, notice, updated: inspected ? Date.now() : previous?.updated ?? 0 };
-}
 
 export function experimentBrief(session: string, language: UiLanguage = getUiLanguage()) {
   const prefix = `~/.local/share/happiest/experiments/happiest-exp --session ${session}`;
@@ -210,30 +194,17 @@ export function useExperiments({ mac, phone, paired, macId, primary, machineIds,
   }
 
   function requestModel(record: Experiment, force: boolean) {
-    const sample = record.sample;
     const key = experimentKey(record);
-    const language = record.meta.language ?? settingsRef.current.language ?? getUiLanguage();
-    const fingerprint = JSON.stringify([record.phase, sample?.modified, sample?.size, record.meta.expect, record.meta.watch, language, record.outcome?.at]);
-    if (!force && (!sample || record.phase === "unknown" ||
-      fingerprint === record.analysisInput || Date.now() - (record.analysis?.attemptedAt ?? 0) < fifteenMinutes)) return Promise.resolve();
+    const plan = modelPlan(record, settingsRef.current, getUiLanguage(), force);
+    if (!plan) return Promise.resolve();
+    const { fingerprint, payload } = plan;
     const execute = async () => {
       if (!settingsRef.current.enabled) return;
       const latest = data.current.find((item) => experimentKey(item) === key);
       if (!latest || latest.mark || !force && fingerprint === latest.analysisInput) return;
-      const { name, goal, expect, watch, total, unit, config } = record.meta;
-      const analysis = await action<Analysis>("local", "analyse", {
-        id: record.meta.id, provider: settingsRef.current.provider, language, manual: force, lines: sample?.lines?.slice(-32).map((line) => line.slice(0, 400)) ?? [],
-        context: { name, goal, expect, watch, total, unit, config, progress: sample?.progress, metrics: sample?.metrics,
-          state: record.phase, outcome: record.outcome, alerts: sample?.alerts, gpus: sample?.gpus },
-      });
+      const analysis = await action<Analysis>("local", "analyse", payload);
       if (!settingsRef.current.enabled) return;
-      save((entries) => entries.map((entry) => experimentKey(entry) !== key ? entry : {
-        ...entry, analysis, analysisInput: fingerprint,
-        modelHistory: analysis.at && analysis.at !== entry.analysis?.at && analysis.result
-          ? [...entry.modelHistory ?? [], { at: analysis.at, note: analysis.result.note }].slice(-20) : entry.modelHistory,
-        notice: analysis.result?.vsExpect === "偏离" && entry.analysis?.result?.vsExpect !== "偏离"
-          ? { kind: "deviation", at: Date.now() } : entry.notice,
-      }));
+      save((entries) => entries.map((entry) => experimentKey(entry) !== key ? entry : applyAnalysis(entry,analysis,fingerprint)));
       if (force && analysis.failed) setError(t("规则采集成功，模型暂不可用。", "Collected successfully. The model is unavailable."));
     };
     const next = modelQueue.current.then(execute);
@@ -251,32 +222,9 @@ export function useExperiments({ mac, phone, paired, macId, primary, machineIds,
     const perform = async (machine: string) => {
       try {
         await configure(machine);
-        const packet = await action<Packet>(machine, "list");
-        for (let next = packet.next; next !== null && next !== undefined;) {
-          const page = await action<Packet>(machine, "list", { offset: next });
-          packet.records.push(...page.records);
-          next = page.next;
-        }
-        updatePermissions(machine, packet.sessions);
-        const oldById = new Map(data.current.filter((record) => record.machine === machine).map((entry) => [entry.meta.id, entry]));
-        const targets = packet.records.filter((record) => {
-          if (record.mark) return false;
-          const previous = oldById.get(record.meta.id);
-          if (batch) return batch.includes(merge(machine, record, previous));
-          return record.exit ? !previous?.exit : previous?.phase !== "completed" && previous?.phase !== "failed";
-        }).map((record) => record.meta.id);
-        const samples = new Map<string, Registered>();
-        if (collect && settingsRef.current.enabled) {
-          for (let index = 0; index < targets.length && settingsRef.current.enabled; index += 4) {
-            try {
-              const page = await action<Packet>(machine, "collect", { ids: targets.slice(index, index + 4) });
-              for (const row of page.records) samples.set(row.meta.id, row);
-            } catch (reason) {
-              if (!batch) throw reason;
-              break;
-            }
-          }
-        }
+        const { packet, targets, samples } = await collectMachine(machine, data.current,
+          (name, payload) => action<Packet>(machine, name, payload), () => settingsRef.current.enabled, collect, batch);
+        updatePermissions(machine,packet.sessions);
         if (!settingsRef.current.enabled) return;
         if (batch) {
           const collected = targets.filter((id) => {

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef } from "react";
@@ -154,7 +154,7 @@ export let localPreviewDelivery: ((request: PreviewRequest) => Promise<PreviewRe
 /** Publishes the open sessions for the design-mode target lists (Dia and the web preview) and delivers queued batches.
  * Batches from the web preview arrive as an event and are answered, so the preview can show whether delivery worked. Mac desktop only. */
 export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
-  enabled: boolean; targets: DesignTarget[]; machineOf: (key: string) => string | undefined;
+  enabled: boolean; targets: DesignTarget[]; machineOf: (key: string) => { machineId: string; createdAt: number | null; agentSessionId?: string } | undefined;
   stage: (key: string, text: string) => Promise<void>; report: (message: string) => void;
 }) {
   const latest = useRef({ machineOf, stage, report, targets });
@@ -170,16 +170,17 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
   useEffect(() => {
     if (!enabled) return;
     // Retain only short instructions issued by this workbench, never caller-supplied terminal text.
-    const saved = new Map<string, { source: DesignSource; machineId: string; target: string; delivery: DesignDelivery; batch: DesignBatch }>();
+    const saved = new Map<string, { source: DesignSource; machineId: string; createdAt: number | null; agentSessionId?: string; target: string; delivery: DesignDelivery; batch: DesignBatch }>();
     async function deliver({ batch: raw, copyOnly }: PreviewRequest, source: DesignSource = "preview"): Promise<PreviewReply> {
       const input = raw as { target?: string; preparedId?: string } | null;
       const target = input?.target;
-      const machineId = typeof target === "string" && latest.current.machineOf(target);
-      if (!target || !machineId) throw uiText("目标会话已不可用。", "The target session is no longer available.");
+      const recipient = typeof target === "string" && latest.current.machineOf(target);
+      if (!target || !recipient) throw uiText("目标会话已不可用。", "The target session is no longer available.");
+      const { machineId, createdAt, agentSessionId } = recipient;
       const fill = copyOnly ? undefined : source === "preview" ? latest.current.stage : async (key: string, text: string) => {
         const [, sessionId] = JSON.parse(key);
         await track(key, text, "Dia", async () => {
-          const filled = await invoke<boolean>("terminal_auto_tied", { machineId, sessionId, text });
+          const filled = await invoke<boolean>("terminal_auto_tied", { machineId, sessionId, createdAt, agentSessionId, text });
           if (filled !== true) throw Error(uiText("请让目标 CLI 回到空输入框后重试。", "Return the target CLI to an empty prompt and retry."));
         });
       };
@@ -188,14 +189,14 @@ export function useDiaDesign({ enabled, targets, machineOf, stage, report }: {
       }
       if (input?.preparedId) {
         const entry = saved.get(input.preparedId);
-        if (!entry || entry.source !== source || entry.target !== target || entry.machineId !== machineId) return { expired: true };
+        if (!entry || entry.source !== source || entry.target !== target || entry.machineId !== machineId || entry.createdAt !== createdAt || entry.agentSessionId !== agentSessionId) return { expired: true };
         return submit(entry.batch, entry.delivery);
       }
       const batch = readDesignBatch({ ...input, source });
       if (!batch) throw uiText("批注无效。", "Invalid notes.");
       const delivery = await deliverDesign(batch, machineId);
       const preparedId = crypto.randomUUID();
-      saved.set(preparedId, { batch: { ...batch, items: batch.items.map(i => ({ ...i, shot: null, html: "", styles: {} })) }, source, machineId, target, delivery: { ...delivery, preparedId } });
+      saved.set(preparedId, { batch: { ...batch, items: batch.items.map(i => ({ ...i, shot: null, html: "", styles: {} })) }, source, machineId, createdAt, agentSessionId, target, delivery: { ...delivery, preparedId } });
       if (saved.size > 32) saved.delete(saved.keys().next().value!);
       return submit(batch, { ...delivery, preparedId });
     }

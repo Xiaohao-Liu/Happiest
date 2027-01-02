@@ -22,7 +22,7 @@ fn valid_dns(name: &str) -> bool {
     })
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(happiest_server, target_os = "macos", test))]
 mod status {
     use super::{NodeIdentity, valid_dns};
     use serde::{Deserialize, Serialize};
@@ -156,18 +156,18 @@ mod status {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(happiest_server, target_os = "macos"))]
 fn cli() -> Option<tokio::process::Command> {
     use std::{path::Path, process::Stdio};
-    let path = ["/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    let path = ["/usr/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
         "/opt/homebrew/bin/tailscale"].into_iter().find(|path| Path::new(path).is_file())?;
     let mut command = tokio::process::Command::new(path);
     command.env("TAILSCALE_BE_CLI", "1").stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     Some(command)
 }
 
-#[cfg(target_os = "macos")]
-#[tauri::command]
+#[cfg(any(happiest_server, target_os = "macos"))]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub(crate) async fn tailscale_status() -> status::Status {
     use std::time::Duration;
     let Some(mut command) = cli() else { return status::Status::with_state("missing"); };
@@ -178,7 +178,7 @@ pub(crate) async fn tailscale_status() -> status::Status {
     status::Status::with_state("unavailable")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(not(happiest_server), target_os = "macos"))]
 #[tauri::command]
 pub(crate) async fn tailscale_login() -> Result<bool, ()> {
     use std::{process::Stdio, time::Duration};

@@ -1,5 +1,5 @@
 import nacl from "tweetnacl";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { encode } from "./very-happy-client";
 import { uiText } from "./ui-language";
 
@@ -19,7 +19,8 @@ function delay(signal: AbortSignal) {
   });
 }
 
-export async function pairInBrowser(signal: AbortSignal, showFingerprint: (fingerprint: string, url: string) => void) {
+export async function pairInBrowser(signal: AbortSignal, showFingerprint: (fingerprint: string, url: string) => void,
+  command: <T>(name: string, args: Record<string, unknown>) => Promise<T> = invoke) {
   const keys = nacl.box.keyPair();
   const publicKey = encode(keys.publicKey);
   const key = publicKey.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -28,7 +29,7 @@ export async function pairInBrowser(signal: AbortSignal, showFingerprint: (finge
   const invalid = () => Error(uiText("无法验证 Very Happy 授权，请重试。", "Could not verify Very Happy authorization. Try again."));
   async function request(pairingAction: "create" | "poll") {
     signal.throwIfAborted();
-    const reply = await invoke<Reply>("vh_account", { action: "pair", pairing: { publicKey, claimSecret, pairingAction } });
+    const reply = await command<Reply>("vh_account", { action: "pair", pairing: { publicKey, claimSecret, pairingAction } });
     signal.throwIfAborted();
     if (reply.protocolVersion !== 3 || reply.claimSecretRequired !== true) throw invalid();
     return reply;
@@ -37,7 +38,7 @@ export async function pairInBrowser(signal: AbortSignal, showFingerprint: (finge
     if ((await request("create")).state !== "requested") throw invalid();
     const url = "https://veryhappy.dev/terminal/connect#key=" + key;
     showFingerprint(key.slice(0, 12), url);
-    await invoke("open_web_link", { url });
+    await command("open_web_link", { url });
     while (Date.now() < expires) {
       signal.throwIfAborted();
       await delay(signal);

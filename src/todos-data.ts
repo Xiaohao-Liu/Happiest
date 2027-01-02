@@ -18,6 +18,17 @@ export type ActionMatch = { key: string; text: string; exact: TodoTarget[]; unce
 const normalize = (text: string) => text.trim().normalize("NFC").toLowerCase();
 const unique = <T,>(list: T[]) => [...new Set(list)];
 
+/** Supply the host's wall clock to the same calendar and timeline as local mode. */
+export function todosWallClock(date: Date, zone?: string) {
+  if (!zone) return date;
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone:zone, year:"numeric", month:"2-digit", day:"2-digit",
+      hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23" }).formatToParts(date);
+    const fields = Object.fromEntries(parts.map(p => [p.type, Number(p.value)]));
+    return new Date(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute, fields.second);
+  } catch { return date; }
+}
+
 export function todosLocalDate(date: Date, offset = 0) {
   const day = new Date(date);
   day.setHours(12, 0, 0, 0);

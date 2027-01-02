@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Activity, ChevronRight, CircleCheck, DoorOpen, Eye, Gauge, ListTodo, Pause, Play, Power, Settings2, ShieldCheck, Sparkles, StickyNote, Timer, TriangleAlert, X, Zap } from "lucide-react";
 import type { Agent } from "./agents";

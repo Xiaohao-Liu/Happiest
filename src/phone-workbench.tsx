@@ -1,4 +1,4 @@
-import { ArrowDownToLine, Cloud, Ellipsis, Info, Keyboard, LogOut, QrCode, Search, Server, Settings } from "lucide-react";
+import { ArrowDownToLine, Cloud, Ellipsis, Info, Keyboard, Laptop, LogOut, QrCode, Search, Server, Settings } from "lucide-react";
 import { useToolbarPanel } from "./sidebar-toolbar";
 import { uiText } from "./ui-language";
 
@@ -11,14 +11,17 @@ export function MobileSearch({ open }: { open: Tap }) {
   </button>;
 }
 
-export function MobileConnections({ add, account, sync, update, welcome }: {
-  add: Tap; account?: Tap; sync: Tap; update: boolean; welcome?: boolean;
+export function MobileConnections({ add, account, sync, workspace, update, welcome }: {
+  add: Tap; account?: Tap; sync: Tap; workspace: Tap; update: boolean; welcome?: boolean;
 }) {
   const actions = <>
     {account && <button type="button" className="toolbar-item mobile-account" onClick={account}>
       <Cloud />{welcome ? uiText("登录 Very Happy", "Sign in to Very Happy") : "Very Happy"}
     </button>}
     <button type="button" className="toolbar-item" onClick={add}><Server />{uiText("添加 SSH 机器", "Add SSH machine")}</button>
+    <button type="button" className="toolbar-item mobile-workspace" onClick={workspace}>
+      <Laptop />{uiText("远程工作区", "Remote workspace")}
+    </button>
     <button type="button" className="toolbar-item" onClick={sync} data-update={update}>
       <QrCode />{update ? uiText("更新 Happiest", "Update Happiest") : welcome ? uiText("扫码配对 Mac", "Pair with Mac") : uiText("同步与更新", "Sync and updates")}
     </button>
@@ -27,7 +30,7 @@ export function MobileConnections({ add, account, sync, update, welcome }: {
   return <section className="mobile-welcome">
     <img src="/happiest.svg" width="48" height="48" alt="Happiest" />
     <h3>{uiText("连接第一台机器", "Connect your first machine")}</h3>
-    {account && <p>{uiText("用 Very Happy 直连远程会话，Mac 关机也能用。", "Sign in to Very Happy to access remote sessions even when your Mac is offline.")}</p>}
+    {account && <p>{uiText("直连一台机器，或配对 Happiest Server 访问整个工作区。", "Connect to a machine or pair with Happiest Server to access your whole workspace.")}</p>}
     <div>{actions}</div>
   </section>;
 }

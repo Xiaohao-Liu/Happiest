@@ -1,7 +1,7 @@
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod background;
 mod todos;
-mod room_files;
+pub(crate) mod room_files;
 pub(crate) use todos::{cached_todos, todos_action, watch_shared_todos, watch_todos};
 #[cfg(desktop)]
 pub(crate) use todos::{check_draft_writer, publish_todos};
@@ -90,6 +90,10 @@ fn delete(path: &Path) -> Result<(), SshError> {
 const PHONE_RECORD: &str = "lan-phone.json";
 
 impl LanState {
+    pub fn suspend_phone(&self) {
+        self.phone.lock().unwrap().take();
+    }
+
     pub fn restore_phone(&self, app: &AppHandle) {
         if let Ok(path) = storage(app, PHONE_RECORD) {
             *self.phone.lock().unwrap() = load(&path);
@@ -369,45 +373,7 @@ pub async fn lan_mac_file_preview(
     file_bytes(&state, session_id, protocol::MacFileAction::Preview { path }).await
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoomArtifact {
-    group: String,
-    room_id: String,
-    task: Option<String>,
-    machine_id: String,
-    anchor: String,
-    path: String,
-}
-
-impl RoomArtifact {
-    async fn verify(&self, machine: &crate::ssh::Machine) -> Result<String, SshError> {
-        let path = &self.path;
-        if machine.relay().is_some() && path.contains("/attachments/") && path.contains("/happiest/tied/") {
-            return Err("Room 附件仅支持本机和 SSH 机器。".into());
-        }
-        if !path.starts_with('/') || path.starts_with("//") || path.chars().any(char::is_control)
-            || path.split('/').any(|part| part == "..") || path.len() > 4096
-            || uuid::Uuid::parse_str(&self.room_id).is_err()
-        {
-            return Err("无效的交付物地址。".into());
-        }
-        // A summary, a phone-supplied path or an earlier round's T-1 is never proof of registration.
-        let verified = machine.tied_exchange(&self.group, "room_view", serde_json::json!({
-            "roomId": self.room_id, "task": self.task, "artifact": path,
-        })).await?;
-        if verified["registered"] != true {
-            return Err("未能核对交付物，请刷新 Room 后重试。".into());
-        }
-        let parent = path.rsplit_once('/').map(|(dir, _)| dir).filter(|dir| !dir.is_empty()).unwrap_or("/");
-        Ok(parent.to_owned())
-    }
-
-    async fn read(&self, machine: &crate::ssh::Machine) -> Result<Vec<u8>, SshError> {
-        let parent = self.verify(machine).await?;
-        crate::remote_files::preview(machine, &self.path, Some(&parent)).await
-    }
-}
+include!("room_artifact.rs");
 
 #[tauri::command]
 pub async fn room_artifact_preview(

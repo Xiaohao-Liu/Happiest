@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use russh::client::KeyboardInteractiveAuthResponse;
 use serde::Serialize;
-use tauri::ipc::Channel;
+use crate::Channel;
 use tokio::{sync::oneshot, time::timeout};
 use uuid::Uuid;
 use zeroize::Zeroizing;

@@ -1,10 +1,13 @@
 {
   "name": "happiest-prototype",
   "private": true,
-  "version": "0.4.65",
+  "version": "0.4.66",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "server:build": "node scripts/build-server.mjs",
+    "server:package": "node scripts/package-server.mjs",
+    "server:check": "tsc --noEmit -p server/tsconfig.json",
     "build": "npm run check:rules && tsc --noEmit && vite build",
     "check:rules": "node scripts/check-rules.mjs",
     "check:overflow": "node scripts/audit-ui-overflow.mjs --check --quick",

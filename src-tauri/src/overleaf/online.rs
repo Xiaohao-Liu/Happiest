@@ -5,6 +5,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
+#[cfg(not(happiest_server))]
 use zeroize::Zeroizing;
 
 use super::{valid_id, Result};
@@ -35,8 +36,10 @@ pub struct Choice {
     pub name: String,
 }
 
+#[cfg(not(happiest_server))]
 const KEYCHAIN: &str = "dev.happiest.prototype.overleaf";
 
+#[cfg(not(happiest_server))]
 pub fn credentials(account: &str) -> Result<Secret> {
     use security_framework::passwords::{generic_password, PasswordOptions};
     let bytes = Zeroizing::new(
@@ -46,12 +49,14 @@ pub fn credentials(account: &str) -> Result<Secret> {
     serde_json::from_slice(&bytes).map_err(|_| "Invalid Overleaf credentials in Keychain.".into())
 }
 
+#[cfg(not(happiest_server))]
 pub fn save(account: &str, secret: &Secret) -> Result<()> {
     let bytes = Zeroizing::new(serde_json::to_vec(secret).map_err(|_| "Invalid credentials")?);
     security_framework::passwords::set_generic_password(KEYCHAIN, account, &bytes)
         .map_err(|_| "Could not save Overleaf credentials in Keychain.".into())
 }
 
+#[cfg(not(happiest_server))]
 pub fn forget(account: &str) -> Result<()> {
     match security_framework::passwords::delete_generic_password(KEYCHAIN, account) {
         Ok(()) => Ok(()),

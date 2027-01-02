@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { Copy, FolderOpen, LoaderCircle, PackageCheck, Puzzle, Unplug } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { pollWhileVisible } from "./activity-state";

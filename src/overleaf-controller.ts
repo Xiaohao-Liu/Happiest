@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "./native";
 import { readPreference } from "./preferences";

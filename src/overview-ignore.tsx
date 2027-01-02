@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { fingerprint, type Controls } from "./coordination";
 import type { OverviewSource } from "./overview-data";
 import { EyeOff, Undo2 } from "lucide-react";

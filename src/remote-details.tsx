@@ -2,6 +2,7 @@ import { useSpaceVisibility } from "./retained-space";
 import { AgentQuotaSummary, AgentUsage } from "./agent-usage";
 import { uiText } from "./ui-language";
 import { androidClient, invoke, macTerminal } from "./native";
+import { hosted } from "./workspace-client";
 import { isTauri } from "@tauri-apps/api/core";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Download, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload } from "lucide-react";
@@ -542,7 +543,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
   const restoredScroll = useRef(false);
   const [error, setError] = useState("");
   const { downloading, openingExternal, notice, setNotice, download, openExternal, openDirectory } = useFileDownload(machineId, root);
-  const finderAvailable = machineId === "local" && isTauri() && navigator.platform.startsWith("Mac");
+  const finderAvailable = !hosted() && machineId === "local" && isTauri() && navigator.platform.startsWith("Mac");
   const [changing, setChanging] = useState(false);
   const [editor, setEditor] = useState<NameEditor | null>(null);
   const [changeError, setChangeError] = useState("");

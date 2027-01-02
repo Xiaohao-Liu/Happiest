@@ -1,5 +1,33 @@
 # Happiest 软件开发文档
 
+## 0.4.66 远程工作区与 Happiest Server
+
+[部署、配对、迁移和恢复手册](docs/remote-workspace.md) 覆盖 Linux 和 WSL2。远程工作区复用原工作台。设备保留视图和交互状态，主机管理持久数据、机器、登录、终端、后台调度及投递回执。
+
+### 代码入口
+
+- `src/bootstrap.ts` 在工作台模块读取偏好前选择命名空间。`src/workspace-client.ts`、`workspace-storage.ts` 与 `workspace-keys.ts` 区分共享状态、视图偏好和每台主机的本地缓存。切换时先提交待保存项。并发修改由 `server/changes.ts` 合并独立字段，同一目标冲突时重新读取。
+- `src-tauri/src/remote_workspace/` 处理固定证书、设备授权、窗口隔离、分离传输、文件校验和端口监听。`src-tauri/src/lib.rs` 在远程模式阻止本地机器和旧 LAN 命令。`server/host.ts` 独立检查设备角色和操作范围。新增跨机调用时同步检查这两层及 `src/workspace-commands.ts`。
+- `server/engine/Cargo.toml` 使用 `src-tauri/src/server.rs` 构建无 GUI 的 Rust 执行程序。它与客户端共用 SSH、tmux、文件、Very Happy、Overleaf、Room 和 Agent 操作。`server/main.ts` 在 Linux 负责 TLS、设备管理、凭据和调度。主机仅对每个终端的一个连接开放输入，旁观者跟随输入端尺寸。
+- `src/workspace-migration.ts`、`src-tauri/src/remote_workspace/migration.rs` 和 `server/migration.ts` 分别负责本地键范围、备份及确认、空主机上的分代写入与回读。迁移副本初始暂停，原 Mac 打开后交接调度。清除要在确认前后分别校验，票据限同一个窗口和主机、30 秒内使用一次。中断恢复只接受与原备份吻合的已完成部分。
+- 原 Mac 第一次进入已经校验的副本时，按窗口继承当前 Space、侧栏和分屏比例。跳过 Mac 本机槽位、预览 URL、草稿和已有远程视图。清除后仅保留运行中会话的标识和启动时间以识别被动发现。新进程、改动或新的配置仍会阻止恢复。原 Mac 打开已清除备份时先切换所有工作台，再单独确认恢复。恢复本身无需主机在线或读取登录凭据。
+
+### 构建与复测
+
+在 Linux 仓库根目录准备 Node.js 24、Rust stable、tmux、Python 3、OpenSSH 和 Git。用 `npm ci` 安装依赖，`npm run server:check` 检查类型，`npm run server:build` 生成 `server/dist`。制作独立包时运行 `npm run server:package -- --arch x64 --node /path/to/node-linux-x64 --engine server/engine/target/release/happiest-engine`。传入同架构的官方 Node 解压目录和 Linux 可执行文件，ARM64 把架构改为 `arm64`。归档带 Node 授权文件、版本、快速上手和独立校验文件。
+
+- `node --test scripts/*.test.mjs`、`npx tsc --noEmit`、`npm run check:rules`。Rust 测试使用临时 HOME、TMUX_TMPDIR、XDG 路径，移除继承的 SSH 代理和 TMUX 环境变量。在 src-tauri 下运行 `cargo test --lib`。需要专用环境的用例按各自的 ignore 说明单独执行。
+- 解压后，在有测试脚本的 Linux 环境运行 `python3 scripts/test-workspace-pty.py /path/to/happiest-server` 和 `node scripts/test-workspace-server.mjs /path/to/happiest-server`。仅使用新建的临时用户目录、回环端口和独立的 tmux 套接字。
+- `HAPPIEST_TEST_ARTIFACTS` 指向独立目录，`HAPPIEST_TEST_BROWSER` 指向 Chromium headless shell。运行 `node scripts/test-space-workspaces.mjs --workspace`、不带参数的完整工作台、`node scripts/test-terminal-fit.mjs`、`node scripts/test-preview-design-ui.mjs`、`node scripts/test-design-capture.mjs` 和 `npm run check:overflow`。
+- 跨机测试只在一次性 Linux 虚拟机执行。准备名为 `linux-test` 的回环主机、唯一的测试会话（临时目录里运行 cat）、非空普通文本文件 `test.txt`、文件 `remote-fixture.py`（文本包含 `test-host-content`）和 46883 端口的回环 HTTP 服务（响应正文以 `Happiest-Tunnel-OK` 结尾）。为每次测试单独提供私有邀请文件 `HAPPIEST_TEST_INVITATION` 和 `HAPPIEST_TEST_SESSION`。原生传输用例为 `native_lifecycle_on_linux`。设置 `HAPPIEST_DISPOSABLE_HOST=yes` 后运行 `node scripts/test-space-workspaces.mjs --workspace-live`。页面经测试桥访问真实 Linux 主机，测试仅接受空白或专用样例 Space，退出时还原。另行启动空的 `linux-migration-test`，将一次性邀请文件路径交给 `HAPPIEST_TEST_MIGRATION_INVITATION`，运行 `native_migration_fixture`。
+
+### 2026-12-30 实测记录
+
+- Happiest Server 0.4.66，Ubuntu 24.04.5 LTS ARM64，Node.js 24.24.0，tmux 3.4，Python 3.12.3，OpenSSH 9.6p1。隔离 PTY 的 `serve --listen 127.0.0.1 --port PORT --name NAME --data PATH` 成功监听。`pair --address HOST:PORT --role control --qr --data PATH` 生成单次邀请，测试客户端完成 TLS 配对。`devices --data PATH` 显示正确设备及权限，`revoke ID --data PATH` 后列表为空。另用 zbar 解码终端二维码，结果与原邀请一致。还验证了 view、owner、MagicDNS 格式、IPv6 地址格式及十分钟有效期。
+- 同一发行目录中的 ARM64 和 x64 归档分别在原生 Ubuntu 和 QEMU x86_64 上解压并运行。各通过 10 组集成检查，包含接管、旁观行列变化、并发冲突、账号撤销、迁移、断传及主机独立调度。跨机测试另用临时 SSH 服务做文件往返、重启后登录复用和会话恢复。自动审批在领取前和写入前均校验 Agent 实例。Room 唤醒与其他投递共用终端占用检查，未收到明确回执时保留待核对状态。增加 5 项 Node 用例验证自动审批、Room 和 Todos。
+- macOS 27.3.1 arm64，Rust 1.100.1，Node.js 24.21.0，tmux 3.8a。原生传输和迁移用例在独立 HOME 通过。另执行终端填入、Room 与手机操作的 7 个隔离用例及 Overleaf 测试 Agent CLI 的会话边界和撤销用例。无头工作台完成桌面双向接管、文件预览和跨设备 Space 更新。Android 15 ARM64 无窗口模拟器实测配对、冷启动、SSH、选取多个文件、路径填入、下载、断线重连、自动旁观、切回本地再进入远程。
+- [本地截图和检查记录](dist-mobile/reviews/remote-workspace-0.4.66/index.md) 只使用隔离样例。未使用个人账号或在用户桌面启动测试窗口。网络经虚拟机和模拟器回环，生产 Tailscale、真实 WSL2、实体手机摄像头及第三方在线登录仍需在部署环境验证。
+
 ## Room 附件回归
 
 - 运行 `python3 scripts/test-tied-room.py`。在临时 HOME 下使用实际 exchange、Room 用户操作和 Agent CLI，检查同名并发、权限、路径、唤醒、重试及归档后登记。

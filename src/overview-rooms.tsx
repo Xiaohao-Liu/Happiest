@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { ChevronRight, Archive, DoorOpen, Layers, Network, Rows3, Search, Settings2, UserRound, UsersRound, X } from "lucide-react";
 import { useCoordinatorHost } from "./council-setup";

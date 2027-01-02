@@ -39,7 +39,7 @@ export function SettingsDialog({ page, select, update, close, machines, details,
     settings={!profile} wide={!!profile} back={profile ? () => setTarget(undefined) : undefined} close={close}>
     <div className="settings-pages" hidden={!!profile}>
       <SettingsNav label={uiText("设置分类", "Settings categories")} value={page}>
-        {settingsPages.map(([key, zh, en]) => <button type="button" key={key} aria-pressed={page === key}
+        {settingsPages().map(([key, zh, en]) => <button type="button" key={key} aria-pressed={page === key}
           tabIndex={page === key ? 0 : -1} onClick={() => select(key)}>
           {uiText(zh, en)}{key === "sync" && update && <span className="completion-dot" aria-label={uiText("有可用更新", "Update available")} />}
         </button>)}

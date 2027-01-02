@@ -11,9 +11,9 @@ pub(crate) fn gateway(state: &AppState, id: Option<&str>) -> Result<Option<Machi
     .transpose()
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub(crate) async fn probe_gateway_machine(
-    state: tauri::State<'_, AppState>,
+    state: crate::State<'_, AppState>,
     host: String,
     port: u16,
     gateway_id: String,

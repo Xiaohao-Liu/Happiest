@@ -3,18 +3,21 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, io::Read, os::unix::fs::OpenOptionsExt, path::PathBuf};
+use std::collections::HashSet;
+#[cfg(not(happiest_server))]
+use std::{io::Read, os::unix::fs::OpenOptionsExt, path::PathBuf};
 
 pub const MAX_BATCH: usize = 20 * 1024 * 1024;
 const MAX_FILES: usize = 20;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
     name: String,
     data: String,
 }
 
+#[cfg(not(happiest_server))]
 pub(super) async fn local_inputs(paths: Vec<PathBuf>) -> Result<Vec<Input>> {
     if paths.is_empty() || paths.len() > MAX_FILES {
         return Err("Choose between 1 and 20 local files.".into());

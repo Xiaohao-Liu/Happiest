@@ -49,9 +49,9 @@ fn parse_brief(raw: &str) -> Result<Brief, SshError> {
     Ok(brief)
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub(crate) async fn overview_brief(
-    state: tauri::State<'_, BriefGate>, provider: Provider, projects: Vec<Project>, english: bool,
+    state: crate::State<'_, BriefGate>, provider: Provider, projects: Vec<Project>, english: bool,
 ) -> Result<Brief, SshError> {
     let prompt = brief_prompt(&projects, english)?;
     let mut gate = state.0.try_lock().map_err(|_| "看板正在整理。")?;

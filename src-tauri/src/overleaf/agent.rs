@@ -3,13 +3,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    os::{
-        fd::AsRawFd,
-        unix::fs::{FileTypeExt, PermissionsExt},
-    },
+    os::unix::fs::{FileTypeExt, PermissionsExt},
     path::Path,
     time::Duration,
 };
+#[cfg(target_os = "macos")]
+use std::os::fd::AsRawFd;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -69,6 +68,8 @@ pub async fn pane_pid(session: &str) -> Result<i32> {
         "/opt/homebrew/bin/tmux",
         "/usr/local/bin/tmux",
         "/opt/local/bin/tmux",
+        #[cfg(happiest_server)]
+        "/usr/bin/tmux",
     ]
     .into_iter()
     .find(|path| Path::new(path).is_file())
@@ -104,6 +105,16 @@ pub async fn pane_pid(session: &str) -> Result<i32> {
         .ok_or_else(|| "Open a running local Agent session first.".into())
 }
 
+#[cfg(target_os = "linux")]
+fn peer_pid(stream: &UnixStream) -> Result<i32> {
+    let peer = stream.peer_cred().map_err(|_| "Unknown Agent process.")?;
+    if peer.uid() != unsafe { libc::geteuid() } {
+        return Err("Unknown Agent process.".into());
+    }
+    peer.pid().filter(|pid| *pid > 1).ok_or_else(|| "Unknown Agent process.".into())
+}
+
+#[cfg(target_os = "macos")]
 fn peer_pid(stream: &UnixStream) -> Result<i32> {
     let credentials = stream.peer_cred().map_err(|_| "Unknown Agent process.")?;
     let mut pid: libc::pid_t = 0;

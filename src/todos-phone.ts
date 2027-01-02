@@ -1,5 +1,6 @@
 import { useActivity } from "./activity-state";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { useEffect, useState } from "react";
 import { uiText } from "./ui-language";
 import type { TodosSnapshot } from "./todos-data";

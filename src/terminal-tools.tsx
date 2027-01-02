@@ -1,6 +1,7 @@
 import { uiText } from "./ui-language";
 import { Copy, FilePlus, FolderOpen, LoaderCircle, Upload, X } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
+import { hosted } from "./workspace-client";
 import { androidClient } from "./native";
 
 export type ContextFiles = { paths: string[]; uploading: boolean; error: string };
@@ -19,6 +20,7 @@ export function ContextFilePicker({ area, nativeOver, disabled, uploading, error
   onPickLocal: () => void; onBrowse: () => void; onFiles: (files: File[], clipboard?: boolean, dropped?: boolean) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const webPicker = androidClient && !hosted();
   const [over, setOver] = useState(false);
   return <div className="context-file-picker" onPaste={(event) => {
     event.preventDefault();
@@ -68,14 +70,14 @@ export function ContextFilePicker({ area, nativeOver, disabled, uploading, error
       </div>
     </div>
     <div className="context-file-options">
-      <button type="button" disabled={disabled} onClick={() => androidClient ? input.current?.click() : onPickLocal()}>
+      <button type="button" disabled={disabled} onClick={() => webPicker ? input.current?.click() : onPickLocal()}>
         <Upload aria-hidden="true" />{uiText("从本地选择", "Choose local files")}
       </button>
       <button type="button" disabled={disabled} onClick={onBrowse}>
         <FolderOpen aria-hidden="true" />{uiText("从会话目录选择", "Choose from session directory")}
       </button>
     </div>
-    {androidClient && <input ref={input} type="file" multiple hidden onChange={(event) => {
+    {webPicker && <input ref={input} type="file" multiple hidden onChange={(event) => {
       const files = Array.from(event.currentTarget.files ?? []);
       event.currentTarget.value = "";
       if (!disabled && files.length) onFiles(files);

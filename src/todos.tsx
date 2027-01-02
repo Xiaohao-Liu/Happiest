@@ -52,7 +52,7 @@ function SettingsDetails({ todo, close }: { todo: TodosController; close: () => 
       <SwitchRow label={uiText("定时让 Agent 更新", "Schedule an Agent update")} checked={settings.scheduled}
         change={(scheduled) => setSettings({ ...settings, scheduled })} />
       {settings.scheduled && <label className="settings-row">
-        <span>{uiText("每日更新时间", "Daily update time")}</span>
+        <span>{uiText("每日更新时间", "Daily update time")}{todo.timeZone && " · " + todo.timeZone}</span>
         <input type="time" aria-label={uiText("每日更新时间", "Daily update time")} value={settings.time}
           onChange={(event) => setSettings({ ...settings, time: event.target.value })} />
       </label>}

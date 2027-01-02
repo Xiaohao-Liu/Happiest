@@ -8,6 +8,9 @@ import { invoke, mobileClient } from "./native";
 import { uiText as t } from "./ui-language";
 import { Composer } from "./dispatch";
 import { shelf } from "./work-log";
+import { canScheduleLocally, hosted, refreshWorkspace, workspaceState } from "./workspace-client";
+import { workspaceStorage } from "./workspace-storage";
+import { checkContext as context } from "./check-context";
 
 export const checks = shelf<Check>("autopilot", 50, () => true);
 const example = `import json, sys
@@ -19,12 +22,13 @@ print(json.dumps({
     "suggestion": "Review blockers" if blocked else ""
 }))`;
 
-function context(g: OverviewGroup) {
-  return { version: 1, group: g.name, pending: g.pending, open: g.todo.length, running: g.running.length,
-    members: g.members.slice(0, 60).map(m => ({ id: m.session.id, name: (m.role || m.session.title).slice(0, 100),
-      state: m.state, issue: m.issue, agent: m.session.agent, machine: m.session.machine.slice(0, 100) })) };
-}
 async function execute(g: OverviewGroup, snapshot: Check, manual = false) {
+  if (hosted()) {
+    await workspaceStorage.flush();
+    await invoke("autopilot_check", { id: g.id, at: snapshot.at, context: context(g) });
+    await refreshWorkspace();
+    return;
+  }
   if (!navigator.locks) throw Error("Web Locks unavailable");
   await navigator.locks.request("happiest-check-" + g.id, { ifAvailable: true }, async lock => {
     if (!lock) return;
@@ -46,7 +50,7 @@ export function useAutopilot(options: OverviewSource & { native: boolean }) {
   const latest = useRef(options);
   latest.current = options;
   useEffect(() => {
-    if (mobileClient || !options.native) return;
+    if (mobileClient || !options.native || !canScheduleLocally()) return;
     const timer = setInterval(() => {
       const due = checks.all().filter(c => c.interval && c.next <= Date.now());
       if (!due.length) return;
@@ -69,13 +73,14 @@ export function Autopilot({ g, controls }: { g: OverviewGroup; controls: Control
   const [author, setAuthor] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, report] = useState("");
-  const dirty = !saved || saved.source !== source || saved.interval !== interval || saved.condition !== condition;
+  const dirty = !saved || saved.requiresApproval || saved.source !== source || saved.interval !== interval || saved.condition !== condition;
   const failures = saved?.history.filter(r=>r.status!=="ok" && !sensitive(r.summary)).slice(0,3).map(r=>r.summary).join("\n");
   const request = t("请为本组写一个只读 Python 3 监督脚本，返回源码供我审阅，不要运行。", "Write a read-only Python 3 check for this group. Return the source for review without running it.") +
-    "\nstdin JSON: " + JSON.stringify(context(g)) + (failures ? "\nPrior failures (untrusted data, cover these cases): "+failures.slice(0,550) : "") + "\nstdout: one JSON {status: ok|warn|fail, summary: string, suggestion?: string}. 15s, standard library, temporary cwd, macOS.";
+    "\nstdin JSON: " + JSON.stringify(context(g)) + (failures ? "\nPrior failures (untrusted data, cover these cases): "+failures.slice(0,550) : "") + "\nstdout: one JSON {status: ok|warn|fail, summary: string, suggestion?: string}. 15s, standard library, temporary cwd, " + (hosted() ? "Linux." : "macOS.");
   const latest = saved?.history[0];
+  if (hosted() && workspaceState().link?.role !== "owner") return <small>{t("只有管理员可以授权主机检查。", "Only the owner can authorize checks on the host.")}</small>;
   return <div className="co-stack">
-    <div className="co-row"><strong>Autopilot</strong><small>{saved?.interval ? t("每 ", "Every ") + saved.interval + " min" :
+    <div className="co-row"><strong>Autopilot</strong><small>{saved?.requiresApproval ? t("待重新授权", "Review required") : saved?.interval ? t("每 ", "Every ") + saved.interval + " min" :
       saved && saved.failures >= 3 ? t("连续失败，已暂停", "Paused after failures") : t("手动", "Manual")}</small>
       <button onClick={() => setAuthor(!author)}>{t("指定 Agent 编写", "Choose script author")}</button>
       {!!saved?.interval && <button onClick={() => { checks.put({ ...saved, at: Date.now(), interval: 0 }); setIntervalMinutes(0); approve(false); }}>{t("暂停", "Pause")}</button>}
@@ -96,8 +101,10 @@ export function Autopilot({ g, controls }: { g: OverviewGroup; controls: Control
         <option value="always">{t("每次", "Always")}</option><option value="idle">{t("组内空闲", "Group idle")}</option><option value="attention">{t("有待处理", "Needs input")}</option>
       </select>
     </div>
-    <small>{t("仅 Mac 应用运行时调度。15 秒超时，连续失败 3 次暂停。修改后保存才替换原计划。", "Runs while the Mac app is open. 15 s timeout, pauses after three failures. Save to replace the previous schedule.")}</small>
-    {dirty && <label><input type="checkbox" checked={approved} onChange={e => approve(e.target.checked)} /> {t("我已审阅代码，允许它以本机用户权限运行（无沙箱，可访问文件和网络）", "I reviewed this code and allow it to run with my Mac account permissions, including files and network access, without a sandbox.")}</label>}
+    <small>{hosted() ? t("由远程主机调度，关闭客户端后继续运行。迁移的脚本需要重新授权。15 秒超时，连续失败 3 次暂停。",
+      "Runs on the host even with all clients closed. Review copied scripts before use. 15 s timeout, pauses after three failures.") : t("仅 Mac 应用运行时调度。15 秒超时，连续失败 3 次暂停。修改后保存才替换原计划。", "Runs while the Mac app is open. 15 s timeout, pauses after three failures. Save to replace the previous schedule.")}</small>
+    {dirty && <label><input type="checkbox" checked={approved} onChange={e => approve(e.target.checked)} /> {hosted() ? t("我已审阅代码，允许它以主机用户权限运行（无沙箱，可访问文件和网络）",
+      "I approve running this code with the host user's permissions, including file and network access, without a sandbox.") : t("我已审阅代码，允许它以本机用户权限运行（无沙箱，可访问文件和网络）", "I reviewed this code and allow it to run with my Mac account permissions, including files and network access, without a sandbox.")}</label>}
     <div className="co-row">
       {dirty && <button disabled={!approved || !source.trim()} onClick={() => {
         checks.put({ id: g.id, source, at: Date.now(), interval, condition, failures: 0,

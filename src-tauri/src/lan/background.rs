@@ -114,6 +114,8 @@ async fn first_board(link: &Link) -> Option<crate::todos::SharedTodos> {
 }
 
 pub(super) async fn sync(dir: &Path, mut active: impl FnMut() -> bool) -> Result<(), SshError> {
+    #[cfg(target_os = "android")]
+    if crate::remote_workspace::using_host(dir) { return Ok(()); }
     let (link, mut saved, revision) = {
         let rev = REVISION.lock().unwrap();
         let Some(link) = load::<Link>(&dir.join(PHONE_RECORD)) else {
@@ -143,6 +145,8 @@ pub(super) async fn sync(dir: &Path, mut active: impl FnMut() -> bool) -> Result
         .ok()
         .flatten();
     let mut rev = REVISION.lock().unwrap();
+    #[cfg(target_os = "android")]
+    if crate::remote_workspace::using_host(dir) { return Ok(()); }
     if *rev != revision
         || !active()
         || !load::<Link>(&dir.join(PHONE_RECORD)).is_some_and(|now| {

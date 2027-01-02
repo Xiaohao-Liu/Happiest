@@ -1,20 +1,28 @@
 mod mutations;
-pub use mutations::{change, read_text, save_text, upload_bytes, upload_dropped_files, upload_file, FileChange, FileDropResult, TextFile};
+pub use mutations::{change, read_text, save_text, upload_bytes, TextFile};
+#[cfg(not(happiest_server))]
+pub(crate) use mutations::{pick_file, open_picker_source};
+#[cfg(not(happiest_server))]
+pub use mutations::{upload_dropped_files, upload_file, FileChange, FileDropResult};
+#[cfg(happiest_server)]
+pub(crate) use mutations::upload_from;
 
-use std::{collections::VecDeque, path::Path, time::Duration};
+use std::{collections::VecDeque, time::Duration};
+#[cfg(not(happiest_server))]
+use std::path::Path;
 
 use futures_util::{stream, StreamExt};
 use russh_sftp::{client::{error::Error as SftpError, SftpSession}, protocol::StatusCode};
 use serde::Serialize;
+#[cfg(not(happiest_server))]
 use tauri::{AppHandle, Manager};
+#[cfg(not(happiest_server))]
 use tauri_plugin_dialog::DialogExt;
+#[cfg(not(happiest_server))]
 use tauri_plugin_opener::OpenerExt;
-use tokio::{
-    fs::File,
-    io::{self, AsyncRead, AsyncReadExt},
-    sync::oneshot,
-    time::{timeout_at, Instant},
-};
+use tokio::{io::{self, AsyncReadExt}, time::{timeout_at, Instant}};
+#[cfg(not(happiest_server))]
+use tokio::{fs::File, io::AsyncRead, sync::oneshot};
 
 use crate::ssh::{Machine, SshError};
 
@@ -327,6 +335,7 @@ pub async fn preview(
     Ok(bytes)
 }
 
+#[cfg(not(happiest_server))]
 pub async fn download(
     app: AppHandle,
     machine: &Machine,
@@ -340,12 +349,14 @@ pub async fn download(
     result
 }
 
+#[cfg(not(happiest_server))]
 pub(crate) fn file_name(path: &str) -> &str {
     Path::new(path).file_name().and_then(|name| name.to_str())
         .filter(|name| !name.is_empty() && *name != "." && *name != "..")
         .unwrap_or("download")
 }
 
+#[cfg(not(happiest_server))]
 pub(crate) async fn download_reader(
     app: AppHandle, remote: impl AsyncRead + Unpin, name: &str,
 ) -> Result<bool, SshError> {
@@ -354,6 +365,7 @@ pub(crate) async fn download_reader(
     Ok(true)
 }
 
+#[cfg(not(happiest_server))]
 pub(crate) async fn download_destination(app: &AppHandle, name: &str) -> Result<Option<tauri_plugin_dialog::FilePath>, SshError> {
     let (send, recv) = oneshot::channel();
     app.dialog().file().set_title("保存远端文件").set_file_name(name).save_file(move |choice| {
@@ -363,6 +375,7 @@ pub(crate) async fn download_destination(app: &AppHandle, name: &str) -> Result<
     Ok(Some(local))
 }
 
+#[cfg(not(happiest_server))]
 pub(crate) async fn save_download_choice(
     app: &AppHandle, remote: impl AsyncRead + Unpin, destination: tauri_plugin_dialog::FilePath,
 ) -> Result<(), SshError> {
@@ -394,6 +407,7 @@ pub(crate) async fn save_download_choice(
     save_download(remote, &path).await.map_err(Into::into)
 }
 
+#[cfg(not(happiest_server))]
 pub async fn open_local_directory(
     app: &AppHandle,
     path: &str,
@@ -414,6 +428,7 @@ pub async fn open_local_directory(
     Ok(())
 }
 
+#[cfg(not(happiest_server))]
 pub async fn open_external(
     app: &AppHandle,
     machine: &Machine,
@@ -427,6 +442,7 @@ pub async fn open_external(
     result
 }
 
+#[cfg(not(happiest_server))]
 pub(crate) async fn open_external_reader(
     app: &AppHandle, mut remote: impl AsyncRead + Unpin, name: &str,
 ) -> Result<(), SshError> {
@@ -453,6 +469,7 @@ pub(crate) async fn open_external_reader(
     Ok(())
 }
 
+#[cfg(not(happiest_server))]
 pub(crate) async fn save_download(mut remote: impl AsyncRead + Unpin, local: &Path) -> Result<(), String> {
     let parent = local.parent().ok_or("保存位置无效。")?;
     let temp = tempfile::NamedTempFile::new_in(parent)

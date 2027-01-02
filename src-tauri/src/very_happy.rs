@@ -3,7 +3,7 @@ use crate::{ssh::{Machine, SshError}, AppState};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::{Arc, Mutex, LazyLock}, time::Duration};
-use tauri::{ipc::Channel, State};
+use crate::{Channel, State};
 use tokio::sync::{oneshot, mpsc};
 use uuid::Uuid;
 
@@ -79,21 +79,21 @@ impl Drop for Stream {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub fn vh_reply(request: String, value: Value, error: Option<String>) {
     if let Some(send) = REQUESTS.lock().unwrap().remove(&request) {
         let _ = send.send(match error { Some(reason) => Err(reason), None => Ok(value) });
     }
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub async fn vh_output(id: String, data: Option<String>) -> Result<(), String> {
     let Some(data) = data else { STREAMS.lock().unwrap().remove(&id); return Ok(()); };
     let sender = STREAMS.lock().unwrap().get(&id).cloned().ok_or("closed")?;
     sender.send(STANDARD.decode(data).map_err(|_| "invalid terminal frame")?).await.map_err(|_| "closed".into())
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub async fn vh_bind(state: State<'_, AppState>, tunnels: State<'_, crate::forwarding::Tunnels>, ids: Vec<String>, events: Channel<Value>) -> Result<(), String> {
     if ids.iter().any(|id| id.is_empty() || id.len() > 160 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))) {
         return Err("无效的 Very Happy 机器标识".into());
@@ -107,11 +107,11 @@ pub async fn vh_bind(state: State<'_, AppState>, tunnels: State<'_, crate::forwa
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", mobile))]
+#[cfg(any(happiest_server, target_os = "macos", mobile))]
 mod access;
-#[cfg(any(target_os = "macos", mobile))]
+#[cfg(any(happiest_server, target_os = "macos", mobile))]
 pub mod account;
-#[cfg(any(target_os = "macos", mobile))]
+#[cfg(all(not(happiest_server), any(target_os = "macos", mobile)))]
 pub mod socket;
 
 // Keep the relay lifetime tied to its consumer, including after a TCP half-close.

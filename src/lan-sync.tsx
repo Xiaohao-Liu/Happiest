@@ -1,6 +1,6 @@
 import { SwitchRow } from "./setting-controls";
 import { uiText } from "./ui-language";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { Download, PackageCheck, Upload, Copy, LoaderCircle, QrCode, RefreshCw, ScanLine, Smartphone, Unplug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 

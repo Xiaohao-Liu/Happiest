@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { FitAddon } from "@xterm/addon-fit";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal, type ITheme } from "@xterm/xterm";
@@ -39,7 +40,7 @@ function createPane<S, M>(slot: Slot, homeSpace: string, address: number, change
   }
   const pane = {
     slot, homeSpace, address, state, set,
-    active: ref<{ id: string; sessionKey?: string; machine: M; readOnly: boolean; ready: boolean; painted: boolean; managed: boolean; sharedCols?: number } | null>(null),
+    active: ref<{ id: string; sessionKey?: string; machine: M; readOnly: boolean; ready: boolean; painted: boolean; managed: boolean; sharedCols?: number; mirror?: { cols: number; rows: number } } | null>(null),
     swap: ref<((next?: TerminalSurface) => TerminalSurface) | null>(null),
     terminal: ref<Terminal | null>(null),
     area: ref<HTMLDivElement | null>(null),
@@ -89,12 +90,15 @@ export function fitTerminalPane<S, M>(pane: TerminalPane<S, M>) {
   // have the previous width after xterm.cols changes during a burst of fits.
   const fitted = size.cols;
   const host = pane.element.current;
-  const shared = pane.active.current?.sharedCols ?? 0;
+  const mirror = pane.active.current?.mirror;
+  const shared = mirror?.cols ?? pane.active.current?.sharedCols ?? 0;
   let rows = size.rows;
-  if (host.closest(".android-client")) {
+  host.toggleAttribute("data-host-mirror", !!mirror);
+  if (host.closest(".android-client") || mirror || host.dataset.mirrorScale) {
     // Read-only tmux clients must retain the writer's columns. Scale only
     // the local view, with an explicit original-size mode for reading details.
-    const scale = shared > fitted && !host.hasAttribute("data-actual-size") ? fitted / shared : 1;
+    const scale = host.hasAttribute("data-actual-size") ? 1
+      : Math.min(1, shared > fitted ? fitted / shared : 1, mirror ? size.rows / mirror.rows : 1);
     if (!shared) delete host.dataset.actualSize;
     if (scale < 1) {
       host.dataset.mirrorScale = String(scale);
@@ -105,7 +109,8 @@ export function fitTerminalPane<S, M>(pane: TerminalPane<S, M>) {
       host.style.removeProperty("--mirror-scale");
     }
   }
-  const cols = Math.max(fitted, shared);
+  const cols = mirror?.cols ?? Math.max(fitted, shared);
+  if (mirror) rows = mirror.rows;
   if (Number.isFinite(cols) && Number.isFinite(rows) && (xterm.cols !== cols || xterm.rows !== rows))
     xterm.resize(cols, rows);
 }
@@ -212,7 +217,7 @@ export function useTerminalSurface<S, M>(pane: TerminalPane<S, M>, options: Surf
       const written = xterm.onWriteParsed(wake);
       element.addEventListener("focusin", wake);
       const size = xterm.onResize(({ cols, rows }) => {
-        if (pane.active.current?.ready) void invoke("terminal_resize", { attachmentId: pane.active.current.id, cols, rows }).catch(() => {});
+        if (pane.active.current?.ready && !pane.active.current.mirror) void invoke("terminal_resize", { attachmentId: pane.active.current.id, cols, rows }).catch(() => {});
       });
       const input = xterm.onData((data) => { wake(); if (visibility.current) latest.current.onData(data, pane); });
       const bell = xterm.onBell(() => latest.current.bell(pane));

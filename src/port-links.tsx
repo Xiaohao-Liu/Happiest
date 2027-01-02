@@ -73,6 +73,7 @@ export function PortLinkPrompt({ machineId, machineName, link: initial, onBusy, 
           machineId, remotePort: link.remotePort, remoteHost: link.remoteHost, localPort: 0, name: name.trim() || null,
         });
       setForwards(list => [forward, ...list.filter(item => item.id !== forward.id)]);
+      if (forward.active === false) throw Error(forward.error || uiText("转发未启动。", "Forward unavailable."));
       const url = localUrl(link, forward.localPort);
       const submitter = (event.nativeEvent as SubmitEvent).submitter;
       if (onOpen) await onOpen(url, submitter instanceof HTMLButtonElement && submitter.value === "window" ? "window" : "preview",

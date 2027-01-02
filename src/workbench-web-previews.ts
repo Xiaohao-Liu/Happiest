@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useEffect, useRef, useState, type SetStateAction } from "react";
 import { invoke } from "./native";
 import { uiText } from "./ui-language";
@@ -170,6 +171,7 @@ async function restoreForwardedAddress(preview: WebPreviewEntry): Promise<WebPre
       remoteHost: loopbackLink(source.originalUrl ?? preview.url)?.remoteHost ?? "localhost",
       localPort: 0, name: source.forward.name,
     });
+  if (forward.active === false) throw Error(forward.error || uiText("转发未启动。", "Forward unavailable."));
   const url = new URL(preview.url);
   const forwarded = source.forwardedUrl ? new URL(source.forwardedUrl) : undefined;
   url.port = String(forward.localPort);

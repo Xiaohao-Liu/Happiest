@@ -103,8 +103,9 @@ export class VeryHappy {
   private waiting: Waiter[] = [];
   private pumpTimer?: ReturnType<typeof setTimeout>;
   private rateLimitUntil = 0;
-  constructor(token: string, private output: (id: string, data?: string) => Promise<void>, nativeSocket = false) {
+  constructor(token: string, private output: (id: string, data?: string) => Promise<void>, nativeSocket = false, hostCookie?: string) {
     this.socket = io("https://veryhappy.dev", {
+      ...(hostCookie ? { extraHeaders: { Cookie: hostCookie } } : {}),
       path: "/v1/updates", forceNew: true, transports: nativeSocket ? [VeryHappySocket] : ["websocket"], autoConnect: false,
       auth: { token, clientType: "user-scoped", happyClient: "desktop/0.4.4", appState: "active" },
     });

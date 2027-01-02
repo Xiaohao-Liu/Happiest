@@ -1,6 +1,5 @@
 use super::{
     access::{Access, Api, Grant},
-    socket,
 };
 use crate::{credentials, ssh::Login};
 use base64::{
@@ -8,7 +7,7 @@ use base64::{
     Engine,
 };
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use crate::AppHandle;
 use zeroize::Zeroizing;
 
 const ACCOUNT: &str = "very-happy.web.v1";
@@ -16,7 +15,7 @@ const ACCOUNT: &str = "very-happy.web.v1";
 // must not recreate the credential after sign-out.
 static ACCESS: tokio::sync::Mutex<Option<Access>> = tokio::sync::Mutex::const_new(None);
 
-pub(super) async fn network_header() -> Option<reqwest::header::HeaderValue> {
+pub(crate) async fn network_header() -> Option<reqwest::header::HeaderValue> {
     ACCESS.lock().await.as_ref()?.current()?.header()
 }
 
@@ -134,7 +133,7 @@ fn record(auth: &Value, access: &Access) -> Value {
     data
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub async fn vh_account(
     app: AppHandle,
     action: String,
@@ -146,7 +145,8 @@ pub async fn vh_account(
     let mut state = ACCESS.lock().await;
     if action == "logout" {
         *state = None;
-        socket::close_all();
+        #[cfg(not(happiest_server))]
+        super::socket::close_all();
         credentials::forget(&app, ACCOUNT).await?;
         return Ok(Value::Null);
     }

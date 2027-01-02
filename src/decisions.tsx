@@ -28,7 +28,11 @@ function Approval({ project, message, controls }: { project: OverviewGroup; mess
   const reviewing = controls.reviewing;
   useLayoutEffect(() => {
     reviewing.add(message.id);
-    return () => { reviewing.delete(message.id); };
+    window.dispatchEvent(new Event("happiest-review-change"));
+    return () => {
+      reviewing.delete(message.id);
+      window.dispatchEvent(new Event("happiest-review-change"));
+    };
   }, [reviewing, message.id]);
   const name = (id: string) => project.members.find(m => m.session.id === id)?.role || id;
   return <article>

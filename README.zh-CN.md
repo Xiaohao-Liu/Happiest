@@ -20,6 +20,13 @@
 | **插件与工作流** | 按需启用 Dia 浏览器、Overleaf、Todos，也可以继续开发适合自己的插件。 |
 | **Space 工作空间** | 自定义名称、配色和外观，组织会话、Tied 组与网页，流畅切换工作。 |
 | **手机电脑同步** | Mac 与 Android 扫码配对，同步工作空间和会话记录，从手机接回终端。 |
+| **[远程工作区](docs/remote-workspace.md)** | 在 Linux 或 WSL2 运行 Happiest Server，Mac 和 Android 经 Tailscale 直接连接。Mac 关机后主机继续维护连接和调度。 |
+
+### 连接远程工作区
+
+在 Linux 上用实际监听地址运行 `./happiest-server serve --listen 100.90.1.7 --name workstation`。另开终端，用 Mac 可达的地址运行 `./happiest-server pair --address workstation:46987 --role owner`。进入 **设置 → 工作区**，粘贴配对码并核对指纹。给手机单独生成配对码时可用 `--role control --qr`。
+
+迁移到空主机时，先在本地选择「预览迁移」。是否复制已保存的登录凭据由你决定。打开远程工作区核对后，可选择保留原件，或另行确认清除本地副本。备份、项目文件、钥匙串和 Mac 本机进程均保留。详见[部署、权限和迁移恢复说明](docs/remote-workspace.md)。
 
 ## Tied：打通 Agent、项目与机器
 

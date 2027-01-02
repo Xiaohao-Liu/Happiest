@@ -95,3 +95,10 @@ test("Dia design batches are validated and rendered as page data with the user's
   assert.match(markdown, /截图: \/d\/element-1\.png/);
   assert.equal(design.designPointer("/d/request.md", 2).includes("/d/request.md"), true);
 });
+
+test("settings page name prefixes rank ahead of substring matches within the jump preview", () => {
+  const pages = ["General","Workspace","Machines","LAN sync","About"].map(key => ({kind:"settings",title:"Settings → "+key,key}));
+  assert.equal(jump.groupPlaces(pages,"a",[]).get("settings")[0].item.key,"About");
+  assert.equal(jump.groupPlaces(pages,"w",[]).get("settings")[0].item.key,"Workspace");
+  assert.equal(jump.groupPlaces(pages,"Settings",[]).get("settings").length,pages.length);
+});

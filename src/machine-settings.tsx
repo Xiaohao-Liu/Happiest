@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { hosted, workspaceState } from "./workspace-client";
 import { Bell, BellOff, ChevronRight, Info, LayoutGrid, LoaderCircle, Plus, RefreshCw, Server, Terminal as TerminalIcon } from "lucide-react";
 import { MachineGroupCreator } from "./machine-group-settings";
 import { machineStateLabels } from "./machine-state";
@@ -16,6 +17,7 @@ export function MachineSettings({ topLevelMachines, nearbyCandidates, connectedI
   openFleet(): void; createGroup(machine: Profile): void; selectMachine(machine: Profile): void;
   add(): void; pair(host: string): void; inspect(machine: Profile): void; terminal(): void;
 }) {
+  const owner = !hosted() || workspaceState().link?.role === "owner";
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = list.current;
@@ -37,10 +39,10 @@ export function MachineSettings({ topLevelMachines, nearbyCandidates, connectedI
         <span className="settings-heading-actions">
           <button type="button" className="icon-button" aria-label={uiText("机器概览", "Machine overview")} title={uiText("机器概览", "Machine overview")}
             disabled={topLevelMachines.length === 0} onClick={openFleet}><LayoutGrid aria-hidden="true" /></button>
-          <MachineGroupCreator profiles={topLevelMachines} create={createGroup} />
+          {owner && <><MachineGroupCreator profiles={topLevelMachines} create={createGroup} />
           <button type="button" className="compact" disabled={busy} onClick={add}>
             <Plus aria-hidden="true" />{uiText("新增机器", "Add machine")}
-          </button>
+          </button></>}
         </span>
       </div>
       {topLevelMachines.length === 0 && nearbyCandidates.length === 0 && <p className="nav-empty">{uiText("还没有添加机器", "No machines added")}</p>}
@@ -52,7 +54,7 @@ export function MachineSettings({ topLevelMachines, nearbyCandidates, connectedI
         const state = machineStates.get(id) ?? "offline";
         return (
           <div className="machine-item" key={id}>
-            {!machine.veryHappy && !machine.local && !machine.syncMac && <button type="button" className="icon-button machine-mute" aria-pressed={connectionOptions.autoConnect(id)}
+            {owner && !machine.veryHappy && !machine.local && !machine.syncMac && <button type="button" className="icon-button machine-mute" aria-pressed={connectionOptions.autoConnect(id)}
               aria-label={uiText("启动时自动重连", "Reconnect on startup")} title={uiText("启动时自动重连", "Reconnect on startup")}
               onClick={() => connectionOptions.toggleAutoConnect(id)}><RefreshCw /></button>}
             <button type="button" className="icon-button machine-mute" aria-pressed={agentCompletions.isMuted(id)}

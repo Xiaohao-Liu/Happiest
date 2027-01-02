@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { workspaceStorage as localStorage } from "./workspace-storage";
+import { invoke } from "./native";
 import { useSyncExternalStore } from "react";
 import { readPreference } from "./preferences";
 

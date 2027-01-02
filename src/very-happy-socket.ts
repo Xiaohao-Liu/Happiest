@@ -1,4 +1,5 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { WebSocket as EngineWebSocket } from "engine.io-client";
 
 type Event = { type: "open" | "close" } | { type: "error"; message: string } |

@@ -1,3 +1,5 @@
+import { hosted } from "./workspace-client";
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useEffect, useRef, useState } from "react";
 import { readPreference } from "./preferences";
 import type { SessionActivity } from "./machines";
@@ -62,6 +64,15 @@ export function useAgentCompletions(
     };
   });
 
+  useEffect(() => {
+    if (!hosted()) return;
+    const refresh = ({key}: StorageEvent) => {
+      if (key === "happiest.agentMutes") setMutes(readPreference(key, {}));
+      if (key === tiedDeliveriesKey) setState(current => ({ ...current, deliveries: readPreference(key, {}) }));
+    };
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, []);
   useEffect(() => {
     const next = new Map<string, Sample>();
     const observations: { key: string; session: SessionSample }[] = [];

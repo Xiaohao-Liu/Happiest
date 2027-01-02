@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import "../extensions/dia-browser/design-capture.js";
 import { useDesignFloat } from "./preview-design-float";
 import { Copy, Crosshair, MousePointer2, Send, X } from "lucide-react";

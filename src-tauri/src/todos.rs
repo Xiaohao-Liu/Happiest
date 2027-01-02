@@ -3,10 +3,14 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Mutex;
-use tauri::{ipc::Channel, AppHandle, State, Window};
+#[cfg(not(happiest_server))]
+use tauri::{AppHandle, Window};
+use crate::Channel;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{lan::LanState, AppState, SshError};
+#[cfg(not(happiest_server))]
+use crate::{lan::LanState, AppState, State};
+use crate::SshError;
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -24,6 +28,7 @@ pub(crate) enum WatchEvent {
     Error { error: SshError },
 }
 
+#[cfg(not(happiest_server))]
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SharedTodos {
@@ -43,7 +48,10 @@ struct Subscription {
 }
 
 impl Watch {
-    fn stop(&self, window: &str, id: Option<uuid::Uuid>) {
+    #[cfg(not(happiest_server))]
+    pub(crate) fn clear(&self) { self.0.lock().unwrap().clear(); }
+
+    pub(crate) fn stop(&self, window: &str, id: Option<uuid::Uuid>) {
         let mut active = self.0.lock().unwrap();
         if active.get(window).is_some_and(|watch| id.is_none_or(|id| watch.id == id)) {
             active.remove(window);
@@ -55,6 +63,7 @@ impl Watch {
     }
 }
 
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub(crate) async fn todos_action(
     state: State<'_, AppState>, lan: State<'_, LanState>, machine_id: String, paired: bool, action: Action,
@@ -74,6 +83,7 @@ pub(crate) async fn todos_action(
     state.machine(&machine_id)?.todos_action(action).await
 }
 
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub(crate) fn todos_watch(
     window: Window, state: State<'_, AppState>, lan: State<'_, LanState>, watch: State<'_, Watch>,
@@ -92,6 +102,7 @@ pub(crate) fn todos_watch(
     Ok(())
 }
 
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub(crate) fn todos_publish(lan: State<'_, LanState>, board: SharedTodos) {
     #[cfg(desktop)]
@@ -100,11 +111,13 @@ pub(crate) fn todos_publish(lan: State<'_, LanState>, board: SharedTodos) {
     let _ = (lan, board);
 }
 
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub(crate) fn todos_phone_cache(app: AppHandle, lan: State<'_, LanState>) -> Option<SharedTodos> {
     crate::lan::cached_todos(&app, &lan)
 }
 
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub(crate) fn todos_phone_watch(
     app: AppHandle, window: Window, lan: State<'_, LanState>, watch: State<'_, Watch>, id: String, events: Channel<WatchEvent>,
@@ -115,14 +128,14 @@ pub(crate) fn todos_phone_watch(
     Ok(())
 }
 
-fn start_watch<F: Future<Output = Result<(), SshError>> + Send + 'static>(
+pub(crate) fn start_watch<F: Future<Output = Result<(), SshError>> + Send + 'static>(
     watch: &Watch, window: &str, id: uuid::Uuid, events: Channel<WatchEvent>, subscribe: impl FnOnce(mpsc::Sender<Value>) -> F,
 ) {
     let (stop, mut stopped) = oneshot::channel();
     watch.0.lock().unwrap().insert(window.to_owned(), Subscription { id, _stop: stop });
     let (send, mut receive) = mpsc::channel(8);
     let stream = subscribe(send);
-    tauri::async_runtime::spawn(async move {
+    crate::runtime::spawn(async move {
         tokio::pin!(stream);
         loop {
             tokio::select! {
@@ -145,6 +158,7 @@ fn start_watch<F: Future<Output = Result<(), SshError>> + Send + 'static>(
     });
 }
 
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub(crate) fn todos_unwatch(window: Window, watch: State<'_, Watch>, id: String) {
     let Ok(id) = uuid::Uuid::parse_str(&id) else { return; };

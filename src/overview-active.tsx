@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { ArrowUpRight, CalendarPlus, ChevronDown, ChevronRight, Layers } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AgentLogo } from "./agent-logo";

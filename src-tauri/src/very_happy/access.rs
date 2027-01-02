@@ -6,6 +6,9 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+#[cfg(happiest_server)]
+use cookie::{time::OffsetDateTime, Cookie};
+#[cfg(not(happiest_server))]
 use tauri::webview::cookie::{time::OffsetDateTime, Cookie};
 use zeroize::Zeroize;
 
