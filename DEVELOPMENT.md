@@ -131,6 +131,60 @@
 
 Rooms 组织架构另由 `node scripts/test-overview-rooms.mjs` 检查：在无头 Chromium 中渲染种子数据（测试计划的 S0 和 P0-16），并把截图写到 `dist-mobile/reviews/council-room-t11/`。2026-12-27 在 50 组、300 名成员下连跑五次：从点「组织架构」到第二帧 27–46 ms；连续 60 次捏合缩放每次处理不超过 0.3 ms，帧间隔 p95 为 9.7–16.2 ms，最大 15.7–16.9 ms，即无头 Chromium 的帧节拍；缩放和平移期间图内 DOM 改动 0 次，悬停 24 个卡片和连线也是 0 次；「全部展开」到 300 名成员 53–70 ms，适应窗口 12–16 ms；手机缩进列表打开 17–33 ms。纯布局（`scripts/overview-org-chart.test.mjs`）默认 0.2–0.4 ms，全部展开 2–2.5 ms。真实应用的静置场景 `rooms-org` 已加入上面的检查：0 动画、0 样式重算、GPU 进程 0%。这些数字来自 Chromium，不等于 Mac 上 WKWebView 或 Android 真机的表现，真机尚未测量。
 
+## 0.4.68 弱网下的文件预览与轮询（Room T-10，曾为本地 0.4.67）
+
+2026-12-30，macOS ARM64。只连本机隔离夹具，不连用户的远程机器或手机。
+
+**复现方法**
+
+- SSH 路径：以当前用户在 127.0.0.1:42222 启动独立 `sshd`，使用临时主机密钥、单独的 authorized_keys 和 `/usr/libexec/sftp-server`，文件根目录在 scratch。手机 / HD 路径：`src-tauri/src/lan/weak_network_relay_bench.rs` 在进程内启动真实的 Mac 配对主机，读取本机文件；终端连接独立 `TMUX_TMPDIR` 里运行 `cat` 的会话。
+- 两条路径都经过 `node scripts/weak-net-proxy.mjs`（用户态 TCP 代理，不改系统网络）。参数：`--rtt`、`--jitter`（毫秒）、`--loss`（百分比）、`--rate`（kbit/s，每个方向）、`--outage-every` 与 `--outage 3-10`（秒）。`--control PORT` 支持用 `/set?...` 实时切换档位，用 `/stats` 读取计数。TCP 代理无法真正丢包，因此丢包按 TCP 的实际代价模拟：该段及其后的数据晚到一个重传超时，即 max(200 ms, 2×RTT)。瓶颈队列约容纳 250 ms 的数据，队列满时停止读取发送端。
+- 测量命令：`cargo test --lib weak_network_bench -- --ignored --nocapture` 和 `cargo test --lib weak_network_relay_bench -- --ignored --nocapture`。环境变量见两个文件开头，`HAPPIEST_WEAK_DEADLINE` 可放宽单次上限（默认 90 秒）。测量内容包括连接用时、列出 300 项目录、预览 53 KB 文本与 0.3 / 1.5 / 4 MB 二进制，以及终端回显（向 PTY 写一个字节，等回显返回）在空闲和同一连接上有大文件预览时的耗时。
+- 前端主线程：`HAPPIEST_WEAK_MEASURE=1 node scripts/test-space-workspaces.mjs --weak-preview` 连续 5 轮打开 4 MB 图片再切换文件，用 PerformanceObserver 统计 longtask。修复前后都是 0 次，没有超过 200 ms 的阻塞。界面「卡」来自等待网络，不来自渲染。
+
+**根因**
+
+1. russh-sftp 默认同时发出 16 个 256 KiB 读请求，每个回复只等 10 秒。链路低于约 3 Mbit/s 时，排在后面的请求必然超时（「读取文件失败：Timeout」），所以 1.5 MB 以上的预览全部失败。
+2. 客户端超时后，服务器仍在发送这些请求的数据，连接被堵住，下一次打开 SFTP 通道也超时（「连接远端文件系统超时」）。这属于没有取消导致的堆积。
+3. 预览与终端共用一条 SSH 连接，几 MB 文件数据排在回显前面，造成队头阻塞，预览期间回显 P95 达到 8–15 秒。
+4. 每次列目录或预览都新开一个 SFTP 通道，多出 3 个往返。
+5. 中继路径要求整个预览作为一帧在 30 秒内传完，1 Mbit/s 下 4 MB 必然失败。Mac 只有 4 个读文件名额，被放弃的请求仍占着名额，新请求会立即被拒绝。
+6. 后台轮询的频率不随网络变化，弱网时仍按原间隔与用户正在等的列表和预览抢带宽。
+
+**修复**（不新增远端常驻服务，不改变凭据处理）
+
+- `ssh.rs` `sftp_config`：建立通道耗时 40 ms 以上即视为非局域网，读请求改为 128 KiB，列表和预览最多 3 个在途（约 384 KiB），下载最多 8 个；每个回复最多等 120 秒。局域网保持原并发。`Machine::files()` 让列表和预览在 SSH 连接存活期间共用一个 SFTP 会话；链路出错时由 `forget_files()` 丢弃，下次重新建立。
+- `remote_files/preview.rs`：按 64 KiB 分块读取，进度每 150 ms 通过 Channel 上报，`cancel_preview` 可随时取消。25 秒收不到数据算中断，与机器明确拒绝区分开。中断后间隔 1 秒、3 秒各重试一次，从已读到的位置续读，最后提示「已重试 N 次，可稍后重试或下载查看」。
+- 中继：手机请求带 `chunked: true`，Mac 分 256 KiB 帧发送，每帧 30 秒，旧 Mac 忽略该字段仍发一帧，手机端都按累计长度接收。手机取消会关闭连接，Mac 发现后停止读取并释放名额。名额已满时最多等 8 秒再拒绝。
+- 前端：`native.ts` 统计远程调用耗时（`src/network-pace.ts`）。平均超过 1.5 秒或连续两次网络失败即判定为弱网，所有轮询间隔乘 3，低于 0.7 秒恢复。用户等待列表或预览期间，到期的轮询最多推迟 10 秒。预览显示已读字节，3 秒后提示「网络较慢」；切换文件会取消旧读取；失败保留「重试」。目录列表同样有慢速提示和重试。
+
+**前后对比**（同一夹具、同一档位；P50 / P95 只统计成功的预览；修复后更大的文件能读完，所以中位数变长）
+
+| 路径 | 档位 | 阶段 | 预览成功 | ≥1.5 MB 成功 | 成功预览 P50 | P95 | 目录 P50 | 回显 P95 空闲 | 回显 P95 预览中 |
+|---|---|---|---|---|---|---|---|---|---|
+| SSH 远程 | A 150 ms ±20 · 1% · 2 Mbps | 修复前 | 9/12 (75%) | 3/6 | 3.1 s | 8.7 s | 2.4 s | 0.2 s | 8.0 s |
+| SSH 远程 | A 150 ms ±20 · 1% · 2 Mbps | 修复后 | 12/12 (100%) | 6/6 | 5.8 s | 21.1 s | 1.6 s | 0.4 s | 1.9 s |
+| SSH 远程 | B 300 ms ±40 · 2% · 1 Mbps | 修复前 | 12/24 (50%) | 0/12 | 6.0 s | 8.6 s | 4.8 s | 0.3 s | 14.9 s |
+| SSH 远程 | B 300 ms ±40 · 2% · 1 Mbps | 修复后 | 24/24 (100%) | 12/12 | 13.5 s | 50.1 s | 3.6 s | 0.7 s | 5.0 s |
+| SSH 远程 | C 600 ms ±80 · 3% · 512 kbps | 修复前 | 6/12 (50%) | 0/6 | 13.1 s | 18.2 s | 9.6 s | 1.5 s | 3.9 s |
+| SSH 远程 | C 600 ms ±80 · 3% · 512 kbps | 修复后 | 9/12 (75%) | 3/6 | 16.7 s | 45.5 s | 8.4 s | 1.8 s | 12.0 s |
+| SSH 远程 | D 300 ms ±40 · 5% · 256 kbps | 修复前 | 6/12 (50%) | 0/6 | 10.1 s | 15.2 s | 6.9 s | 0.7 s | 6.0 s |
+| SSH 远程 | D 300 ms ±40 · 5% · 256 kbps | 修复后 | 9/12 (75%) | 3/6 | 13.7 s | 51.5 s | 4.8 s | 0.9 s | 12.8 s |
+| SSH 远程 | E 300 ms · 2% · 1 Mbps · 每 20 s 断流 3–10 s | 修复前 | 6/12 (50%) | 0/6 | 5.7 s | 8.0 s | 4.9 s | — | — |
+| SSH 远程 | E 300 ms · 2% · 1 Mbps · 每 20 s 断流 3–10 s | 修复后 | 12/12 (100%) | 6/6 | 13.8 s | 51.9 s | 3.6 s | 0.3 s | 5.4 s |
+| 手机/HD → Mac 中继 | A 150 ms ±20 · 1% · 2 Mbps | 修复前 | 12/12 (100%) | 6/6 | 4.7 s | 19.2 s | 0.6 s | 0.2 s | 0.4 s |
+| 手机/HD → Mac 中继 | A 150 ms ±20 · 1% · 2 Mbps | 修复后 | 12/12 (100%) | 6/6 | 4.5 s | 19.1 s | 0.6 s | 0.3 s | 0.2 s |
+| 手机/HD → Mac 中继 | B 300 ms ±40 · 2% · 1 Mbps | 修复前 | 18/24 (75%) | 6/12 | 4.5 s | 19.4 s | 1.1 s | 0.3 s | 0.3 s |
+| 手机/HD → Mac 中继 | B 300 ms ±40 · 2% · 1 Mbps | 修复后 | 24/24 (100%) | 12/12 | 10.9 s | 48.3 s | 1.6 s | 0.7 s | 0.3 s |
+| 手机/HD → Mac 中继 | C 600 ms ±80 · 3% · 512 kbps | 修复前 | 6/12 (50%) | 0/6 | 6.3 s | 10.2 s | 3.0 s | 0.7 s | 1.4 s |
+| 手机/HD → Mac 中继 | C 600 ms ±80 · 3% · 512 kbps | 修复后 | 9/12 (75%) | 3/6 | 9.3 s | 39.5 s | 3.1 s | 0.6 s | 1.4 s |
+| 手机/HD → Mac 中继 | E 300 ms · 2% · 1 Mbps · 每 20 s 断流 3–10 s | 修复前 | 9/12 (75%) | 3/6 | 4.0 s | 17.9 s | 1.3 s | 0.3 s | 0.7 s |
+| 手机/HD → Mac 中继 | E 300 ms · 2% · 1 Mbps · 每 20 s 断流 3–10 s | 修复后 | 12/12 (100%) | 6/6 | 11.8 s | 48.0 s | 1.4 s | 0.3 s | 0.3 s |
+
+512 kbps 和 256 kbps 档里，修复后唯一失败的是 4 MB 文件：理论传输时间分别至少 62 秒和 125 秒，超过了测试的 90 秒上限。应用里不设这个上限，会持续显示进度和「网络较慢」。放宽上限后的结果见 `dist-mobile/reviews/weak-network-t10/index.md`。目标档（300 ms + 2% 丢包）两条路径的预览成功率都是 100%（≥ 95%）。
+
+**测试**：`node --test scripts/network-pace.test.mjs`；`cargo test --lib preview`（取消、退避、链路错误分类）；`cargo test --lib sftp_keeps`；`node scripts/test-space-workspaces.mjs --weak-preview`（慢速提示、进度、切换即取消、失败重试、轮询让路、主线程不阻塞；去掉轮询让路后测试失败）。
+
 ## 0.4.9 Monitor 整理连线、Room 界面与概览横滑
 
 - 整理连线：tied-monitor.py 的 coordinate 新增 `routes` 和 `routes_clear`。`routes` 要求 Monitor 已启用、至少两名成员，420 秒内已有进行中的请求时拒绝；它写入 routes-proposal.json（`pending`），用 queue 的 routes_ticket 启动 worker，worker 调 propose_routes，用 safe_model_output 让模型返回 `{"routes":[{"from","to","why"}],"summary","roles"}`。checked_routes 校验 1–64 条连线、成员必须存在、不能自连、去重、DFS 拒绝环路，角色只保留给当前没有角色的成员。结果在锁内且请求仍是最新时写回。coordination() 返回 routesProposal，coordinate 保存前把它从状态里取出，不写进 coordination.json；关闭 Monitor 时删除建议。BOARD_REVISION 升到 20（ssh.rs 与 tied-exchange.py），helper 头版本 20，已有组在下次读取时升级。
@@ -862,3 +916,12 @@ Android ARM64 compilation validates the content-URI save and FileProvider extern
 0.4.62 菜单栏使用 NSStatusBarButton 的普通标题以跟随系统前景色。NSMenu 中只有不可操作的信息区使用 MenuInfo 自绘，带无障碍静态文字标签。可点击行保持系统菜单项及键盘导航。预览脚本直接复用 MenuInfo.paint，覆盖紧凑、空闲、混合计数、离线及所有不可点击行。工作概览切回会话需先同步挂载侧栏，再调用 openTodos，隔离回归从概览检查实际展开的时间线。
 
 T-11 将菜单栏常显区域改成单张 16pt 高、宽度随计数变化的模板图。NSStatusBarButton 使用 imageOnly，避免不同语言占用不同宽度。scripts/menu-bar-preview.swift 以 4 运行、3 待处理为基准，校验相较 0.4.63 离屏内容宽度至少缩减 25%，同时覆盖空闲、关闭数字、单项、多项和多位数。宽度不含系统为状态项添加的外边距。
+
+### 文件下载与保存位置（0.4.68，曾为本地 0.4.66，2026-12-30）
+
+目录、会话产出和预览共用 FileDownload。窗口内按机器 ID 和文件路径共享进度，Rust 的 Downloads 在所有窗口之间防止重复下载。不同源文件可并行。remote_download 用 Tauri Channel 发送 bytes、total 和 complete，相邻事件至少相隔 100 ms。读取不等待进度回调的节流间隔，完成事件在写入成功后发出。总大小未知时展示已接收字节数。
+
+- macOS 继续走 remote_files::download_destination 的系统另存为对话框。选定位置后在同目录创建临时文件，按 64 KiB 分块读写，校验长度并同步，最后用 persist 原子替换。完成后可在 Finder 中显示文件。
+- Android 手机和 HD 复用同一系统文档选择器。核对 tauri-plugin-dialog 2.8.4 的 DialogPlugin.kt，ACTION_CREATE_DOCUMENT 返回 content URI，用户可选系统「下载」或其他可访问的文档位置。先在应用缓存完整接收，最后才写入文档。取消接收会释放临时文件。文档提供方可能在选择位置时就创建空文件，应用不会擅自删除目标 URI。最终复制阶段不可取消，提供方写入失败时无法保证原子替换。
+- 直连复用现有 SFTP，本机沿用本机文件后端。经 Mac 读取使用已配对连接和会话文件访问校验，按帧读取，无需另开服务。取消或长度不符时丢弃暂存文件。
+- 在仓库根目录运行 node scripts/test-space-workspaces.mjs --downloads 复核界面，运行 python3 scripts/test-download-sftp.py 复核隔离 SSH（需 asyncssh）。在 src-tauri 运行 cargo test --lib file_download -- --nocapture 和 TMUX_TMPDIR="$(mktemp -d /tmp/hp-dl.XXXXXX)" cargo test --lib paired_phone_drives_a_mac_session_without_ssh -- --ignored。使用独立 tmux 和回环地址。界面测试使用模拟系统响应，原生保存窗口、Finder 和 Android 文档提供方仍需设备验证。

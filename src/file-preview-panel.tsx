@@ -152,7 +152,7 @@ export function FilePreviewPanel({ entry, download, downloading, openExternal, o
             aria-keyshortcuts={shortcutAria(previewRefreshShortcut)}
             title={uiText("刷新预览", "Refresh preview") + (previewRefreshShortcut ? " · " + shortcutText(previewRefreshShortcut) : "")} disabled={busy || fileFormat(entry.name).kind === "unsupported"}
             onClick={() => setRefresh((value) => value + 1)}><RefreshCw /></button>
-          {openExternal && <button type="button" title={uiText("外部打开", "Open externally")} disabled={busy} onClick={openExternal}>
+          {openExternal && <button type="button" aria-label={uiText("外部打开", "Open externally")} title={uiText("外部打开", "Open externally")} disabled={busy} onClick={openExternal}>
             <ExternalLink aria-hidden="true" />{openingExternal ? uiText("正在打开", "Opening") : uiText("外部打开", "Open externally")}
           </button>}
           {onReference && <button type="button" className="icon-button" onClick={onReference}

@@ -237,16 +237,18 @@ pub enum Request {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MacFileAction {
+    Download { path: String },
     ProjectList { path: String, cursor: Option<String> },
     ProjectBrowse { path: String },
-    ProjectPreview { path: String },
+    ProjectPreview { path: String, #[serde(default)] chunked: bool },
     RoomPreview { request: super::RoomArtifact },
     RoomDownload { request: super::RoomArtifact },
     List { path: String },
     Recent,
     MissingPaths { paths: Vec<String> },
     Browse { path: String, base: String },
-    Preview { path: String },
+    /// `chunked` (0.4.67) asks for 256 KiB frames; older hosts ignore it and send one frame.
+    Preview { path: String, #[serde(default)] chunked: bool },
 }
 
 #[derive(Deserialize, Serialize)]

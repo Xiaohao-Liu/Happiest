@@ -252,6 +252,15 @@ test('project graph reflects registered results and live jobs, and ignores unrel
     {...source,experiments:{enabled:false,entries:[run]}}).nodes.filter(n=>['run','jobs'].includes(n.kind)),[]);
 });
 
+test('a retry that fills the CLI in the same second as an unclear receipt keeps both receipts on the timeline',()=>{
+  const h=setup(),s=h.sender;
+  const row={key:'k',instance:'i',at:1780000000,count:2};
+  const doc={...h.doc,history:[{...row,result:'uncertain'},{...row,result:'filled'}]};
+  const titles=api.buildGraph({doc,groups:[],members:[{session:s,group:{id:'g'},jobs:[]}]},{...h.source,inboxes:{g:{board:{updatedAt:1},monitor:{enabled:true}}},resources:{machines:[]},experiments:{enabled:false,entries:[]}})
+    .timeline.map(e=>e.title);
+  assert.ok(['回执不明，请核对','Check receipt in CLI'].some(t=>titles.includes(t))&&['已填入 CLI','Filled CLI'].some(t=>titles.includes(t)),JSON.stringify(titles));
+});
+
 test('experiment and background job references require the original live project member',()=>{
   for(const kind of ['run','jobs']){
     const h=setup(),member={session:h.sender,group:{id:'g'}};

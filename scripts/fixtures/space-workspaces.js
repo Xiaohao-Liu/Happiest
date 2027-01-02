@@ -184,6 +184,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
   async invoke(cmd, args = {}) {
     const f = window.spaceFixture;
     f.calls.push({cmd, args});
+    if (query.has('downloads') && cmd === 'remote_missing_paths') return [];
+    if (query.has('downloads') && cmd === 'remote_download') return new Promise((resolve,reject)=>{
+      (f.downloads??=[]).push({...args, resolve, reject});
+    });
+    if (cmd === 'cancel_download') {f.downloads.find(d=>d.id===args.id).resolve(null);return true;}
+    if (cmd === 'reveal_download') {f.revealed=args.path;return;}
     if (cmd === 'menu_subscribe') {
       f.menu = args.events;
       f.menu.onmessage(['publish']);
@@ -541,6 +547,9 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return null;
     }
     if (cmd === 'machine_status') return {os: 'Fixture OS', arch: 'arm64', cores: 8, uptime: 60, load: 0, memoryTotal: 17179869184, memoryUsed: 1073741824, gpus: []};
+    if (query.has('slowDirectory') && cmd === 'remote_directory' && !f.directoryReleased) return new Promise((resolve, reject) => {
+      (f.directories ??= []).push({...args, resolve, reject});
+    });
     if (query.has("project") && ["remote_directory","remote_browse_path","remote_preview"].includes(cmd)) {
       const content = new TextEncoder().encode("# 训练结果\n\n第 8,400 步 · Top-1 为 75.8%\n距离最终采样还差 3,600 步。\n\n|Step|Top-1|\n|---|---|\n|8400|75.8%|\n");
       const entry = {name:"results.md",path:"/fixture/results.md",kind:"file",size:content.length,modifiedAt:f.fileTime || 1780000000};
@@ -553,13 +562,25 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       return cmd === "remote_preview" ? [...content] : {kind:"file",value:entry};
     }
     if (cmd === 'remote_directory') return {path: '/fixture', partial: false, entries: [
+      ...(query.has('downloads') ? [{name:'reports',path:'/fixture/reports',kind:'directory',size:null,modifiedAt:null}] : []),
       {name:'sample.py',path:'/fixture/sample.py',kind:'file',size:64,modifiedAt:null},
+      ...(query.has('slowPreview') ? [{name:'photo.png',path:'/fixture/photo.png',kind:'file',size:4000000,modifiedAt:null},
+        {name:'notes.md',path:'/fixture/notes.md',kind:'file',size:120,modifiedAt:null}] : []),
       {name:'中文 #.html',path:'/fixture/中文 #.html',kind:'file',size:100,modifiedAt:null},
     ]};
     if (cmd === 'remote_browse_path' && args.path === '/fixture/中文 #.html') return {
       kind:'file', value:{name:'中文 #.html',path:'/fixture/中文 #.html',kind:'file',size:100,modifiedAt:null},
     };
     if (cmd === 'open_web_preview_window') return {label:'web-preview-window-test-html',url:args.url,source:args.source,minimized:false};
+    // T-10: previews the test answers by hand, with progress, cancellation and failures.
+    if (query.has('slowPreview') && cmd === 'remote_preview' && args.path !== '/fixture/sample.py') return new Promise((resolve, reject) => {
+      (f.previews ??= []).push({...args, resolve, reject});
+    });
+    if (cmd === 'cancel_preview') {
+      (f.cancelled ??= []).push(args.id);
+      f.previews?.find(p => p.id === args.id)?.reject('已取消预览。');
+      return true;
+    }
     if (cmd === 'remote_preview' && args.path === '/fixture/sample.py') {
       return [...new TextEncoder().encode('# fixtures\ndef greet():\n    return "hello"\n')];
     }

@@ -19,6 +19,7 @@ mod machine_groups;
 #[cfg(target_os = "macos")]
 pub mod ssh_key_migration;
 mod remote_files;
+mod file_download;
 mod remote_workspace;
 mod file_open;
 mod remote_status;
@@ -152,23 +153,17 @@ include!("workspace_commands.rs");
 #[tauri::command]
 async fn remote_preview(
     state: State<'_, AppState>,
+    previews: State<'_, remote_files::Previews>,
     machine_id: String,
     path: String,
     root: Option<String>,
+    id: Option<String>,
+    progress: tauri::ipc::Channel<remote_files::PreviewProgress>,
 ) -> Result<tauri::ipc::Response, SshError> {
-    let bytes = remote_files::preview(&state.machine(&machine_id)?, &path, root.as_deref()).await?;
+    let (_claim, control) = previews.claim(id);
+    let report = remote_files::Reporter::new(Some(progress));
+    let bytes = remote_files::preview_with(&state.machine(&machine_id)?, &path, root.as_deref(), &control, &report).await?;
     Ok(tauri::ipc::Response::new(bytes))
-}
-
-#[tauri::command]
-async fn remote_download(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    machine_id: String,
-    path: String,
-    root: Option<String>,
-) -> Result<bool, SshError> {
-    remote_files::download(app, &state.machine(&machine_id)?, &path, root.as_deref()).await
 }
 
 #[tauri::command]
@@ -394,6 +389,8 @@ pub fn run() {
     let builder = builder.manage(overleaf::Overleaf::default());
 
     builder
+        .manage(file_download::Downloads::default())
+        .manage(remote_files::Previews::default())
         .manage(remote_workspace::Remote::default())
         .manage(lan::LanState::default())
         .manage(tied_room::Scheduler::default())
@@ -671,7 +668,10 @@ pub fn run() {
             remote_preview,
             remote_read_text,
             remote_save_text,
-            remote_download,
+            file_download::remote_download,
+            file_download::cancel_download,
+            remote_files::preview::cancel_preview,
+            file_download::reveal_download,
             remote_open_external,
             open_local_directory,
             remote_file_change,

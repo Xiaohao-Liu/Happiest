@@ -63,19 +63,24 @@ where S: Stream<Item = Result<BytesMut, io::Error>> + Unpin + Send + 'static {
 
 #[cfg(desktop)]
 pub(super) async fn serve_download(
-    stream: &mut super::host::HostStream, machine: &crate::ssh::Machine, request: &RoomArtifact,
+    stream: &mut super::host::HostStream, machine: &crate::ssh::Machine, path: &str, request: Option<&RoomArtifact>, session_id: &str,
 ) -> io::Result<()> {
     let opened = timeout(Duration::from_secs(25), async {
-        let parent = request.verify(machine).await?;
+        let parent = if let Some(request) = request {
+            Some(request.verify(machine).await?)
+        } else {
+            machine.session_file_context(session_id).await?;
+            None
+        };
         let connection = machine.sftp().await?;
-        let file = remote_files::open_file(&connection.sftp, &request.path, Some(&parent)).await?;
+        let file = remote_files::open_file(&connection.sftp, path, parent.as_deref()).await?;
         let size = file.metadata().await.map_err(|error| error.to_string())?.size.ok_or("无法读取下载文件大小。")?;
         Ok::<_, SshError>((connection, file, size))
     }).await;
     let (_connection, file, size) = match opened {
         Ok(Ok(value)) => value,
         Ok(Err(error)) => return protocol::send(stream, &protocol::Reply::Err(error)).await,
-        Err(_) => return protocol::send(stream, &protocol::Reply::Err("读取交付物超时。".into())).await,
+        Err(_) => return protocol::send(stream, &protocol::Reply::Err("读取下载文件超时。".into())).await,
     };
     protocol::send(stream, &protocol::Reply::Ok(serde_json::json!(size))).await?;
     let mut file = file.take(size);

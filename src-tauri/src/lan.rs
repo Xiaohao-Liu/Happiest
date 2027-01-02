@@ -368,14 +368,72 @@ pub fn tied_read_bridges(state: State<'_, LanState>) -> Value {
 
 #[tauri::command]
 pub async fn lan_mac_file_preview(
-    state: State<'_, LanState>, session_id: String, path: String, project: Option<bool>,
+    state: State<'_, LanState>, previews: State<'_, crate::remote_files::Previews>, session_id: String, path: String,
+    project: Option<bool>, id: Option<String>, progress: tauri::ipc::Channel<crate::remote_files::PreviewProgress>,
 ) -> Result<tauri::ipc::Response, SshError> {
-    let action = if project == Some(true) {
-        protocol::MacFileAction::ProjectPreview { path }
+    let (_claim, control) = previews.claim(id);
+    let report = crate::remote_files::Reporter::new(Some(progress));
+    mac_preview(&state, &session_id, &path, project == Some(true), &control, &report).await.map(tauri::ipc::Response::new)
+}
+
+/// A Mac file preview over the paired link (T-10): 256 KiB frames, 25 seconds without a frame is a stall, a dropped
+/// link is tried again after one and three seconds, and cancelling closes the connection so the Mac stops reading.
+/// `project` reads within the session's project folder (paired Mac project scope).
+async fn mac_preview(
+    state: &LanState, session_id: &str, path: &str, project: bool,
+    control: &crate::remote_files::PreviewControl, report: &crate::remote_files::Reporter,
+) -> Result<Vec<u8>, SshError> {
+    use crate::remote_files::preview::{CANCELLED, RETRY_DELAYS};
+    let mut retries = 0;
+    loop {
+        let attempt = tokio::select! {
+            result = receive_preview(state, session_id, path, project, report) => result,
+            _ = control.cancelled() => return Err(CANCELLED.into()),
+        };
+        match attempt {
+            Err(SshError::SyncUnavailable { message }) => {
+                let Some(delay) = RETRY_DELAYS.get(retries) else {
+                    return Err(SshError::SyncUnavailable { message: format!("{message}已重试 {retries} 次，可稍后重试。") });
+                };
+                retries += 1;
+                if !control.pause(*delay).await {
+                    return Err(CANCELLED.into());
+                }
+            }
+            other => return other,
+        }
+    }
+}
+
+async fn receive_preview(
+    state: &LanState, session_id: &str, path: &str, project: bool, report: &crate::remote_files::Reporter,
+) -> Result<Vec<u8>, SshError> {
+    use futures_util::StreamExt;
+    use tokio::time::timeout;
+    let path = path.to_owned();
+    let action = if project {
+        protocol::MacFileAction::ProjectPreview { path, chunked: true }
     } else {
-        protocol::MacFileAction::Preview { path }
+        protocol::MacFileAction::Preview { path, chunked: true }
     };
-    file_bytes(&state, session_id, action).await
+    let (mut stream, size) = state.link()?.request(Request::MacFiles { session_id: session_id.to_owned(), action }).await?;
+    let size = size.as_u64().filter(|len| *len <= crate::remote_files::PREVIEW_LIMIT)
+        .ok_or("Mac 返回了无效的文件预览大小。")?;
+    let stalled = || SshError::SyncUnavailable {
+        message: format!("网络中断：{} 秒没有收到 Mac 的数据。", crate::remote_files::preview::STALL.as_secs()),
+    };
+    let mut bytes = Vec::with_capacity(size as usize);
+    report.report(0, Some(size));
+    while (bytes.len() as u64) < size {
+        let frame = timeout(crate::remote_files::preview::STALL, stream.next()).await.map_err(|_| stalled())?
+            .ok_or_else(stalled)?.map_err(|_| stalled())?;
+        if bytes.len() as u64 + frame.len() as u64 > size {
+            return Err("未能从 Mac 读取完整的文件预览。".into());
+        }
+        bytes.extend_from_slice(&frame);
+        report.report(bytes.len() as u64, Some(size));
+    }
+    Ok(bytes)
 }
 
 include!("room_artifact.rs");
@@ -401,6 +459,15 @@ pub async fn room_artifact_action(
     request: RoomArtifact, relay: bool, action: RoomFileAction,
 ) -> Result<bool, SshError> {
     room_files::action(app, &machines, &state, request, relay, action).await
+}
+
+pub(crate) async fn download_stream(state: &LanState, session_id: String, path: String)
+    -> Result<(impl tokio::io::AsyncRead + Unpin, u64), SshError> {
+    let (stream, size) = state.link()?.request(Request::MacFiles {
+        session_id, action: protocol::MacFileAction::Download { path },
+    }).await?;
+    let size = size.as_u64().ok_or("Mac 返回了无效的文件大小。")?;
+    Ok((room_files::received_file(stream, size), size))
 }
 
 async fn file_bytes(

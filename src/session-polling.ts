@@ -2,6 +2,7 @@ import { useEffect, useRef, type MutableRefObject } from "react";
 import { pollWhileVisible } from "./activity-state";
 import type { SessionListing } from "./machines";
 import { isVeryHappyRateLimit } from "./very-happy-client";
+import { networkPace } from "./network-pace";
 
 export const agentStatusRefreshInterval = 5_000;
 const maxRetryInterval = 60_000;
@@ -40,7 +41,7 @@ export function useSessionPolling(pollingMachines: string, latest: Handlers) {
         if (pending.has(machineId) || (retryAt.get(machineId) ?? 0) > Date.now()) continue;
         pending.add(machineId);
         void handlers.current.list(machineId).then((listing) => {
-          retryAt.set(machineId, Date.now() + interval);
+          retryAt.set(machineId, Date.now() + interval * networkPace.state().factor);
           failures.delete(machineId);
           if (stillCurrent()) handlers.current.onListing(machineId, listing);
         }).catch((error) => {

@@ -1,4 +1,8 @@
 mod mutations;
+pub(crate) mod preview;
+pub use preview::{preview_with, PreviewControl, Reporter};
+#[cfg(not(happiest_server))]
+pub use preview::{PreviewProgress, Previews};
 pub use mutations::{change, read_text, save_text, upload_bytes, TextFile};
 #[cfg(not(happiest_server))]
 pub(crate) use mutations::{pick_file, open_picker_source};
@@ -20,7 +24,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 #[cfg(not(happiest_server))]
 use tauri_plugin_opener::OpenerExt;
-use tokio::{io::{self, AsyncReadExt}, time::{timeout_at, Instant}};
+use tokio::{io, time::{timeout_at, Instant}};
 #[cfg(not(happiest_server))]
 use tokio::{fs::File, io::AsyncRead, sync::oneshot};
 
@@ -158,10 +162,23 @@ pub async fn list_page(
     root: Option<&str>,
     cursor: Option<&str>,
 ) -> Result<Directory, SshError> {
-    let connection = machine.sftp().await?;
-    let (path, root) = resolve(&connection.sftp, path, root).await?;
-    let rows = entries(&connection.sftp, &path).await?;
-    directory_page(path, root, rows, cursor)
+    let connection = machine.files().await?;
+    let result = async {
+        let (path, root) = resolve(&connection.sftp, path, root).await?;
+        let rows = entries(&connection.sftp, &path).await?;
+        directory_page(path, root, rows, cursor)
+    }.await;
+    forget_after_link_error(machine, result).await
+}
+
+/// A listing that failed on the link drops the shared session, so the next one opens a new channel.
+async fn forget_after_link_error<T>(machine: &Machine, result: Result<T, SshError>) -> Result<T, SshError> {
+    if let Err(SshError::Message { message }) = &result {
+        if preview::link_error(message) {
+            machine.forget_files().await;
+        }
+    }
+    result
 }
 
 // Re-read with the same root check on every request. This cursor identifies the
@@ -197,8 +214,12 @@ pub async fn browse_path(
     base: &str,
     root: Option<&str>,
 ) -> Result<BrowsePath, SshError> {
-    let connection = machine.sftp().await?;
-    let sftp = &connection.sftp;
+    let connection = machine.files().await?;
+    let result = browse_in(&connection.sftp, path, base, root).await;
+    forget_after_link_error(machine, result).await
+}
+
+async fn browse_in(sftp: &SftpSession, path: &str, base: &str, root: Option<&str>) -> Result<BrowsePath, SshError> {
     let path = permitted_path(path)?;
     let requested = if path == "~" || path.starts_with("~/") {
         let home = sftp.canonicalize(".").await.map_err(|error| format!("无法定位主目录：{error}"))?;
@@ -227,7 +248,7 @@ pub async fn missing_paths(machine: &Machine, paths: Vec<String>) -> Result<Vec<
     if paths.len() > 32 || paths.iter().any(|path| !path.starts_with('/') || permitted_path(path).is_err()) {
         return Err("无效的文件检查路径。".into());
     }
-    let remote = if machine.is_local() || paths.is_empty() { None } else { Some(machine.sftp().await?) };
+    let remote = if machine.is_local() || paths.is_empty() { None } else { Some(machine.files().await?) };
     let sftp = remote.as_ref().map(|connection| &connection.sftp);
     let deadline = Instant::now() + Duration::from_secs(8);
     let missing = stream::iter(paths).map(|path| async move {
@@ -336,31 +357,13 @@ pub(crate) async fn open_file(
         .map_err(|error| format!("无法打开文件：{error}").into())
 }
 
+/// A whole file for preview, without progress or cancellation (HTML previews, Room artifacts, the Mac host).
 pub async fn preview(
     machine: &Machine,
     path: &str,
     root: Option<&str>,
 ) -> Result<Vec<u8>, SshError> {
-    let connection = machine.sftp().await?;
-    let file = open_file(&connection.sftp, path, root).await?;
-    if file
-        .metadata()
-        .await
-        .ok()
-        .and_then(|attrs| attrs.size)
-        .is_some_and(|size| size > PREVIEW_LIMIT)
-    {
-        return Err("文件超过 24 MiB，建议下载查看。".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(PREVIEW_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(|error| format!("读取文件失败：{error}"))?;
-    if bytes.len() as u64 > PREVIEW_LIMIT {
-        return Err("文件超过 24 MiB，建议下载查看。".into());
-    }
-    Ok(bytes)
+    preview_with(machine, path, root, &PreviewControl::default(), &Reporter::none()).await
 }
 
 #[cfg(not(happiest_server))]
@@ -409,7 +412,6 @@ pub(crate) async fn save_download_choice(
 ) -> Result<(), SshError> {
     #[cfg(target_os = "android")]
     if matches!(&destination, tauri_plugin_dialog::FilePath::Url(url) if url.scheme() == "content") {
-        use tauri_plugin_fs::FsExt;
         let io_error = |error: std::io::Error| format!("保存文件失败：{error}");
         // Finish receiving before opening/truncating the provider's selected document.
         let cache = app.path().app_cache_dir().map_err(|error| error.to_string())?;
@@ -420,19 +422,26 @@ pub(crate) async fn save_download_choice(
         io::copy(&mut remote, &mut writer).await.map_err(|error| format!("文件下载失败：{error}"))?;
         writer.sync_all().await.map_err(io_error)?;
         drop(writer);
-        let mut options = tauri_plugin_fs::OpenOptions::new();
-        options.read(false).write(true).truncate(true);
-        let mut output = File::from_std(app.fs().open(destination, options).map_err(io_error)?);
-        let mut input = File::open(staged.path()).await.map_err(io_error)?;
-        io::copy(&mut input, &mut output).await.map_err(io_error)?;
-        use tokio::io::AsyncWriteExt;
-        output.flush().await.map_err(io_error)?;
-        return Ok(());
+        return export_document(app, staged.path(), destination).await;
     }
     #[cfg(not(target_os = "android"))]
     let _ = app;
     let path = destination.into_path().map_err(|error| format!("无法使用保存位置：{error}"))?;
     save_download(remote, &path).await.map_err(Into::into)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn export_document(app: &AppHandle, staged: &Path, destination: tauri_plugin_dialog::FilePath) -> Result<(), SshError> {
+    use tauri_plugin_fs::FsExt;
+    let io_error = |error: std::io::Error| format!("保存文件失败：{error}");
+    let mut options = tauri_plugin_fs::OpenOptions::new();
+    options.read(false).write(true).truncate(true);
+    let mut output = File::from_std(app.fs().open(destination, options).map_err(io_error)?);
+    let mut input = File::open(staged).await.map_err(io_error)?;
+    io::copy(&mut input, &mut output).await.map_err(io_error)?;
+    use tokio::io::AsyncWriteExt;
+    output.flush().await.map_err(io_error)?;
+    Ok(())
 }
 
 #[cfg(not(happiest_server))]
