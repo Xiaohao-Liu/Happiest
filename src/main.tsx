@@ -1984,7 +1984,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
   /** Fills text into a session's terminal without submitting it; the user presses Enter. */
   async function stageIntoSession(key: string, text: string, tip = uiText("已填入终端，检查后按回车提交。", "Filled into the terminal. Review it, then press Enter."),
-    verify?: () => Promise<void>) {
+    verify?: () => Promise<void>, receiptText = text) {
     await run(async () => {
       const target = sessions.find((item) => sessionKey(item) === key);
       if (!target || target.exited) throw new Error(uiText("请先恢复目标会话。", "Resume the target session first."));
@@ -1992,7 +1992,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       const pane = paneBank.get(sessionSpace(sharedSpacesRef.current, key)).panes.find((item) => item.active.current?.sessionKey === key);
       const original = pane?.active.current;
       if (pane) { if (!verify) typeInTerminal(pane); await pane.inputWait.current; }
-      const attachmentId = await track(key, text, "CLI", () => stageAttachedDraft(() =>
+      const attachmentId = await track(key, receiptText, "CLI", () => stageAttachedDraft(() =>
         pane?.active.current?.sessionKey === key && !pane.browsing.current &&
           (!verify || (pane === focusedPaneRef.current && pane.active.current === original))
           ? pane.active.current : null, target.id, text, verify));
@@ -2276,7 +2276,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     ? sessions.find((session) => sessionKey(session) === sessionKey(selected)) ?? selected : null;
   const overleafSession = nativeChrome && currentSession?.machineId === "local" && !currentSession.exited && !temporary ? currentSession.id : undefined;
   const overleaf = useOverleaf(nativeChrome, overleafSession);
-  const overleafWorkspace = useOverleafWorkspace(overleaf, spaces.active, stageIntoSession);
+  const overleafWorkspace = useOverleafWorkspace(overleaf, spaces.active, stageIntoSession, () => focusedPaneRef.current.active.current);
   const overleafMode = Boolean(overleaf.active);
   const visibleSplit = splitTerminals && !overleafMode;
   const highlightedKey = currentSession ? sessionKey(currentSession) : undefined;

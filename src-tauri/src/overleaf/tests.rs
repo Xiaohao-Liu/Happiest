@@ -15,7 +15,9 @@ pub(super) fn project(web: Web, user: &str, id: &str) -> Arc<Project> {
 
 pub(super) fn grant() -> Grant {
     Grant {
+        feedback: Default::default(),
         binding: Binding {
+            grant_id: uuid::Uuid::new_v4(),
             account: "fixture".into(),
             project: "paper".into(),
             name: "Paper".into(),

@@ -100,6 +100,10 @@ try {
     const {menuBar}=await import('./test-menu-bar.mjs');
     await menuBar({cdp,read,wait,click,warmUrl,screenshot,artifacts});
     if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--overleaf-paper')) {
+    const {testOverleafPaper}=await import('./test-overleaf-paper.mjs');
+    await testOverleafPaper({cdp,read,wait,check,click,space,open,warmUrl,screenshot});
+    if(errors.length)throw Error(errors.join());
   } else if (process.argv.includes('--adaptive-strips')) {
     const {adaptiveStrips}=await import('./test-adaptive-strips.mjs');
     await adaptiveStrips({cdp,read,wait,click,warmUrl,screenshot,artifacts});
@@ -558,14 +562,14 @@ try {
   await read("spaceFixture.rejectStage=true");
   await click('.pdf-design-editor .pdf-send');
   await wait(()=>read("!!document.querySelector('.pdf-design-list [role=alert]')"));
-  await check("document.querySelectorAll('.pdf-design-list > button').length===2 && !document.querySelector('.pdf-design-bar .pdf-send').disabled","failed staging preserves the batch");
+  await check("document.querySelectorAll('.paper-rows > button').length===2 && !document.querySelector('.pdf-design-bar .pdf-send').disabled","failed staging preserves the batch");
   await read("spaceFixture.rejectStage=false");
   await click('.pdf-design-bar .pdf-send');
   await wait(()=>read("!!spaceFixture.staged && !document.querySelector('.pdf-design-list')"));
   await check("spaceFixture.staged.sessionId===spaceFixture.ids[1] && spaceFixture.staged.text.includes('request.md') && spaceFixture.stagedContext.files['area-2.jpg'].base64.startsWith('/9j/') && ['propose','main.tex:3','Understanding visual attention','缩小图和图注','Figure 1','layout','area-2.jpg'].every(s=>spaceFixture.stagedContext.files['request.md'].text.includes(s)) && document.querySelector('.pdf-design-bar .pdf-send').disabled","send both notes to the bound Agent once");
   await click('.pdf-notes-toggle');
   await screenshot('overleaf-notes');
-  await click('.pdf-design-list > button');
+  await click('.paper-rows > button');
   await click('.pdf-delete');
   await check("document.querySelectorAll('.pdf-note-pin').length===1","delete just the selected PDF note");
   await click('.pdf-design-exit');
@@ -581,7 +585,7 @@ try {
   await read("spaceFixture.noTree=true;spaceFixture.suggest('change-1','明确标题中的研究对象')");
   await wait(()=>read("!!document.querySelector('.overleaf-suggestion')"));
   await check("!document.querySelector('.overleaf-review-description') && !!document.querySelector('.pdf-design-editor')","new proposal does not interrupt a PDF draft");
-  await click('.pdf-design-editor header button');
+  await click('.pdf-design-editor header .icon-button');
   await click('.pdf-design-exit');
   await wait(()=>read("!!document.querySelector('.overleaf-review-description')"));
   await check("document.querySelector('.overleaf-review-description')?.textContent==='明确标题中的研究对象'",'local Agent proposals reach approval even when the project tree is unavailable');
@@ -595,7 +599,7 @@ try {
   await wait(()=>read("document.querySelector('.overleaf-pdf canvas')?.dataset.revision==='pdf-2'"));
   await click('.pdf-design-start');
   await click('.pdf-notes-toggle');
-  await check("!document.querySelector('.pdf-note-pin') && document.querySelectorAll('.pdf-design-list > button').length===2", "recompile keeps the history but never puts obsolete markers on a new PDF");
+  await check("!document.querySelector('.pdf-note-pin') && document.querySelectorAll('.paper-rows > button').length===2", "recompile keeps the history but never puts obsolete markers on a new PDF");
   await click('.pdf-copy');
   await check("!spaceFixture.stagedContext.files['request.md'].text.includes('main.tex:3') && spaceFixture.stagedContext.files['request.md'].text.includes('previous build')", "stale notes require fresh source lookup");
   await read("spaceFixture.bindings[spaceFixture.ids[1]].binding.writable=false;window.dispatchEvent(new Event('focus'))");

@@ -7,8 +7,8 @@ import { windowStorageKey } from "./multi-window";
 export const overleaf = <T>(operation: { kind: string; [key: string]: unknown }) => invoke<T>("overleaf_ui", { operation });
 export type OverleafAccount = { id: string; server: string; label: string };
 export type OverleafChoice = { id: string; name: string };
-export type OverleafBinding = { account: string; project: string; name: string; writable?: boolean; live?: boolean; url?: string };
-type BindingStatus = { binding: OverleafBinding; pending?: number; suggestions?: Suggestion[] };
+export type OverleafBinding = { account: string; project: string; name: string; writable?: boolean; live?: boolean; url?: string; grantId?: string };
+type BindingStatus = { binding: OverleafBinding; pending?: number; suggestions?: Suggestion[]; pdfReplies?: string[] };
 type BindingMap = Record<string, BindingStatus>;
 export type ReviewBlock = { id: number; status: "pending" | "applied" | "rejected"; line?: number; before?: string; after?: string };
 export type ReviewDecision = { kind: "approve" | "reject"; block?: number } | { kind: "edit"; block: number; text: string }
@@ -96,7 +96,8 @@ export function useOverleaf(enabled: boolean, session?: string) {
       version.current++;
       setBindings((current) => ({ ...current, [selected]: { binding } }));
       setRemembered((current) => {
-        const next = { ...current, [selected]: binding };
+        const { grantId: _grant, ...choice } = binding;
+        const next = { ...current, [selected]: choice };
         localStorage.setItem(rememberedKey, JSON.stringify(next));
         return next;
       });

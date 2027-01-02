@@ -19,7 +19,7 @@ const require = createRequire(import.meta.url);
 new Function("module", "exports", "require", "localStorage", "document", "window", outputFiles[0].text)(
   mod, mod.exports, name => name === "@tauri-apps/api/core" ? { invoke: (...args) => paste(...args) } : require(name),
   storage, { documentElement: {} }, new EventTarget());
-const { stageAttachedDraft, stageApproval, deliveries, enqueue, drain, corrections, autoCandidates, snooze } = mod.exports;
+const { stageAttachedDraft, stageApproval, deliveries, enqueue, drain, track, autoCandidates, snooze } = mod.exports;
 const target = { createdAt: 1, machineId: "local", id: "a", paired: false, idle: true };
 
 test("queue refuses duplicates, busy input and changed session identities", async () => {
@@ -68,14 +68,18 @@ test("manual gates and off-step recipients pause auto fill", () => {
   assert.deepEqual(candidates(), []);
 });
 
-test("only returned annotations and the original reference are resent", () => {
-  const text = corrections({ page: "page", instruction: "Read /tmp/ref/request.md and apply", items: [
-    { result: "accept", label: "one", note: "done" }, { label: "two", note: "pending" },
-    { result: "return", label: "three", note: "align", reason: "baseline" },
-  ] });
-  assert.match(text, /#3 three · align\nbaseline/);
-  assert.match(text, /\/tmp\/ref\/request.md/);
-  assert.doesNotMatch(text, /done|pending/);
+test("design delivery keeps the original request reference on a lost reply and blocks duplicates", async () => {
+  const text = "Read /tmp/ref/request.md and apply";
+  let reject;
+  const failed = track("design", text, "Design", () => new Promise((_, stop) => { reject = stop; }));
+  await assert.rejects(track("design", text, "Design", async () => assert.fail("duplicate paste")));
+  reject(Error("lost acknowledgement"));
+  await assert.rejects(failed);
+  const rows = deliveries.all().filter(row => row.key === "design");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].text, text);
+  assert.equal(rows[0].state, "uncertain");
+  assert.match(rows[0].error, /lost acknowledgement/);
 });
 
 test("snooze uses local wall time and never targets a past evening", () => {

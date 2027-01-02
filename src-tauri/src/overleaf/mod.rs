@@ -1,5 +1,6 @@
 mod agent;
 mod deletions;
+mod feedback;
 mod live;
 mod online;
 mod pdf_export;
@@ -64,6 +65,7 @@ fn valid_path(value: &str) -> Result<()> {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Binding {
+    grant_id: uuid::Uuid,
     account: String,
     project: String,
     name: String,
@@ -74,6 +76,7 @@ struct Binding {
 
 #[derive(Clone)]
 struct Grant {
+    feedback: Arc<Mutex<feedback::Inbox>>,
     binding: Binding,
     project: Arc<Project>,
     open: Arc<AtomicBool>,
@@ -291,6 +294,12 @@ impl Overleaf {
                 // Approval metadata is local. Don't wait for a live file-tree
                 // request or a concurrent write to display the review queue.
                 let mut status = json!({"binding":grant.binding});
+                if session == Some(key.as_str()) {
+                    let replies = grant.feedback.lock().unwrap().answered();
+                    if !replies.is_empty() {
+                        status["pdfReplies"] = json!(replies);
+                    }
+                }
                 if let Ok(store) = grant.project.reviews.try_lock() {
                     if session == Some(key.as_str()) {
                         let suggestions = store.list(key);
@@ -376,6 +385,21 @@ pub enum Ui {
     },
     Bindings {
         session: Option<String>,
+    },
+    PreparePdfNotes {
+        session: String,
+        #[serde(rename = "grantId")]
+        grant_id: uuid::Uuid,
+        questions: Vec<uuid::Uuid>,
+        fill: bool,
+    },
+    PdfReply {
+        session: String,
+        #[serde(rename = "grantId")]
+        grant_id: uuid::Uuid,
+        id: uuid::Uuid,
+        #[serde(default)]
+        structured: bool,
     },
     Tree {
         session: String,
@@ -614,6 +638,7 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             }
             let live = project_state.realtime().await.ok();
             let binding = Binding {
+                grant_id: uuid::Uuid::new_v4(),
                 account: account.id,
                 url: format!("{}project/{project}", account.server),
                 project,
@@ -624,6 +649,7 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             service.insert(
                 session,
                 Grant {
+                    feedback: Default::default(),
                     binding: binding.clone(),
                     project: project_state,
                     open: Arc::new(AtomicBool::new(true)),
@@ -637,6 +663,18 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             Ok(Value::Null)
         }
         Ui::Bindings { session } => Ok(service.bindings(session.as_deref())),
+        Ui::PreparePdfNotes {
+            session,
+            grant_id,
+            questions,
+            fill,
+        } => feedback::prepare(&service, &session, grant_id, &questions, fill).await,
+        Ui::PdfReply {
+            session,
+            grant_id,
+            id,
+            structured,
+        } => feedback::read(&service.grant(&session)?, grant_id, id, structured),
         Ui::Tree { session } => {
             let grant = service.grant(&session)?;
             let mut result = tree(&grant).await?;
