@@ -107,6 +107,10 @@ try {
     const {workspaceUI} = await import('./test-workspace-ui.mjs');
     await workspaceUI({cdp,read,wait,click,settings,open,warmUrl,screenshot,artifacts,errors});
     if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--phone-settings')) {
+    const {phoneSettings}=await import('./test-phone-settings.mjs');
+    await phoneSettings({cdp,read,wait,check,warmUrl,screenshot});
+    if(errors.length)throw Error(errors.join());
   } else if (process.argv.includes('--menu-bar')) {
     const {menuBar}=await import('./test-menu-bar.mjs');
     await menuBar({cdp,read,wait,click,warmUrl,screenshot,artifacts});
@@ -1085,9 +1089,13 @@ try {
   console.log('PASS: remote files and port forwarding on a Very Happy machine without a ready Agent.');
   const returnToPlugin = async () => {
     await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
-    await wait(()=>read("document.querySelector('dialog[open].settings-dialog .plugin-detail-nav')?.getClientRects().length"));
+    await wait(()=>read("document.querySelector('dialog[open].settings-dialog :is(.plugin-detail-nav,.plugin-detail)')?.getClientRects().length"));
     await check("document.activeElement?.textContent==='Files' && !document.querySelector('.port-forward-form')", "return to the same machine and Files action in the plugin");
     await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
+    if(await read("!!document.querySelector('.mobile-settings')")){
+      await wait(()=>read("!!document.querySelector('.mobile-settings .plugin-list')"));
+      await click('.dialog-header-actions button[aria-label=Close]');
+    }
     await wait(()=>read("!document.querySelector('dialog[open]')"));
   };
   await returnToPlugin();
@@ -1870,10 +1878,13 @@ try {
   };
   const closeGeneral=async()=>{
     await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
+    await wait(()=>read("document.querySelector('[data-settings-page=general]')?.getClientRects().length"));
+    await read("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel',{cancelable:true}))");
     await wait(()=>read("!document.querySelector('dialog[open]')"));
   };
   const panelRadius="getComputedStyle(document.querySelector('.workspace')).borderRadius";
   await settings();
+  await click('[data-settings-page=general]');
   await appearanceChoice('紧凑');
   await appearanceChoice('自定义');
   await changeRadius(0);
@@ -2155,7 +2166,7 @@ try {
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html?layout=phone&tailscale=phone'});
   await wait(()=>read("!!document.querySelector('.settings-toggle')"));
   await settings();
-  await read("[...document.querySelectorAll('dialog[open] .settings-nav button')].find(e=>e.textContent.trim()==='Machines').click()");
+  await click('[data-settings-page=machines]');
   await read("[...document.querySelectorAll('dialog[open] .machine-row')].find(e=>e.textContent.includes('Known Workstation')).click()");
   await wait(()=>read("!!document.querySelector('dialog[open] .connection-target')"));
   await read("[...document.querySelectorAll('dialog[open] button')].find(e=>e.getAttribute('aria-label')==='Verify host key').click()");

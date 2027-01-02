@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { readPreference } from "./preferences";
 import { ChoiceRow } from "./setting-controls";
 import { uiText } from "./ui-language";
+import { preference } from "./settings-preferences";
 
 const key = "happiest.android.terminalCorners";
 const maxRadius = 36;
@@ -26,7 +27,7 @@ export function applyCorners({ custom, radius }: Corners) {
 export function AndroidCorners() {
   const id = useId();
   const [corners, setCorners] = useState(readCorners);
-  const label = uiText("终端圆角", "Terminal corners");
+  const { label } = preference("corners");
   function change(next: Corners) {
     setCorners(next);
     applyCorners(next);
@@ -34,7 +35,7 @@ export function AndroidCorners() {
   }
 
   return <>
-    <ChoiceRow label={label} value={corners.custom ? "custom" : "auto"}
+    <ChoiceRow label={label} preference="corners" value={corners.custom ? "custom" : "auto"}
       options={{ auto: uiText("自动", "Auto"), custom: uiText("自定义", "Custom") }}
       change={mode => change({ ...corners, custom: mode === "custom" })} />
     {corners.custom && <div className="settings-row corner-adjustment">

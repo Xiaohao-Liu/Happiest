@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, type LucideIcon } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { uiText } from "./ui-language";
 
 export function PluginList({ children }: { children: ReactNode }) {
@@ -21,9 +21,21 @@ export function PluginEntry({ name, status, icon: Icon, open, entry, action, dis
   </div>;
 }
 
+// Mobile has one app bar. Its Up button, Escape and Android Back should pop the same page.
+export const PluginNavigation = createContext<((entry: { back: () => void } | undefined) => void) | null>(null);
+
 export function PluginDetail({ children, close }: { children: ReactNode; close: () => void }) {
+  const register = useContext(PluginNavigation);
+  const latest = useRef(close);
+  latest.current = close;
+  useLayoutEffect(() => {
+    if (!register) return;
+    register({ back: () => latest.current() });
+    return () => register(undefined);
+  }, [register]);
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
+  if (register) return <div className="settings-content plugin-detail">{children}</div>;
   return <div className="settings-content" onKeyDown={(event) => {
     if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(); }
   }}>

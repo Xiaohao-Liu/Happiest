@@ -98,14 +98,14 @@ function MemberHardware({ hardware }: { hardware: MachineStatus }) {
   </>;
 }
 
-export function MachineGroupSettings({ machine, profiles, change, add, ...actions }: {
-  machine: Profile; profiles: Profile[]; change: (profile: Profile) => void; add: (endpoint: Endpoint) => void;
+export function MachineGroupSettings({ machine, profiles, fold, change, add, ...actions }: {
+  machine: Profile; profiles: Profile[]; fold?: boolean; change: (profile: Profile) => void; add: (endpoint: Endpoint) => void;
 } & MachineGroupActions) {
   const [name, setName] = useState(machine.machineGroup ?? "");
   if (machine.local || machine.syncMac) return null;
   const id = endpointId(machine), members = profiles.filter((p) => p.gatewayId === id);
-  return <section className="settings-content">
-    <div className="settings-heading"><h3>{t("机器组", "Machine group")}</h3>
+  const group = <section className="settings-content">
+    <div className="settings-heading">{!fold && <h3>{t("机器组", "Machine group")}</h3>}
       <button className="compact" type="button" onClick={() => add({ host: "", port: "22", username: machine.username, gatewayId: id })}>
         {t("添加组内机器", "Add group machine")}</button></div>
     <label className="settings-row"><span>{t("组名", "Group name")}</span>
@@ -118,6 +118,13 @@ export function MachineGroupSettings({ machine, profiles, change, add, ...action
     </ul>}
     {!members.length && <p className="settings-note">{t("尚未添加组内机器。", "No group machines yet.")}</p>}
   </section>;
+  if (!fold) return group;
+  return <details className="phone-machine-group">
+    <summary>{t("机器组设置", "Machine group settings")}
+      {members.length > 0 && <small>{members.length}</small>}<ChevronRight aria-hidden="true" />
+    </summary>
+    {group}
+  </details>;
 }
 
 export function MachineGroupCreator({ profiles, create }: { profiles: Profile[]; create: (machine: Profile) => void }) {

@@ -32,10 +32,11 @@ export async function listFit({cdp,read,click,wait,screenshot,warmUrl,artifacts,
     if(mobile)await cdp('Network.setUserAgentOverride',{platform:'Linux armv8l',userAgent:'Mozilla/5.0 (Linux; Android 16) Chrome/149 Mobile Safari/537.36'});
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
     const mode=mobile?'&studio&layout='+layout:'';
-    for(const count of mobile?[3,30]:height===900?[3,7,30]:[30]){
+    for(const count of mobile?[3,9,30]:height===900?[3,7,30]:[30]){
       await visit('&machines='+(count-1)+'&h='+height+mode);
       await settings();
-      await read("[...document.querySelectorAll('.settings-nav button')].find(e=>e.textContent.trim()==='Machines').click()");
+      if(mobile)await click('[data-settings-page=machines]');
+      else await read("[...document.querySelectorAll('.settings-nav button')].find(e=>e.textContent.trim()==='Machines').click()");
       await sleep(120);
       await measure('machines',count,height);
     }

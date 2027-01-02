@@ -7,7 +7,7 @@ export async function auditSharedControls({ page, click, read, record, visible, 
     await page("settings", "warm&"+query, width, height, mobile);
     await click(".toolbar-more");
     await click(".tools-panel .settings-toggle");
-    await visible(".settings-nav");
+    await visible(mobile ? ".mobile-settings-index" : ".settings-nav");
   };
   const tab = index => click(".settings-nav button:nth-child("+index+")");
   const key = async (code, n) => {
@@ -81,15 +81,15 @@ export async function auditSharedControls({ page, click, read, record, visible, 
   });
   const positions=[await geometry()];
   for(const i of [4,7,8]){await tab(i); positions.push(await geometry());}
-  await record("settings-stable",positions.every(x=>x[0]===720 && x[1]===720 && x[2]===positions[0][2] && x[3]===0),positions);
-  await tab(2);
+  await record("settings-stable",positions.every(x=>x[0]===720 && x[1]===816 && x[2]===positions[0][2] && x[3]===0),positions);
+  await tab(3);
   const systemText=await inspect(()=>[...document.querySelectorAll(".session-management [data-space-order-id] :is(small,button[aria-label])")]
     .map(e=>e.getAttribute("aria-label")||e.textContent));
   await record("settings-session-en",systemText.some(s=>/\d+ sessions?$/.test(s)) && systemText.some(s=>s.startsWith("Rename "))
     && !systemText.some(s=>/个会话|重命名 |删除空间 /.test(s)),systemText);
   const contrast=await inspect(measureSpaceContrast);
   await record("space-contrast",contrast.count===24 && Object.values(contrast.min).every(v=>v>=4.5),contrast);
-  await tab(3);
+  await tab(4);
   const info=".machine-item .details-button";
   await read(`window.originButton=[...document.querySelectorAll('${info}')].find(e=>e.getAttribute("aria-label").includes("Studio"));originButton.focus();originButton.click()`);
   await sleep(550);
@@ -107,7 +107,7 @@ export async function auditSharedControls({ page, click, read, record, visible, 
   }
   for(const state of ["slow","overleaf-fail","overleaf-ok","overleaf-none"]){
     await settings("language=en&cov="+state+"&theme=dark");
-    await tab(5);
+    await tab(6);
     await visible(".plugin-entry-info");
     await inspect(()=>[...document.querySelectorAll(".plugin-entry-info")].find(e=>e.innerText.includes("Overleaf")).click());
     await sleep(380);
@@ -204,26 +204,27 @@ export async function auditSharedControls({ page, click, read, record, visible, 
     {hostHasSave,inboxHasSave,prior,beforeSave,persisted});
   for(const [layout,width,height] of [["phone",390,580],["hd",800,640]]){
     await settings("theme=dark&language=en&layout="+layout,width,height,true);
-    await tab(8);
     const r=await inspect(()=>{
-      const n=document.querySelector(".settings-nav"),a=n.querySelector('[aria-pressed=true]').getBoundingClientRect(),v=n.getBoundingClientRect();
-      return {left:a.left-v.left,right:v.right-a.right,height:a.height,rows:new Set([...n.children].map(e=>e.offsetTop)).size};
+      const n=document.querySelector(".mobile-settings-index nav"), about=n.querySelector("[data-settings-page=about]");
+      about.scrollIntoView({block:"nearest"});
+      const a=about.getBoundingClientRect(),v=n.getBoundingClientRect();
+      return {left:a.left-v.left,right:v.right-a.right,height:a.height,bottom:v.bottom-a.bottom,rows:n.querySelectorAll("[data-settings-page]").length};
     });
-    await record("settings-"+layout,r.left>=0 && r.right>=0 && r.height>=44 && r.rows===1,r);
+    await record("settings-"+layout,r.left>=0 && r.right>=0 && r.bottom>=-1 && r.height>=48 && r.rows===8,r);
   }
   for(const scale of [70,120]){
-    await tab(1);
+    await click("[data-settings-page=general]");
     await click('button[aria-label^="Interface scale"]');
     await read(`[...document.querySelectorAll(".select-menu:popover-open li")].find(li=>li.innerText==="${scale}%").click()`);
     await sleep(200);
-    await tab(8);
+    await click(".dialog-header-back");
     const r=await inspect(()=>{
-      const d=document.querySelector("dialog.settings-dialog[open]"), n=d.querySelector(".settings-nav");
-      const a=n.querySelector("[aria-pressed=true]").getBoundingClientRect(),v=n.getBoundingClientRect();
+      const d=document.querySelector("dialog.settings-dialog[open]"), n=d.querySelector(".mobile-settings-index nav");
+      const a=n.querySelector("[data-settings-page=general]").getBoundingClientRect(),v=n.getBoundingClientRect();
       return {scale:Number(document.documentElement.style.getPropertyValue("--interface-scale")),left:a.left-v.left,right:v.right-a.right,
         height:a.height,bottom:d.getBoundingClientRect().bottom,scroll:d.scrollHeight-d.clientHeight};
     });
-    await record("settings-hd-"+scale,r.scale===scale/100 && r.left>=-1 && r.right>=-1 && r.height>=43.9 && r.bottom<=641 && r.scroll<=1,r);
+    await record("settings-hd-"+scale,r.scale===scale/100 && r.left>=-1 && r.right>=-1 && r.height>=47.9 && r.bottom<=641 && r.scroll<=1,r);
   }
 }
 

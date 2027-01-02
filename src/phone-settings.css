@@ -1,0 +1,499 @@
+/* Only the mobile workbench's main settings. Keep Tied and desktop dialogs independent. */
+.mobile-workbench .dialog[open]:has(> .mobile-settings) {
+  --settings-hit: max(48px, calc(48px / var(--interface-scale, 1)));
+  --settings-pad: clamp(12px, 4vw, 24px);
+  --settings-main: 1.1rem;
+  --settings-secondary: .94rem;
+  --settings-fill: var(--canvas);
+  --settings-hint: var(--muted);
+  --settings-divider: color-mix(in srgb, var(--fg) 9%, transparent);
+  width: var(--layout-width);
+  height: var(--layout-height);
+  max-height: none;
+  max-width: none;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--sidebar);
+  box-shadow: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+:root[data-theme=dark] .mobile-workbench .dialog:has(> .mobile-settings) {
+  --settings-fill: color-mix(in srgb, var(--sidebar), var(--fg) 6%);
+  --settings-hint: color-mix(in srgb, var(--fg) 78%, var(--settings-fill));
+}
+.mobile-workbench .dialog:has(> .mobile-settings) > .dialog-header {
+  min-height: 58px;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 0;
+}
+.mobile-workbench .dialog:has(> .mobile-settings) > .dialog-header h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.42rem;
+  font-weight: 620;
+  letter-spacing: -.015em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.mobile-workbench .dialog:has(> .mobile-settings) > .dialog-header h2:focus { outline: none; }
+.mobile-workbench .dialog:has(> .mobile-settings) > .dialog-header h2:first-child { padding-inline-start: 12px; }
+.mobile-workbench .dialog:has(> .mobile-settings) > .dialog-header button.icon-button {
+  height: var(--settings-hit);
+  width: var(--settings-hit);
+  border-radius: 50%;
+  color: var(--fg);
+  outline-offset: -5px;
+}
+.mobile-workbench .dialog:has(> .mobile-settings) > .dialog-header button svg { width: 21px; height: 21px; }
+.mobile-workbench .detail-dialog:has(> .mobile-settings) > .dialog-header {
+  background: var(--sidebar);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.phone-machine-group {
+  background: var(--settings-fill);
+  margin: 4px var(--settings-pad);
+  border-radius: 14px;
+}
+.phone-machine-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--settings-hit);
+  padding: 8px 14px;
+  font-size: var(--settings-main);
+  list-style: none;
+}
+.phone-machine-group > summary::-webkit-details-marker { display: none; }
+.phone-machine-group > summary svg { margin-left: auto; color: var(--muted); flex: none; }
+.phone-machine-group[open] > summary svg { rotate: 90deg; }
+.phone-machine-group .settings-content { padding: 0 14px 12px; grid-template-columns: minmax(0,1fr); }
+.phone-machine-group .settings-heading { padding: 0; flex-wrap: wrap; }
+.phone-machine-group .settings-heading > button { width: 100%; }
+.phone-machine-group .settings-row { padding: 0; gap: 10px; flex-wrap: wrap; font-size: 1rem; }
+.phone-machine-group .settings-row input { min-width: 0; flex: 1 1 10rem; font-size: max(16px,1.14rem); min-height: var(--settings-hit); }
+.phone-machine-group .settings-note { font-size: var(--settings-secondary); padding: 0; }
+.phone-machine-group:has(~ .remote-details .file-explorer) { display: none; }
+.mobile-settings ~ .remote-details { overflow-wrap: anywhere; padding-inline: var(--settings-pad); }
+.mobile-settings ~ .remote-details .details-top { gap: 6px; margin-bottom: 4px; }
+.mobile-settings ~ .remote-details .machine-detail-actions { flex: 1 1 auto; gap: 4px; }
+.mobile-settings ~ .remote-details .machine-detail-actions button { flex: 1 1 min-content; }
+.mobile-settings ~ .remote-details :is(.machine-session-stats dl div, .detail-empty) { font-size: var(--settings-secondary); }
+.mobile-settings ~ .remote-details :is(.detail-section-heading, .machine-session-stats) h3 { font-size: var(--settings-main); }
+.mobile-settings ~ .remote-details .detail-section-heading button.icon-button { width: var(--settings-hit); }
+.mobile-settings ~ .remote-details > .detail-tabs { align-items: stretch; }
+.mobile-settings ~ .remote-details > .detail-tabs button { flex: 1 1 max-content; line-height: 1.3; padding-inline: 6px; }
+.mobile-settings ~ .remote-details :is(.detail-tabs,.machine-detail-actions,.detail-section-heading) button,
+.mobile-workbench .phone-machine-group button {
+  min-width: var(--settings-hit);
+  min-height: var(--settings-hit);
+  max-width: 100%;
+  white-space: normal;
+  font-size: 1rem;
+}
+.mobile-settings {
+  line-height: 1.45;
+  text-align: start;
+  color: var(--fg);
+  font-size: var(--settings-main);
+}
+.mobile-settings .mobile-settings-index:not([hidden]) {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mobile-settings-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  background: var(--settings-fill);
+  border-radius: 14px;
+  margin: 0 var(--settings-pad) 5px;
+  padding-inline-start: 14px;
+  gap: 8px;
+  color: var(--settings-hint);
+}
+.mobile-settings-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.mobile-settings-search > svg { height: 19px; width: 19px; flex: none; }
+.mobile-settings .mobile-settings-search input[type=search] {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  padding: 6px 8px 6px 0;
+  background: transparent;
+  outline: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: max(16px, 1.14rem);
+}
+.mobile-settings-search input[type=search]::-webkit-search-cancel-button { display: none; }
+.mobile-settings-search input::placeholder { color: var(--settings-hint); }
+.mobile-settings-index nav {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
+  padding: 0 var(--settings-pad) 20px;
+}
+.mobile-settings-index nav > section {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+}
+.mobile-settings-index nav h3 {
+  margin: 0;
+  padding: 13px 12px 6px;
+  font-size: var(--settings-secondary);
+  font-weight: 550;
+  color: var(--muted);
+}
+.mobile-settings-index button[data-settings-page] {
+  display: grid;
+  position: relative;
+  grid-template-columns: 22px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 14px 9px 16px;
+  border: 0;
+  border-radius: 0;
+  text-align: start;
+  background: var(--settings-fill);
+  color: var(--fg);
+  white-space: normal;
+  cursor: pointer;
+}
+.mobile-settings-index button[data-settings-page]:first-of-type { border-start-start-radius: 16px; border-start-end-radius: 16px; }
+.mobile-settings-index button[data-settings-page]:last-of-type { border-end-start-radius: 16px; border-end-end-radius: 16px; }
+.mobile-settings-index button[data-settings-page] + button::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 52px;
+  height: 1px;
+  background: var(--settings-divider);
+}
+.mobile-settings-index button[data-settings-page] > svg:first-child {
+  color: var(--accent);
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.8;
+}
+.mobile-settings-index button[data-settings-page] > svg:last-child {
+  width: 17px;
+  height: 17px;
+  color: var(--settings-hint);
+}
+.mobile-settings-index button[data-settings-page] > span {
+  display: grid;
+  min-width: 0;
+  line-height: 1.38;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.mobile-settings-index strong { font-size: 1.14rem; font-weight: 540; }
+.mobile-settings-index small { color: var(--settings-hint); font-size: var(--settings-secondary); font-weight: 400; }
+.mobile-settings-index small[data-update=true] { color: var(--accent); font-weight: 560; }
+.mobile-settings-index button[data-settings-page]:active,
+.mobile-settings-index button[data-settings-page][aria-current] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--settings-fill));
+}
+.mobile-settings-index button[data-settings-page]:focus-visible { outline-offset: -2px; }
+.mobile-settings-empty { display: grid; justify-items: center; gap: 12px; padding: 24px; color: var(--settings-hint); }
+.mobile-settings-empty button { color: var(--accent); }
+.mobile-settings .settings-body {
+  container: settings / inline-size;
+  overflow-wrap: anywhere;
+  scroll-padding-block: 14px 24px;
+}
+.mobile-settings .settings-body[data-page=machines] {
+  display: flex;
+  flex-direction: column;
+}
+.mobile-settings .settings-body > .settings-content, .mobile-settings .session-management {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  padding: 4px var(--settings-pad) 22px;
+  gap: 16px;
+}
+.mobile-settings .settings-body > .settings-content > section, .mobile-settings .session-management > section {
+  border: 0;
+  background: var(--settings-fill);
+  border-radius: 16px;
+  min-width: 0;
+}
+.mobile-settings .settings-body :is(.settings-content,.session-management) h3 {
+  padding: 13px 14px 6px;
+  color: var(--accent);
+  font-weight: 580;
+  font-size: 1rem;
+}
+.mobile-settings .settings-body .settings-row {
+  min-height: max(56px, var(--settings-hit));
+  font-size: var(--settings-main);
+  font-weight: 450;
+  line-height: 1.42;
+  gap: 8px 14px;
+  padding: 7px 14px;
+  border-color: var(--settings-divider);
+}
+.mobile-settings .settings-body .settings-row > span:first-child { flex: 1 1 min-content; }
+.mobile-settings .settings-body .settings-row[data-preference] > span:first-child { flex-basis: max-content; }
+.mobile-settings .settings-body .settings-row[data-found] {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.mobile-settings .settings-body .settings-row:has(.settings-choices) { flex-wrap: wrap; gap: 6px 10px; }
+.mobile-settings .settings-body .settings-choices {
+  min-width: min(11rem, 100%);
+  max-width: 100%;
+  margin-inline-start: auto;
+  padding: 2px;
+  flex-wrap: wrap;
+  border-radius: 12px;
+  background: var(--wash);
+  border: 0;
+}
+.mobile-settings .settings-choices label {
+  display: flex;
+  flex: 1 1 auto;
+  max-width: 100%;
+  min-width: var(--settings-hit);
+}
+.mobile-settings .settings-choices label span {
+  min-width: var(--settings-hit);
+  flex: 1;
+  position: relative;
+  height: auto;
+  pointer-events: none;
+  font-size: 1rem;
+  padding: 6px 10px;
+  text-align: center;
+  font-weight: 480;
+  line-height: 1.32;
+  border-radius: 10px;
+  white-space: normal;
+}
+.mobile-settings .settings-choices input:checked + span {
+  background: color-mix(in srgb, var(--accent) 14%, var(--settings-fill));
+  box-shadow: inset 0 0 0 1px var(--selected-edge);
+  color: var(--space-text);
+  font-weight: 610;
+}
+.mobile-settings .settings-choices input:focus-visible + span { outline-offset: -2px; }
+.mobile-settings .settings-body .settings-row:has(input[role=switch]) { cursor: pointer; }
+.mobile-settings .settings-body .settings-row[data-found] :focus-visible { outline-offset: -2px; }
+.mobile-settings .settings-row input[role=switch] {
+  width: 46px;
+  height: 28px;
+  border-radius: 18px;
+  background: var(--surface-hover);
+}
+.mobile-settings .settings-row input[role=switch]::before {
+  width: 18px;
+  height: 18px;
+  inset: 4px auto auto 4px;
+  background: var(--settings-hint);
+}
+.mobile-settings .settings-row input[role=switch]:checked { background: var(--accent); }
+.mobile-settings .settings-row input[role=switch]:checked::before { translate: 18px; background: var(--accent-ink); }
+.mobile-settings .settings-body .corner-adjustment .corner-preview {
+  flex: 0 0 38px;
+  background: var(--selected-bg);
+}
+.mobile-settings .settings-body .corner-adjustment input[type=range] { min-height: var(--settings-hit); }
+.mobile-settings .settings-body :is(.settings-note,.space-management-hint,.form-error,.nav-empty,.workspace-identity span,.workspace-feedback) {
+  font-size: var(--settings-secondary);
+  line-height: 1.5;
+}
+.mobile-settings .settings-body .settings-note { padding: 6px 14px 12px; }
+.mobile-settings :is(.settings-body,.mobile-settings-index) :is(button,input:not([type=radio],[type=checkbox]),select,textarea) {
+  min-height: var(--settings-hit);
+  min-width: 0;
+  max-width: 100%;
+}
+.mobile-settings .settings-body :is(input:not([type=radio],[type=checkbox]),textarea) { font-size: max(16px, 1.14rem); }
+.mobile-settings :is(.settings-body,.mobile-settings-index) button.icon-button {
+  min-width: var(--settings-hit);
+  width: var(--settings-hit);
+  padding: 0;
+}
+.mobile-settings .settings-body :is(button.compact,button.text-button,.select-trigger,.select-options [role=option]) {
+  min-height: var(--settings-hit);
+  min-width: var(--settings-hit);
+  font-size: 1rem;
+  white-space: normal;
+}
+.mobile-settings .settings-body button.icon-button svg { width: 18px; height: 18px; }
+.mobile-settings .settings-body .settings-actions { padding: 6px 14px 12px; gap: 8px; flex-wrap: wrap; }
+.mobile-settings .settings-body .settings-actions button { padding-inline: 12px; font-size: 1rem; }
+.mobile-settings .settings-body .settings-actions button svg { width: 16px; height: 16px; flex-shrink: 0; }
+.mobile-settings .settings-body .select-value { white-space: normal; overflow-wrap: anywhere; }
+.mobile-settings .settings-body .settings-row .select-field { margin-inline-start: auto; max-width: 100%; }
+.mobile-settings .settings-body [data-preference] .select-field { min-width: min(11rem,100%); }
+
+/* Keep machine actions in separate grid tracks even when HD zoom is below 100%. */
+.mobile-settings .settings-body > .settings-content:has(> .machine-settings) {
+  display: flex;
+  min-height: 0;
+  padding-bottom: 10px;
+  flex-direction: column;
+}
+.mobile-settings .settings-body .machine-scroll {
+  --machine-row-height: max(var(--settings-hit), 4rem);
+  grid-auto-rows: minmax(var(--machine-row-height), auto);
+  gap: 0;
+}
+.mobile-settings .settings-body .machine-scroll .machine-item {
+  grid-template-columns: minmax(0,1fr);
+  grid-auto-columns: var(--settings-hit);
+  grid-auto-flow: column;
+  padding-right: 0;
+}
+.mobile-settings .settings-body :is(.settings-heading,.management-heading) {
+  padding: 8px 10px;
+  flex-wrap: wrap;
+}
+.mobile-settings .settings-body :is(.settings-heading,.management-heading) h3 { padding: 4px; }
+.mobile-settings .settings-heading-actions { flex: 1 1 max-content; }
+@container settings (max-width: 31rem) {
+  .mobile-settings .machine-settings .settings-heading {
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .mobile-settings .machine-settings .settings-heading h3 { flex: 1 0 calc(100% - var(--settings-hit) - 6px); }
+  .mobile-settings .machine-settings .settings-heading-actions { display: contents; }
+  .mobile-settings .machine-settings .settings-heading-actions > button.compact { flex: 1 0 max-content; }
+}
+.phone-settings-sheet { display: contents; }
+.mobile-settings .phone-settings-sheet .dialog[open] {
+  position: fixed;
+  width: min(440px, calc(var(--layout-width) - 24px));
+  max-width: none;
+  margin: auto;
+  border-radius: 20px;
+  background: var(--settings-fill);
+  padding: 0 0 8px;
+  color: var(--fg);
+}
+.mobile-settings .phone-settings-sheet .dialog-header { padding: 6px 8px 0 14px; border: none; }
+.mobile-settings .phone-settings-sheet .dialog-header h2 { font-size: 1.25rem; min-width: 0; }
+.mobile-settings .phone-settings-sheet .dialog > p { margin: 0 14px 10px; color: var(--settings-hint); font-size: 1rem; }
+.mobile-settings .phone-settings-sheet .dialog form { padding: 0 14px; }
+.mobile-settings .phone-settings-sheet .dialog form label { display: grid; gap: 5px; font-size: 1rem; }
+.mobile-settings .phone-settings-sheet .dialog form input { width: 100%; }
+.mobile-settings .phone-settings-sheet .dialog .settings-actions { padding-bottom: 6px; }
+@media (max-width: 599px) {
+  .mobile-settings .phone-settings-sheet .dialog[open] { margin-bottom: max(12px, env(safe-area-inset-bottom)); }
+}
+.mobile-settings .settings-body .managed-sessions { max-height: none; overflow: visible; }
+.mobile-settings .settings-body .management-row { min-height: 56px; gap: 6px; padding: 2px 6px; }
+.mobile-settings .settings-body .managed-sessions .management-row { padding-inline-start: 14px; gap: 10px; }
+.mobile-settings .settings-body .space-management-hint { padding: 0 14px 10px; }
+.mobile-settings .settings-body .management-filters { padding-inline: 12px; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(8rem, 34%); }
+.mobile-settings .settings-body :is(.management-row,.machine-item,.plugin-entry) + :is(.management-row,.machine-item,.plugin-entry) {
+  border-top: 1px solid var(--settings-divider);
+}
+.mobile-settings .settings-body :is(.management-row,.nav-text,.plugin-entry-name,.workspace-identity) strong {
+  font-size: var(--settings-main);
+  font-weight: 540;
+}
+.mobile-settings .settings-body :is(.management-row,.nav-text) small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mobile-settings .settings-body :is(.management-row,.nav-text,.plugin-entry-name) small {
+  font-size: var(--settings-secondary);
+  color: var(--settings-hint);
+}
+.mobile-settings .settings-body .plugin-entry { padding: 0; }
+.mobile-settings .settings-body .plugin-entry-info { min-height: max(66px, var(--settings-hit)); gap: 12px; padding: 9px 14px; }
+.mobile-settings .plugin-entry-icon { width: 20px; height: 20px; }
+.mobile-settings .plugin-entry-name { gap: 2px; }
+.mobile-settings .settings-body .workspace-identity { padding: 9px 14px 14px; }
+.mobile-settings .settings-body .workspace-settings .tied-setting-input { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; }
+.mobile-settings .settings-body .workspace-settings .tied-setting-input input { width: 100%; }
+.mobile-settings .settings-body .workspace-example { margin-inline: 14px; font-size: var(--settings-secondary); }
+.mobile-settings .settings-body .phone-sync > :is(.sync-status,.sync-address-fields,form) { margin-inline: 14px; font-size: 1rem; }
+.mobile-settings .settings-body .phone-sync .sync-status { flex-wrap: wrap; }
+.mobile-settings .settings-body .phone-sync .sync-status code { font-size: var(--settings-secondary); color: var(--settings-hint); }
+.mobile-settings .settings-body .phone-sync .sync-address-fields label { font-size: 1rem; }
+.mobile-settings .settings-body .phone-sync :is(input:not([type=checkbox]), textarea) { width: 100%; }
+.mobile-settings .settings-body .phone-sync .sync-actions > button { flex: 1 0 max-content; }
+.mobile-settings .settings-body .phone-sync .sync-actions > button.primary { flex-basis: 100%; }
+.mobile-settings .settings-body .phone-sync form .settings-actions { padding-inline: 0; }
+.mobile-settings .settings-body .vh-access { margin-inline: 14px; }
+.mobile-settings .settings-body .vh-access summary { min-height: var(--settings-hit); padding: 13px; font-size: 1rem; }
+.mobile-settings .settings-body .plugin-card form > .settings-row { padding-inline: 0; }
+.mobile-settings .settings-body .plugin-card form > .settings-note { padding-inline: 0; }
+@container settings (max-width: 33rem) {
+  .mobile-settings .settings-body [data-preference=agent] .settings-choices { width: 100%; }
+  .mobile-settings .settings-body .machine-row { grid-template-columns: minmax(0,1fr) auto; padding-inline: 8px; }
+  .mobile-settings .settings-body .machine-row .nav-icon { display: none; }
+}
+@container settings (max-width: 25rem) {
+  .mobile-settings .settings-body .settings-row:has(.settings-choices) { padding-block: 11px; }
+  .mobile-settings .settings-body .settings-row .settings-choices { width: 100%; }
+  .mobile-settings .settings-body .management-filters { grid-template-columns: minmax(0, 1fr); }
+  .mobile-settings .settings-body .shortcut-settings .settings-row { display: flex; }
+  .mobile-settings .settings-body .shortcut-settings .settings-row button { margin-inline-start: auto; }
+}
+@media (max-height: 380px) {
+  .mobile-settings .settings-body > .settings-content:has(> .machine-settings) { flex: none; max-height: none; }
+  .mobile-settings .settings-body .machine-scroll { overflow-y: visible; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-settings .settings-row input[role=switch]::before { transition: translate 135ms ease-out; }
+  .mobile-settings .settings-row input[role=switch] { transition: background-color 135ms ease-out; }
+}
+@media (min-width: 840px) {
+  .mobile-workbench .dialog[open]:has(> .mobile-settings) {
+    width: min(1080px, calc(var(--layout-width) - 40px));
+    height: min(920px, calc(var(--layout-height) - 32px));
+    margin: auto;
+    border-radius: 22px;
+    box-shadow: var(--dialog-shadow);
+    --settings-pad: 16px;
+  }
+  .mobile-workbench .mobile-settings[data-split=true]:not([hidden]) {
+    display: grid;
+    grid-template-columns: clamp(234px, 32%, 310px) minmax(0,1fr);
+    grid-template-rows: minmax(0,1fr);
+  }
+  .mobile-settings-index { border-inline-end: 1px solid var(--settings-divider); }
+  .mobile-settings-index button[data-settings-page] { grid-template-columns: 22px minmax(0,1fr); gap: 10px; padding-inline: 12px; }
+  .mobile-settings-title { margin: 0; padding: 4px 22px 12px; font-size: 1.3rem; font-weight: 600; }
+}
+/* On a landscape phone the IME can leave less than 180dp for the entire window.
+   Put the close action beside search and keep the heading available to screen readers. */
+@media (max-height: 280px) {
+  .mobile-workbench .settings-dialog[open]:has(> .mobile-settings > .mobile-settings-index:not([hidden])) {
+    display: grid;
+    grid-template: minmax(0,1fr) / minmax(0,1fr) auto;
+    width: var(--layout-width);
+    height: var(--layout-height);
+    margin: 0;
+    border-radius: 0;
+  }
+  .mobile-workbench .settings-dialog:has(> .mobile-settings > .mobile-settings-index:not([hidden])) > .dialog-header {
+    grid-area: 1 / 2;
+    align-self: start;
+    padding-inline: 0 6px;
+  }
+  .mobile-workbench .settings-dialog:has(.mobile-settings-index:not([hidden])) > .dialog-header h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .mobile-settings .mobile-settings-search { margin-block: 5px 0; margin-inline-end: 4px; }
+  .mobile-settings-index nav h3 { padding-block: 5px 2px; }
+}

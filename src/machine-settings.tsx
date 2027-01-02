@@ -1,6 +1,9 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { hosted, workspaceState } from "./workspace-client";
-import { Bell, BellOff, ChevronRight, Info, LayoutGrid, LoaderCircle, Plus, RefreshCw, Server, Terminal as TerminalIcon } from "lucide-react";
+import { Bell, BellOff, ChevronRight, Ellipsis, Info, LayoutGrid, LoaderCircle, Plus, RefreshCw, Server, Terminal as TerminalIcon } from "lucide-react";
+import { PhoneSettingsSheet } from "./phone-settings-sheet";
+import { mobileClient } from "./native";
+import { SwitchRow } from "./setting-controls";
 import { MachineGroupCreator } from "./machine-group-settings";
 import { machineStateLabels } from "./machine-state";
 import { endpointId, machineAddress, machineName, type Profile } from "./machines";
@@ -52,14 +55,15 @@ export function MachineSettings({ topLevelMachines, nearbyCandidates, connectedI
         const isConnected = id === connectedId;
         const syncOffline = machine.syncMac && macOffline;
         const state = machineStates.get(id) ?? "offline";
+        const canReconnect = owner && !machine.veryHappy && !machine.local && !machine.syncMac;
         return (
           <div className="machine-item" key={id}>
-            {owner && !machine.veryHappy && !machine.local && !machine.syncMac && <button type="button" className="icon-button machine-mute" aria-pressed={connectionOptions.autoConnect(id)}
+            {!mobileClient && canReconnect && <button type="button" className="icon-button machine-mute" aria-pressed={connectionOptions.autoConnect(id)}
               aria-label={uiText("启动时自动重连", "Reconnect on startup")} title={uiText("启动时自动重连", "Reconnect on startup")}
               onClick={() => connectionOptions.toggleAutoConnect(id)}><RefreshCw /></button>}
-            <button type="button" className="icon-button machine-mute" aria-pressed={agentCompletions.isMuted(id)}
+            {!mobileClient && <button type="button" className="icon-button machine-mute" aria-pressed={agentCompletions.isMuted(id)}
               aria-label={uiText("机器通知静音", "Mute machine notifications")} title={uiText("机器通知静音", "Mute machine notifications")}
-              onClick={() => agentCompletions.toggleMute(id)}>{agentCompletions.isMuted(id) ? <BellOff /> : <Bell />}</button>
+              onClick={() => agentCompletions.toggleMute(id)}>{agentCompletions.isMuted(id) ? <BellOff /> : <Bell />}</button>}
             <button className="nav-row machine-row" aria-current={isConnected}
               disabled={busy} onClick={() => selectMachine(machine)} title={machineName(machine) + " · " + machineAddress(machine)}>
               <span className="nav-icon"><Server aria-hidden="true" /></span>
@@ -75,6 +79,8 @@ export function MachineSettings({ topLevelMachines, nearbyCandidates, connectedI
             </button>
             <button className="icon-button machine-options details-button" aria-label={machineName(machine) + uiText(" 的机器详情", " · Machine details")} title={uiText("机器详情", "Machine details")}
               disabled={busy} onClick={event => { event.currentTarget.focus({ preventScroll: true }); inspect(machine); }}><Info /></button>
+            {mobileClient && <PhoneMachineOptions machine={machine} muted={agentCompletions.isMuted(id)} mute={() => agentCompletions.toggleMute(id)}
+              reconnect={canReconnect ? connectionOptions.autoConnect(id) : undefined} toggleReconnect={() => connectionOptions.toggleAutoConnect(id)} />}
           </div>
         );
       })}
@@ -94,4 +100,23 @@ export function MachineSettings({ topLevelMachines, nearbyCandidates, connectedI
     </section>
     </div>
   );
+}
+
+function PhoneMachineOptions({ machine, muted, mute, reconnect, toggleReconnect }: {
+  machine: Profile; muted: boolean; mute: () => void; reconnect?: boolean; toggleReconnect: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const name = machineName(machine);
+  return <>
+    <button type="button" className="icon-button machine-more" aria-haspopup="dialog"
+      aria-label={name + uiText(" · 更多设置", " · More settings")} onClick={event => {
+        event.currentTarget.focus({ preventScroll: true });
+        setOpen(true);
+      }}><Ellipsis aria-hidden="true" /></button>
+    {open && <PhoneSettingsSheet name="phone-machine-options" title={name} close={() => setOpen(false)}>
+      <p>{machineAddress(machine)}</p>
+      {reconnect !== undefined && <SwitchRow label={uiText("启动时自动重连", "Reconnect on startup")} checked={reconnect} change={toggleReconnect} />}
+      <SwitchRow label={uiText("机器通知静音", "Mute machine notifications")} checked={muted} change={mute} />
+    </PhoneSettingsSheet>}
+  </>;
 }

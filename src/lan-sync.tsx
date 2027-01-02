@@ -1,4 +1,6 @@
 import { SwitchRow } from "./setting-controls";
+import { PhoneSettingsSheet } from "./phone-settings-sheet";
+import { preference } from "./settings-preferences";
 import { uiText } from "./ui-language";
 import { invoke } from "./native";
 import { Download, PackageCheck, Upload, Copy, LoaderCircle, QrCode, RefreshCw, ScanLine, Smartphone, Unplug } from "lucide-react";
@@ -278,8 +280,16 @@ export function PhoneSync({ background, paired, state, savedAddress, displayName
   const [address, setAddress] = useState(initialAddress || savedAddress);
   const [replacing, setReplacing] = useState(false);
   const [editing, setEditing] = useState(Boolean(initialAddress && paired));
+  const editAddress = useRef<HTMLInputElement>(null);
+  const [unpairTarget, setUnpairTarget] = useState<string>();
   const [nameDraft, setNameDraft] = useState(displayName);
   const [failedAddress, setFailedAddress] = useState("");
+  useEffect(() => { setUnpairTarget(undefined); }, [savedAddress, paired]);
+  function cancelEdit() {
+    setEditing(false);
+    setError("");
+    setAddress(savedAddress);
+  }
 
   function editConnection() {
     setAddress(savedAddress);
@@ -341,22 +351,7 @@ export function PhoneSync({ background, paired, state, savedAddress, displayName
     <div className="settings-content">
     <section className="sync-panel phone-sync" aria-labelledby="phone-sync-heading">
       <h3 id="phone-sync-heading">{uiText("同步", "Sync")}</h3>
-      {paired && editing ? (
-        <form onSubmit={(event) => {
-          event.preventDefault();
-          void run(async () => { await edit(address.trim(), nameDraft.trim()); setEditing(false); });
-        }}>
-          <label>{uiText("显示名称", "Display name")}<input value={nameDraft} maxLength={64} disabled={pending}
-            onChange={(event) => setNameDraft(event.target.value)} /></label>
-          <label>{uiText("Mac 连接地址", "Mac connection address")}<input value={address}
-            placeholder="192.168.1.20:47728" maxLength={22} autoCapitalize="none" spellCheck={false} disabled={pending}
-            onChange={(event) => setAddress(event.target.value)} /></label>
-          <div className="settings-actions">
-            <button type="button" disabled={pending} onClick={() => { setEditing(false); setError(""); }}>{uiText("取消", "Cancel")}</button>
-            <button className="primary" type="submit" disabled={pending}>{uiText("保存并连接", "Save and connect")}</button>
-          </div>
-        </form>
-      ) : paired && !replacing ? (
+      {paired && !replacing ? (
         <>
           <div className="sync-status" role="status"><span className={"sync-dot " + state} />
             {state === "online" ? uiText("已连接 Mac", "Connected to Mac") : state === "checking" ? uiText("正在连接 Mac…", "Connecting to Mac…") : uiText("Mac 离线", "Mac offline")}
@@ -364,7 +359,7 @@ export function PhoneSync({ background, paired, state, savedAddress, displayName
             <code>{savedAddress || uiText("配对地址", "Paired address")}</code>
           </div>
           {background && <>
-            <SwitchRow label={uiText("后台同步", "Background sync")} checked={background.enabled === true}
+            <SwitchRow {...preference("background")} checked={background.enabled === true}
               change={value => { if (!pending) void run(() => background.configure(value)); }} />
             <p className="settings-note">{uiText("退到后台后自动同步工作区和 Todos。系统省电模式可能延迟更新。",
               "Sync your workspace and Todos in the background. Battery saver may delay updates.")}</p>
@@ -384,12 +379,47 @@ export function PhoneSync({ background, paired, state, savedAddress, displayName
             </section>
           )}
           <div className="sync-actions settings-actions">
-            <button type="button" onClick={editConnection} disabled={pending}>{uiText("编辑 Mac 连接", "Edit Mac connection")}</button>
+            <button type="button" onClick={event => { event.currentTarget.focus({ preventScroll: true }); editConnection(); }} disabled={pending}>{uiText("编辑 Mac 连接", "Edit Mac connection")}</button>
             {terminalAccess === false && <button type="button" onClick={() => { setReplacing(true); setError(""); }} disabled={pending}>
               {uiText("扫码授权终端", "Scan to authorize terminal access")}</button>}
-            <button type="button" onClick={() => void run(forget)} disabled={pending}><Unplug />{uiText("取消配对", "Unpair")}</button>
+            <button type="button" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setUnpairTarget(savedAddress); }} disabled={pending}>
+              <Unplug aria-hidden="true" />{uiText("取消配对", "Unpair")}
+            </button>
             <button type="button" className="primary" onClick={() => void run(refresh)} disabled={pending}><RefreshCw />{uiText("立即同步", "Sync now")}</button>
           </div>
+          {editing && <PhoneSettingsSheet name="phone-edit-connection" title={uiText("编辑 Mac 连接", "Edit Mac connection")} busy={pending} close={cancelEdit}>
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              void run(async () => { await edit(address.trim(), nameDraft.trim()); setEditing(false); });
+            }}>
+              <label>{uiText("显示名称", "Display name")}<input value={nameDraft} maxLength={64} disabled={pending} autoComplete="off" enterKeyHint="next"
+                onKeyDown={event => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                  event.preventDefault();
+                  editAddress.current?.focus();
+                }}
+                onChange={(event) => setNameDraft(event.target.value)} /></label>
+              <label>{uiText("Mac 连接地址", "Mac connection address")}<input ref={editAddress} value={address}
+                placeholder="192.168.1.20:47728" maxLength={22} autoCapitalize="none" autoComplete="off" inputMode="url" enterKeyHint="go" spellCheck={false} disabled={pending}
+                onChange={(event) => setAddress(event.target.value)} /></label>
+              {error && <p className="form-error" role="alert">{error}</p>}
+              <div className="settings-actions">
+                <button type="button" disabled={pending} onClick={cancelEdit}>{uiText("取消", "Cancel")}</button>
+                <button className="primary" type="submit" disabled={pending}>{uiText("保存并连接", "Save and connect")}</button>
+              </div>
+            </form>
+          </PhoneSettingsSheet>}
+          {unpairTarget === savedAddress && <PhoneSettingsSheet name="phone-unpair" title={uiText("取消与 Mac 的配对？", "Unpair this Mac?")}
+            close={() => setUnpairTarget(undefined)}>
+            <p>{displayName || savedAddress}</p>
+            <p>{uiText("将停止同步并断开通过这台 Mac 连接的终端。之后可以重新扫码配对。",
+              "Sync will stop and terminals connected through this Mac will disconnect. You can scan a new code to pair again.")}</p>
+            <div className="settings-actions">
+              <button type="button" onClick={() => setUnpairTarget(undefined)}>{uiText("保留配对", "Keep paired")}</button>
+              <button type="button" className="danger-button" disabled={pending}
+                onClick={() => { setUnpairTarget(undefined); void run(forget); }}>{uiText("确认取消配对", "Confirm unpair")}</button>
+            </div>
+          </PhoneSettingsSheet>}
         </>
       ) : (
         <>
@@ -416,7 +446,7 @@ export function PhoneSync({ background, paired, state, savedAddress, displayName
           )}
         </>
       )}
-      {error && <p className="form-error" role="alert">{error}</p>}
+      {!editing && error && <p className="form-error" role="alert">{error}</p>}
     </section>
     </div>
   );

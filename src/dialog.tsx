@@ -5,13 +5,14 @@ import { mobileClient } from "./native";
 import { uiText } from "./ui-language";
 import { useSpaceVisibility } from "./retained-space";
 
-export function Dialog({ title, busy, wide, settings, docked = false, drawer = false, sessionPopup = false, terminalOverlay = false, headerless = false, headerAction, elementRef, back, close, children }: {
+export function Dialog({ title, busy, wide, settings, docked = false, drawer = false, sessionPopup = false, terminalOverlay = false, headerless = false, headerAction, elementRef, titleRef, back, cancel, close, children }: {
   title: string; busy: boolean; wide?: boolean; settings?: boolean; docked?: boolean; drawer?: boolean; sessionPopup?: boolean; terminalOverlay?: boolean; headerless?: boolean; headerAction?: ReactNode; elementRef?: RefObject<HTMLDialogElement | null>;
-  back?: () => void; close: () => void; children: ReactNode;
+  titleRef?: RefObject<HTMLHeadingElement | null>; back?: () => void; cancel?: () => void; close: () => void; children: ReactNode;
 }) {
   const internalRef = useRef<HTMLDialogElement>(null);
   const dialog = elementRef ?? internalRef;
   const titleId = useId();
+  const dismiss = back ?? cancel ?? close;
   const visible = useSpaceVisibility();
   useEffect(() => {
     const element = dialog.current;
@@ -47,21 +48,21 @@ export function Dialog({ title, busy, wide, settings, docked = false, drawer = f
       // Chromium can dispatch a non-cancelable native close request on repeated Esc.
       // Give child overlays and the IME first refusal, then navigate exactly one level.
       if (event.key !== "Escape" || event.defaultPrevented ||
-          (!back && !busy && !settings && document.querySelectorAll("dialog:modal").length < 2) ||
+          (!back && !cancel && !busy && !settings && document.querySelectorAll("dialog:modal").length < 2) ||
           event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
           (event.target as Element).closest("dialog") !== event.currentTarget ||
           event.currentTarget.querySelector(":popover-open")) return;
       event.preventDefault();
-      if (!busy && !event.repeat) (back ?? close)();
+      if (!busy && !event.repeat) dismiss();
     }} onCancel={(event) => {
       if (event.target !== event.currentTarget) return;
       event.preventDefault();
-      if (!busy) (back ?? close)();
+      if (!busy) dismiss();
     }}>
       {!headerless && <header className="dialog-header" data-tauri-drag-region={docked && !mobileClient && isTauri() && navigator.platform.startsWith("Mac") ? "deep" : undefined}>
         {(back || sessionPopup || terminalOverlay) && <button type="button" className={"icon-button" + (back ? " dialog-header-back" : "")}
           aria-label={uiText("返回", "Back")} onClick={back ?? close} disabled={busy}><ArrowLeft aria-hidden="true" /></button>}
-        <h2 id={titleId} title={title}>{title}</h2>
+        <h2 id={titleId} title={title} tabIndex={titleRef ? -1 : undefined} ref={titleRef}>{title}</h2>
         <div className="dialog-header-actions">
           {headerAction}
           {!sessionPopup && !terminalOverlay && <button type="button" className="icon-button" aria-label={uiText("关闭", "Close")} onClick={close} disabled={busy}><X /></button>}

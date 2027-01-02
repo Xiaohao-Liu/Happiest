@@ -32,7 +32,7 @@ import { MachineConnectionForm, type HostKey, type MachineAuth } from "./machine
 import { useMachineConnectionOptions, type SshChallenge } from "./machine-connection-options";
 import type { SessionFileBrowsing } from "./remote-details";
 import { MachineSettings } from "./machine-settings";
-import { SettingsDialog } from "./settings-dialog";
+import { SettingsDialog, type SettingsDestination } from "./settings-dialog";
 import { AddContextFile, clipboardImageName, ContextFileList, ContextFilePicker, fileData, fileReference, type ContextFiles } from "./terminal-tools";
 import { TerminalContextMenu } from "./terminal-clipboard";
 import { RetainedSpaceViews, useRetainedSpaceFocus, useRetainedSpaceScroll, useSpaceState } from "./retained-space";
@@ -228,7 +228,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
     return () => { root.style.removeProperty("--interface-scale"); };
   }, [hdAndroid, hdInterfaceScale]);
-  const [settingsTab, setSettingsTab] = useState<SettingsPage | "veryHappy" | "todos" | null>(() => workspaceState().recovery ? "workspace" : null);
+  const [settingsTab, setSettingsTab] = useState<SettingsDestination | null>(() => workspaceState().recovery ? "workspace" : null);
+  const openSettings = () => setSettingsTab(mobileClient ? "index" : "general");
   const pluginsOpen = settingsTab === "todos" || settingsTab === "plugins" || settingsTab === "veryHappy";
   const [storedSpaces, setSpaces] = useState(() => readSpaces<SessionRecord>());
   const [overviewOrigin, setOverviewOrigin] = useState<string>();
@@ -2448,7 +2449,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       }} />;
   }
 
-  function detailsContent(machine: Profile, close: () => void, target?: NonNullable<typeof inspector>, session?: WorkspaceSession, initialTab?: "files" | "forwarding") {
+  function detailsContent(machine: Profile, close: () => void, target?: NonNullable<typeof inspector>, session?: WorkspaceSession, settings?: { tab?: "files" | "forwarding" }) {
     const id = endpointId(machine);
     const source = { machineId: id, machineName: machineName(machine), session: session && sessionKey(session) };
     return <Suspense fallback={<p className="detail-empty">{uiText("正在打开详情…", "Opening details…")}</p>}>
@@ -2457,7 +2458,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       {session && !machine.syncMac && <ReviewHost machineId={id} sessionKey={sessionKey(session)} cwd={session.cwd} stage={stageIntoSession}
         targets={(tiedByKey.get(sessionKey(session))?.members ?? []).flatMap((member) => { const peer = sessions.find((item) => sessionKey(item) === member.key);
           return peer && member.key !== sessionKey(session) ? [{ key: member.key, label: member.role.trim() || titleOf(peer) }] : []; })} />}
-      {!session && <MachineGroupSettings key={id} machine={machine} profiles={profiles}
+      {!session && <MachineGroupSettings key={id} machine={machine} profiles={profiles} fold={mobileClient && !!settings}
         change={(updated) => setProfiles((items) => items.map((p) => endpointId(p) === id ? updated : p))}
         add={(endpoint) => openMachineForm("add", endpoint)} online={(member) => connectedProfiles.some((p) => endpointId(p) === endpointId(member))}
         active={(member) => machineChecks[endpointId(member)] === "checking"}
@@ -2474,7 +2475,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         onForwardRenamed={nativeChrome ? (forward) => previews.setDocked((current) => current.map((preview) =>
           preview.source.machineId === id && preview.source.forward?.id === forward.id
             ? { ...preview, source: { ...preview.source, forward } } : preview)) : undefined}
-        showFiles={target?.showFiles} initialTab={target?.initialTab ?? initialTab}
+        showFiles={target?.showFiles} initialTab={target?.initialTab ?? settings?.tab}
         allowForwarding={workspaceWritable && (!session || !!machine.veryHappy) && (!machine.local || hosted()) && !machine.syncMac}
         onRenameMachine={() => startMachineRename(machine)}
         onRemoveMachine={machine.veryHappy || machine.local || machine.syncMac ? undefined : () => { setError(""); setMachineRemoval(machine); }}
@@ -3260,7 +3261,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     create: !onOverview && readyMachines.length && spaces.active !== archiveSpace ? () => openSessionForm() : undefined,
     rotate: currentSession ? rotateAction(currentSession) : undefined, edit: editSession, files: inspectSession, end: confirmEndSession,
     canFocus: !mobileClient && (hasTerminal || onOverview) && !overleafMode, split: layoutSupported && !overleafMode ? toggleTerminalLayout : undefined,
-    settings: () => setSettingsTab("general"), rooms: openRooms, groupRooms: ties.map(tie => ({ title: roomName(tie), open: () => showRoom(tie.id, false) })),
+    settings: openSettings, rooms: openRooms, groupRooms: ties.map(tie => ({ title: roomName(tie), open: () => showRoom(tie.id, false) })),
     forward: commandMachine && workspaceWritable && (!commandMachine.local || hosted()) && !commandMachine.syncMac ? () => showMachineDetails(commandMachine, "forwarding") : undefined,
     web: nativeChrome && commandMachine ? url => openSessionWeb(url, commandMachine, highlightedKey) : undefined,
     output: (owner, output) => void run(async () => {
@@ -3435,7 +3436,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     newSession={canCreate ? () => openSessionForm() : undefined}
     temporary={canOpenShell ? () => openSessionForm("temporary") : undefined}
     fleet={profiles.length && !busy ? openFleet : undefined}
-    refresh={busy ? undefined : () => void run(refresh)} settings={() => setSettingsTab("general")} rooms={openRooms} />;
+    refresh={busy ? undefined : () => void run(refresh)} settings={openSettings} rooms={openRooms} />;
   return (
     <main ref={spaceSwipePanel} style={{ ...dimensions, ...overleafWorkspace.dimensions }} data-space-color={previewSpaceColor} className={"app" + (desktop.focused ? " focus-mode" : "") + (railMode ? " sidebar-rail" : sidebarHidden ? " sidebar-hidden" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (overleafMode ? " with-overleaf" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
       <WorkspaceNotice settings={() => setSettingsTab("workspace")} />
@@ -4096,7 +4097,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                   updateContextFiles(contextKey, (current) => ({ ...current, error: "" }));
                   setFilePickerKey(contextKey);
                 }} />}
-              {mobileClient ? <MobileTerminalMenu key={contextKey} busy={busy} settings={() => setSettingsTab("general")}
+              {mobileClient ? <MobileTerminalMenu key={contextKey} busy={busy} settings={openSettings}
                 details={selected && !overleafMode ? () => inspectSession(currentSession ?? selected) : undefined}
                 end={selected ? () => confirmEndSession(currentSession ?? selected) : undefined}
                 close={temporary ? closeTerminal : undefined} /> : selected && <>
@@ -4218,10 +4219,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
       {settingsTab && (
         <SettingsDialog page={pluginsOpen ? "plugins" : hosted() && settingsTab === "sync" ? "workspace" : settingsTab} machines={profiles} update={!!androidUpdate.update}
-          select={page => { if (page === "sessions") setError(""); setSettingsTab(page); }}
+          summary={{ theme, font: fontSize, sessions: sessions.length, machines: topLevelMachines.length, paired: syncPaired, background: backgroundSync?.enabled, veryHappy: supportsVeryHappy, hd: hdAndroid }}
+          select={page => { if (page === "sessions") setError(""); if (page !== "sync") setSyncCandidate(""); setSettingsTab(page); }}
           close={() => { setSettingsTab(null); setSyncCandidate(""); setError(""); }}
-          details={(machine, close, tab) => detailsContent(machine, close, undefined, undefined, tab)}>
-          {inspect => settingsTab === "general"
+          details={(machine, close, tab) => detailsContent(machine, close, undefined, undefined, { tab })}>
+          {inspect => settingsTab === "general" || settingsTab === "index"
             ? <WorkbenchSettings appearance={appearance} theme={theme} setTheme={setTheme} font={fontSize} setFont={setFontSize} language={language} setLanguage={changeLanguage}
                 minFont={minTerminalFont} maxFont={maxTerminalFont} defaultFont={defaultTerminalFont}
                 layout={mobileClient ? mobileLayout : undefined} setLayout={changeMobileLayout}

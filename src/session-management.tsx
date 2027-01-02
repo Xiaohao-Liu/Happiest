@@ -1,4 +1,5 @@
 import { uiText } from "./ui-language";
+import { mobileClient } from "./native";
 import { GripVertical, Pencil, Plus, Trash2 } from "lucide-react";
 import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { SelectField } from "./select-field";
@@ -127,7 +128,7 @@ export function SessionManagement({ spaces, rows, error, saveSpace, removeSpace,
         <h3 id="manage-sessions-title">{uiText("会话管理", "Manage sessions")}</h3>
       </div>
       <div className="management-filters">
-        <input type="search" aria-label={uiText("搜索会话", "Search sessions")} placeholder={uiText("搜索会话或目录", "Search sessions or directories")} value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input type="search" aria-label={uiText("搜索会话", "Search sessions")} placeholder={mobileClient ? uiText("搜索会话或目录", "Session or folder") : uiText("搜索会话或目录", "Search sessions or directories")} value={query} onChange={(event) => setQuery(event.target.value)} />
         <SelectField label={uiText("筛选空间", "Filter by space")} value={scope} onChange={setScope}
           options={[{ value: "all", label: uiText("全部空间", "All spaces") }, ...spaces.map((space) => ({ value: space.id, label: space.name }))]} />
       </div>

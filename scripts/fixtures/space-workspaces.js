@@ -191,6 +191,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
     }
     if (cmd === 'menu_update') { f.snapshot = args.snapshot; return; }
     if (cmd === 'android_background_sync') return args.enabled ?? true;
+    if (cmd === 'discover_macs') return f.nearbyMacs ?? [];
     if (cmd === 'lan_background_cache') {
       if (args.workspace) f.pending = args.workspace;
       else return f.background ?? null;
@@ -367,6 +368,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
         f.plan=args.request.args; f.newPlan='更新后的计划'; f.schedule();
         return;
       }
+    }
+    if (cmd === 'lan_phone_edit' && query.has('pairedOverview')) {
+      const pending = f.nextPhoneEdit;
+      delete f.nextPhoneEdit;
+      await pending;
+      return {paired:true,address:args.address,displayName:args.displayName,sameMac:true};
     }
     if (cmd === 'lan_phone_status') return query.has('experiments') || query.has('pairedOverview') ? {paired:true,address:'127.0.0.1'} : {paired: false};
     if (cmd === 'lan_host_status') return {active: false, devices: 0, clients: []};

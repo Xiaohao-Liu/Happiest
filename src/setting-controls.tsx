@@ -1,11 +1,12 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { layoutRect } from "./workbench-scale";
+import type { Preference } from "./settings-preferences";
 
-export function ChoiceRow<T extends string>({ label, value, options, change }: {
-  label: string; value: T; options: Record<T, string>; change: (value: T) => void;
+export function ChoiceRow<T extends string>({ label, value, options, change, preference }: {
+  label: string; value: T; options: Record<T, string>; change: (value: T) => void; preference?: Preference;
 }) {
   const name = useId();
-  return <div className="settings-row" role="group" aria-labelledby={name}>
+  return <div className="settings-row" role="group" aria-labelledby={name} data-preference={preference}>
     <span id={name}>{label}</span>
     <div className="settings-choices">
       {(Object.keys(options) as T[]).map((key) =>
@@ -17,8 +18,8 @@ export function ChoiceRow<T extends string>({ label, value, options, change }: {
   </div>;
 }
 
-export function SwitchRow({ label, checked, change }: { label: string; checked: boolean; change: (value: boolean) => void }) {
-  return <label className="settings-row">
+export function SwitchRow({ label, checked, change, preference }: { label: string; checked: boolean; change: (value: boolean) => void; preference?: Preference }) {
+  return <label className="settings-row" data-preference={preference}>
     <span>{label}</span>
     <input type="checkbox" role="switch" checked={checked} onChange={(event) => change(event.target.checked)} />
   </label>;
