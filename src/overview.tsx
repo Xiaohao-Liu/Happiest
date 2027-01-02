@@ -1,6 +1,7 @@
 import { useCouncilRecords, type RecordsOptions } from "./council-records";
 import { Workflow, DoorOpen } from "lucide-react";
 import { RoomCardView } from "./tied-room-cards";
+import { ArtifactSource, roomArtifactSource } from "./room-artifacts";
 import { type RoomCall } from "./tied-room";
 import { roomDecisionCards } from "./room-decisions";
 import { Board } from "./workflow";
@@ -188,9 +189,12 @@ export function useOverview(options: Options) {
       const summary = options.inboxes[g.id]?.room;
       const name = (id: string) => g.members.find(m => m.session.id === id)?.role || id.slice(0, 14);
       const { cards: shown, held } = roomDecisionCards(summary);
+      const source = shown.length ? roomArtifactSource(options.endpointOf?.(g.group)) : undefined;
       const cards: Decision[] = !summary ? [] : shown.map(card => ({ key: JSON.stringify(["room", g.id, summary.id, card.id]), groupId: g.id, token: "room:" + summary.id + ":" + card.id,
         label: t("Room 决策卡", "Room decision"), name: g.name + " · " + (card.source === "agent" ? name(card.createdBy) : card.source), text: card.title, click: () => room(g.id),
-        inline: options.room && <RoomCardView key={summary.id + card.id} roomId={summary.id} group={g.id} card={card} call={options.room} name={name} /> }));
+        inline: options.room && <ArtifactSource.Provider key={summary.id + card.id} value={source}>
+          <RoomCardView roomId={summary.id} group={g.id} card={card} call={options.room} name={name} />
+        </ArtifactSource.Provider> }));
       const needs = (summary?.state === "closed" ? [] : summary?.needs ?? []).map(need => ({ key: "room-need:" + g.id + ":" + need.kind + ("member" in need ? need.member : ""), groupId: g.id,
         token: "room-need:" + g.id + ":" + need.kind + ("member" in need ? need.member : "") + ("at" in need ? need.at : ""), label: "Room", name: g.name, click: () => room(g.id),
         text: need.kind === "budget" ? t("预算用完，Room 已暂停", "Budget used up; the room is paused") : need.kind === "quiet" ? t("Room 已静止，看门狗已核验", "The room is quiet; the watchdog checked it")

@@ -1,4 +1,4 @@
-# Happiest Tied helper version: 7
+# Happiest Tied helper version: 8
 """Tied Room: members of a Tied group work through shared tasks without per-message approval.
 
 Runs on the group's machine next to exchange.py and is called under the exchange's membership lock.
@@ -28,7 +28,7 @@ import unicodedata
 import uuid
 from urllib.parse import urlsplit
 
-REVISION = 7
+REVISION = 8
 SESSION = re.compile(r"(?:claude|codex|agy)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TASK_ID = re.compile(r"T-[1-9][0-9]{0,3}")
 ASK_ID = re.compile(r"A-[1-9][0-9]{0,3}")
@@ -184,6 +184,116 @@ def checked_artifact(value):
     return path
 
 
+class ReferenceAction(argparse.Action):
+    """Keep mixed file, excerpt and item references in the order supplied by the member."""
+    def __call__(self, parser, namespace, values, option_string=None):
+        if namespace.references is None:
+            namespace.references = []
+        namespace.references.append((option_string, values))
+
+
+def checked_references(args, card=None):
+    entries = args.references or []
+    kind = card["kind"] if card else args.kind
+    options, questions, items = (card["options"], card["questions"], card["items"]) if card else (args.option, args.question, args.item)
+    count = {"choose": min(len(options), 6), "questions": min(len(questions), 8),
+             "checklist": min(len(items), 30), "verdicts": min(len(items), 30), "compare": 2}.get(kind, 0)
+    refs = []
+    try:
+        if len(entries) > 6:
+            raise ValueError("At most 6 references per card.")
+        for flag, values in entries:
+            if flag == "--ref-text":
+                ref = {"label": checked_text(values[0], 80, "reference label"), "text": checked_text(values[1], 1600, "excerpt")}
+            else:
+                ref = {}
+                if flag == "--item-ref":
+                    index, *values = values
+                    if not re.fullmatch(r"[1-9][0-9]?", index) or int(index) > count:
+                        raise ValueError("Invalid reference item number.")
+                    ref["item"] = int(index) - 1
+                if len(values) not in (1, 2):
+                    raise ValueError("Pass one path or URL and an optional caption.")
+                path = checked_artifact(values[0])
+                if path.startswith("/") and (not os.path.isfile(path) or os.path.islink(path)):
+                    raise ValueError("Use a regular file for a preview.")
+                ref["path"] = path
+                if len(values) == 2:
+                    ref["label"] = checked_text(values[1], 80, "reference label")
+            if ref not in refs:
+                refs.append(ref)
+    except (OSError, ValueError, RoomError) as error:
+        raise RoomError("invalid_reference", str(error), "Use ask --help. Item numbers start at 1; use an absolute file path or http(s) URL.")
+    return refs
+
+
+def reference_hint(card):
+    pending = card["referenceRequest"]
+    return f"请用 ask --supply {card['id']} {pending['id']} 加 --ref、--item-ref 或 --ref-text 补充资料。用户要求：{pending['text']}"
+
+
+def request_references(room, payload):
+    card = room.ask(payload.get("ask"))
+    target, message = payload.get("to"), payload.get("messageId")
+    if (not card or card["state"] != "pending" or target != card["createdBy"] or target not in room.members
+            or not card.get("task") or card["task"] != payload.get("task") or not room.task(card["task"])
+            or payload.get("referenceVersion") != card.get("referenceVersion", 0) or len(card.get("references", [])) >= 6):
+        raise ValueError("This decision or its recipient changed. Review the card again.")
+    if not isinstance(message, str) or str(uuid.UUID(message)) != message:
+        raise ValueError("Invalid reference request ID.")
+    text = checked_text(payload.get("text"), 240, "reference request")
+    request = {"id": message, "text": text}
+    if card.get("referenceRequest"):
+        if card["referenceRequest"] != request:
+            raise ValueError("A request for references is already pending.")
+    else:
+        card["referenceRequest"] = request
+        room.save_ask(card)
+        details = f"{card['id']} 请补充参考资料：{text}"
+        room.thread(card["task"], "user", "comment", details, ask=card["id"])
+        room.log("user", "comment", details, ask=card["id"], task=card["task"])
+        room.emit(target, "user", reference_hint(card), "user", task=card["task"], ask=card["id"])
+    return {"messageId": message}
+
+
+def supply_references(room, sender, args):
+    identifier, request = args.supply
+    card = room.ask(identifier)
+    if (not card or card["state"] != "pending" or card["createdBy"] != sender
+            or (card.get("referenceRequest") or {}).get("id") != request or not args.references
+            or args.withdraw or args.task or args.title or args.body or args.option or args.question or args.item
+            or args.recommend or args.why or args.file or args.left or args.right or args.then != "wake" or args.kind != "confirm"):
+        raise RoomError("invalid_supply", "Only the card creator can answer a pending reference request.",
+                        "Run room for current requests. Pass ask --supply CARD REQUEST and reference flags only.")
+    refs = card.get("references", [])
+    additions = [ref for ref in checked_references(args, card) if ref not in refs]
+    if not additions or len(refs) + len(additions) > 6:
+        raise RoomError("invalid_reference", "Provide new references without exceeding 6 per card.",
+                        "Check the current references with room --json.")
+    card["references"] = refs + additions
+    card["referenceVersion"] = card.get("referenceVersion", 0) + 1
+    card["recentReferences"] = len(additions)
+    room.finish_reference_request(card)
+    room.save_ask(card)
+    text = f"{identifier} 已补充 {len(additions)} 项参考资料"
+    room.thread(card["task"], sender, "artifact", text, ask=identifier)
+    room.log(sender, "artifact", text, task=card["task"], ask=identifier)
+    return {"id": identifier, "status": "pending", "added": len(additions), "next": "References added. The user still decides."}, [text]
+
+
+def bound_file_changed(binding, *, verify=False):
+    try:
+        path = binding["path"]
+        if os.path.islink(path) or not os.path.isfile(path):
+            return True
+        info = os.stat(path)
+        if not verify and (info.st_size, info.st_mtime_ns) == (binding.get("size"), binding.get("mtime")):
+            return False
+        return digest_file(path) != binding["sha256"]
+    except OSError:
+        return True
+
+
 ATTACHMENT_LIMIT = 4 * 1024 * 1024
 
 
@@ -337,8 +447,25 @@ class Room:
         return [card for card in (self.ask(name) for name in names) if card]
 
     def save_ask(self, card):
+        if card["state"] != "pending" and card.get("referenceRequest"):
+            self.finish_reference_request(card)
         self._asks[card["id"]] = card
         atomic_json(self.dir / "asks" / (card["id"] + ".json"), card)
+
+    def finish_reference_request(self, card):
+        del card["referenceRequest"]
+        queue = self.queues.get(card["createdBy"]) or {}
+        # Keep an in-flight packet intact for a receipt or uncertain-delivery history.
+        # If the terminal explicitly refuses it, do not retry a now obsolete request.
+        staged = queue.get("staged") or {}
+        for event in queue.get("events", [])[:]:
+            if event["kind"] != "user" or event.get("ask") != card["id"]:
+                continue
+            if event["id"] in staged.get("events", []):
+                staged.setdefault("dropOnRelease", []).append(event["id"])
+            else:
+                queue["events"].remove(event)
+            self.dirty.add("queues")
 
     def thread(self, task_id, by, kind, text, **extra):
         append_line(self.dir / "tasks" / (task_id + ".thread.jsonl"),
@@ -472,7 +599,8 @@ class Room:
                 reminder = f"提醒：仍有未结束的子任务：{self.list_tasks(pending)}。它们不影响这次确认，确认前可以先看一下。"
                 body = (compact(body, 2390 - len(reminder)) + "\n\n" if body else "") + reminder
             self.create_card(by, "confirm", identifier, "确认房间目标已完成" if root else f"验收 {identifier}：{task['title']}",
-                             body=body[:2400], then="wake", source="room", gate=identifier)
+                             body=body[:2400], then="wake", source="room", gate=identifier,
+                             references=[{"path": path} for path in dict.fromkeys(artifacts or task["artifacts"])])
         previous = task["status"]
         task["status"] = status
         if blocked_by:
@@ -567,7 +695,7 @@ class Room:
 
     # Decision cards ----------------------------------------------------------------------------------
     def create_card(self, by, kind, task_id, title, *, body="", why="", recommend=None, options=(), questions=(), items=(),
-                    file=None, compare=None, then="wake", source="agent", gate=None, notify=None, pair=None):
+                    file=None, compare=None, then="wake", source="agent", gate=None, notify=None, pair=None, references=()):
         if kind not in KINDS or then not in THEN:
             raise RoomError("invalid_ask", "Unknown decision card kind.", "Use confirm, choose, questions, checklist, verdicts or compare.")
         if len(self.asks()) >= MAX_ASKS:
@@ -595,8 +723,8 @@ class Room:
         binding = None
         if file:
             path = checked_artifact(file)
-            if not os.path.isfile(path):
-                raise RoomError("invalid_ask", "--file must name a file.", "Bind the confirmation to one file.")
+            if os.path.islink(path) or not os.path.isfile(path):
+                raise RoomError("invalid_ask", "--file must name a regular file.", "Bind the confirmation to the original file.")
             info = os.stat(path)
             binding = {"path": path, "sha256": digest_file(path), "size": info.st_size, "mtime": info.st_mtime_ns}
         identifier = f"A-{self.next_id('ask')}"
@@ -605,6 +733,8 @@ class Room:
                 "recommend": recommend if kind == "choose" else None, "options": options, "questions": questions, "items": items,
                 "file": binding, "compare": compare, "then": then, "createdBy": by, "source": source, "gate": gate,
                 "notify": notify, "pair": pair, "state": "pending", "response": None, "createdAt": self.t, "resolvedAt": None}
+        if references:
+            card["references"] = references
         self.save_ask(card)
         task = self.task(task_id)
         # Only a member's own card puts its task in review. Monitor's guess from prose leaves the member working.
@@ -696,16 +826,9 @@ class Room:
         """Expire confirmations whose bound file changed and cards of cancelled tasks."""
         for card in self.pending_asks():
             binding = card.get("file")
-            if binding:
-                try:
-                    info = os.stat(binding["path"])
-                    changed = (info.st_size, info.st_mtime_ns) != (binding.get("size"), binding.get("mtime")) and \
-                        digest_file(binding["path"]) != binding["sha256"]
-                except OSError:
-                    changed = True
-                if changed:
-                    self.expire(card, "绑定的文件已变化")
-                    continue
+            if binding and bound_file_changed(binding):
+                self.expire(card, "绑定的文件已变化")
+                continue
             task = self.task(card.get("task"))
             if task and task["status"] == "cancelled":
                 self.expire(card, "任务已取消")
@@ -1004,6 +1127,13 @@ def register(actions, json_flag):
     ask.add_argument("--recommend")
     ask.add_argument("--why", default="")
     ask.add_argument("--file", help="Bind a confirmation to the current version of a file")
+    ask.add_argument("--ref", dest="references", action=ReferenceAction, nargs="+", metavar="PATH",
+                     help="Preview a file or HTTP(S) link: --ref PATH [CAPTION]. Up to 6 references total; only --file binds approval.")
+    ask.add_argument("--item-ref", dest="references", action=ReferenceAction, nargs="+", metavar="ARG",
+                     help="Attach a preview to an option, question, item or side: --item-ref NUMBER PATH [CAPTION] (1-based)")
+    ask.add_argument("--ref-text", dest="references", action=ReferenceAction, nargs=2, metavar=("TITLE", "MARKDOWN"),
+                     help="Show a short excerpt or table (title up to 80 characters, excerpt up to 1600)")
+    ask.add_argument("--supply", nargs=2, metavar=("CARD", "REQUEST"), help="Reply to a user's request on your existing card with reference flags only")
     ask.add_argument("--left")
     ask.add_argument("--right")
     ask.add_argument("--then", choices=THEN, default="wake")
@@ -1063,6 +1193,7 @@ def dispatch(room, sender, args, command):
                 ([task_line(room, task) for task in mine] or ["(none)"]) + \
                 (["New events:"] + [f"- {compact(event['text'], 160)}" for event in events[-10:]] if events else []) + \
                 (["My pending decision cards:"] + [f"{card['id']} · {card['title']}" for card in cards] if cards else []) + \
+                [reference_hint(card) for card in cards if card.get("referenceRequest")] + \
                 ["Open tasks:"] + (board or ["(none)"])
         return result, lines
     room.require("open", "paused")
@@ -1075,6 +1206,8 @@ def dispatch(room, sender, args, command):
             room.reset_pairs(sender)
         return {"status": "noted", "next": "Notes wake nobody. Use task say or send when someone must act."}, ["noted"]
     if action == "ask":
+        if args.supply:
+            return supply_references(room, sender, args)
         if args.withdraw:
             card = room.ask(args.withdraw)
             if not card:
@@ -1100,7 +1233,7 @@ def dispatch(room, sender, args, command):
             compare = {"left": checked_artifact(args.left), "right": checked_artifact(args.right)}
         card = room.create_card(sender, args.kind, task_id, args.title, body=args.body, why=args.why, recommend=args.recommend,
                                 options=args.option, questions=args.question, items=args.item, file=args.file,
-                                compare=compare, then=args.then)
+                                compare=compare, then=args.then, references=checked_references(args))
         return {"id": card["id"], "status": "pending", "task": task_id,
                 "next": "The user decides in Happiest. Continue other work; you are woken when the card is answered."}, \
             [card["id"] + " · pending · " + task_id + " in review"]
@@ -1254,9 +1387,16 @@ def public_task(task):
 
 
 def public_card(card):
-    return {key: card.get(key) for key in ("id", "task", "kind", "title", "body", "why", "recommend", "options", "questions", "items",
-                                           "file", "compare", "then", "createdBy", "source", "gate", "pair", "state", "response",
-                                           "createdAt", "resolvedAt")}
+    result = {key: card.get(key) for key in ("id", "task", "kind", "title", "body", "why", "recommend", "options", "questions", "items",
+                                             "file", "compare", "then", "createdBy", "source", "gate", "pair", "state", "response",
+                                             "createdAt", "resolvedAt")}
+    for key in ("references", "referenceVersion", "referenceRequest", "recentReferences"):
+        if card.get(key):
+            result[key] = card[key]
+    if (card["state"] == "pending" and card.get("task") and SESSION.fullmatch(card.get("createdBy") or "")
+            and len(card.get("references", [])) < 6):
+        result["canRequestReferences"] = True
+    return result
 
 
 # App operations -------------------------------------------------------------------------------------
@@ -1563,6 +1703,8 @@ def app_action(room, action, payload):
         return None
     if action == "room_user":
         kind = payload.get("kind")
+        if kind == "requestReferences" and "attachments" not in payload:
+            return request_references(room, payload)
         if "attachments" in payload:
             if kind not in ("say", "task", "note"):
                 raise ValueError("Attachments require a task, comment or note.")
@@ -1584,6 +1726,13 @@ def app_action(room, action, payload):
         card = room.ask(payload.get("ask"))
         if not card:
             raise ValueError("Unknown decision card.")
+        if payload.get("referenceVersion", 0) != card.get("referenceVersion", 0):
+            raise ValueError("References changed. Review the updated decision before submitting.")
+        # A decision can arrive between observation polls, even with unchanged file metadata.
+        if (card["state"] == "pending" and card.get("file") and payload.get("action") in ("accept", "answer")
+                and bound_file_changed(card["file"], verify=True)):
+            room.expire(card, "绑定的文件已变化")
+            raise ValueError("The bound file changed. Review a new decision card.")
         if payload.get("action") == "dismiss":
             room.dismiss(card)
         else:
@@ -1604,9 +1753,13 @@ def app_action(room, action, payload):
     if action == "room_wake_release":
         member, receipt = payload.get("member"), payload.get("receipt")
         queue = room.queues.get(member, {})
-        if (queue.get("staged") or {}).get("receipt") == receipt:
+        staged = queue.get("staged") or {}
+        if receipt and staged.get("receipt") == receipt:
+            retired = set(staged.get("dropOnRelease", []))
+            if retired:
+                queue["events"] = [event for event in queue.get("events", []) if event["id"] not in retired]
             queue["staged"] = None
-            if payload.get("reason") in ("attached", "quota", "readonly", "busy"):
+            if queue.get("events") and payload.get("reason") in ("attached", "quota", "readonly", "busy"):
                 queue.update(flag=payload["reason"], flagAt=room.t)
             room.dirty.add("queues")
         return {}
@@ -1642,6 +1795,22 @@ def view(room, payload):
         raise ValueError("The Room has changed. Reopen its tasks.")
     if "artifact" in payload:
         path = payload["artifact"]
+        if "ask" in payload:
+            # Never let a card borrow a task, whiteboard or attachment registration.
+            card = room.ask(payload["ask"])
+            if not card or card.get("task") != payload.get("task"):
+                raise ValueError("This decision does not match the task.")
+            binding = card.get("file") or {}
+            compare = card.get("compare") or {}
+            registered = [binding.get("path"), compare.get("left"), compare.get("right")]
+            registered.extend(ref.get("path") for ref in card.get("references") or [])
+            if (not isinstance(path, str) or not path.startswith("/") or path not in registered or checked_artifact(path) != path
+                    or os.path.islink(path) or not os.path.isfile(path)):
+                raise ValueError("This file is not available for this decision.")
+            result = {"registered": True, "ask": card["id"], "room": None}
+            if binding.get("path") == path:
+                result["sha256"] = binding["sha256"]
+            return result
         if registered_attachment(room, path, payload.get("task")):
             return {"registered": True, "room": None}
         if payload.get("task") is not None:
@@ -1688,7 +1857,7 @@ def view(room, payload):
         if not card:
             raise ValueError("Unknown decision card.")
         detail = {"card": public_card(card), "room": None}
-        if card.get("compare"):
+        if card.get("compare") and payload.get("includeDiff") is not False:
             detail["compare"] = compare_files(card["compare"]["left"], card["compare"]["right"])
         return detail
     if payload.get("activity"):
@@ -1702,17 +1871,25 @@ TEXT_TYPES = (".md", ".txt", ".tex", ".py", ".ts", ".tsx", ".js", ".json", ".htm
 def compare_files(left, right):
     result = {"left": left, "right": right, "kind": "files"}
     def text(path):
-        if not os.path.isfile(path) or os.path.getsize(path) > 400_000:
-            return None
         try:
-            return Path(path).read_text(encoding="utf8")
+            if not path.startswith("/") or os.path.islink(path) or not os.path.isfile(path):
+                return None
+            with open(path, "rb") as file:
+                data = file.read(400_001)
+            return data.decode("utf8") if len(data) <= 400_000 else None
         except (OSError, UnicodeDecodeError):
             return None
     if all(Path(path).suffix.lower() in TEXT_TYPES for path in (left, right)):
         a, b = text(left), text(right)
         if a is not None and b is not None:
-            diff = list(difflib.unified_diff(a.splitlines(), b.splitlines(), Path(left).name, Path(right).name, lineterm="", n=2))
-            result.update(kind="diff", diff=diff[:800], truncated=len(diff) > 800)
+            diff, remaining = [], 96 * 1024
+            result.update(kind="diff", diff=diff, truncated=False)
+            for line in difflib.unified_diff(a.splitlines(), b.splitlines(), Path(left).name, Path(right).name, lineterm="", n=2):
+                remaining -= len(json.dumps(line, ensure_ascii=False).encode()) + 2
+                if len(diff) >= 800 or remaining < 0:
+                    result["truncated"] = True
+                    break
+                diff.append(line)
     return result
 
 
@@ -2235,8 +2412,10 @@ def bounded(result):
         return len(json.dumps(result, ensure_ascii=False).encode("utf8"))
 
     def short_card(card):
-        return {**card, "short": True, "body": compact(card["body"], 240), "why": compact(card["why"], 160),
+        result = {**card, "short": True, "body": compact(card["body"], 240), "why": compact(card["why"], 160),
                 **{key: [compact(item, 80) for item in card[key] or []] for key in ("items", "options", "questions")}}
+        result.pop("references", None)
+        return result
 
     steps = [
         lambda: result.update(activity=result["activity"][-30:], notes=result["notes"][-10:]),
@@ -2286,6 +2465,10 @@ def context_lines(folder, session, command):
         "Decisions for the user only through cards: " + command + " ask --task T-n --kind confirm|choose|questions|checklist|verdicts|compare "
         "--title … [--option …] [--question …] [--item …] [--recommend N] [--why …] [--file PATH] [--left P --right P] [--then wake|wake-on-accept|none]. "
         "A question in prose is not a decision.",
+        "When evidence helps the user decide, add up to 6 relevant previews to ask: --ref /absolute/file-or-URL 'caption', "
+        "--item-ref 1 /path/to/option.png 'caption' (1-based option/question/item/side), or --ref-text 'title' 'short Markdown table or excerpt'. "
+        "Use --file for a version-bound approval. If the user asks for more evidence, follow the ask --supply command in room "
+        "to append it to the same card. Do not include credentials or unrelated private material.",
         "These always need ask: " + charter + ".",
         "Never end a turn waiting: in_review needs a pending card or a review task, blocked needs --blocked-by or a card, "
         "done needs an artifact or a note that meets the acceptance criteria. Finishing or blocking notifies the task creator.",

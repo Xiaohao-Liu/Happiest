@@ -673,6 +673,198 @@ class Room(unittest.TestCase):
         self.assertFalse(any(card["pair"] for card in self.room()["asks"]))
 
     # Decision cards ----------------------------------------------------------------------------------
+    def test_decision_references_are_scoped_to_one_card_and_round(self):
+        rid = self.open()["id"]
+        path = str(self.artifact)
+        link = "https://example.org/figure/2"
+        ask = self.ok(self.lead, "ask", "--task", "T-1", "--title", "实验方案", "--kind", "choose", "--option", "甲", "--option", "乙",
+                      "--ref", link, "原论文", "--item-ref", "2", path, "复现实验", "--ref-text", "摘要", "**乙** 更稳")["id"]
+        refs = [{"path": link, "label": "原论文"}, {"path": path, "label": "复现实验", "item": 1}, {"label": "摘要", "text": "**乙** 更稳"}]
+        self.assertEqual(self.room()["asks"][0]["references"], refs)
+        self.assertEqual(self.app("room_view", {"ask": ask})["card"]["references"], refs)
+        query = {"roomId": rid, "task": "T-1", "ask": ask, "artifact": path}
+        self.assertEqual(self.app("room_view", query), {"registered": True, "ask": ask, "room": None})
+        # Another card on the same task and an unrelated whiteboard entry must not authorize this read.
+        other = self.ok(self.lead, "ask", "--task", "T-1", "--title", "另一个问题")["id"]
+        note = self.bin / "unrelated.md"
+        note.write_text("not a reference")
+        self.ok(self.lead, "note", "--text", "白板", "--artifact", str(note))
+        for change in ({"ask": other}, {"ask": None}, {"ask": "../A-1"}, {"task": "T-2"}, {"task": None},
+                       {"artifact": str(note)}, {"artifact": link}, {"roomId": str(uuid.uuid4())}, {"roomId": None}):
+            self.assertNotEqual(self.app("room_view", {**query, **change}, check=False).returncode, 0, change)
+        self.assertNotEqual(self.app("room_view", {"roomId": rid, "task": "T-1", "artifact": path}, check=False).returncode, 0)
+        self.artifact.write_text("New data")  # unbound reference, not a condition of approval
+        self.app("room_answer", {"ask": ask, "action": "answer", "choice": 0})
+        self.app("room_state", {"state": "closed"})
+        current = self.open()["id"]
+        self.assertEqual(self.ok(self.lead, "ask", "--task", "T-1", "--title", "新轮次")["id"], ask)
+        self.assertNotEqual(self.app("room_view", {**query, "roomId": current}, check=False).returncode, 0)
+        self.assertEqual(self.app("room_view", query)["ask"], ask)
+        self.artifact.unlink()
+        self.artifact.symlink_to(note)
+        self.assertNotEqual(self.app("room_view", query, check=False).returncode, 0)
+
+    def test_reference_validation_is_atomic(self):
+        self.open()
+        path = str(self.artifact)
+        for args in (["--ref", "../relative"], ["--ref", "https://user:test@example.org"], ["--ref", "file:///tmp/file"],
+                     ["--ref", self.home], ["--ref", path, "x" * 81], ["--ref", path, "label", "extra"],
+                     ["--ref-text", "title", ""], ["--ref-text", "title", "x" * 1601], ["--item-ref", "1", path],
+                     ["--kind", "questions", "--question", "test", "--item-ref", "2", path],
+                     ["--kind", "checklist", "--item", "test", "--item-ref", "0", path],
+                     [arg for i in range(7) for arg in ("--ref", f"https://example.org/{i}")]):
+            self.assertEqual(self.error(self.lead, "ask", "--task", "T-1", "--title", "test", *args), "invalid_reference")
+        self.assertFalse(self.room()["asks"])
+        self.ok(self.lead, "ask", "--task", "T-1", "--title", "test", "--ref", path, "--ref", path)
+        self.assertEqual(self.room()["asks"][0]["references"], [{"path": path}])
+
+    def test_reference_gate_binding_and_lazy_compare(self):
+        rid = self.open()["id"]
+        path = str(self.artifact)
+        ask = self.ok(self.lead, "ask", "--task", "T-1", "--title", "批准", "--file", path)["id"]
+        query = {"roomId": rid, "ask": ask, "task": "T-1", "artifact": path}
+        binding = self.app("room_view", {"ask": ask})["card"]["file"]
+        self.assertEqual(self.app("room_view", query)["sha256"], binding["sha256"])
+        # Same length and timestamp, and no observation poll between preview and answer.
+        info = self.artifact.stat()
+        self.artifact.write_text("edited\n")
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.assertNotEqual(self.app("room_answer", {"ask": ask, "action": "accept"}, check=False).returncode, 0)
+        self.assertEqual(self.app("room_view", {"ask": ask})["card"]["state"], "expired")
+        right = self.bin / "alt.md"
+        right.write_text("new version")
+        pair = self.ok(self.lead, "ask", "--task", "T-1", "--title", "比较", "--kind", "compare", "--left", path, "--right", str(right))["id"]
+        for file in (path, str(right)):
+            self.assertEqual(self.app("room_view", {**query, "ask": pair, "artifact": file})["ask"], pair)
+        self.assertNotIn("compare", self.app("room_view", {"ask": pair, "includeDiff": False}))
+        self.assertIn("+new version", self.app("room_view", {"ask": pair})["compare"]["diff"])
+        self.ok(self.lead, "ask", "--withdraw", pair)
+        self.ok(self.lead, "task", "set", "T-1", "--status", "done", "--note", "好了", "--artifact", path, "--artifact", str(right))
+        gate = next(card for card in self.room()["asks"] if card["gate"])
+        self.assertEqual(gate["references"], [{"path": path}, {"path": str(right)}])
+        self.assertTrue(self.app("room_view", {**query, "ask": gate["id"]})["registered"])
+
+    def test_short_card_recovers_complete_references(self):
+        self.open()
+        args = [field for i in range(6) for field in ("--ref-text", f"证据 {i}", "试" * 1600)]
+        for i in range(5):
+            self.ok(self.lead, "ask", "--task", "T-1", "--title", str(i), *args)
+        room = self.room()
+        self.assertLessEqual(len(json.dumps(room, ensure_ascii=False).encode()), 96 * 1024)
+        self.assertEqual(len(room["asks"]), 5)
+        for card in room["asks"]:
+            self.assertTrue(card["short"])
+            self.assertFalse(card.get("references"))
+        full = self.app("room_view", {"ask": room["asks"][0]["id"]})["card"]
+        self.assertEqual(full["references"][-1], {"label": "证据 5", "text": "试" * 1600})
+
+    def test_request_references_is_idempotent_and_only_the_creator_can_supplement(self):
+        rid = self.open()["id"]
+        work = self.new_task(self.lead, self.dev)
+        ask = self.ok(self.dev, "ask", "--task", work, "--title", "选一种", "--kind", "choose", "--option", "甲", "--option", "乙")["id"]
+        mid = str(uuid.uuid4())
+        payload = {"kind": "requestReferences", "roomId": rid, "task": work, "ask": ask, "to": self.dev,
+                   "text": "请附上乙的实验结果", "messageId": mid, "referenceVersion": 0}
+        for patch in ({"roomId": str(uuid.uuid4())}, {"to": self.review}, {"ask": "A-2"}, {"task": "T-1"}, {"text": ""},
+                      {"text": "x"*241}, {"messageId": "../bad"}, {"referenceVersion": 1}):
+            self.assertNotEqual(self.app("room_user", {**payload, **patch}, check=False).returncode, 0)
+        self.assertTrue(self.room()["asks"][0]["canRequestReferences"])
+        for _ in range(2):
+            reply = self.app("room_user", payload)
+            self.assertEqual(reply["messageId"], mid)
+            self.assertEqual(reply["room"]["asks"][0]["referenceRequest"]["text"], payload["text"])
+        for patch in ({"messageId": str(uuid.uuid4())}, {"text": "different"}):
+            self.assertNotEqual(self.app("room_user", {**payload, **patch}, check=False).returncode, 0)
+        self.assertEqual(len([e for e in self.queue(self.dev) if e.get("ask") == ask and e["kind"] == "user"]), 1)
+        self.assertIn(f"ask --supply {ask} {mid}", self.wake(self.dev)["packet"])
+        self.assertIn(mid, json.dumps(self.ok(self.dev, "room")))
+        args = ["ask", "--supply", ask, mid, "--item-ref", "2", str(self.artifact), "复现"]
+        self.assertEqual(self.error(self.review, *args), "invalid_supply")
+        self.assertEqual(self.error(self.dev, "ask", "--supply", ask, str(uuid.uuid4()), "--ref", str(self.artifact)), "invalid_supply")
+        for extra in (["--withdraw", ask], ["--title", "change question"], ["--file", str(self.artifact)]):
+            self.assertEqual(self.error(self.dev, *args, *extra), "invalid_supply")
+        self.assertEqual(self.ok(self.dev, *args)["id"], ask)
+        self.assertEqual(self.error(self.dev, *args), "invalid_supply")
+        self.assertNotEqual(self.app("room_user", payload, check=False).returncode, 0)
+        [card] = self.room()["asks"]
+        self.assertFalse(card.get("referenceRequest"))
+        self.assertEqual(card["recentReferences"], 1)
+        self.assertEqual(card["references"], [{"item": 1, "path": str(self.artifact), "label": "复现"}])
+        self.assertEqual((card["title"], card["state"], card["options"], card["referenceVersion"]), ("选一种", "pending", ["甲", "乙"], 1))
+        self.assertEqual(self.task(work)["status"], "in_review")
+        answer = {"ask": ask, "action": "answer", "choice": 0}
+        self.assertNotEqual(self.app("room_answer", answer, check=False).returncode, 0, "review newly added references before answering")
+        self.app("room_answer", {**answer, "referenceVersion": 1})
+        self.assertNotEqual(self.app("room_user", {**payload, "referenceVersion": 1}, check=False).returncode, 0)
+        self.assertEqual(self.error(self.dev, *args), "invalid_supply")
+
+    def test_decision_can_be_answered_while_reference_request_is_pending(self):
+        rid = self.open()["id"]
+        ask = self.ok(self.lead, "ask", "--task", "T-1", "--title", "继续？")["id"]
+        mid = str(uuid.uuid4())
+        payload = {"kind": "requestReferences", "task": "T-1", "ask": ask, "to": self.lead,
+                   "text": "补截图", "messageId": mid, "referenceVersion": 0}
+        self.app("room_user", payload)
+        self.app("room_answer", {"ask": ask, "action": "reject", "note": "下次再做"})
+        self.assertFalse(any(e.get("ask") == ask and e["kind"] == "user" for e in self.queue(self.lead)))
+        self.assertNotIn("referenceRequest", self.app("room_view", {"ask": ask})["card"])
+        args = ["ask", "--supply", ask, mid, "--ref", str(self.artifact)]
+        self.assertEqual(self.error(self.lead, *args), "invalid_supply")
+        self.app("room_state", {"state": "closed", "roomId": rid})
+        self.open()
+        self.assertEqual(self.ok(self.lead, "ask", "--task", "T-1", "--title", "新问题")["id"], ask)
+        self.app("room_user", {**payload, "messageId": str(uuid.uuid4())})
+        self.assertEqual(self.error(self.lead, *args), "invalid_supply")
+
+    def test_finished_reference_request_never_replays_after_explicit_refusal(self):
+        self.open()
+        ask = self.ok(self.lead, "ask", "--task", "T-1", "--title", "继续？")["id"]
+        mid = str(uuid.uuid4())
+        self.app("room_user", {"kind": "requestReferences", "task": "T-1", "ask": ask, "to": self.lead,
+                               "text": "补截图", "messageId": mid, "referenceVersion": 0})
+        begin = self.app("room_wake_begin", {"member": self.lead})
+        self.assertIn(mid, begin["packet"])
+        self.app("room_answer", {"ask": ask, "action": "reject", "note": "下次再做"})
+        self.app("room_wake_release", {"member": self.lead, "receipt": begin["receipt"], "reason": "busy"})
+        retry = self.app("room_wake_begin", {"member": self.lead})
+        self.assertNotIn(mid, retry["packet"])
+        self.assertIn("下次再做", retry["packet"])
+        self.assertIn("T-1", retry["packet"])
+
+    def test_lost_receipt_keeps_original_request_for_inspection_only(self):
+        self.open()
+        ask = self.ok(self.lead, "ask", "--task", "T-1", "--title", "继续？")["id"]
+        mid = str(uuid.uuid4())
+        self.app("room_user", {"kind": "requestReferences", "task": "T-1", "ask": ask, "to": self.lead,
+                               "text": "补截图", "messageId": mid, "referenceVersion": 0})
+        begin = self.app("room_wake_begin", {"member": self.lead})
+        self.ok(self.lead, "ask", "--supply", ask, mid, "--ref-text", "截图说明", "说明")
+        self.app("room_wake_finish", {"member": self.lead, "receipt": begin["receipt"], "outcome": "uncertain"})
+        stored = json.loads((self.root / "room/queues.json").read_text())[self.lead]
+        self.assertIn(mid, json.dumps(stored["uncertainWakes"][-1]["events"]))
+        self.assertIsNone(self.app("room_wake_begin", {"member": self.lead})["packet"])
+
+    def test_diff_bounds_long_lines_and_refuses_replaced_symlinks(self):
+        self.open()
+        right = self.bin / "after.md"
+        right.write_text("x" * 380000)
+        pair = self.ok(self.lead, "ask", "--task", "T-1", "--title", "比较", "--kind", "compare",
+                       "--left", str(self.artifact), "--right", str(right))["id"]
+        diff = self.app("room_view", {"ask": pair})["compare"]
+        self.assertLess(len(json.dumps(diff).encode()), 100 * 1024)
+        self.assertTrue(diff["truncated"])
+        right.unlink()
+        right.symlink_to(self.artifact)
+        self.assertEqual(self.app("room_view", {"ask": pair})["compare"]["kind"], "files")
+        self.assertEqual(self.error(self.lead, "ask", "--task", "T-1", "--title", "绑定", "--file", str(right)), "invalid_ask")
+        right.unlink()
+        right.write_bytes(self.artifact.read_bytes())
+        bound = self.ok(self.lead, "ask", "--task", "T-1", "--title", "绑定", "--file", str(right))["id"]
+        right.unlink()
+        right.symlink_to(self.artifact)
+        self.assertNotEqual(self.app("room_answer", {"ask": bound, "action": "accept"}, check=False).returncode, 0)
+        self.assertEqual(self.app("room_view", {"ask": bound})["card"]["state"], "expired")
+
     def test_card_state_machine(self):
         self.open()
         work = self.new_task(self.lead, self.dev)

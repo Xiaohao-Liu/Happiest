@@ -1,8 +1,9 @@
 import { Check, Copy, ExternalLink, FileImage, FileText, Globe, RefreshCw } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "./dialog";
 import { FilePreviewPanel } from "./file-preview-panel";
+import { machineName, type Profile } from "./machines";
 import { androidClient, invoke } from "./native";
 import { loopbackLink, PortLinkPrompt } from "./port-links";
 import { hosted, viewOnlyWorkspace } from "./workspace-client";
@@ -13,7 +14,14 @@ import "./room-artifacts.css";
 
 export type RoomSource = { machineId: string; anchor: string; label: string; relay: boolean };
 export const ArtifactSource = createContext<RoomSource | undefined>(undefined);
-type Registration = { group: string; roomId: string; task?: string };
+/** Use the exchange's anchor even if that session isn't in the current space or running. */
+export function roomArtifactSource(endpoint?: { machineId: string; anchor?: string; machine?: Profile; throughMac: boolean }): RoomSource | undefined {
+  if (!endpoint?.anchor) return;
+  return { anchor: endpoint.anchor, machineId: endpoint.machine?.syncMac ? "local" : endpoint.machineId,
+    relay: endpoint.throughMac || !!endpoint.machine?.syncMac,
+    label: endpoint.machine ? machineName(endpoint.machine) : endpoint.machineId };
+}
+type Registration = { group: string; roomId: string; task?: string; ask?: string };
 type Entry = { path: string; name: string; kind: "file" | "invalid" | "link"; url?: string };
 
 // Do not pass legacy, relative or malformed locations to the browser, file manager or terminal.
@@ -101,11 +109,11 @@ export function RoomArtifacts({ paths, attached, ...registration }: Registration
   </div>;
 }
 
-function ArtifactDialog({ entry, source, registration, close }: {
-  entry: Entry; source?: RoomSource; registration: Registration; close: () => void;
+export function ArtifactDialog({ entry, source, registration, close, navigation }: {
+  entry: Entry; source?: RoomSource; registration: Registration; close: () => void; navigation?: ReactNode;
 }) {
   const { path, name, kind, url } = entry;
-  const { group, roomId, task } = registration;
+  const { group, roomId, task, ask } = registration;
   const { machineId, relay, anchor } = source ?? {};
   const remoteLoopback = url && (hosted() || relay || machineId !== "local") && loopbackLink(url);
   const forward = hosted() && !viewOnlyWorkspace() && !relay && source && remoteLoopback;
@@ -117,7 +125,7 @@ function ArtifactDialog({ entry, source, registration, close }: {
   const pending = useRef(false);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const fileAction = async (action: "download" | "openExternal") => {
-    if (!source || kind !== "file" || pending.current) return;
+    if (ask || !source || kind !== "file" || pending.current) return;
     pending.current = true;
     setOperation(action);
     setNotice(undefined);
@@ -145,26 +153,28 @@ function ArtifactDialog({ entry, source, registration, close }: {
   const message = kind === "invalid" ? t("地址无效，仅可查看原文。", "Invalid address. Original text only.")
     : remoteLoopback && !forward ? t("此地址指向组所在机器的本地服务，请在该机器上打开。", "This address is local to the group’s machine. Open it there.") : undefined;
   const address = <details open={!!message || !!error || kind === "link"}>
-    <summary>{[source?.label, source?.relay && t("经 Mac", "via Mac"), task ?? t("白板", "Whiteboard"),
+    <summary>{[source?.label, source?.relay && t("经 Mac", "via Mac"), task ?? (!ask && t("白板", "Whiteboard")), ask,
       t("完整地址", "Full address")].filter(Boolean).join(" · ")}</summary>
     <code dir="auto">{path}</code>
   </details>;
   const busy = opening || !!operation;
-  return <Dialog title={kind === "invalid" ? t("交付物", "Deliverable") : name} busy={busy} close={close}
+  return <Dialog title={kind === "invalid" ? (ask ? t("参考资料", "Reference") : t("交付物", "Deliverable")) : name} busy={busy} close={close}
     headerless={kind === "file"} headerAction={<CopyAddress path={path} />}>
     <div className="room-artifact-preview" data-document={kind === "file" || undefined} data-file-panel={kind === "file" || undefined}>
       {kind === "file" ? <FilePreviewPanel entry={{ name, path, kind: "file", size: null, modifiedAt: null }}
         downloading={operation === "download"} openingExternal={operation === "openExternal"}
-        download={source ? () => void fileAction("download") : undefined}
-        openExternal={source ? () => void fileAction("openExternal") : undefined}
-        onDismiss={close} dismissLabel={t("返回交付物", "Back to deliverables")}
+        download={source && !ask ? () => void fileAction("download") : undefined}
+        openExternal={source && !ask ? () => void fileAction("openExternal") : undefined}
+        onDismiss={close} dismissLabel={ask ? t("返回决策卡", "Back to decision") : t("返回交付物", "Back to deliverables")}
         actions={<CopyAddress path={path} />}>
         {refresh => <>
+          {navigation}
           {address}
           {notice && <p className={notice.failed ? "detail-inline-error" : "file-origin"} role={notice.failed ? "alert" : "status"} data-file-action-notice="">{notice.text}</p>}
           <ArtifactContent key={refresh} entry={entry} source={source} registration={registration} />
         </>}
       </FilePreviewPanel> : <>
+        {navigation}
         {address}
         {forward && source && <PortLinkPrompt machineId={source.machineId} machineName={source.label}
           link={forward} onBusy={setOpening} close={close} />}
@@ -177,32 +187,35 @@ function ArtifactDialog({ entry, source, registration, close }: {
   </Dialog>;
 }
 
-function ArtifactContent({ entry, source, registration }: { entry: Entry; source?: RoomSource; registration: Registration }) {
+export function ArtifactContent({ entry, source, registration }: { entry: Entry; source?: RoomSource; registration: Registration }) {
   const format = fileFormat(entry.name);
   const [bytes, setBytes] = useState<Uint8Array<ArrayBuffer>>();
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   const supported = format.kind !== "unsupported";
-  const { group, roomId, task } = registration;
+  const { group, roomId, task, ask } = registration;
   const { machineId, relay, anchor } = source ?? {};
   useEffect(() => {
-    if (!supported || !machineId || !anchor) return;
+    if (!supported || !machineId || !anchor || (ask && viewOnlyWorkspace())) return;
     let live = true;
     setBytes(undefined);
     setError("");
     invoke<ArrayBuffer | number[]>("room_artifact_preview", {
-      request: { group, roomId, task: task ?? null, path: entry.path, anchor, machineId }, relay,
+      request: { group, roomId, task: ask ? { id: task ?? null, ask } : task ?? null, path: entry.path, anchor, machineId }, relay,
     }).then(data => {
       if (!live) return;
       const content = Array.isArray(data) ? Uint8Array.from(data) : new Uint8Array(data);
       if (format.kind !== "pdf" && format.kind !== "image" && content.byteLength > 2 * 1024 ** 2) {
-        setError(t("文本文件超过 2 MiB，可下载查看。", "Text exceeds 2 MiB. Download it to view it."));
+        setError(ask ? t("文本超过 2 MiB，请让成员提供摘录。", "Text exceeds 2 MiB. Ask the member for an excerpt.")
+          : t("文本文件超过 2 MiB，可下载查看。", "Text exceeds 2 MiB. Download it to view it."));
       } else setBytes(content);
     }).catch(reason => { if (live) setError(String(reason?.message ?? reason)); });
     return () => { live = false; };
-  }, [group, roomId, task, entry.path, machineId, anchor, relay, supported, format.kind, attempt]);
+  }, [group, roomId, task, ask, entry.path, machineId, anchor, relay, supported, format.kind, attempt]);
+  if (ask && viewOnlyWorkspace()) return <p className="detail-empty">{t("当前设备没有读取工作区文件的权限。", "This device cannot read workspace files.")}</p>;
   if (!source) return <p className="detail-empty">{t("机器不可用，请重新连接后重试。", "Machine unavailable. Reconnect and try again.")}</p>;
-  if (!supported) return <p className="detail-empty">{t("此格式可下载后查看。", "Download this file to view it.")}</p>;
+  if (!supported) return <p className="detail-empty">{ask ? t("暂不支持预览这种格式，可复制地址。", "No preview for this format. You can copy the address.")
+    : t("此格式可下载后查看。", "Download this file to view it.")}</p>;
   if (error) return <div className="room-read-error" role="alert">{error}
     <button className="secondary-button" type="button" onClick={() => retry(attempt + 1)}><RefreshCw />{t("重试", "Retry")}</button></div>;
   if (!bytes) return <p role="status" className="detail-empty">{t("正在读取预览…", "Loading preview…")}</p>;

@@ -46,7 +46,8 @@ export function Dialog({ title, busy, wide, settings, docked = false, drawer = f
     <dialog ref={dialog} className={classes} aria-labelledby={headerless ? undefined : titleId} aria-label={headerless ? title : undefined} onKeyDown={(event) => {
       // Chromium can dispatch a non-cancelable native close request on repeated Esc.
       // Give child overlays and the IME first refusal, then navigate exactly one level.
-      if ((!back && !busy && !settings) || event.key !== "Escape" || event.defaultPrevented ||
+      if (event.key !== "Escape" || event.defaultPrevented ||
+          (!back && !busy && !settings && document.querySelectorAll("dialog:modal").length < 2) ||
           event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
           (event.target as Element).closest("dialog") !== event.currentTarget ||
           event.currentTarget.querySelector(":popover-open")) return;

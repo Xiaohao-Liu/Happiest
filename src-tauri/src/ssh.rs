@@ -1278,7 +1278,7 @@ impl Machine {
         const COUNCIL: &str = include_str!("ssh/tied-council.py");
         const VERSION: u64 = 26;
         const BOARD_REVISION: u64 = 20;
-        const ROOM_REVISION: u64 = 7;
+        const ROOM_REVISION: u64 = 8;
         const COUNCIL_REVISION: u64 = 3;
         let hooks = || serde_json::json!({
             "claude": include_str!("ssh/agent_activity/claude-hook.py"),

@@ -11,6 +11,7 @@ import type { RoomCall, RoomCard, RoomGroup, RoomSummary, RoomTask } from "./tie
 import { Avatar } from "./tied-room-controls";
 import type { NodeStatus } from "./tied-room-chart";
 import { uiText as t } from "./ui-language";
+import { RequestReferences, useDecisionReferences } from "./room-decision-references";
 import "./meeting-room.css";
 
 /* The lead meeting is the coordinator group's own Room: the user on top, the coordinator hosting, each Tied group's lead
@@ -181,15 +182,17 @@ const opKind: Record<CoordOp, { icon: LucideIcon; name: [string, string]; confir
 
 /** A downward action as a decision card. Each card is confirmed on its own; dissolving or creating a group also needs a
  * tick that names the group, so it is never confirmed in passing. The card body itself is what the Mac executes. */
-export function CoordCard({ action, card, group, roomId, call, readOnly }: {
-  action: CoordAction; card: RoomCard; group: string; roomId: string; call: RoomCall; readOnly?: boolean;
+export function CoordCard({ action, card, group, roomId, call, readOnly, recipient, refreshing }: {
+  action: CoordAction; card: RoomCard; group: string; roomId: string; call: RoomCall; readOnly?: boolean; recipient: string; refreshing?: boolean;
 }) {
+  const { references, compareImages, viewer } = useDecisionReferences(group, roomId, card);
   const states = useCoordinatorStates();
   const place = useContext(CoordPlace);
   const shown = useContext(MeetingLeads);
   const [note, setNote] = useState("");
   const [checked, setChecked] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const busy = sending || !!refreshing;
   const [error, setError] = useState("");
   const kind = opKind[action.op];
   const Icon = kind.icon;
@@ -198,6 +201,7 @@ export function CoordCard({ action, card, group, roomId, call, readOnly }: {
   const risky = action.op === "propose-end" || action.op === "propose-group";
   const pending = card.state === "pending" && !readOnly;
   const answer = async (verdict: "accept" | "reject") => {
+    if (!pending || busy) return;
     setBusy(true);
     setError("");
     try { await call(group, "room_answer", { roomId, ask: card.id, action: verdict, note }); }
@@ -220,6 +224,8 @@ export function CoordCard({ action, card, group, roomId, call, readOnly }: {
       <span className="room-kind meeting-kind" data-tone={kind.tone}><Icon aria-hidden="true" />{t(...kind.name)}</span>
       {target && <span className="room-chip meeting-target">{target}{lead ? " · " + t(...shortState[lead.state]) : ""}</span>}
       <small>{t("协调组", "Coordinator")}{card.task && " · " + card.task}</small>
+      {pending && card.canRequestReferences && <RequestReferences key={card.referenceVersion ?? 0} card={card} group={group} roomId={roomId}
+        call={call} recipient={recipient} disabled={busy} />}
     </header>
     <strong className="room-card-title">{title}</strong>
     {action.op === "assign" && action.params.accept && <p className="meeting-accept"><b>{t("验收", "Acceptance")}</b> {action.params.accept}</p>}
@@ -229,15 +235,16 @@ export function CoordCard({ action, card, group, roomId, call, readOnly }: {
     {why && !risky && <blockquote className="room-why"><small>{t("理由", "Why")}</small>{why}{risk.length ? "\n" + risk.join("\n") : ""}</blockquote>}
     {risky && <div className="meeting-risk" data-tone={kind.tone}><ShieldAlert aria-hidden="true" /><div>
       {why && <p>{why}</p>}{risk.filter(Boolean).map((line, index) => <p key={index}>{line}</p>)}</div></div>}
+    {references()}{compareImages}{viewer}
     {pending ? <>
       {risky && <label className="room-option room-check meeting-tick"><input type="checkbox" checked={checked} disabled={busy} onChange={event => setChecked(event.target.checked)} />
         <span>{action.op === "propose-end" ? t(`我已核对状态，确认解散 ${target}`, `I checked its state; dissolve ${target}`)
           : t(`我已核对成员和额度，确认创建 ${target}`, `I checked the members and quota; create ${target}`)}</span></label>}
       <textarea className="room-note-input" rows={1} disabled={busy} value={note} aria-label={t("回复说明", "Reply")}
-        placeholder={t("拒绝原因（可选）", "Reason for rejecting (optional)")} onChange={event => setNote(event.target.value)} />
+        placeholder={t("拒绝时写明原因", "Give a reason when rejecting")} onChange={event => setNote(event.target.value)} />
       <div className="co-row room-actions">
         <small className="meeting-where">{where}</small>
-        <button type="button" className="room-secondary" disabled={busy} onClick={() => void answer("reject")}><X />{t("拒绝", "Reject")}</button>
+        <button type="button" className="room-secondary" disabled={busy || !note.trim()} onClick={() => void answer("reject")}><X />{t("拒绝", "Reject")}</button>
         <button type="button" className={risky && action.op === "propose-end" ? "room-primary meeting-danger" : "room-primary"} disabled={busy || (risky && !checked)}
           onClick={() => void answer("accept")}><Check />{t(...kind.confirm)}</button>
       </div>
