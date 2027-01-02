@@ -52,7 +52,10 @@ export function groupPlaces(places: JumpPlace[], query: string, filters: JumpFil
   const groups = new Map<JumpKind, Ranked<JumpPlace>[]>();
   for (const place of places) {
     if (!passesFilters(filters, place)) continue;
-    const match = rank(place.title, [place.detail, ...(place.keywords ?? [])], query);
+    // Settings have the same displayed breadcrumb. Rank the page name so
+    // prefix matches stay visible when more pages are added.
+    const title = place.kind === "settings" ? place.title.split(" → ").at(-1)! : place.title;
+    const match = rank(title, [place.detail, ...(place.keywords ?? []), title === place.title ? undefined : place.title], query);
     if (!match) continue;
     groups.set(place.kind, [...groups.get(place.kind) ?? [], { item: place, rank: match.rank }]);
   }

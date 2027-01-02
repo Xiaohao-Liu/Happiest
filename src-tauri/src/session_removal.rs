@@ -22,7 +22,7 @@ pub struct SessionRecord {
     pub created_at: Option<u64>,
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(happiest_server)))]
 impl SessionRecord {
     pub fn key(&self) -> String {
         key(&self.machine_id, &self.id)

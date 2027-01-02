@@ -12,7 +12,8 @@ export function readyRecipient(target: Session, paired: boolean, listing: Sessio
   if (!live || live.exited || live.activity === "waiting" || (!idle && !guardedAgyPaste(target, paired, listing))) {
     throw new Error(t("目标 CLI 还不能接收新指令，任务仍在队列中。", "The target CLI cannot accept a new prompt yet. The task remains in the queue."));
   }
-  if (target.createdAt != null && live.createdAt !== target.createdAt) {
+  if ((target.createdAt != null && live.createdAt !== target.createdAt) ||
+    (target.agentSessionId && live.agentSessionId !== target.agentSessionId)) {
     throw new Error(t("目标会话已变化，请重新检查。", "The target session changed. Please check it again."));
   }
   return live;

@@ -8,6 +8,7 @@ use tokio::{
     time::{timeout, Duration},
 };
 
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub async fn autopilot_check(
     window: tauri::WebviewWindow,
@@ -20,7 +21,7 @@ pub async fn autopilot_check(
     execute(&source, context, Duration::from_secs(15)).await
 }
 
-async fn execute(source: &str, context: Value, limit: Duration) -> Result<Value, String> {
+pub(crate) async fn execute(source: &str, context: Value, limit: Duration) -> Result<Value, String> {
     let input = serde_json::to_vec(&context).map_err(|e| e.to_string())?;
     if source.trim().is_empty() || source.len() > 32768 || input.len() > 65536 {
         return Err("Empty script or check too large".into());

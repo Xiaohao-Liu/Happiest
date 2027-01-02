@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import type { WaitingReason } from "./agent-attention";
 
 import { agentNames, type Agent, type AgentAvailability } from "./agents";

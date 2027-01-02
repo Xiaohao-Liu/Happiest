@@ -3,7 +3,8 @@ mod deletions;
 mod feedback;
 mod live;
 mod online;
-mod pdf_export;
+#[cfg(not(happiest_server))]
+pub(crate) mod pdf_export;
 mod review;
 mod snapshot;
 mod uploads;
@@ -20,7 +21,10 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(not(happiest_server))]
 use tauri::{AppHandle, Manager, Webview};
+#[cfg(happiest_server)]
+use crate::{AppHandle, Webview};
 
 use self::online::{Account, Secret, Web};
 pub use review::Decision;
@@ -324,6 +328,12 @@ impl Overleaf {
         Ok(grant.clone())
     }
 
+    #[cfg(not(happiest_server))]
+    pub(crate) fn close_workspace(&self) {
+        let sessions: Vec<_> = self.0.lock().unwrap().grants.keys().cloned().collect();
+        for session in sessions { self.revoke(&session); }
+    }
+
     pub fn revoke(&self, session: &str) {
         let mut state = self.0.lock().unwrap();
         if let Some(grant) = state.grants.remove(session) {
@@ -475,6 +485,7 @@ pub enum Ui {
     },
 }
 
+#[cfg(not(happiest_server))]
 fn accounts_path(app: &AppHandle) -> Result<PathBuf> {
     app.path()
         .app_data_dir()
@@ -489,6 +500,21 @@ fn accounts(path: &Path) -> Result<Vec<Account>> {
         Err(_) => Err("Overleaf accounts could not be read.".into()),
     }
 }
+/// Called only after the native "copy saved sign-ins" confirmation.
+#[cfg(not(happiest_server))]
+pub(crate) fn migration_accounts(directory: &Path) -> Result<Value> {
+    let mut copy = json!({});
+    for account in accounts(&directory.join("overleaf-accounts.json"))? {
+        let server = online::server_url(&account.server)?.to_string();
+        if !account.id.starts_with(&format!("{server}#")) {
+            return Err("Check the saved Overleaf server before copying.".into());
+        }
+        let login = online::credentials(&account.id)?;
+        copy[format!("overleaf:{}", account.id)] = json!({"account": account, "login": login});
+    }
+    Ok(copy)
+}
+
 fn save_accounts(path: &Path, accounts: &[Account]) -> Result<()> {
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)
@@ -509,6 +535,21 @@ fn find_account(path: &Path, key: &str) -> Result<Account> {
         .ok_or_else(|| "Connect an Overleaf account first.".into())
 }
 
+#[cfg(not(happiest_server))]
+pub(crate) async fn upload_inputs(paths: Vec<PathBuf>) -> Result<Value> {
+    Ok(json!(uploads::local_inputs(paths).await?))
+}
+async fn credential(app: &AppHandle, account: &str) -> Result<Secret> {
+    #[cfg(not(happiest_server))]
+    { let _ = app; online::credentials(account) }
+    #[cfg(happiest_server)]
+    {
+        let data = app.ask("load", json!({"account":format!("overleaf:{account}")})).await?;
+        serde_json::from_value(data).map_err(|_| "Reconnect the Overleaf account on the host.".into())
+    }
+}
+
+#[cfg(not(happiest_server))]
 #[tauri::command]
 pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Result<Value> {
     if !crate::windows::is_workbench_window(webview.label()) {
@@ -516,6 +557,12 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
     }
     let service = app.state::<Overleaf>().inner().clone();
     let path = accounts_path(&app)?;
+    dispatch(app, webview, service, path, operation).await
+}
+
+pub(crate) async fn dispatch(app: AppHandle, webview: Webview, service: Overleaf, path: PathBuf, operation: Ui) -> Result<Value> {
+    #[cfg(happiest_server)]
+    let _ = webview;
     match operation {
         Ui::Accounts => Ok(json!(accounts(&path)?)),
         Ui::Connect {
@@ -537,7 +584,10 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             let (user, _) = web.identity().await?;
             let id = format!("{server}#{user}");
             let mut accounts = accounts(&path)?;
+            #[cfg(not(happiest_server))]
             online::save(&id, &secret)?;
+            #[cfg(happiest_server)]
+            app.ask("save", json!({"account":format!("overleaf:{id}"),"login":secret})).await?;
             service.remove_account(&id);
             accounts.retain(|account| account.id != id);
             accounts.push(Account {
@@ -552,7 +602,10 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             let _serial = service.1.lock().await;
             find_account(&path, &account)?;
             service.remove_account(&account);
+            #[cfg(not(happiest_server))]
             online::forget(&account)?;
+            #[cfg(happiest_server)]
+            app.ask("forget", json!({"account":format!("overleaf:{account}")})).await?;
             let mut accounts = accounts(&path)?;
             accounts.retain(|item| item.id != account);
             save_accounts(&path, &accounts)?;
@@ -561,7 +614,7 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
         Ui::Projects { account } => {
             let _serial = service.1.lock().await;
             let account = find_account(&path, &account)?;
-            let secret = online::credentials(&account.id)?;
+            let secret = credential(&app, &account.id).await?;
             let web = Web::new(&account.server, &secret.cookie)?;
             if account.id != format!("{}#{}", account.server, web.identity().await?.0) {
                 return Err("The connected Overleaf account changed.".into());
@@ -583,7 +636,7 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             }
             let pane = agent::pane_pid(&session).await?;
             let account = find_account(&path, &account)?;
-            let secret = online::credentials(&account.id)?;
+            let secret = credential(&app, &account.id).await?;
             let web = Web::new(&account.server, &secret.cookie)?;
             let (user, _) = web.identity().await?;
             if account.id != format!("{}#{user}", account.server) {
@@ -735,6 +788,17 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             let grant = service.grant(&session)?;
             grant.project.compile(&grant, run, known).await
         }
+        #[cfg(happiest_server)]
+        Ui::ExportPdf { session, revision } => {
+            let grant = service.grant(&session)?;
+            let build = grant.project.compile.lock().await;
+            grant.check()?;
+            if build.pdf_revision.as_deref() != Some(&revision) {
+                return Err("The preview changed. Download the displayed PDF again.".into());
+            }
+            Ok(json!({"name":grant.binding.name,"pdf":build.pdf.as_deref().ok_or("No PDF is available.")?}))
+        }
+        #[cfg(not(happiest_server))]
         Ui::ExportPdf { session, revision } => Ok(json!(
             pdf_export::save(&app, &webview, &service.grant(&session)?, &session, &revision).await?
         )),
@@ -792,6 +856,7 @@ pub async fn overleaf_ui(app: AppHandle, webview: Webview, operation: Ui) -> Res
             }
             let files = match (files, drop_id) {
                 (Some(files), None) => files,
+                #[cfg(not(happiest_server))]
                 (None, Some(id)) => {
                     let paths = app
                         .state::<crate::AppState>()
@@ -886,9 +951,16 @@ async fn preview_file(grant: &Grant, path: &str) -> Result<Value> {
     Ok(json!(STANDARD.encode(bytes)))
 }
 
-pub fn install(app: &AppHandle) {
+#[cfg(happiest_server)]
+pub fn listen(service: Overleaf) {
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| { tokio::spawn(agent::serve(service)); });
+}
+
+#[cfg(not(happiest_server))]
+pub fn install(app: &AppHandle) -> tauri::async_runtime::JoinHandle<()> {
     let service = app.state::<Overleaf>().inner().clone();
-    tauri::async_runtime::spawn(agent::serve(service));
+    tauri::async_runtime::spawn(agent::serve(service))
 }
 
 #[cfg(test)]

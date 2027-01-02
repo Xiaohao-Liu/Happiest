@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { ChevronsUpDown, FileDiff, GitCompareArrows, Maximize2, Minimize2, RefreshCw, Send, WrapText, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";

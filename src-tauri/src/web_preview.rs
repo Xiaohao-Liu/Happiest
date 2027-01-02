@@ -43,8 +43,24 @@ fn window_list(app: &AppHandle) -> Vec<PreviewWindow> {
     windows
 }
 
+pub(crate) fn switch_workspace(app: &AppHandle) {
+    for (label, view) in app.webviews() {
+        if is_preview_child(&label) { let _ = view.close(); }
+    }
+    for (label, window) in app.windows() {
+        if is_floating_preview(&label) { let _ = window.destroy(); }
+        if is_workbench_window(&label) {
+            crate::web_preview_design::forget_workbench(app, &label);
+            app.state::<Previews>().close_window(&label);
+        }
+    }
+    app.state::<PreviewWindows>().0.lock().unwrap().clear();
+    load_web_preview_windows(app);
+}
+
 pub fn load_web_preview_windows(app: &AppHandle) {
     let Ok(directory) = app.path().app_data_dir() else { return };
+    let directory = app.state::<crate::remote_workspace::Remote>().storage(directory);
     let Ok(data) = std::fs::read(directory.join("web-preview-windows.json")) else { return };
     let Ok(entries) = serde_json::from_slice::<Vec<PreviewWindow>>(&data) else { return };
     let windows = app.state::<PreviewWindows>();
@@ -58,6 +74,7 @@ pub fn load_web_preview_windows(app: &AppHandle) {
 
 fn save_window_list(app: &AppHandle) {
     let Ok(directory) = app.path().app_data_dir() else { return };
+    let directory = app.state::<crate::remote_workspace::Remote>().storage(directory);
     if std::fs::create_dir_all(&directory).is_err() { return; }
     let Ok(mut file) = tempfile::NamedTempFile::new_in(&directory) else { return };
     let windows = app.state::<PreviewWindows>();
@@ -245,7 +262,7 @@ pub async fn web_preview_layout(
     let address = validated(&app, &url)?;
     let file_url = if let Some(file) = FilePage::parse(&address) {
         let state = app.state::<AppState>();
-        Some(app.state::<Previews>().open(&state, &label, file).await?)
+        Some(app.state::<Previews>().open(&state, Some(&app), &label, file).await?)
     } else {
         None
     };

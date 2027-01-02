@@ -61,7 +61,7 @@ async function fillDraft(target: Conversation, text: string, attached: (session:
     if (!attached(target)) throw new Error(t("请重新连接新会话后重试。", "Reconnect to the new session and retry."));
     const staged = target.machine.syncMac
       ? await macTerminal<boolean>("stageRotation", { sessionId, text })
-      : await invoke<boolean>("terminal_auto_tied", { machineId, sessionId, text });
+      : await invoke<boolean>("terminal_auto_tied", { machineId, sessionId, createdAt: target.createdAt, agentSessionId: target.agentSessionId, text });
     if (staged) return;
     await new Promise(resolve => window.setTimeout(resolve, 400));
   } while (performance.now() < deadline);

@@ -1,10 +1,13 @@
+import { hosted, viewOnlyWorkspace, canScheduleLocally, workspaceState } from "./workspace-client";
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { track } from "./work-log";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePhoneTodos, type TodosPhoneLink, type SharedTodos } from "./todos-phone";
 import { readPreference } from "./preferences";
 import { uiText } from "./ui-language";
-import { actionCacheKey, groupMemberFor, matchActions, todoIndexDigest, todoPosition, todoTargets, todosDayOn, todosLocalDate, validateMatches,
+import { actionCacheKey, groupMemberFor, matchActions, todoIndexDigest, todoPosition, todoTargets, todosDayOn, todosLocalDate, todosWallClock, validateMatches,
   type ModelMatch, type TodoTarget, type TodosProvider, type TodosSnapshot, type TodosTie, type TodosWriter } from "./todos-data";
 
 type Preferences = { enabled: boolean; writer: string; model: TodosProvider; scheduled: boolean; time: string };
@@ -18,6 +21,7 @@ const cacheKey = "happiest.todos.associations.v1";
 const emptyItems: NonNullable<TodosSnapshot["content"]>["items"] = [];
 const interval = 60_000;
 const epoch = (date: Date) => [date.getFullYear(), date.getMonth() + 1, date.getDate()].join("-");
+const workspaceNow = () => todosWallClock(new Date(), hosted() ? workspaceState().snapshot?.timeZone : undefined);
 const clock = (date: Date) => date.getHours() * 60 + date.getMinutes();
 
 function describe(cause: unknown) {
@@ -102,9 +106,22 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
   const [reconnect, setReconnect] = useState(0);
   const [working, setWorking] = useState("");
   const work = useRef(false);
-  const [now, setNow] = useState(() => new Date());
+  const [now, setNow] = useState(workspaceNow);
   const [previewDate, setPreviewDate] = useState<string | null>();
 
+  useEffect(() => {
+    if (!hosted()) return;
+    const update = (event: StorageEvent) => {
+      if (event.key === settingsKey && event.newValue) setSettings(JSON.parse(event.newValue));
+    };
+    const resume = () => { setNow(workspaceNow()); setReconnect(n => n + 1); };
+    window.addEventListener("storage", update);
+    window.addEventListener("workspace-reconnected", resume);
+    return () => {
+      window.removeEventListener("storage", update);
+      window.removeEventListener("workspace-reconnected", resume);
+    };
+  }, []);
   const synced = usePhoneTodos(phone);
   const settings = phone ? { ...localSettings, enabled: synced.board?.enabled === true,
     writer: synced.board?.writerKey ?? "", model: "off" as const, scheduled: false } : localSettings;
@@ -121,13 +138,13 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
     if (!phone) storageSet(settingsKey, localSettings);
   }, [Boolean(phone), localSettings]);
   useEffect(() => {
-    if (phone) return;
+    if (hosted() || phone) return;
     const board: SharedTodos = { enabled: settings.enabled, writerKey: settings.writer || null, snapshot: snapshot ?? null };
     void invoke("todos_publish", { board }).catch(() => {});
   }, [Boolean(phone), settings.enabled, settings.writer, snapshot]);
   useEffect(() => {
     if (!settings.enabled) return;
-    const tick = () => setNow(new Date());
+    const tick = () => setNow(workspaceNow());
     const timer = window.setInterval(tick, 15_000);
     document.addEventListener("visibilitychange", tick);
     window.addEventListener("focus", tick);
@@ -173,7 +190,7 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
     setFailure("");
     setNotice("");
     try {
-      if (label === "request") await track(settings.writer, instruction || "Todos · " + todosLocalDate(new Date()), "Todos", run, "confirmed");
+      if (label === "request") await track(settings.writer, instruction || "Todos · " + todosLocalDate(workspaceNow()), "Todos", run, "confirmed");
       else await run();
       setNotice(label === "request" ? uiText("已发送更新指令。", "Update requested.") : uiText("写入命令已就绪。", "Writer command is ready."));
       return true;
@@ -186,7 +203,7 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
     }
   }
   useEffect(() => {
-    if (phone || !settings.enabled || !online || !writer) return;
+    if (viewOnlyWorkspace() || phone || !settings.enabled || !online || !writer) return;
     void act("install", () => invoke("todos_action", { machineId: writer.machineId, paired, action: { kind: "install" } satisfies WriteAction }));
   }, [settings.enabled, settings.writer, source, online]);
 
@@ -200,7 +217,7 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
     : !writer.ready ? uiText("写入会话暂时无法接收指令。", "The writer session is not ready for a prompt.") : "";
   const requestUpdate = (instruction?: string) => {
     if (updateReason || !settings.enabled) return;
-    const today = todosLocalDate(new Date());
+    const today = todosLocalDate(workspaceNow());
     if (phone) {
       return act("request", () => invoke("lan_phone_call", { request: {
         op: "send_shared_todo", args: { writerKey: settings.writer, today, instruction },
@@ -214,7 +231,7 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
   scheduleRef.current = { updateReason, writerKey: writer?.key, requestUpdate, working };
   useEffect(() => {
     const match = /^(\d\d):(\d\d)$/.exec(settings.time);
-    if (phone || !settings.enabled || !settings.scheduled || !match) return;
+    if (!canScheduleLocally() || phone || !settings.enabled || !settings.scheduled || !match) return;
     const hour = +match[1], minute = +match[2];
     if (hour > 23 || minute > 59) return;
     let timer: number;
@@ -252,6 +269,7 @@ export function useTodos({ sessions, ties, jump, phone }: Props) {
 
   return {
     shared: phone ? synced : undefined, snapshot,
+    timeZone: hosted() ? workspaceState().snapshot?.timeZone : undefined,
     settings, setSettings, availability, refreshModels, sessions, writer, content, done, position, now, today, setPreviewDate, updatedAt: snapshot?.updatedAt ?? 0,
     notice, failure: failure || watchFailure, watchFailure, reconnect: () => setReconnect((value) => value + 1), working,
     modelFailure: associations.failure, matches: associations.matches, updateReason, requestUpdate,

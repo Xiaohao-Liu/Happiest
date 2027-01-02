@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useSyncExternalStore } from "react";
 import { invoke } from "./native";
 

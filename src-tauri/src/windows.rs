@@ -282,6 +282,16 @@ pub struct WindowManager {
 }
 
 impl WindowManager {
+    #[cfg(target_os = "macos")]
+    pub fn switch_storage(&self, dir: &Path) {
+        *self.ownership.lock().unwrap() = SessionOwnership::default();
+        self.saved.lock().unwrap().clear();
+        self.closed.lock().unwrap().clear();
+        self.seeds.lock().unwrap().clear();
+        *self.promoted_from.lock().unwrap() = None;
+        self.set_storage_dir(dir);
+    }
+
     pub fn set_storage_dir(&self, dir: &Path) {
         let path = dir.join("windows.json");
         *self.storage_path.lock().unwrap() = Some(path.clone());

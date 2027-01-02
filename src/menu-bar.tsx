@@ -1,4 +1,6 @@
-import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "./native";
+import { workspaceState } from "./workspace-client";
 import { useEffect, useRef, useState } from "react";
 import { agentNames, agents } from "./agents";
 import { spaceQuota } from "./agent-usage";
@@ -90,8 +92,14 @@ function snapshot<S extends Session & {machineId:string}>(o:Options<S>, history:
   const tomorrow = !item && o.todos.settings.enabled ? todosDayOn(o.todos.content,todosLocalDate(o.todos.now,1))?.items?.[0] : undefined;
   const plan = item ?? tomorrow;
   const todo = o.todos.settings.enabled ? plan ? [tomorrow && t("明天","Tomorrow"),plan.time,plan.title].filter(Boolean).join(" ") : t("查看计划","View plan") : undefined;
-  return deriveMenu({enabled,numbers,zh,sessions,rooms,approvals,quotas,todo,
-    offline:o.fleet.filter(m=>["unreachable","offline","tailscaleOffline"].includes(m.state)).length});
+  const { link, online } = workspaceState();
+  const disconnected = link?.active && !online;
+  const result = deriveMenu(disconnected
+    ? {enabled,numbers,zh,sessions:[],rooms:[],approvals:[],quotas:[],offline:0}
+    : {enabled,numbers,zh,sessions,rooms,approvals,quotas,todo,
+      offline:o.fleet.filter(m=>["unreachable","offline","tailscaleOffline"].includes(m.state)).length});
+  if (link?.active) result.workspace = { name:link.name, online, writable:online && link.role !== "view" };
+  return result;
 }
 
 // Destination elements may be mounted after the workbench changes space. Observe only for this navigation.

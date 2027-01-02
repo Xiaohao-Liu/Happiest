@@ -6,6 +6,15 @@ use tauri::{
 
 pub struct BackNavigation(PluginHandle<Wry>);
 
+pub(crate) async fn document_name(app: &tauri::AppHandle, uri: &str) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct DocumentName { name: String }
+    let result: DocumentName = app.state::<BackNavigation>().0
+        .run_mobile_plugin_async("documentName", serde_json::json!({ "uri": uri }))
+        .await.map_err(|_| "无法读取所选文件名。".to_string())?;
+    Ok(result.name)
+}
+
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("happiest-back-navigation")
         .setup(|app, api| {

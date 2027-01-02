@@ -1357,8 +1357,9 @@ button.history-more { justify-self: center; }
 .mobile-workbench :is(.terminal-area,.terminal) { min-width: 0; }
 .mobile-workbench .terminal-area { padding-inline: max(5px, env(safe-area-inset-left)) max(5px, env(safe-area-inset-right)); }
 .terminal-mirror { overflow-x: auto; overflow-y: hidden; }
-.android-client .terminal[data-mirror-scale] { overflow: clip; }
-.android-client .terminal[data-mirror-scale] > .xterm {
+.terminal-mirror:has(.terminal[data-host-mirror][data-actual-size]) { overflow-y: auto; }
+.terminal[data-mirror-scale] { overflow: clip; }
+.terminal[data-mirror-scale] > .xterm {
   transform-origin: top left;
   transform: scale(var(--mirror-scale));
   width: calc(100% / var(--mirror-scale));

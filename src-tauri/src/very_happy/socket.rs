@@ -25,7 +25,7 @@ type Key = (String, uuid::Uuid);
 type Sockets = HashMap<Key, mpsc::Sender<String>>;
 static SOCKETS: LazyLock<Mutex<Sockets>> = LazyLock::new(Default::default);
 
-pub(super) fn close_all() {
+pub(crate) fn close_all() {
     SOCKETS.lock().unwrap().clear();
 }
 

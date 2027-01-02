@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, File, FileImage, FileText, Undo2, Folder, FolderOpen, Leaf, LoaderCircle, Maximize2, Play, RefreshCw, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { overleaf, projectKey, type OverleafController, type OverleafBuild, type OverleafDocument, type OverleafTree, type ReviewDecision, type Suggestion } from "./overleaf-controller";

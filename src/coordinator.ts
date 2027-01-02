@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { getUiLanguage } from "./ui-language";
 import { useMemo, useSyncExternalStore } from "react";
 import { invoke } from "./native";

@@ -1,16 +1,20 @@
-use serde_json::{json, Value};
+use serde_json::Value;
+#[cfg(not(happiest_server))]
+use serde_json::json;
 use std::sync::Mutex;
 
+#[cfg(not(happiest_server))]
 static SHARED: Mutex<Option<Value>> = Mutex::new(None);
 
+#[cfg(not(happiest_server))]
 pub(crate) fn shared() -> Value {
     SHARED.lock().unwrap().clone().unwrap_or_else(|| json!({"enabled": false, "records": []}))
 }
 
 #[cfg(desktop)]
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub(crate) async fn experiments_action(
-    state: tauri::State<'_, crate::AppState>, machine_id: String, action: String, payload: Value,
+    state: crate::State<'_, crate::AppState>, machine_id: String, action: String, payload: Value,
 ) -> Result<Value, crate::SshError> {
     if action == "collect" && payload["manual"] == true {
         use std::{collections::HashMap, time::{Duration, Instant}};
@@ -27,7 +31,7 @@ pub(crate) async fn experiments_action(
     state.machine(&machine_id)?.experiments(&action, payload).await
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(happiest_server)))]
 #[tauri::command]
 pub(crate) fn experiments_publish(snapshot: Value) -> Result<(), crate::SshError> {
     if !snapshot["enabled"].is_boolean() || !snapshot["records"].is_array() || snapshot.to_string().len() > 900_000 {

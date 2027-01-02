@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useEffect, useRef, useState } from "react";
 import { readPreference } from "./preferences";
 

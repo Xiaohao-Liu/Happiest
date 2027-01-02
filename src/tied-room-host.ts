@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { hosted, canScheduleLocally } from "./workspace-client";
+import { invoke } from "./native";
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { spaceQuota, type QuotaAgent } from "./agent-usage";
 import { endpointId, type Profile, type SessionListing } from "./machines";
@@ -38,14 +39,14 @@ export function useTiedRooms(options: Options) {
     const endpoint = group && tiedEndpoint(group, assignments, profiles, connected, useMacRelay);
     if (!endpoint) throw new Error("找不到 Tied 组所在的机器。");
     if (operation === "coord_archive_view") {
-      return tiedSettingsExchange<never>(endpoint.machine, endpoint.machineId, groupId, operation, payload, androidClient || endpoint.throughMac);
+      return tiedSettingsExchange<never>(endpoint.machine, endpoint.machineId, groupId, operation, payload, (androidClient && !hosted()) || endpoint.throughMac);
     }
     const previous = current.current.inboxes[groupId]?.room?.id;
     const update = (updates.current.get(groupId) ?? 0) + 1;
     if (operation !== "room_view") updates.current.set(groupId, update);
     const answer = payload as { action?: string; ask?: string; roomId?: string; coordCard?: string };
     let throughMac = endpoint.throughMac;
-    if (androidClient && operation === "room_user" && "attachments" in payload) {
+    if (androidClient && !hosted() && operation === "room_user" && "attachments" in payload) {
       if (!useMacRelay) throw new Error("发送附件需要连接已配对的 Mac。");
       throughMac = true;
     }
@@ -56,7 +57,7 @@ export function useTiedRooms(options: Options) {
         if (!answer.coordCard || (!card.short && answer.coordCard !== card.body)) throw new Error("协调组提议已变化，请重新查看。");
         // Only the Mac executing the action can persist the approval. Never send a second
         // answer over direct SSH if a relay reply is lost. The helper checks the full body.
-        if (androidClient) {
+        if (androidClient && !hosted()) {
           if (!useMacRelay) throw new Error("请先连接已配对的 Mac，再批准协调组操作。");
           throughMac = true;
         }

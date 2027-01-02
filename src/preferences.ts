@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 export type Theme = "dark" | "light";
 export type SessionDetails = { name: string; tags: string[] };
 

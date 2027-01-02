@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::State;
 use tokio::{
     io::{self, AsyncWriteExt},
     net::{TcpListener, TcpSocket, TcpStream},
@@ -25,6 +25,9 @@ const MAX_FORWARDS: usize = 16;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ForwardConfig {
+    #[cfg(happiest_server)]
+    #[serde(default)]
+    automatic: bool,
     id: Uuid,
     machine_id: String,
     local_port: u16,
@@ -35,6 +38,8 @@ struct ForwardConfig {
 
 #[derive(Serialize)]
 pub struct Forward {
+    #[cfg(happiest_server)]
+    upstream: Option<u16>,
     #[serde(flatten)]
     config: ForwardConfig,
     active: bool,
@@ -42,6 +47,8 @@ pub struct Forward {
 }
 
 struct Tunnel {
+    #[cfg(happiest_server)]
+    upstream: Option<u16>,
     machine: Arc<Mutex<ForwardEndpoint>>,
     error: Arc<Mutex<Option<String>>>,
     task: JoinHandle<()>,
@@ -93,6 +100,8 @@ impl TunnelState {
                 })),
         };
         Forward {
+            #[cfg(happiest_server)]
+            upstream: running.and_then(|t| t.upstream),
             config: config.clone(),
             active: running.is_some_and(|tunnel| !tunnel.task.is_finished()),
             error,
@@ -108,7 +117,9 @@ impl TunnelState {
             *tunnel.error.lock().unwrap() = None;
             return Ok(self.describe(config));
         }
-        match bind(config.local_port) {
+        // On the host the listener is an internal hop only. The saved port
+        // belongs to the client and need not be free on the Linux machine.
+        match bind(if cfg!(happiest_server) { 0 } else { config.local_port }) {
             Ok(listener) => {
                 self.bind_errors.remove(&config.id);
                 self.running
@@ -156,6 +167,7 @@ impl Tunnels {
         Ok(())
     }
 
+    #[cfg(not(happiest_server))]
     pub fn clear(&self) {
         self.0.lock().unwrap().running.clear();
     }
@@ -236,12 +248,12 @@ impl Tunnels {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub fn list_port_forwards(tunnels: State<'_, Tunnels>, machine_id: String) -> Vec<Forward> {
     tunnels.list(&machine_id)
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub async fn start_port_forward(
     state: State<'_, AppState>,
     tunnels: State<'_, Tunnels>,
@@ -297,7 +309,7 @@ fn bind(local_port: u16) -> Result<TcpListener, String> {
     bind_loopback().map_err(|error| format!("无法监听本机端口：{error}"))
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub fn rename_port_forward(
     tunnels: State<'_, Tunnels>,
     id: Uuid,
@@ -306,7 +318,7 @@ pub fn rename_port_forward(
     tunnels.rename(id, name)
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub async fn retry_port_forward(
     state: State<'_, AppState>,
     tunnels: State<'_, Tunnels>,
@@ -345,11 +357,12 @@ fn start(
     if state.saved.len() >= MAX_FORWARDS {
         return Err("已达到端口转发上限，请先移除一个转发。".into());
     }
-    let listener = bind(local_port)?;
-    let local_port = listener
-        .local_addr()
-        .map_err(|error| error.to_string())?
-        .port();
+    #[cfg(happiest_server)]
+    let automatic = local_port == 0;
+    let listener = bind(if cfg!(happiest_server) { 0 } else { local_port })?;
+    let local_port = if local_port == 0 {
+        listener.local_addr().map_err(|error| error.to_string())?.port()
+    } else { local_port };
     if state
         .saved
         .iter()
@@ -358,6 +371,8 @@ fn start(
         return Err("此本机端口已被已保存的转发使用。".into());
     }
     let config = ForwardConfig {
+        #[cfg(happiest_server)]
+        automatic,
         id: Uuid::new_v4(),
         machine_id,
         local_port,
@@ -419,6 +434,8 @@ fn listen(
     listener: TcpListener,
     check_target: bool,
 ) -> Tunnel {
+    #[cfg(happiest_server)]
+    let upstream = listener.local_addr().ok().map(|address| address.port());
     let error = Arc::new(Mutex::new(None));
     let status = error.clone();
     let (remote_host, remote_port) = (config.remote_host.clone(), config.remote_port);
@@ -458,10 +475,14 @@ fn listen(
             }
         }
     });
-    Tunnel { machine: current, error, task }
+    Tunnel {
+        #[cfg(happiest_server)]
+        upstream,
+        machine: current, error, task
+    }
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub async fn stop_port_forward(tunnels: State<'_, Tunnels>, id: Uuid) -> Result<(), SshError> {
     tunnels.stop(id).await
 }
@@ -570,6 +591,8 @@ mod tests {
         let path = directory.path().join("port-forwards.json");
         let occupied = bind(0).unwrap();
         let config = ForwardConfig {
+            #[cfg(happiest_server)]
+            automatic: false,
             id: Uuid::new_v4(),
             machine_id: "fixture".into(),
             local_port: occupied.local_addr().unwrap().port(),

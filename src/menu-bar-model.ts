@@ -1,6 +1,6 @@
 export type Destination = [string, ...string[]];
 type Row = { title: string; target?: Destination; agent?: string; since?: number };
-export type Snapshot = { enabled: boolean; numbers: boolean; zh: boolean; running: number; waiting: number; offline: number;
+export type Snapshot = { workspace?: { name:string; online:boolean; writable:boolean }; enabled: boolean; numbers: boolean; zh: boolean; running: number; waiting: number; offline: number;
   attention: Row[]; active: Row[]; rooms: Row[]; todo?: Row; limits: Row[] };
 type State = {
   sessions: { key: string; title: string; space: string; agent: string; state: string; since: number }[];

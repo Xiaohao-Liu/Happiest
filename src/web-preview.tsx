@@ -4,6 +4,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef, useState } from "react";
 import { invoke, mobileClient } from "./native";
+import { hosted, workspaceState } from "./workspace-client";
 import { getUiLanguage, uiText } from "./ui-language";
 import { usePreviewDesign } from "./preview-design";
 import "./preview-design.css";
@@ -70,7 +71,7 @@ export type WebPreviewEntry = {
 };
 
 export function dockedWebPreview(url: string, key: string): WebPreviewEntry {
-  return { key, url, source: { machineId: "local", machineName: uiText("本机", "This Mac") } };
+  return { key, url, source: { machineId: "local", machineName: hosted() ? workspaceState().link!.name : uiText("本机", "This Mac") } };
 }
 
 export function previewOutputUrl(source: WebPreviewSource, address: string) {

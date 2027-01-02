@@ -1,4 +1,6 @@
-use std::{future::Future, path::PathBuf};
+use std::future::Future;
+#[cfg(not(happiest_server))]
+use std::path::PathBuf;
 
 use russh_sftp::{
     client::{error::Error as SftpError, SftpSession},
@@ -6,13 +8,12 @@ use russh_sftp::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::AppHandle;
+use crate::AppHandle;
+#[cfg(not(happiest_server))]
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use tokio::{
-    fs::File,
-    io::{self, AsyncRead, AsyncReadExt, AsyncWriteExt},
-    sync::oneshot,
-};
+use tokio::io::{self, AsyncRead, AsyncReadExt, AsyncWriteExt};
+#[cfg(not(happiest_server))]
+use tokio::{fs::File, sync::oneshot};
 use uuid::Uuid;
 
 use super::{permitted_path, resolve};
@@ -21,6 +22,7 @@ use crate::ssh::{Machine, SshError};
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 pub enum FileChange {
+    #[cfg(not(happiest_server))]
     Upload { directory: String },
     Mkdir { directory: String, name: String },
     Rename { path: String, name: String },
@@ -237,6 +239,7 @@ pub async fn save_text(
     result
 }
 
+#[cfg(not(happiest_server))]
 async fn confirm(app: &AppHandle, action: &str, message: String) -> Result<bool, SshError> {
     let (send, recv) = oneshot::channel();
     app.dialog()
@@ -251,6 +254,26 @@ async fn confirm(app: &AppHandle, action: &str, message: String) -> Result<bool,
             let _ = send.send(confirmed);
         });
     recv.await.map_err(|_| "确认对话框已关闭。".into())
+}
+
+#[cfg(happiest_server)]
+async fn confirm(app: &AppHandle, action: &str, message: String) -> Result<bool, SshError> {
+    app.confirm(action, message).await
+}
+
+#[cfg(happiest_server)]
+pub(crate) async fn upload_from(app: &AppHandle, machine: &Machine, root: Option<&str>, directory: &str, name: &str,
+    source: impl AsyncRead + Unpin + Send,
+) -> Result<Option<String>, SshError> {
+    validate_name(name)?;
+    if name.len() > 255 || name.chars().any(char::is_control) { return Err("文件名称无效。".into()); }
+    let connection = machine.sftp().await?;
+    let (directory, _) = resolve(&connection.sftp, directory, root).await?;
+    let destination = child(&directory, name);
+    let saved = upload(&connection.sftp, &directory, name, source, || {
+        confirm(app, "覆盖", format!("将覆盖文件「{destination}」。"))
+    }).await?;
+    Ok(saved.then_some(destination))
 }
 
 async fn publish<F, Decision>(
@@ -348,7 +371,8 @@ where
     Ok(true)
 }
 
-async fn pick_file(app: &AppHandle) -> Result<Option<(PathBuf, String, File)>, SshError> {
+#[cfg(not(happiest_server))]
+pub(crate) async fn pick_file(app: &AppHandle) -> Result<Option<(PathBuf, String, File)>, SshError> {
     let (send, recv) = oneshot::channel();
     app.dialog()
         .file()
@@ -359,13 +383,52 @@ async fn pick_file(app: &AppHandle) -> Result<Option<(PathBuf, String, File)>, S
     let Some(local) = recv.await.map_err(|_| "选取文件的对话框已关闭。")? else {
         return Ok(None);
     };
+    open_picker_source(app, local).await.map(Some)
+}
+
+#[cfg(not(happiest_server))]
+pub(crate) async fn open_picker_source(
+    app: &AppHandle, local: tauri_plugin_dialog::FilePath,
+) -> Result<(PathBuf, String, File), SshError> {
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+    #[cfg(target_os = "android")]
+    if let tauri_plugin_dialog::FilePath::Url(url) = &local {
+        if url.scheme() == "content" {
+            use tauri::Manager;
+            use tauri_plugin_fs::FsExt;
+            use tokio::io::AsyncSeekExt;
+            let name = crate::android_back::document_name(app, url.as_str()).await?;
+            validate_name(&name)?;
+            if name.len() > 255 || name.chars().any(char::is_control) {
+                return Err("文件名称无效。".into());
+            }
+            let mut options = tauri_plugin_fs::OpenOptions::new();
+            options.read(true);
+            let source = File::from_std(app.fs().open(local, options)
+                .map_err(|_| "无法打开所选文件，请重新选择。")?);
+            // A cloud document can be a pipe with no length and no seek
+            // support. Stage it on this device before declaring its size.
+            let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+            let io_error = |e: std::io::Error| format!("读取所选文件失败：{e}");
+            tokio::fs::create_dir_all(&cache).await.map_err(io_error)?;
+            let mut file = File::from_std(tempfile::tempfile_in(cache).map_err(io_error)?);
+            const LIMIT: u64 = 32 * 1024 * 1024 * 1024;
+            if io::copy(&mut source.take(LIMIT + 1), &mut file).await.map_err(io_error)? > LIMIT {
+                return Err("单次传输文件不能超过 32 GiB。".into());
+            }
+            file.rewind().await.map_err(io_error)?;
+            return Ok((PathBuf::new(), name, file));
+        }
+    }
     let local = local
         .into_path()
         .map_err(|error| format!("无法使用所选文件：{error}"))?;
-    open_upload_source(local).await.map(Some)
+    open_upload_source(local).await
 }
 
-async fn open_upload_source(local: PathBuf) -> Result<(PathBuf, String, File), SshError> {
+#[cfg(not(happiest_server))]
+pub(crate) async fn open_upload_source(local: PathBuf) -> Result<(PathBuf, String, File), SshError> {
     let name = local
         .file_name()
         .and_then(|name| name.to_str())
@@ -385,6 +448,7 @@ async fn open_upload_source(local: PathBuf) -> Result<(PathBuf, String, File), S
 }
 
 // Keep the transfer and overwrite behavior shared by the file browser and terminal.
+#[cfg(not(happiest_server))]
 pub async fn upload_file(
     app: AppHandle,
     machine: &Machine,
@@ -415,6 +479,7 @@ pub async fn upload_bytes(
     Ok(saved.then_some(destination))
 }
 
+#[cfg(not(happiest_server))]
 async fn save_upload_source(
     app: &AppHandle, machine: &Machine, sftp: &SftpSession, directory: &str,
     local: PathBuf, name: String, file: File,
@@ -433,12 +498,14 @@ async fn save_upload_source(
     Ok(saved.then_some(destination))
 }
 
+#[cfg(not(happiest_server))]
 #[derive(Serialize, Default)]
 pub struct FileDropResult {
     paths: Vec<String>,
     errors: Vec<String>,
 }
 
+#[cfg(not(happiest_server))]
 pub async fn upload_dropped_files(
     app: &AppHandle, machine: &Machine, root: &str, paths: Vec<PathBuf>,
 ) -> Result<FileDropResult, SshError> {
@@ -473,6 +540,7 @@ pub async fn change(
     root: Option<&str>,
     change: FileChange,
 ) -> Result<bool, SshError> {
+    #[cfg(not(happiest_server))]
     if let FileChange::Upload { directory } = change {
         return upload_file(app, machine, root, &directory)
             .await
@@ -526,7 +594,8 @@ pub async fn change(
             })
             .await
         }
-        FileChange::Upload { .. } => unreachable!(),
+        #[cfg(not(happiest_server))]
+        FileChange::Upload { .. } => Err("请先选择要上传的文件。".into()),
     }
 }
 

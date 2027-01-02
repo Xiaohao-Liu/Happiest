@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
-use tauri::State;
+use crate::State;
 
 use crate::SshError;
 
@@ -27,7 +27,7 @@ fn limited(text: &str, limit: usize) -> bool {
     !text.chars().any(char::is_control) && text.chars().count() <= limit
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub(crate) async fn todos_models() -> serde_json::Value {
     #[cfg(desktop)]
     {
@@ -38,7 +38,7 @@ pub(crate) async fn todos_models() -> serde_json::Value {
     serde_json::json!({"claude": "missing", "codex": "missing"})
 }
 
-#[tauri::command]
+#[cfg_attr(not(happiest_server), tauri::command)]
 pub(crate) async fn todos_associate(
     state: State<'_, Monitor>, provider: Provider, targets: Vec<Target>, actions: Vec<ActionText>,
 ) -> Result<String, SshError> {

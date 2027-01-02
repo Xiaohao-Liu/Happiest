@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { windowStorageKey } from "./multi-window";
 
 export interface StorageLike {

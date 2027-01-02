@@ -14,7 +14,10 @@ if(process.argv.includes('--list-fit'))await writeFile(root+'/fixture.js','\n'+a
 await cp('public/happiest.svg', root+'/happiest.svg');
 await cp('public/agents', root+'/agents', {recursive:true});
 await cp('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', root+'/pdf.worker.min.mjs');
-await build({bundle:true, stdin:{contents:`import './src/main';import{EditorView}from'@codemirror/view';import{openSearchPanel}from'@codemirror/search';import{undo,redo}from'@codemirror/commands';
+const liveWorkspace = process.argv.includes('--workspace-live');
+const workspaceTest = liveWorkspace || process.argv.includes('--workspace');
+if (workspaceTest) await writeFile(root+'/fixture.js','\n'+await readFile('scripts/fixtures/remote-workspace.js','utf8'),{flag:'a'});
+await build({bundle:true, stdin:{contents:workspaceTest ? "import './src/bootstrap';window.deliverDocked=async payload=>(await import('./src/dia-design')).localPreviewDelivery(payload)" : `import './src/main';import{EditorView}from'@codemirror/view';import{openSearchPanel}from'@codemirror/search';import{undo,redo}from'@codemirror/commands';
   import{Terminal}from'@xterm/xterm';import{bindTerminalLinks}from'./src/terminal-links';
   import { VeryHappy } from './src/very-happy-client';
   import { FitAddon } from '@xterm/addon-fit';
@@ -96,7 +99,15 @@ try {
     spaceFixture.emit('trackpad-space-scroll', {stage, dx, dy, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
   };`);
   const warmUrl = 'http://127.0.0.1:'+server.address().port+'/index.html?warm';
-  if (process.argv.includes('--menu-bar')) {
+  if (liveWorkspace) {
+    const {liveWorkspaceUI}=await import('./test-workspace-live.mjs');
+    await liveWorkspaceUI({ws,cdp,read,wait,click,settings,open,warmUrl,screenshot,errors});
+    if(errors.length)throw Error(errors.join());
+  } else if (workspaceTest) {
+    const {workspaceUI} = await import('./test-workspace-ui.mjs');
+    await workspaceUI({cdp,read,wait,click,settings,open,warmUrl,screenshot,artifacts,errors});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--menu-bar')) {
     const {menuBar}=await import('./test-menu-bar.mjs');
     await menuBar({cdp,read,wait,click,warmUrl,screenshot,artifacts});
     if(errors.length)throw Error(errors.join());
@@ -1688,7 +1699,7 @@ try {
   await read("[...document.querySelectorAll('.session-row')].find(row=>row.dataset.sessionKey===spaceFixture.keys[0]).click()");
   await wait(()=>read("!!document.querySelector('[data-retained-space=default] .terminal-actions')"));
   await settings();
-  await check("JSON.stringify([...document.querySelectorAll('dialog[open] .settings-nav button')].map(e=>e.textContent.trim()))===JSON.stringify(['General','Sessions','Machines','LAN sync','Plugins','Shortcuts','About'])&&!spaceFixture.calls.some(c=>/skills/i.test(c.cmd||''))",'settings show seven pages without Skills and nothing calls the removed Skills command');
+  await check("JSON.stringify([...document.querySelectorAll('dialog[open] .settings-nav button')].map(e=>e.textContent.trim()))===JSON.stringify(['General','Workspace','Sessions','Machines','LAN sync','Plugins','Shortcuts','About'])&&!spaceFixture.calls.some(c=>/skills/i.test(c.cmd||''))",'settings include Workspace and omit Skills and nothing calls the removed Skills command');
   await read("[...document.querySelectorAll('dialog[open] .settings-nav button')].find(e=>e.textContent.trim()==='Plugins').click()");
   await read("[...document.querySelectorAll('dialog[open] .plugin-entry')].find(e=>e.textContent.includes('Experiments')).querySelector('button.compact').click()");
   await click('dialog[open] .dialog-header button[aria-label="Close"]');
@@ -2060,6 +2071,7 @@ try {
     };
     if (fresh) {
       await wait(()=>read("!!document.querySelector('.mobile-welcome .mobile-account')"));
+      await check("document.querySelector('.mobile-welcome .mobile-workspace')?.innerText.trim()==='Remote workspace'", "unpaired Android shows direct workspace setup");
       await click('.mobile-welcome .mobile-account');
       await wait(()=>read("!!document.querySelector('input[name=username]')"));
       await read("spaceFixture.vhBlocked=true");

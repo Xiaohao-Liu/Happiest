@@ -1,5 +1,13 @@
 # Releases
 
+## 0.4.66 — 2026-12-30
+
+- 增加 [Happiest Server 和远程工作区](docs/remote-workspace.md)。Linux 或 WSL2 主机管理登录、SSH / Very Happy、tmux、文件、转发及后台调度。Mac 和 Android 在「设置 → 工作区」配对，沿用现有工作台。终端明确区分输入和旁观，接管后跟随控制端尺寸，断线不重放按键。Tied、设计批注和手动投递核对会话与回执。
+- 原 Mac 可预览迁移，默认保留登录在本机。复制到空主机前先备份，回读并校验后由原 Mac 交接调度。首次打开保留当前 Space、侧栏和分屏。原本机进程、文件和钥匙串留在 Mac。清除本地副本需通过复查并单独确认。原设备保留配对时可离线恢复备份。
+- [实测和截图](dist-mobile/reviews/remote-workspace-0.4.66/index.md) 覆盖 Node 158 项、Rust 常规 153 项（另有 38 项默认跳过）、隔离 PTY 及跨机用例、工作台 24 段、终端尺寸 14 组、设计模式、102 次布局巡检。客户端与主机类型检查、规则检查和构建通过。Ubuntu ARM64 与 QEMU x86_64 各通过 10 组主机集成和独立 PTY 配对测试。Android 15 模拟器通过覆盖安装、冷启动、SSH、传输与重连。未使用真实 WSL2、Tailscale 网络、线上插件账号、Mac 前台窗口或实体手机。
+- Mac ARM64 调试应用位于 `src-tauri/target/debug/bundle/macos/Happiest.app`，临时签名及 ZIP 解压校验通过。本机未配置个人签名身份。手机与平板共用 `dist-mobile/Happiest-Android-arm64.apk`，包名 `dev.happiest.prototype`，versionCode 4066，v2 证书与原包一致。
+- 本地归档目录为 `dist-mobile/releases/0.4.66/`，包含 `Happiest.app`、`Happiest-macOS.zip`、`Happiest-Android-arm64.apk`、`Happiest-Server-linux-x64.tar.gz`、`Happiest-Server-linux-arm64.tar.gz` 和 [SHA256SUMS](dist-mobile/releases/0.4.66/SHA256SUMS)。Linux 包内含 Node.js 24.24.0、Rust 引擎和中文手册。
+
 ## 0.4.65 — 2026-12-29
 
 - 总览移除「协作看板」「指令投递」「设计验收」三个视图，保留工作概览、等我处理、Rooms、运行中、项目待做、最近完成六个视图。单个 Tied 组的工作流改为从项目卡或提醒进入，带返回按钮。设计预览、Dia 和 Overleaf PDF 批注不再登记验收批次（T-2）。

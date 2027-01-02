@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(happiest_server)");
     println!("cargo:rustc-check-cfg=cfg(happiest_glass)");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         use std::{env, process::Command};

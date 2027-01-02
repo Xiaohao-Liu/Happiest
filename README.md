@@ -20,6 +20,13 @@ Shape your workspace with Spaces and plugins for browsing, papers, and plans. Wh
 | **Plugins for your workflow** | Enable Dia browser, Overleaf, and Todos, or develop plugins for the way you work. |
 | **Spaces you can make your own** | Customize names, colors, and appearance; organize sessions, teams, and pages; move smoothly between tasks. |
 | **Phone and desktop sync** | Pair Mac and Android by QR code, sync workspace and session records, and resume terminals from your phone. |
+| **[Remote workspaces](docs/remote-workspace.md)** | Run Happiest Server on Linux or WSL2 and connect your Mac and Android directly over Tailscale. Sessions and scheduled work continue when the Mac is off. |
+
+### Connect a remote workspace
+
+Start `./happiest-server serve --listen 100.90.1.7 --name workstation` with an address assigned to your Linux host. In another terminal, run `./happiest-server pair --address workstation:46987 --role owner` with a name reachable from your Mac. In **Settings → Workspace**, check the fingerprint and pair. Generate a new invitation for each phone with `--role control --qr`.
+
+To move existing settings to an empty host, choose **Preview migration** before opening it. Copying sign-ins is optional. Check the remote workspace before deciding whether to clear the local copy. Clearing needs separate confirmation and keeps the backup, project files, Keychain and running Mac processes. See the [setup and recovery guide](docs/remote-workspace.md) for port routing, permissions and migration scope.
 
 ## Tied: connect agents, projects, and machines
 

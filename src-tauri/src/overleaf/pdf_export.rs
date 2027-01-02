@@ -17,7 +17,7 @@ fn preview_bytes(build: &CompileState, revision: &str) -> Result<Vec<u8>> {
         .map_err(|_| "Could not read the compiled PDF.".into())
 }
 
-fn filename(name: &str) -> String {
+pub(crate) fn filename(name: &str) -> String {
     let stem: String = name
         .chars()
         .take(60)

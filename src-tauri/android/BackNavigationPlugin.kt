@@ -5,7 +5,9 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.InsetDrawable
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
@@ -22,6 +24,11 @@ import app.tauri.plugin.Plugin
 import org.json.JSONArray
 
 @InvokeArg
+class DocumentArgs {
+    var uri: String = ""
+}
+
+@InvokeArg
 class SystemBarArgs {
     var background: Int = 0
 }
@@ -34,6 +41,19 @@ class BackgroundSyncArgs {
 @TauriPlugin
 class BackNavigationPlugin(private val activity: Activity) : Plugin(activity) {
     private var background: Int? = null
+
+    // A SAF document ID is opaque. Use the provider's display name instead
+    // of turning a URI such as content://.../document/132 into file "132".
+    @Command
+    fun documentName(invoke: Invoke) {
+        val uri = Uri.parse(invoke.parseArgs(DocumentArgs::class.java).uri)
+        val name = runCatching {
+            if (uri.scheme != "content") return@runCatching null
+            activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { rows -> if (rows.moveToFirst()) rows.getString(0) else null }
+        }.getOrNull()
+        invoke.resolve(JSObject().apply { put("name", name.orEmpty()) })
+    }
 
     // Tauri enables edge-to-edge. Older WebViews report neither the IME nor
     // the gesture/navigation area to CSS. Resize the whole viewport once so

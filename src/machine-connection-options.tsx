@@ -1,3 +1,5 @@
+import { hosted, workspaceState } from "./workspace-client";
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useEffect, useState, type FormEvent } from "react";
 import { invoke } from "./native";
 import { endpointId, machineAddress, type Endpoint, type Profile, type SessionListing } from "./machines";
@@ -95,14 +97,22 @@ type CachedSession = Pick<SessionListing["sessions"][number], "id" | "title" | "
 export function useMachineConnectionOptions() {
   const [cache, setCache] = useState<Record<string, CachedSession[]>>(() => readPreference(cachedKey, {}));
   const [paused, setPaused] = useState<string[]>(() => readPreference(reconnectKey, []));
+  useEffect(() => {
+    if (!hosted()) return;
+    const refresh = (event: StorageEvent) => { if (event.key === reconnectKey) setPaused(readPreference(reconnectKey, [])); };
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, []);
   useEffect(() => { localStorage.setItem(cachedKey, JSON.stringify(cache)); }, [cache]);
-  useEffect(() => { localStorage.setItem(reconnectKey, JSON.stringify(paused)); }, [paused]);
+  useEffect(() => {
+    if (!hosted() || workspaceState().link?.role === "owner") localStorage.setItem(reconnectKey, JSON.stringify(paused));
+  }, [paused]);
   return {
     cached: Object.values(cache).flat(),
     autoConnect: (id: string) => !paused.includes(id),
     toggleAutoConnect: (id: string) => setPaused((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]),
     record: (machineId: string, listing: SessionListing) => setCache((current) => {
-      if (machineId === "local") return current;
+      if (machineId === "local" && !hosted()) return current;
       const sessions = listing.sessions.slice(0, 128).map(({ id, title, agent, agentSessionId, cwd, createdAt }) =>
         ({ machineId, id, title, agent, agentSessionId, cwd, createdAt }));
       if (keepUnchanged(current[machineId], sessions) === current[machineId]) return current;

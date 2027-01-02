@@ -5,7 +5,7 @@ import type { TiedGroup } from "./tied-sessions";
 import type { TiedQueueItem } from "./tied-queue";
 import type { Space } from "./spaces";
 import { uiText as t } from "./ui-language";
-import { waitingLabel, type WaitingReason } from "./agent-attention";
+import { waitingLabel, type WaitingReason } from "./waiting-label";
 
 export type OverviewSession = TiedBoardSession & {
   key: string; directory?: string; machineId?: string; paired?: boolean; createdAt?: number | null; completionToken?: string; space: string; machine: string; agent: Agent; approval?: string; waitingReason?: WaitingReason;

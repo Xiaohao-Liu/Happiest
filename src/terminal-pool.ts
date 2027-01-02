@@ -1,4 +1,5 @@
-import { invoke } from "./native";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke, mobileClient } from "./native";
 import { terminalBytes } from "./terminal-bytes";
 import { sessionKey, type Profile, type Session } from "./machines";
 import { fitTerminalPane, type TerminalPane, type TerminalSurface } from "./terminal-deck";
@@ -97,17 +98,33 @@ export class TerminalPool {
   }
 }
 
-export type TerminalEvent = { kind: "data"; data: string } | { kind: "closed" };
+export type TerminalEvent = { kind: "data"; data: string } | { kind: "closed"; takeoverCols?: number }
+  | { kind: "viewport"; cols: number; rows: number };
 type ShellBuffer = { id: string; pending: string[]; pendingSize: number };
 
 export function terminalStream(pool: TerminalPool, pane: Pane, id: string, session: Target | null,
-  shell: ShellBuffer | null, live: { current: ShellBuffer | null }, resetSnapshot: string, closed: () => void) {
+  shell: ShellBuffer | null, live: { current: ShellBuffer | null }, resetSnapshot: string, closed: (id: string) => void) {
   const xterm = pane.terminal.current!;
   return (event: TerminalEvent) => {
+    if (event.kind === "viewport") {
+      const observer = pane.active.current;
+      if (session && observer?.id === id && observer.readOnly && observer.sessionKey === sessionKey(session)
+          && pane.terminal.current === xterm && Number.isInteger(event.cols) && event.cols > 0 && event.cols <= 1024
+          && Number.isInteger(event.rows) && event.rows > 0 && event.rows <= 512) {
+        const first = !observer.mirror;
+        observer.mirror = { cols:event.cols, rows:event.rows };
+        const selected = pane.state.current.selected;
+        if (first && mobileClient && selected && sessionKey(selected) === observer.sessionKey) {
+          pane.set("selected", { ...selected, attached:true, windowCols:event.cols });
+        }
+        fitTerminalPane(pane);
+      }
+      return;
+    }
     if (shell && live.current?.id !== id) return;
     if (pane.active.current?.id !== id) {
       if (shell) {
-        if (event.kind === "closed") closed();
+        if (event.kind === "closed") closed(id);
         else {
           shell.pending.push(event.data);
           shell.pendingSize += event.data.length;
@@ -118,7 +135,36 @@ export function terminalStream(pool: TerminalPool, pane: Pane, id: string, sessi
       }
       if (!session || !pool.accepts(sessionKey(session), id, event.kind === "closed")) return;
     }
-    if (event.kind === "closed") return closed();
+    if (event.kind === "closed") {
+      const previous = pane.active.current;
+      const cols = event.takeoverCols;
+      if (session && previous?.id === id && previous.ready && !previous.readOnly && previous.managed
+          && previous.sessionKey === sessionKey(session) && pane.terminal.current === xterm
+          && cols && Number.isInteger(cols) && cols > 0 && cols <= 1024) {
+        // Never re-claim focus, change the selected session or reuse the old
+        // input queue. The original attachment can only become a spectator.
+        const nextId = crypto.randomUUID();
+        const next = { ...previous, id:nextId, readOnly:true, ready:false, painted:false,
+          sharedCols:mobileClient ? cols : undefined };
+        pane.active.current = next;
+        pane.gestures.current?.reset();
+        pane.set("readOnly", true);
+        pane.set("link", "opening");
+        pane.set("selected", { ...session, attached:true, windowCols:cols });
+        fitTerminalPane(pane);
+        const events = new Channel<TerminalEvent>();
+        events.onmessage = terminalStream(pool, pane, nextId, session, null, live, "\x1b[?1049l\x1bc", closed);
+        void invoke("attach", { slot:pane.address, attachmentId:nextId, cols:xterm.cols, rows:xterm.rows, events,
+          machineId:session.machineId, sessionId:session.id, createdAt:session.createdAt, agentSessionId:session.agentSessionId,
+          readOnly:true, takeControl:false }).then(() => {
+          if (pane.active.current !== next || pane.terminal.current !== xterm) { void detach(nextId); return; }
+          next.ready = true;
+          pane.set("link", "live");
+        }).catch(() => closed(nextId));
+        return;
+      }
+      return closed(id);
+    }
     if (resetSnapshot) {
       xterm.write(resetSnapshot);
       resetSnapshot = "";

@@ -14,7 +14,7 @@ mod key_login;
 mod todos;
 mod tmux_fields;
 pub mod interactive_auth;
-#[cfg(target_os = "macos")]
+#[cfg(any(happiest_server, target_os = "macos"))]
 pub mod config;
 pub mod provision;
 pub use agent_activity::CodexModel;
@@ -22,6 +22,8 @@ pub use agent_activity::CodexModel;
 use std::collections::HashMap;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
 use std::time::Duration;
+
+#[cfg(not(happiest_server))]
 
 use crate::lan::{protocol::MacTerminalCommand, terminal::PairedTerminal};
 use futures_util::{stream, StreamExt};
@@ -167,7 +169,7 @@ impl From<&str> for SshError {
 pub(crate) struct HostVerifier {
     expected: Option<String>,
     observed: Arc<Mutex<Option<String>>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(happiest_server, target_os = "macos"))]
     known_keys: Option<(config::KnownKeys, Arc<Mutex<Option<&'static str>>>)>,
 }
 
@@ -182,14 +184,14 @@ impl client::Handler for HostVerifier {
             .public_key()
             .fingerprint(HashAlg::Sha256)
             .to_string();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(happiest_server, target_os = "macos"))]
         let known = if let Some((keys, failure)) = &self.known_keys {
             match keys.accepts(&identity.public_key().to_openssh().unwrap_or_default()) {
                 Ok(known) => known,
                 Err(message) => { *failure.lock().unwrap() = Some(message); return Ok(false); }
             }
         } else { false };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(happiest_server, target_os = "macos")))]
         let known = false;
         let trusted = self.expected.as_ref().map_or(known, |expected| expected == &fingerprint);
         *self.observed.lock().unwrap() = Some(fingerprint);
@@ -360,6 +362,10 @@ pub struct Session {
 pub struct SessionTerminalState {
     pub(crate) attached: bool,
     window_cols: Option<u32>,
+    #[cfg(happiest_server)]
+    clients: u32,
+    #[cfg(happiest_server)]
+    created_at: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -626,7 +632,7 @@ impl Machine {
         Self(None)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(happiest_server)))]
     pub(crate) async fn reap_detached_codex_servers() {
         let _ = local::capture(
             include_str!("ssh/agent_activity/codex-reap.sh").into(),
@@ -709,7 +715,7 @@ impl Machine {
         Ok(self)
     }
 
-    pub async fn interactive_connect(&self, challenges: &interactive_auth::Challenges, channel: &tauri::ipc::Channel<interactive_auth::Challenge>) -> Result<(), SshError> {
+    pub async fn interactive_connect(&self, challenges: &interactive_auth::Challenges, channel: &crate::Channel<interactive_auth::Challenge>) -> Result<(), SshError> {
         self.open_with_challenge(Some((challenges, channel))).await.map(|_| ())
     }
 
@@ -719,7 +725,7 @@ impl Machine {
 
     async fn open_with_challenge(
         &self,
-        interactive: Option<(&interactive_auth::Challenges, &tauri::ipc::Channel<interactive_auth::Challenge>)>,
+        interactive: Option<(&interactive_auth::Challenges, &crate::Channel<interactive_auth::Challenge>)>,
     ) -> Result<Arc<ConnectionHandle>, SshError> {
         let remote = self.0.as_ref().ok_or("本机无需 SSH。")?;
         if remote.daemon.is_some() { return Err("此功能需要原生 SSH 通道。".into()); }
@@ -807,12 +813,12 @@ impl Machine {
 
     async fn dial(remote: &RemoteMachine) -> Result<ConnectionHandle, SshError> {
         let observed = Arc::new(Mutex::new(None));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(happiest_server, target_os = "macos"))]
         let failure = Arc::new(Mutex::new(None));
         let verifier = HostVerifier {
             expected: remote.fingerprint.clone(),
             observed: observed.clone(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(happiest_server, target_os = "macos"))]
             known_keys: Some((config::KnownKeys::lookup(&remote.host, remote.port).await?, failure.clone())),
         };
         let config = client::Config {
@@ -821,12 +827,12 @@ impl Machine {
             keepalive_max: 3,
             ..Default::default()
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(happiest_server, target_os = "macos"))]
         let proxy = match remote.proxy_jump.as_deref() {
             Some(jump) => Some(config::proxy_stream(jump, &remote.host, remote.port).await?),
             None => None,
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(happiest_server, target_os = "macos")))]
         if remote.proxy_jump.is_some() { return Err("此设备无法使用本机 SSH 跳板配置。".into()); }
 
         let handle = timeout(SSH_TIMEOUT, async {
@@ -836,7 +842,7 @@ impl Machine {
                     .map_err(|_| russh::Error::Disconnect)?;
                 return client::connect_stream(Arc::new(config), stream, verifier).await;
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(happiest_server, target_os = "macos"))]
             if let Some(stream) = proxy {
                 return client::connect_stream(Arc::new(config), stream, verifier).await;
             }
@@ -846,7 +852,7 @@ impl Machine {
         let handle = match handle {
             Ok(handle) => handle,
             Err(error) => {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(happiest_server, target_os = "macos"))]
                 if let Some(message) = failure.lock().unwrap().take() {
                     return Err(message.into());
                 }
@@ -1864,7 +1870,7 @@ impl Machine {
         )).await
     }
 
-    #[cfg(desktop)]
+    #[cfg(all(desktop, not(happiest_server)))]
     pub(crate) async fn session_file_context(&self, id: &str) -> Result<(String, u64), SshError> {
         self.require_agent_machine()?;
         if !valid_session(id) {
@@ -1923,7 +1929,9 @@ impl Machine {
         if !valid_session(id) {
             return Err("无效的会话标识。".into());
         }
-        let option = if read_only { "-r" } else { "-d" };
+        // A hosted workspace retires its old writer by attachment ID. tmux -d
+        // would also detach every viewer, including one that just connected.
+        let option = if read_only { "-r" } else if cfg!(happiest_server) { "" } else { "-d" };
         let attach = format!("attach-session {option} -t '={id}'");
         if self.relay().is_some() {
             // A Web terminal starts a fresh shell with its own PATH.
@@ -1958,20 +1966,21 @@ impl Machine {
         }
         let report = self.capture(format!(
             "command -v tmux >/dev/null || exit 1; {TMUX} has-session -t '={id}' 2>/dev/null || exit 0; \
-             {TMUX} display-message -p -t '{id}:' '#{{pane_dead}} #{{session_attached}} #{{window_width}}'"
+             {TMUX} display-message -p -t '{id}:' '#{{pane_dead}} #{{session_attached}} #{{window_width}} #{{session_created}}'"
         )).await?;
         let mut fields = report.split_whitespace();
         if fields.next() != Some("0") {
             return Ok(None);
         }
-        let attached = fields
-            .next()
-            .and_then(|field| field.parse::<u32>().ok())
-            .ok_or("无法读取会话当前连接状态。")?
-            > 0;
+        let clients = fields.next().and_then(|field| field.parse::<u32>().ok())
+            .ok_or("无法读取会话当前连接状态。")?;
         Ok(Some(SessionTerminalState {
-            attached,
+            attached: clients > 0,
             window_cols: fields.next().and_then(|field| field.parse().ok()),
+            #[cfg(happiest_server)]
+            clients,
+            #[cfg(happiest_server)]
+            created_at: fields.next().and_then(|field| field.parse().ok()),
         }))
     }
 
@@ -2100,6 +2109,7 @@ enum TerminalTransport {
         channel: russh::Channel<client::Msg>,
     },
     Local(local::LocalTerminal),
+    #[cfg(not(happiest_server))]
     Paired(PairedTerminal),
 }
 
@@ -2110,6 +2120,7 @@ pub struct FileConnection {
 }
 
 impl Terminal {
+    #[cfg(not(happiest_server))]
     pub(crate) fn paired(terminal: PairedTerminal) -> Self {
         Self(TerminalTransport::Paired(terminal))
     }
@@ -2121,6 +2132,7 @@ impl Terminal {
             }
             TerminalTransport::Daemon(..) => {},
             TerminalTransport::Local(terminal) => terminal.close(),
+            #[cfg(not(happiest_server))]
             TerminalTransport::Paired(terminal) => terminal.close().await,
         }
     }
@@ -2133,6 +2145,7 @@ impl Terminal {
                 .receive()
                 .await
                 .map(|data| ChannelMsg::Data { data: data.into() }),
+            #[cfg(not(happiest_server))]
             TerminalTransport::Paired(terminal) => terminal.receive().await,
         }
     }
@@ -2150,6 +2163,7 @@ impl Terminal {
                 stream.call(serde_json::json!({"op":"input","data":STANDARD.encode(bytes)})).await
             }
             TerminalTransport::Local(terminal) => terminal.input(bytes).await,
+            #[cfg(not(happiest_server))]
             TerminalTransport::Paired(terminal) => {
                 use base64::{engine::general_purpose::STANDARD, Engine};
                 terminal
@@ -2163,6 +2177,7 @@ impl Terminal {
 
     pub(crate) async fn stage_tied(&mut self, text: String) -> Result<bool, SshError> {
         match &mut self.0 {
+            #[cfg(not(happiest_server))]
             TerminalTransport::Paired(terminal) => terminal.stage_tied(text).await,
             _ => self.input(tied_paste(&text)?).await.map(|()| true),
         }
@@ -2177,11 +2192,14 @@ impl Terminal {
             TerminalTransport::Remote { _connection, .. } => (Some(Arc::new(Execution::Ssh(_connection.clone()))), None),
             TerminalTransport::Daemon(client, _) => (Some(Arc::new(Execution::Daemon(client.clone()))), None),
             TerminalTransport::Local(_) => (None, None),
+            #[cfg(not(happiest_server))]
             TerminalTransport::Paired(terminal) => (
                 None,
                 Some(terminal.send(MacTerminalCommand::Scroll { lines })),
             ),
         };
+        #[cfg(happiest_server)]
+        let paired: Option<std::future::Ready<Result<(), SshError>>> = paired;
         let id = id.to_owned();
         async move {
             if let Some(operation) = paired {
@@ -2201,6 +2219,7 @@ impl Terminal {
                 .map_err(|error| error.to_string().into()),
             TerminalTransport::Daemon(_, stream) => stream.call(serde_json::json!({"op":"resize","cols":cols,"rows":rows})).await,
             TerminalTransport::Local(terminal) => terminal.resize(cols, rows),
+            #[cfg(not(happiest_server))]
             TerminalTransport::Paired(terminal) => {
                 terminal
                     .send(MacTerminalCommand::Resize { cols, rows })

@@ -3,13 +3,16 @@ import type { JumpPlace } from "./jump-search";
 import { endpointId, machineName, type Profile } from "./machines";
 import type { TiedGroup } from "./tied-sessions";
 import { uiText } from "./ui-language";
+import { hosted } from "./workspace-client";
 import { sessionGit } from "./worktrees";
 
 type SessionRef = { key: string; title: string; machineId: string; spaceId: string; machineLabel: string };
-export type SettingsPage = "general" | "sessions" | "machines" | "sync" | "plugins" | "shortcuts" | "about";
+export type SettingsPage = "general" | "workspace" | "sessions" | "machines" | "sync" | "plugins" | "shortcuts" | "about";
 
-export const settingsPages: [SettingsPage, string, string][] = [["general", "通用", "General"], ["sessions", "会话", "Sessions"], ["machines", "机器", "Machines"],
+const pages: [SettingsPage, string, string][] = [["general", "通用", "General"], ["workspace", "工作区", "Workspace"], ["sessions", "会话", "Sessions"], ["machines", "机器", "Machines"],
     ["sync", "局域网同步", "LAN sync"], ["plugins", "插件", "Plugins"], ["shortcuts", "快捷键", "Shortcuts"], ["about", "关于", "About"]];
+
+export const settingsPages = () => hosted() ? pages.filter(([key]) => key !== "sync") : pages;
 
 /** Places other than sessions that ⌘T can jump to. Keys: space ID, Tied group ID, machine ID, session key (worktree),
  * plugin name and settings page. */
@@ -41,7 +44,7 @@ export function jumpPlaces({ spaces, ties, machines, sessions, plugins }: {
   if (plugins.experiments) places.push({ kind: "plugin", key: "experiments", title: uiText("实验看板", "Experiment board"), keywords: ["experiments", "实验"] });
   if (plugins.todos) places.push({ kind: "plugin", key: "todos", title: "Todos", keywords: [uiText("计划", "plan")] });
   if (plugins.overleaf) places.push({ kind: "plugin", key: "overleaf", title: "Overleaf", detail: uiText("当前会话的 Overleaf 项目", "Overleaf project of this session") });
-  for (const [key, zh, en] of settingsPages) places.push({ kind: "settings", key, title: uiText("设置 → " + zh, "Settings → " + en), keywords: [zh, en, "settings", "设置"] });
+  for (const [key, zh, en] of settingsPages()) places.push({ kind: "settings", key, title: uiText("设置 → " + zh, "Settings → " + en), keywords: [zh, en, "settings", "设置"] });
   return places;
 }
 

@@ -1,5 +1,8 @@
+import { hosted, watchWorkspace, workspaceState, refreshWorkspace, type HostedAccount } from "./workspace-client";
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { Terminal } from "@xterm/xterm";
 import { terminalBytes } from "./terminal-bytes";
 import { FitAddon } from "@xterm/addon-fit";
@@ -21,7 +24,31 @@ let browserLogin: AbortController | undefined;
 let client: VeryHappy | undefined;
 const previews = new Map<string, Terminal>();
 const remember = "happiest.veryHappy.enabled";
-const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+const errorMessage = (error: unknown) => String((error as { message?: string })?.message ?? error);
+const admin = () => !hosted() || workspaceState().link?.role === "owner";
+let requesting = false;
+function remoteAccountStatus(next: HostedAccount) {
+  const sameMachines = JSON.stringify(next.machines) === JSON.stringify(status.machines);
+  update({ ...next, machines: sameMachines ? status.machines : next.machines,
+    error: next.error ? accountError(next.error) : "" });
+}
+async function remoteAccount(action: string, options: object = {}) {
+  requesting = true;
+  const events = new Channel<{ fingerprint: string; approvalUrl: string }>(event => {
+    if (!requesting || !/^https:\/\/veryhappy\.dev\/terminal\/connect#key=[\w-]+$/.test(event.approvalUrl)) return;
+    update({ ...status, fingerprint: event.fingerprint, approvalUrl: event.approvalUrl });
+    void invoke("open_web_link", { url: event.approvalUrl }).catch(() => {});
+  });
+  try {
+    const next = await invoke<HostedAccount>("workspace_vh", { action, events, ...options });
+    remoteAccountStatus(next);
+    if (action === "access") update({ ...status, access: "verified" });
+    await refreshWorkspace();
+  } catch (error) {
+    update({ ...status, fingerprint: undefined, approvalUrl: undefined });
+    accountFailure(error);
+  } finally { requesting = false; }
+}
 const restricted = "VH_NETWORK_RESTRICTED";
 function accountError(error: unknown) {
   const message = errorMessage(error);
@@ -48,6 +75,7 @@ type Event = { machine: string; request?: string; payload: Request };
 async function account(action: "restore" | "login" | "logout" | "google", username?: string, password?: string) {
   if (status.pending) return;
   update({ ...status, pending: true, error: "" });
+  if (hosted()) return remoteAccount(action, { username, password });
   let next: VeryHappy | undefined;
   try {
     let pairing;
@@ -109,6 +137,7 @@ async function account(action: "restore" | "login" | "logout" | "google", userna
 async function verifyAccess(accessPass: string) {
   if (status.pending) return;
   update({ ...status, pending: true, error: "" });
+  if (hosted()) return remoteAccount("access", { accessPass });
   try {
     await invoke("vh_account", { action: "access", accessPass });
     update({ ...status, pending: false, access: "verified" });
@@ -120,7 +149,7 @@ function NetworkAccess({ state }: { state: Status }) {
   const blocked = state.access === "restricted";
   return <details className="vh-access" open={blocked}>
     <summary>{uiText("网络访问", "Network access")}</summary>
-    <p className="settings-note">{uiText(
+    <p className="settings-note">{hosted() ? uiText("访问验证和凭据保存都在工作区主机上完成。", "The workspace host verifies network access and stores the pass.") : uiText(
       "在获准的网络上直接验证。如已获发本设备的访问凭证，可在下方填写。登录成功后仅保存在本机。",
       "Verify on an authorized network, or enter the pass issued for this device. It stays on this device after sign-in.")}</p>
     <form autoComplete="off" onSubmit={event => {
@@ -162,6 +191,19 @@ export function useVeryHappy(enabled: boolean, publish: (profiles: Profile[]) =>
         veryHappy: m.id, name: m.name, host: m.name, username: "Very Happy", port: "", remembered: false,
       })));
     });
+    if (hosted()) {
+      let last: HostedAccount | undefined;
+      const refresh = () => {
+        const next = workspaceState().snapshot?.vh;
+        if (!requesting && next && JSON.stringify(next) !== JSON.stringify(last)) {
+          last = next;
+          remoteAccountStatus(next);
+        }
+      };
+      refresh();
+      const remove = watchWorkspace(refresh);
+      return () => { stop(); remove(); };
+    }
     if (localStorage.getItem(remember)) void account("restore");
     const onStorage = (event: StorageEvent) => {
       if (event.key !== remember) return;
@@ -188,7 +230,7 @@ function TerminalView({ target }: { target: Target }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const connection = client;
-    if (!connection || !ref.current) return;
+    if ((!connection && !hosted()) || !ref.current) return;
     const terminal = new Terminal({ fontSize: 12, disableStdin: true });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
@@ -198,9 +240,17 @@ function TerminalView({ target }: { target: Target }) {
     previews.set(id, terminal);
     let closed = false;
     let pending = Promise.resolve();
-    const send = (op: string, data?: string) => connection.handle(target.machine, {
-      op, terminalId: id, cols: terminal.cols, rows: terminal.rows, existing: !target.create && !target.tmux, attachTmux: target.tmux, data, priority: "foreground",
-    } as Request);
+    const events = new Channel<{ kind: string; data: string }>(event => {
+      if (closed) return;
+      if (event.kind === "closed") { terminal.options.disableStdin = true; terminal.writeln("\r\n[Disconnected]"); }
+      else if (event.kind === "data") terminal.write(terminalBytes(event.data));
+    });
+    const send = (op: string, data?: string) => {
+      const request = { op, terminalId: id, cols: terminal.cols, rows: terminal.rows, existing: !target.create && !target.tmux,
+        attachTmux: target.tmux, data, priority: "foreground" } as Request;
+      return hosted() ? invoke("workspace_vh_preview", { machine: target.machine, request, events: op === "open" ? events : undefined })
+        : connection!.handle(target.machine, request);
+    };
     const observer = new ResizeObserver(() => fit.fit());
     const fail = (e: unknown) => { if (!closed) terminal.writeln(errorMessage(e)); };
     void send("open").then(() => {
@@ -266,7 +316,9 @@ function MachineBrowser({ machine, open, newAgent, inspect }: VeryHappyActions &
   const [errors, setErrors] = useState<string[]>([]);
   useEffect(() => {
     const connection = client;
-    if (!connection) return;
+    if (!connection && !hosted()) return;
+    const list = (method: string) => hosted() ? invoke<Record<string, any>>("workspace_vh_list", { machine: machine.id, method })
+      : connection!.rpc(machine.id, method, {});
     let live = true;
     const id = machine.id;
     function failed(source: string, error: unknown) {
@@ -279,16 +331,17 @@ function MachineBrowser({ machine, open, newAgent, inspect }: VeryHappyActions &
       setErrors(current => [...current, source + " · " + accountError(error)]);
     }
     if (machine.active) {
-      void connection.rpc(id, "list-terminals", {}).then(({ terminals }) => {
+      void list("list-terminals").then(({ terminals }) => {
         if (live) setWeb(terminals.map((item: {id: string; title?: string}) =>
           ({ machine: id, id: item.id, label: item.title || item.id })));
       }).catch(error => failed("Web", error));
-      void connection.rpc(id, "list-tmux-sessions", {}).then(({ sessions }) => {
+      void list("list-tmux-sessions").then(({ sessions }) => {
         if (live) setTmux(sessions.map((item: {id: string; name: string}) =>
           ({ machine: id, tmux: item, id: crypto.randomUUID(), label: "tmux · " + item.name })));
       }).catch(error => failed("tmux", error));
     }
-    void invoke<SessionIndex>("vh_account", { action: "sessions" }).then(index => agentSessions(index, id))
+    void (hosted() ? invoke<Awaited<ReturnType<typeof agentSessions>>>("workspace_vh_list", { machine: id, method: "sessions" })
+      : invoke<SessionIndex>("vh_account", { action: "sessions" }).then(index => agentSessions(index, id)))
       .then(result => { if (live) setAgents(result); }).catch(error => failed("Agent", error));
     return () => { live = false; };
   }, [machine]);
@@ -335,15 +388,15 @@ export function VeryHappySettings({ close, newAgent, inspect }: VeryHappyActions
       {state.error && <p role="alert" className="form-error">{state.error}</p>}
       {state.access === "verified" && !state.pending && <p className="settings-note" role="status">
         {uiText("网络访问已验证，请继续登录。", "Network access verified. Continue signing in.")}</p>}
-      {!active && !state.fingerprint && (!state.connected || state.access === "restricted") &&
+      {admin() && !active && !state.fingerprint && (!state.connected || state.access === "restricted") &&
         <NetworkAccess key={state.access} state={state} />}
-      {!state.connected ? <form onSubmit={event => {
+      {!state.connected && !admin() ? <p className="settings-note">{uiText("请由主机管理员登录。", "Ask the workspace owner to sign in.")}</p> : !state.connected ? <form onSubmit={event => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
         void account("login", String(form.get("username")), String(form.get("password")));
         event.currentTarget.reset();
       }}>
-        <p className="settings-note">{uiText("登录 veryhappy.dev，同步账号下的机器。凭证保存在此设备的安全存储中。", "Sign in to veryhappy.dev to sync your machines. Credentials stay in this device’s secure storage.")}</p>
+        <p className="settings-note">{hosted() ? uiText("登录 veryhappy.dev，机器和登录凭据由工作区主机管理。", "Sign in to veryhappy.dev. The host manages your machines and credentials.") : uiText("登录 veryhappy.dev，同步账号下的机器。凭证保存在此设备的安全存储中。", "Sign in to veryhappy.dev to sync your machines. Credentials stay in this device’s secure storage.")}</p>
         {state.fingerprint ? <div>
           <p role="status" className="settings-note">{uiText(
             "请在浏览器选择 Google 登录，核对指纹后批准连接。已登录时可直接批准。",
@@ -351,7 +404,7 @@ export function VeryHappySettings({ close, newAgent, inspect }: VeryHappyActions
           <p className="settings-note">{uiText("如需换用其他浏览器个人资料，请复制授权链接。", "Copy the link to approve in another browser profile.")}</p>
           <div className="settings-actions">
             {state.approvalUrl && <ApprovalLink url={state.approvalUrl} />}
-            <button type="button" onClick={() => browserLogin?.abort()}>{uiText("取消授权", "Cancel sign-in")}</button>
+            <button type="button" onClick={() => hosted() ? void invoke("workspace_vh", { action: "cancel" }).catch(() => {}) : browserLogin?.abort()}>{uiText("取消授权", "Cancel sign-in")}</button>
           </div>
         </div> : <button type="button" disabled={state.pending} onClick={() => void account("google")}>
           {uiText("使用 Google 登录", "Continue with Google")}
@@ -369,7 +422,7 @@ export function VeryHappySettings({ close, newAgent, inspect }: VeryHappyActions
           <small>{machine.locked ? uiText("无法解密", "Locked") : machine.active ? uiText("在线", "Online") : uiText("离线", "Offline")}</small></button>)}
         {selected && state.machines.includes(selected) && <MachineBrowser inspect={inspect} newAgent={newAgent} key={selected.id} machine={selected} open={setActive} />}
       </>}
-      {!active && localStorage.getItem(remember) && <div className="settings-actions">
+      {!active && admin() && (hosted() ? state.connected || workspaceState().snapshot?.vh.remembered : localStorage.getItem(remember)) && <div className="settings-actions">
         <button type="button" disabled={state.pending} onClick={() => {
           setSelected(undefined);
           void account("restore");

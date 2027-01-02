@@ -1,3 +1,10 @@
+import { WorkspaceNotice, WorkspaceSettings } from "./workspace-settings";
+import { retainedProcesses } from "./workspace-migration";
+import { hosted, viewOnlyWorkspace, canScheduleLocally, workspaceState } from "./workspace-client";
+import { useWorkspaceAccess, useWorkspaceSync, useReviewLease } from "./workspace-hooks";
+import { mergePairedMetadata, collapsedGroupsKey, pinnedGroupsKey, machineRemovalsKey, removedMachine,
+  type MachineRemovals, type SharedSpaces, type WorkspaceMetadata, type PhonePair, type WorkspaceSync } from "./paired-metadata";
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { cleanSyncedSessions, withoutRemovedKeys, withoutRemovedSessions, type SyncedSessionData } from "./sync-cleanup";
 import { readPinRecords, pinRecordsKey, newerPin, type SessionRecord, type RecentSession, type PinRecord } from "./session-pins";
 import { useMenuBar, revealMenuItem } from "./menu-bar";
@@ -63,7 +70,7 @@ import { forgetSessionGit, groupingDirectory, rememberSessionGit, sessionGit } f
 import { SidebarToolbar, SidebarTools } from "./sidebar-toolbar";
 import { SpaceDots, SpaceSwitcher, useSpaceSwipe } from "./space-switcher";
 import { interfaceScaleOptions } from "./workbench-scale";
-import { archiveSpace, defaultSpace, defaultSpaceView, mergeWorkspaceTies, pruneRemovedSessions, noteTieEdits, readSpaces, sessionSpace, spacesKey, type Spaces } from "./spaces";
+import { archiveSpace, defaultSpace, defaultSpaceView, pruneRemovedSessions, noteTieEdits, readSpaces, sessionSpace, spacesKey, type Spaces } from "./spaces";
 import { mergeTiedTags, readTiedGroups, type TiedGroup } from "./tied-sessions";
 import { TiedBranches, TiedMemberStrip, TiedMonitorSummary, TiedMonitorTime, useTiedBoardClock, type TiedBoardSession } from "./tied-board";
 import { initialMonitor, type MonitorConfig, type ProjectMemoryState } from "./tied-monitor";
@@ -133,7 +140,7 @@ import "./phone-workbench.css";
 import "./overview.css";
 import "./overview-dashboard.css";
 import "./overview-resources.css";
-import { remapSessionKey, remapSharedSpaceMachine, sharedSpacesEqual } from "./space-mapping";
+import { remapSessionKey, remapSharedSpaceMachine } from "./space-mapping";
 import { nativeContext, useDesktop, useAppearance } from "./desktop";
 const RemoteDetails = lazy(() => import("./remote-details"));
 const nativeChrome = !mobileClient && isTauri() && navigator.platform.startsWith("Mac");
@@ -147,23 +154,9 @@ function canResumeSession(session: WorkspaceSession) {
   return session.exited && (Boolean(session.agentSessionId) || session.agent === "codex" || session.agent === "claude");
 }
 
-type SharedSpaces = Spaces<SessionRecord> & { collapsedGroups: string[]; pinnedGroups: string[] };
 type LocalMachine = { host: string; username: string; listing: SessionListing };
 type ProvisionResult = { agents: AgentAvailability; issues: string[] };
 type Connection = SessionListing & { remembered: boolean; warning: string | null };
-type WorkspaceMetadata = { profiles: Omit<Profile, "remembered">[]; recent: RecentSession[]; pins?: PinRecord[]; spaces?: SharedSpaces; sessionRemovals?: string[];
-  machineRemovals?: Record<string, number> };
-/** Machine id -> removal time. A profile stays only if it was saved after its removal. */
-type MachineRemovals = Record<string, number>;
-const machineRemovalsKey = "happiest.machineRemovals";
-const removedMachine = (removals: MachineRemovals, profile: Pick<Profile, "updatedAt">, id: string) =>
-  removals[id] !== undefined && (profile.updatedAt ?? 0) <= removals[id]!;
-type PhonePair = { paired: boolean; address?: string; displayName?: string; sameMac?: boolean };
-type WorkspaceSync = WorkspaceMetadata & {
-  details: Record<string, SessionDetails>;
-  sessionCatalog?: Record<string, SessionRecord[]>;
-  mac?: { name: string; username: string; address?: string; terminalAccess?: boolean; sessions: RecentSession[] };
-};
 type MobileLayout = "phone" | "hd";
 const mobileLayoutKey = "happiest.mobileLayout";
 const interfaceScaleKey = "happiest.hdInterfaceScale";
@@ -186,8 +179,6 @@ const defaultsKey = "happiest.workbenchDefaults";
 const sessionDetailsKey = "happiest.sessionDetails";
 const sessionRefreshInterval = 8_000;
 const knownSessionActivity = new Set(["idle", "running", "background", "waiting", "unknown"]);
-const collapsedGroupsKey = "happiest.collapsedGroups";
-const pinnedGroupsKey = "happiest.pinnedGroups";
 const syncAddressKey = "happiest.syncMacAddress";
 const syncMacProfileKey = "happiest.syncMacProfile";
 const sharedMacSessionsKey = "happiest.syncMacSessions";
@@ -206,6 +197,8 @@ function isHostKey(error: unknown): error is HostKey {
 }
 
 function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
+  const { offline: hostOffline, writable: workspaceWritable } = useWorkspaceAccess();
+  const [wasRetained] = useState(() => hosted() || mobileClient ? () => false : retainedProcesses());
   const [language, setLanguage] = useState(getUiLanguage);
   function changeLanguage(next: UiLanguage) {
     setUiLanguage(next);
@@ -234,7 +227,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
     return () => { root.style.removeProperty("--interface-scale"); };
   }, [hdAndroid, hdInterfaceScale]);
-  const [settingsTab, setSettingsTab] = useState<SettingsPage | "veryHappy" | "todos" | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsPage | "veryHappy" | "todos" | null>(() => workspaceState().recovery ? "workspace" : null);
   const pluginsOpen = settingsTab === "todos" || settingsTab === "plugins" || settingsTab === "veryHappy";
   const [storedSpaces, setSpaces] = useState(() => readSpaces<SessionRecord>());
   const [overviewOrigin, setOverviewOrigin] = useState<string>();
@@ -311,8 +304,14 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const [machineRemovals, setMachineRemovals] = useState<MachineRemovals>(() => readPreference(machineRemovalsKey, {}));
   const currentMachineRemovals = useRef(machineRemovals);
   currentMachineRemovals.current = machineRemovals;
-  const [profiles, setProfiles] = useState(() => readProfiles().filter((profile) =>
-    profile.local || !removedMachine(readPreference<MachineRemovals>(machineRemovalsKey, {}), profile, endpointId(profile))));
+  const [profiles, setProfiles] = useState<Profile[]>(() => {
+    const profiles = readProfiles().filter(profile => profile.local || !removedMachine(readPreference<MachineRemovals>(machineRemovalsKey, {}), profile, endpointId(profile)));
+    if (!hosted() || !hostOffline) return profiles;
+    const host = workspaceState().link!;
+    const machines = readPreference<{ id: string; name: string }[]>("happiest.workspaceMachines", []);
+    return [{ local: true, host: host.name, port: "", username: "", name: host.name, remembered: false }, ...profiles,
+      ...machines.map(m => ({ veryHappy: m.id, name: m.name, host: m.name, username: "Very Happy", port: "", remembered: false }))];
+  });
   const tailnetOffline = useTailnetOffline(nativeChrome && profiles.some(({ tailscale }) => Boolean(tailscale)));
   const withMachineName = (item: ListedWebPreview): ListedWebPreview => {
     const machine = profiles.find((profile) => endpointId(profile) === item.source.machineId);
@@ -393,7 +392,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const [details, setDetails] = useState<Record<string, SessionDetails>>(() => readPreference(sessionDetailsKey, {}));
   const detailsRef = useRef(details); detailsRef.current = details;
   const spacesRef = useRef(spaces); spacesRef.current = spaces;
-  const sharedSync = useRef(createSharedSyncGuard(localStorage, (key) => { if (nativeChrome) broadcastSharedSync(key); }));
+  const sharedSync = useRef(createSharedSyncGuard(localStorage, (key) => { if (nativeChrome && !hosted()) broadcastSharedSync(key); }));
   const [editing, setEditing] = useState<WorkspaceSession | null>(null);
   const [inspector, setInspector, spaceInspectors] = useSpaceState<{ machine: Profile; session?: WorkspaceSession; initialTab?: "files" | "forwarding"; file?: { path: string; request: number }; chooseFile?: number; showFiles?: number } | null>(spaces.active, null);
   const sessionBrowsing = useRef(new Map<string, SessionFileBrowsing>());
@@ -508,7 +507,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const discoveredKeys = new Set(discovered.map(sessionKey));
   const pins = Object.values(pinRecords).filter((pin) => pin.pinned && !removedPins.has(sessionKey(pin)))
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((pin) => ({ ...pin, machineId: androidClient && pin.machineId === "local" ? syncMacProfileId : pin.machineId }));
+    .map((pin) => ({ ...pin, machineId: androidClient && !hosted() && pin.machineId === "local" ? syncMacProfileId : pin.machineId }));
   const pinKeys = new Set(pins.map(sessionKey));
   const ties = (spaces.ties ?? []).filter((group) => group.members.every(({ key }) => {
     if (archivedKey(spaces, key)) return false;
@@ -603,6 +602,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           const key = sessionKey({ machineId, id });
           if (removed.has(key) || legacyRemovals.has(key) || archivedKey(current, key)) continue;
           const snapshot = assignments[key]?.session;
+          if (!snapshot && machineId === "local" && current.updatedAt === 0 && wasRetained(live)) continue;
           const next: SessionRecord = {
             machineId, id, agent,
             agentSessionId: live.agentSessionId || snapshot?.agentSessionId,
@@ -633,10 +633,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
 
   useEffect(() => {
     let running = true;
-    if (!mobileClient) void invoke<LocalMachine>("local_machine").then(({ host, username, listing }) => {
+    if (!mobileClient || hosted()) void invoke<LocalMachine>("local_machine").then(({ host, username, listing }) => {
       if (!running) return;
       setProfiles((previous) => [
-        { host, port: "", username, local: true, remembered: false, name: previous.find((profile) => profile.local)?.name },
+        { host, port: "", username, local: true, remembered: false, name: hosted() ? workspaceState().link?.name : previous.find((profile) => profile.local)?.name },
         ...previous.filter((profile) => !profile.local),
       ]);
       updateListing("local", listing);
@@ -653,6 +653,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }, []);
 
   useEffect(() => {
+    if (hosted()) return;
     if (mobileClient) {
       let live = true;
       void invoke<PhonePair>("lan_phone_status").then(({ paired, address, displayName }) => {
@@ -668,112 +669,45 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }, []);
 
   function mergeMetadata(incoming: WorkspaceMetadata) {
-    const previous = sharedSpacesRef.current;
-    const removed = new Set([...(previous.sessionRemovals ?? []), ...(incoming.sessionRemovals ?? [])]);
-    const latestSpaces = incoming.spaces
-      ? mergeWorkspaceTies(pruneRemovedSessions(previous, removed), incoming.spaces)
-      : incoming.sessionRemovals?.length ? pruneRemovedSessions(previous, removed) : undefined;
-    const removedPins = new Set((latestSpaces?.sessionRemovals ?? [...removed])
-      .map((key) => remapSessionKey(key, currentMacProfile.current, "local")));
-    if (latestSpaces && !sharedSpacesEqual(latestSpaces, sharedSpacesRef.current)) {
-      latestSpaces.sessionRemovals = keepUnchanged(previous.sessionRemovals, latestSpaces.sessionRemovals);
-      const { collapsedGroups, pinnedGroups, ...localSpaces } = latestSpaces;
-      sharedSpacesRef.current = latestSpaces;
-      setSpaces((current) => {
-        const withRemovals = pruneRemovedSessions(localSpaces, current.sessionRemovals ?? []);
-        withRemovals.sessionRemovals = keepUnchanged(current.sessionRemovals, withRemovals.sessionRemovals);
-        return withRemovals;
-      });
-      setCollapsedGroups(collapsedGroups);
-      setPinnedGroups(pinnedGroups);
-      localStorage.setItem(collapsedGroupsKey, JSON.stringify(collapsedGroups));
-      localStorage.setItem(pinnedGroupsKey, JSON.stringify(pinnedGroups));
-    }
-    if (Array.isArray(incoming.pins)) {
-      for (const pin of incoming.pins) {
-        const key = sessionKey(pin);
-        if (!removedPins.has(key) && newerPin(pin, acknowledgedPins.current.get(key))) acknowledgedPins.current.set(key, pin);
-      }
-      setPinRecords((current) => {
-        let next = current;
-        for (const pin of incoming.pins ?? []) {
-          const key = sessionKey(pin);
-          if (!removedPins.has(key) && newerPin(pin, next[key])) {
-            if (next === current) next = { ...current };
-            next[key] = pin;
-          }
-        }
-        return next;
-      });
-    }
-    const removals = { ...currentMachineRemovals.current };
-    let removalsChanged = false;
-    for (const [id, removedAt] of Object.entries(incoming.machineRemovals ?? {})) {
-      if (typeof removedAt === "number" && removedAt > (removals[id] ?? 0)) {
-        removals[id] = removedAt;
-        removalsChanged = true;
-      }
-    }
-    if (removalsChanged) {
-      currentMachineRemovals.current = removals;
-      setMachineRemovals(removals);
-    }
-    setProfiles((current) => {
-      const next = new Map(current.map((item) => [endpointId(item), item]));
-      let changed = false;
-      for (const [key, profile] of next) {
-        if (!profile.local && !profile.syncMac && removedMachine(removals, profile, key)) {
-          next.delete(key);
-          changed = true;
-        }
-      }
-      for (const profile of incoming.profiles) {
-        if (profile.local) continue;
-        const key = endpointId(profile);
-        if (removedMachine(removals, profile, key)) continue;
-        const existing = next.get(key);
-        if (!existing || (profile.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
-          next.set(key, { ...profile, remembered: Boolean(existing?.remembered) });
-          changed = true;
-        } else if (profile.syncMac && !existing.syncMac) {
-          next.set(key, { ...existing, syncMac: true });
-          changed = true;
-        }
-      }
-      return changed ? Array.from(next.values()) : current;
-    });
-    setRecent((current) => {
-      const next = new Map(current.map((item) => [sessionKey(item), item]));
-      let changed = false;
-      for (const item of incoming.recent) {
-        if (removed.has(sessionKey(item)) || (next.get(sessionKey(item))?.lastOpenedAt ?? 0) >= item.lastOpenedAt) continue;
-        next.set(sessionKey(item), item);
-        changed = true;
-      }
-      return changed ? Array.from(next.values()).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt).slice(0, 64) : current;
-    });
+    mergePairedMetadata(incoming, { sharedSpacesRef, currentMacProfile, setSpaces, setCollapsedGroups, setPinnedGroups,
+      acknowledgedPins, setPinRecords, currentMachineRemovals, setMachineRemovals, setProfiles, setRecent });
   }
 
   useEffect(() => {
+    if (hosted() && workspaceState().link?.role !== "owner") return;
     const saved = profiles.filter((profile) => !profile.local && !profile.veryHappy);
     localStorage.setItem(profilesKey, JSON.stringify(saved));
-    if (machineStoreReady) void invoke("machine_store_save", { profiles: saved }).catch(() => {});
+    if (!hosted() && machineStoreReady) void invoke("machine_store_save", { profiles: saved }).catch(() => {});
   }, [profiles, machineStoreReady]);
 
   /** Rust keeps the machine list and host keys; local storage only speeds up the first paint. */
   async function loadMachineStore() {
     try {
       let store = await invoke<MachineStoreSnapshot>("machine_store_load");
-      if (!store.profiles) {
+      if (!hosted() && !store.profiles) {
         store = await invoke<MachineStoreSnapshot>("machine_store_import", {
           profiles: currentProfiles.current.filter((profile) => !profile.local && !profile.veryHappy), hostKeys: readLegacyPins(),
         });
       }
+      if (hosted()) pinnedHosts.current.clear();
       for (const id of store.pinnedHosts) pinnedHosts.current.add(id);
-      const stored = store.profiles;
+      const stored = hosted() ? readProfiles() : store.profiles;
       if (stored) {
         const merge = (current: Profile[]) => [...current.filter((profile) => profile.local || profile.veryHappy),
           ...stored.filter((profile) => !profile.local && !removedMachine(currentMachineRemovals.current, profile, endpointId(profile)))];
+        if (hosted()) {
+          const known = new Set(merge(currentProfiles.current).map(endpointId));
+          const removed = new Set(currentProfiles.current.map(endpointId).filter(id => !known.has(id)));
+          if (removed.size) {
+            terminals.prune((_, __, machine) => removed.has(endpointId(machine)));
+            for (const pane of allPanes) {
+              const target = pane.active.current?.machine;
+              if (target && removed.has(endpointId(target))) void detachTerminal(true, false, pane).catch(() => {});
+            }
+            setListings(current => Object.fromEntries(Object.entries(current).filter(([id]) => !removed.has(id))));
+            setConnectedMachine(current => current && removed.has(endpointId(current)) ? null : current);
+          }
+        }
         // Auto-connect runs right after this resolves, before React re-renders.
         currentProfiles.current = merge(currentProfiles.current);
         setProfiles(merge);
@@ -809,9 +743,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     }
   }, [syncedSessionData]);
 
-  usePublishPairedSpaces(isTauri() && !mobileClient && removalsReady, sharedSpacesRef.current);
+  usePublishPairedSpaces(!hosted() && isTauri() && !mobileClient && removalsReady, sharedSpacesRef.current);
   useEffect(() => {
-    if (mobileClient || !removalsReady || (nativeChrome && currentWindowLabel() !== "main")) return;
+    if (hosted() || mobileClient || !removalsReady || (nativeChrome && currentWindowLabel() !== "main")) return;
     const local = profiles.find((profile) => profile.local);
     const mac = local && listings.local && {
       name: local.name || local.host,
@@ -849,7 +783,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     if (androidClient) localStorage.setItem(sharedMacSessionsKey, JSON.stringify(sharedMacSessions));
   }, [sharedMacSessions]);
 
-  useHostWorkspace<WorkspaceMetadata>(isTauri() && !mobileClient, !nativeChrome || currentWindowLabel() === "main", mergeMetadata);
+  useHostWorkspace<WorkspaceMetadata>(!hosted() && isTauri() && !mobileClient, !nativeChrome || currentWindowLabel() === "main", mergeMetadata);
 
   useEffect(() => {
     const resize = () => setWideLayout(wideWorkbench.matches);
@@ -877,7 +811,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     void invoke<string[]>("session_removals").then((keys) => {
       if (alive) mergeMetadata({ profiles: [], recent: [], sessionRemovals: keys });
     }).catch((error) => {
-      if (alive) setError(describe(error));
+      if (alive && (!hosted() || workspaceState().online)) setError(describe(error));
     }).finally(() => {
       if (alive) setRemovalsReady(true);
     });
@@ -1153,28 +1087,30 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       login,
       remember,
       trusted: trusted ?? null,
-      proxyJump: nativeChrome ? target.proxyJump ?? null : null, gatewayId: target.gatewayId ?? null,
+      proxyJump: nativeChrome || hosted() ? target.proxyJump ?? null : null, gatewayId: target.gatewayId ?? null,
       challenges, interactive,
     });
   }
 
   function checkMachineConnection(machine: Profile, autoConnect = true) {
     const id = endpointId(machine);
+    if (hosted() && !workspaceState().online) return Promise.resolve(undefined);
     const existing = initialLoads.current.get(id);
     if (existing) return existing;
     setMachineChecks((checks) => ({ ...checks, [id]: "checking" }));
     const pending = (async () => {
       if (machine.tailscale && await checkTailnetOffline(machine, nativeChrome)) { setMachineChecks((checks) => ({ ...checks, [id]: "unreachable" })); return; }
-      if (machine.veryHappy || machine.local || machine.syncMac || currentListings.current[id]) {
+      if (hosted() || machine.veryHappy || machine.local || machine.syncMac || currentListings.current[id]) {
         try {
           const listing = await listMachineSessions(id);
           updateListing(id, listing);
           return listing;
         } catch (error) {
           if (shouldMarkMachineUnreachable(id, error)) markUnreachable(id);
-          if (machine.veryHappy || machine.local || machine.syncMac) return;
+          if (viewOnlyWorkspace() || machine.veryHappy || machine.local || machine.syncMac) return;
         }
-      } else if (autoConnect && await keychainCheck.current) {
+      }
+      if ((hosted() || !currentListings.current[id]) && autoConnect && await keychainCheck.current) {
         try {
           const listing = await connectToMachine(machine, null, false);
           updateListing(id, listing);
@@ -1295,7 +1231,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         try {
           for (const gateway of gatewayChain(endpoint, currentProfiles.current)) if (!currentListings.current[endpointId(gateway)]) updateListing(endpointId(gateway), await connectToMachine(gateway, null, false));
           await invoke("verify_ssh_host", { host: endpoint.host, port: Number(endpoint.port), username: endpoint.username,
-            trusted: trusted ?? null, proxyJump: nativeChrome ? endpoint.proxyJump ?? null : null, gatewayId: endpoint.gatewayId ?? null });
+            trusted: trusted ?? null, proxyJump: nativeChrome || hosted() ? endpoint.proxyJump ?? null : null, gatewayId: endpoint.gatewayId ?? null });
           setPendingKey(null);
           setVerifiedHost({ trusted });
         } catch (error) {
@@ -1317,6 +1253,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     setEndpoint(next);
   }
   function openMachineForm(mode: "add" | "connect", target: Endpoint = emptyEndpoint) {
+    if (hosted() && workspaceState().link?.role !== "owner") {
+      setError(uiText("请由工作区管理员在主机上管理登录。", "Ask a workspace owner to manage sign-ins on the host."));
+      return;
+    }
     pendingSession.current = null;
     pendingGroupTerminal.current = null;
     setError("");
@@ -1502,6 +1442,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   }
 
   function markUnreachable(id: string) {
+    if (hosted() && !workspaceState().online) return;
     setUnreachable((previous) => previous.has(id) ? previous : new Set([...previous, id]));
   }
 
@@ -1520,7 +1461,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     ephemeral?: { agent: Agent; cwd: string },
     pane = focusedPaneRef.current,
     forceClaim = true,
+    takeControl = false,
   ) {
+    if (viewOnlyWorkspace()) viewOnly = true;
     if ("machineId" in target && archivedKey(sharedSpacesRef.current, sessionKey(target))) return;
     const destination = "machineId" in target ? sessionSpace(sharedSpacesRef.current, sessionKey(target)) : pane.homeSpace;
     if (pane.homeSpace !== destination) { focusSpace(destination); pane = paneBank.get(destination).panes[deckLayout.read(destination).focus]; }
@@ -1584,7 +1527,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         setRecent((current) => [entry, ...current.filter((item) => sessionKey(item) !== sessionKey(entry))].slice(0, 64));
       }
     }
-    const warm = await terminals.switchTo(pane, nativeChrome && session && !session.machine.syncMac ? session : null,
+    const warm = await terminals.switchTo(pane, nativeChrome && !viewOnly && session && !session.machine.syncMac ? session : null,
       ownership.release, () => cacheTerminal(pane));
     const xterm = terminal.current;
     if (!xterm) return;
@@ -1625,7 +1568,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     fitTerminal(pane);
 
     const events = new Channel<TerminalEvent>();
-    events.onmessage = terminalStream(terminals, pane, id, session, shell, liveTemporary, showingSnapshot ? reset : "", () => {
+    events.onmessage = terminalStream(terminals, pane, id, session, shell, liveTemporary, showingSnapshot ? reset : "", (id) => {
       if (shell) {
         liveTemporary.current = null;
         setTemporaryShell(null);
@@ -1660,7 +1603,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           throw new Error(uiText("会话已退出或不存在。", "The remote session has exited or no longer exists."));
         }
         if (active.current?.id !== id) return;
-        viewOnly = latest.attached;
+        viewOnly = viewOnlyWorkspace() || latest.attached;
         active.current.readOnly = viewOnly;
         active.current.sharedCols = mobileClient && viewOnly ? latest.windowCols ?? undefined : undefined;
         pane.set("readOnly", viewOnly);
@@ -1672,7 +1615,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         if (session.machine.syncMac) {
           await invoke("lan_mac_attach", { ...attachment, sessionId: session.id, readOnly: viewOnly });
         } else {
-          await invoke("attach", { ...attachment, machineId: session.machineId, sessionId: session.id, readOnly: viewOnly });
+          await invoke("attach", { ...attachment, machineId: session.machineId, sessionId: session.id, readOnly: viewOnly,
+            createdAt: session.createdAt, agentSessionId: session.agentSessionId, takeControl });
         }
       } else if (shellMachine) {
         await invoke("open_temporary_terminal", {
@@ -2031,7 +1975,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const errors: string[] = [];
     try {
       const target = { machineId: session.machineId, sessionId: session.id };
-      if (source === "local") {
+      if (source === "local" && androidClient && hosted()) {
+        const result = await invoke<{ paths: string[]; errors: string[] }>("add_session_file", { ...target, multiple: true });
+        paths.push(...result.paths);
+        errors.push(...result.errors);
+      } else if (source === "local") {
         const path = await invoke<string | null>("add_session_file", target);
         if (path) paths.push(path);
       } else if ("dropId" in source) {
@@ -2267,8 +2215,8 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       available: Boolean(session),
     };
   };
-  const experiments = useExperiments({ mac: nativeChrome, phone: androidClient, paired: syncPaired, macId: syncMacProfileId,
-    primary: !nativeChrome || currentWindowLabel() === "main", machineIds: ["local", ...profiles.filter((p) => !p.local && !p.syncMac && agentMachine(p)).map(endpointId)],
+  const experiments = useExperiments({ mac: nativeChrome || hosted(), phone: androidClient && !hosted(), paired: syncPaired, macId: syncMacProfileId,
+    primary: canScheduleLocally() && (!nativeChrome || currentWindowLabel() === "main"), machineIds: ["local", ...profiles.filter((p) => !p.local && !p.syncMac && agentMachine(p)).map(endpointId)],
     space: spaces.active, spaceFor: (key) => sessionSpace(spaces, key) });
   const noticeItems = defaults.agentNotices
     ? agentCompletions.notices.filter((notice) => isUnreadActivityNotice(notice) && !removedKeys.has(notice.key)).map(noticeItem) : [];
@@ -2345,7 +2293,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   const tiedAnchor = editedTie && spaces.assignments[editedTie.members[0]!.key];
   const useMacTiedRelay = mobileClient && syncPaired && macTerminalAccess !== false;
   const { refreshInboxes, roomReads } = useTiedInboxes({ useMacRelay: useMacTiedRelay, ties, assignments: spaces.assignments, connectedProfiles, tiedSettingsId, tiedInboxes, tiedInboxRevision, currentListings, setTiedInboxes });
-  const roomCall = useTiedRooms({ ties, assignments: spaces.assignments, profiles, connected: connectedProfiles, useMacRelay: useMacTiedRelay, inboxes: tiedInboxes, setInboxes: setTiedInboxes, revision: tiedInboxRevision, listings, scheduler: nativeChrome });
+  const roomCall = useTiedRooms({ ties, assignments: spaces.assignments, profiles, connected: connectedProfiles, useMacRelay: useMacTiedRelay, inboxes: tiedInboxes, setInboxes: setTiedInboxes, revision: tiedInboxRevision, listings, scheduler: nativeChrome && canScheduleLocally() });
   const bridge = useTiedBridge({ coord: {
     info: councilInfo, read: id => roomReads.get(id), todos: () => todos.content?.items ?? [],
     refresh: refreshMachine, inboxes: refreshInboxes,
@@ -2354,7 +2302,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       ...current, ties: [...(current.ties ?? []), group], assignments: placeSessions(current, members, space),
     }),
   }, groups: ties, inboxes: tiedInboxes, assignments: spaces.assignments, connected: connectedProfiles, profiles, listings,
-    enabled: nativeChrome || mobileClient && syncPaired, macOffline: mobileClient && syncConnection === "offline", relay: nativeChrome, phone: mobileClient,
+    enabled: hosted() || nativeChrome || mobileClient && syncPaired, macOffline: !hosted() && mobileClient && syncConnection === "offline", relay: nativeChrome && canScheduleLocally(), phone: mobileClient && !hosted(),
     lookupKey: (key) => mobileClient && syncMacProfileId ? remapSessionKey(key, "local", syncMacProfileId) : key });
   const requestsFor = (group: TiedGroup) => {
     const ids = new Map(group.members.map(({ key }) => [spaces.assignments[key]?.session.id, key]));
@@ -2363,7 +2311,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         group.routes.some(({ from, to }) => from === ids.get(sender) && to === ids.get(target)))), ...bridge.pending(group)]
       .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
   };
-  useDiaDesign({ enabled: nativeChrome, stage: stageIntoSession, report: setError, machineOf: (key) => sessions.find((item) => sessionKey(item) === key && !item.exited)?.machineId,
+  useDiaDesign({ enabled: nativeChrome, stage: stageIntoSession, report: setError, machineOf: (key) => sessions.find((item) => sessionKey(item) === key && !item.exited),
     targets: sidebarDesignTargets(displaySpaces, (id) => groupsForSpace(id, { ...(spaces.views[id] ?? defaultSpaceView), tag: "" }), (item, tied) => item.exited ? null : { key: sessionKey(item), title: tied ? memberDisplayName(item) : titleOf(item), detail: machineName(item.machine), focused: sessionKey(item) === viewedKey }) });
 
   const memberRequests = useTiedMemberRequests({ inbox: (group) => tiedInboxes[group.id], endMember: confirmEndSession,
@@ -2396,8 +2344,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       });
     } });
   const tiedQueue = tiedApprovalQueue(ties, requestsFor, memberRequests.list);
-  const review = useTiedAuto(nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor, tiedInboxes),
+  const review = useTiedAuto(canScheduleLocally() && nativeChrome && !tiedSettingsId && !tiedBusy, () => autoCandidates(ties, requestsFor, tiedInboxes),
     ({ group, message }) => resolveTiedRequest(group, message, "approve", undefined, [], true));
+  useReviewLease(tiedSettingsId, review.messages);
   const nextTiedRequest = tiedQueue[0];
   const otherTiedInboxes = otherTiedQueues(tiedQueue, tiedSettingsId).map(({ group, count }) => {
     const names = group.members.map(({ key }) => {
@@ -2525,7 +2474,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           preview.source.machineId === id && preview.source.forward?.id === forward.id
             ? { ...preview, source: { ...preview.source, forward } } : preview)) : undefined}
         showFiles={target?.showFiles} initialTab={target?.initialTab ?? initialTab}
-        allowForwarding={(!session || !!machine.veryHappy) && !machine.local && !machine.syncMac}
+        allowForwarding={workspaceWritable && (!session || !!machine.veryHappy) && (!machine.local || hosted()) && !machine.syncMac}
         onRenameMachine={() => startMachineRename(machine)}
         onRemoveMachine={machine.veryHappy || machine.local || machine.syncMac ? undefined : () => { setError(""); setMachineRemoval(machine); }}
         machineInfo={fleet.find((item) => item.id === id)}
@@ -2576,7 +2525,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     const link = loopbackLink(url);
     if (link && machine.syncMac) {
       setError(uiText("此链接指向 Mac 本机，可在 Mac 的浏览器打开。", "This link points to localhost on your Mac. Open it in a browser on the Mac."));
-    } else if (link && !machine.local) {
+    } else if (link && (!machine.local || hosted())) {
       setPortLink({ machine, link, session });
     } else void previews.open(url, "preview", {
       machineId: endpointId(machine), machineName: machineName(machine), session,
@@ -2896,7 +2845,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         const latest = readyRecipient(target, paired, listing);
         if (automatic && latest.activity !== "idle") return;
         const guardedPaste = (text: string) => invoke<boolean>("terminal_auto_tied",
-          { machineId: target.machineId, sessionId: targetId, text });
+          { machineId: target.machineId, sessionId: targetId, createdAt: latest.createdAt, agentSessionId: latest.agentSessionId, text });
         let paste: (delivery: string) => Promise<boolean> = guardedPaste;
         const stillEnabled = () => {
           const current = sharedSpacesRef.current.ties ?? [];
@@ -2906,7 +2855,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         const existing = allPanes.find(pane => pane.active.current?.sessionKey === key);
         // On Mac use the same guarded tmux path as automatic delivery. Opening a
         // cold Space first can resize the composer while its snapshot is checked.
-        const direct = nativeChrome && !paired && !existing?.active.current?.readOnly && !existing?.browsing.current;
+        const direct = (nativeChrome || hosted()) && !paired && !existing?.active.current?.readOnly && !existing?.browsing.current;
         const available = () => bridge.sameRoute(group.id, request) && !archivedKey(sharedSpacesRef.current, key) && !sharedSpacesRef.current.sessionRemovals?.includes(key)
           && sharedSpacesRef.current.ties?.some(tie => tie.id === (request.bridge?.targetGroup ?? group.id) &&
             tie.members.some(member => member.key === key)) === true;
@@ -3021,7 +2970,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         }, approved.delivery.split("\n", 1)[0].slice(0, 180), stateBeforeDelivery);
         try {
           await sendDecision("finish", { id, receipt, token: stateBeforeDelivery.completionToken, background: stateBeforeDelivery.activity === "background" });
-          if (request.bridge && !mobileClient) void bridge.action(request.bridge.targetGroup, "bridge_receive",
+          if (request.bridge && (!mobileClient || hosted())) void bridge.action(request.bridge.targetGroup, "bridge_receive",
             { id, liaison: targetId, chain: request.bridge.chain }).catch(() => {});
           change();
         } catch {
@@ -3311,7 +3260,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     rotate: currentSession ? rotateAction(currentSession) : undefined, edit: editSession, files: inspectSession, end: confirmEndSession,
     canFocus: !mobileClient && (hasTerminal || onOverview) && !overleafMode, split: layoutSupported && !overleafMode ? toggleTerminalLayout : undefined,
     settings: () => setSettingsTab("general"), rooms: openRooms, groupRooms: ties.map(tie => ({ title: roomName(tie), open: () => showRoom(tie.id, false) })),
-    forward: commandMachine && !commandMachine.local && !commandMachine.syncMac ? () => showMachineDetails(commandMachine, "forwarding") : undefined,
+    forward: commandMachine && workspaceWritable && (!commandMachine.local || hosted()) && !commandMachine.syncMac ? () => showMachineDetails(commandMachine, "forwarding") : undefined,
     web: nativeChrome && commandMachine ? url => openSessionWeb(url, commandMachine, highlightedKey) : undefined,
     output: (owner, output) => void run(async () => {
       await selectSession(owner);
@@ -3333,6 +3282,44 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
   useNativeSpaceKeys(nativeChrome, shortcuts);
   const railShortcut = shortcutText(shortcutBinding(shortcuts, "sidebar"));
   const previewAccelerator = shortcutAccelerator(shortcutBinding(shortcuts, "refresh")), designAccelerator = shortcutAccelerator(shortcutBinding(shortcuts, "previewDesign"));
+  function receiveChange(key: string) {
+    if (key === spacesKey) sharedSync.current.receiveRemote(spacesKey, serializeSharedSpaces(spacesRef.current), () => setSpaces(cur => {
+      const next = readSpaces<SessionRecord>();
+      return { ...next, active: next.items.some(i => i.id === cur.active) ? cur.active : defaultSpace };
+    }));
+    else if (key === sessionDetailsKey) sharedSync.current.receiveRemote(sessionDetailsKey, JSON.stringify(detailsRef.current),
+      () => setDetails(readPreference(sessionDetailsKey, {})));
+    else if (key === profilesKey) void loadMachineStore().then(() => {
+      for (const profile of currentProfiles.current) if (!profile.local && !profile.veryHappy && !currentListings.current[endpointId(profile)]) {
+        void checkMachineConnection(profile, connectionOptions.autoConnect(endpointId(profile)));
+      }
+    });
+    else if (key === pinRecordsKey) setPinRecords(readPinRecords());
+    else if (key === recentSessionsKey) setRecent(readPreference<RecentSession[]>(recentSessionsKey, []));
+    else if (key === machineRemovalsKey) setMachineRemovals(readPreference<MachineRemovals>(machineRemovalsKey, {}));
+    else if (key === pinnedGroupsKey) setPinnedGroups(readPreference<string[]>(pinnedGroupsKey, []));
+  }
+  useWorkspaceSync(receiveChange, async () => {
+    const space = spacesRef.current.active;
+    const visible = allPanes.filter(p => p.homeSpace === space && p.state.current.selected && p.state.current.link === "closed");
+    keychainCheck.current = invoke<boolean>("can_remember_credentials").catch(() => false);
+    setKeychain(await keychainCheck.current);
+    await loadMachineStore();
+    const local = await invoke<LocalMachine>("local_machine");
+    setProfiles(current => current.some(p => p.local) ? current : [
+      { host: local.host, username: local.username, local: true, port: "", remembered: false, name: workspaceState().link?.name }, ...current]);
+    updateListing("local", local.listing);
+    await refresh().catch(() => {});
+    for (const pane of visible) {
+      const previous = pane.state.current.selected;
+      if (!previous || pane.active.current || space !== spacesRef.current.active || controlBusy.current) continue;
+      const listing = await listMachineSessions(previous.machineId).catch(() => undefined);
+      const current = listing?.sessions.find(s => s.id === previous.id && !s.exited && s.createdAt === previous.createdAt);
+      if (current && pane.state.current.selected === previous && !pane.active.current && space === spacesRef.current.active && !controlBusy.current) {
+        await openTerminal({ ...previous, ...current }, current.attached, true, undefined, pane, false).catch(() => {});
+      }
+    }
+  });
   const ownership = useMultiWindowBridge({
     enabled: nativeChrome, panes: allPanes.map((pane) => ({ ...pane, slot: pane.address })), space: spaces.active, layout: deckLayout.value,
     newWindowAccelerator: shortcutAccelerator(shortcutBinding(shortcuts, "newWindow")), sessionKeyOf: sessionKey,
@@ -3352,9 +3339,9 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       if (seed.space) setSpaces((cur) => cur.items.some((i) => i.id === seed.space) ? { ...cur, active: seed.space! } : cur);
       if (seed.layout) deckLayout.update(() => seed.layout!, seed.space || spaces.active);
     },
-    onSharedSync: (key) => { if (key === spacesKey) sharedSync.current.receiveRemote(spacesKey, serializeSharedSpaces(spacesRef.current), () => setSpaces((cur) => { const next = readSpaces<SessionRecord>(); return { ...next, active: next.items.some((i) => i.id === cur.active) ? cur.active : defaultSpace }; })); else if (key === sessionDetailsKey) sharedSync.current.receiveRemote(sessionDetailsKey, JSON.stringify(detailsRef.current), () => setDetails(readPreference(sessionDetailsKey, {}))); },
+    onSharedSync: receiveChange,
   });
-  const todos = useTodos({ phone: mobileClient ? { paired: syncPaired, online: syncConnection === "online", revision: syncRevision.current } : undefined,
+  const todos = useTodos({ phone: mobileClient && !hosted() ? { paired: syncPaired, online: syncConnection === "online", revision: syncRevision.current } : undefined,
     sessions: sessions.map((s) => ({ key: sessionKey(s), id: s.id, nativeId: s.agentSessionId, machineId: s.machineId,
     machineLabel: machineName(s.machine), paired: Boolean(s.machine.syncMac), title: titleOf(s), tags: tagsOf(s), exited: s.exited, agent: s.agent,
     spaceLabel: spaces.items.find(({ id }) => id === sessionSpace(spaces, sessionKey(s)))?.name,
@@ -3392,19 +3379,21 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     onPreview={setSpacePreview} select={focusSpace}
     forwardKey={shortcutBinding(shortcuts, "spacePreview")} reverseKey={shortcutBinding(shortcuts, "spacePreviewPrevious")} />;
   const sidebarVisible = !desktop.focused && (!sidebarHidden || sidebarReveal.open) && (wideLayout || !showTerminal);
-  const canCreate = !busy && readyMachines.length > 0 && !onOverview && spaces.active !== archiveSpace;
-  const canOpenShell = !busy && temporaryMachines.length > 0 && !onOverview && spaces.active !== archiveSpace;
-  const canType = link === "live" && !readOnly;
+  const canCreate = workspaceWritable && !busy && readyMachines.length > 0 && !onOverview && spaces.active !== archiveSpace;
+  const canOpenShell = workspaceWritable && !busy && temporaryMachines.length > 0 && !onOverview && spaces.active !== archiveSpace;
+  const canType = workspaceWritable && link === "live" && !readOnly;
   const scrollBottom = () => void touchControls.current?.bottom()?.catch(() => {});
   const shortcutKey = (value: string) => { if (!browsingTerminal.current || typeInTerminal()) sendKey(value); };
-  const connections = mobileClient ? {
+  const connections = mobileClient && !hosted() ? {
     add: () => openMachineForm("add"), sync: () => setSettingsTab("sync"), update: !!androidUpdate.update,
+    workspace: () => setSettingsTab("workspace"),
     account: supportsVeryHappy ? () => setSettingsTab("veryHappy") : undefined,
   } : undefined;
   const sideBySide = mobileLayout === "hd" && splitViewport;
   const inspectorOverlay = Boolean(hdAndroid && sideBySide && !overleafMode && !webPreview && inspectedMachine && agentMachine(inspectedMachine));
   const singleOverview = !desktop.focused && (mobileClient ? !sideBySide : !wideLayout);
   useDeliveryQueue(key => {
+    if (!canScheduleLocally()) return;
     const s = sessions.find(s => sessionKey(s) === key && !archivedKey(spaces, key));
     return s && { ...s, paired: !!s.machine.syncMac, idle: !busy && !tiedBusy && !s.exited && !s.needsConnection && s.activitySource === "cli" && s.activity === "idle" };
   });
@@ -3431,7 +3420,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       if (action === "todos") { if (onOverview) flushSync(() => setOverviewOrigin(undefined)); openTodos(); }
       if (action === "search") setSearchingSessions(true);
       if (action === "new") { if (readyMachines.length) openSessionForm(); else openMachineForm("add"); }
-      if (action === "settings") setSettingsTab("general");
+      if (action === "settings") setSettingsTab(id === "workspace" ? "workspace" : "general");
     } });
   const welcome = connections && !profiles.length && !syncPaired && !syncAddress && <MobileConnections {...connections} welcome />;
   const quotas = <SpaceQuotas desktop={!mobileClient} targets={quotaTargets}
@@ -3446,6 +3435,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
     refresh={busy ? undefined : () => void run(refresh)} settings={() => setSettingsTab("general")} rooms={openRooms} />;
   return (
     <main ref={spaceSwipePanel} style={{ ...dimensions, ...overleafWorkspace.dimensions }} data-space-color={previewSpaceColor} className={"app" + (desktop.focused ? " focus-mode" : "") + (railMode ? " sidebar-rail" : sidebarHidden ? " sidebar-hidden" : "") + (nativeChrome ? " native-chrome" : "") + (fullscreen ? " is-fullscreen" : "") + (showTerminal ? " show-terminal" : "") + (withRightPanel ? " with-inspector" : "") + (overleafMode ? " with-overleaf" : "") + (mobileClient ? " mobile-workbench layout-" + mobileLayout : "") + (androidClient ? " android-client" : "")}>
+      <WorkspaceNotice settings={() => setSettingsTab("workspace")} />
       {desktop.overlay}
       {overview.councilPanel}
       {searchingSessions && <SessionSearch sessions={sessions} keyOf={sessionKey} titleOf={titleOf} contextOf={activityContext}
@@ -3487,7 +3477,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
             if (!railMode) setSidebarCollapsed(!sidebarHidden);
           }}
           name={activeSpaceName} navigation={navigation} previewing={Boolean(spacePreview)}
-          editSpace={spaceSettingsDisabled ? undefined : () => setSpaceSettingsId(spaces.active)}
+          editSpace={!workspaceWritable || spaceSettingsDisabled ? undefined : () => setSpaceSettingsId(spaces.active)}
           tools={sidebarTools} />
         <div className="space-strip">
           <OverviewButton active={onOverview} selected={previewOverview} select={focusSpace} />
@@ -3498,7 +3488,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
         {previewOverview ? <section className="session-section overview-side">
           {singleOverview ? overview.content : overview.index}
         </section> : <><div className="sidebar-body">
-        {mobileClient && (syncPaired || syncAddress) && syncConnection !== "online" && (
+        {mobileClient && !hosted() && (syncPaired || syncAddress) && syncConnection !== "online" && (
           <section className="mobile-sync-entry" aria-label={uiText("同步状态", "Sync status")}>
             <p>{(syncPaired || syncAddress) && syncConnection === "offline"
               ? uiText("Mac 离线", "Mac offline") + (syncAddress ? " · " + syncAddress : "")
@@ -4053,7 +4043,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
               </div>
               {workspaceMachine && (
                 <div className="workspace-context" title={[workspaceMachine.host, currentSession?.cwd ?? temporaryShell?.cwd ?? (temporaryShell?.agent ? uiText("临时空目录 (/tmp)", "Isolated /tmp directory") : undefined)].filter(Boolean).join(" · ")}>
-                  <span>{machineName(workspaceMachine)}</span>
+                  <span>{viewOnlyWorkspace() ? uiText("只读 · ", "View only · ") : ""}{hosted() && !workspaceMachine.local ? workspaceState().link?.name + " › " : ""}{machineName(workspaceMachine)}</span>
                   {(currentSession?.cwd ?? temporaryShell?.cwd)
                     ? <small className="project-path" title={currentSession?.cwd ?? temporaryShell?.cwd}>{compactDirectory((currentSession?.cwd ?? temporaryShell?.cwd)!)}</small>
                     : temporaryShell?.agent && <small className="project-path">{uiText("临时空目录", "Isolated /tmp")}</small>}
@@ -4090,10 +4080,10 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                   onClick={() => void run(() => selectSession(currentSession))}>
                   <RefreshCw aria-hidden="true" /><span>{uiText("继续会话", "Resume")}</span>
                 </button>
-              ) : selected && !currentSession?.exited && (readOnly || link === "closed") &&
+              ) : selected && !currentSession?.exited && ((readOnly && !viewOnlyWorkspace()) || link === "closed") &&
                 <button className="primary compact terminal-reconnect" disabled={busy}
                   aria-label={link === "closed" ? uiText("重新接回", "Reconnect") : uiText("接管终端", "Take control")} title={link === "closed" ? uiText("重新接回", "Reconnect") : uiText("接管终端", "Take control")}
-                  onClick={() => void run(() => link === "closed" ? selectSession(currentSession ?? selected) : openTerminal(selected))}>
+                  onClick={() => void run(() => link === "closed" ? selectSession(currentSession ?? selected) : openTerminal(selected, false, false, undefined, focusedPaneRef.current, true, true))}>
                   {link === "closed" ? <RefreshCw aria-hidden="true" /> : <TerminalIcon aria-hidden="true" />}
                   <span>{link === "closed" ? uiText("重新接回", "Reconnect") : uiText("接管终端", "Take control")}</span>
                 </button>}
@@ -4143,7 +4133,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
           onRemove={(path) => updateContextFiles(contextKey, (current) => ({ ...current, paths: current.paths.filter((saved) => saved !== path) }))}
           onClearError={() => updateContextFiles(contextKey, (current) => ({ ...current, error: "" }))} />}
 
-        {mobileClient && link === "live" && readOnly && currentSession?.windowCols && (
+        {mobileClient && link === "live" && readOnly && currentSession && (currentSession.windowCols || focusedPane.active.current?.mirror) && (
           <MirrorSize key={sessionKey(currentSession)} pane={focusedPane} />
         )}
         {spaces.active === archiveSpace ? archives.board : <TerminalDeck split={visibleSplit} focus={focusedSlot} ratio={deckLayout.value.ratio}
@@ -4163,7 +4153,11 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 <TmuxInstallPanel machineName={machineName(workspaceMachine ?? connectedMachine)} command={tmuxInstall.command} busy={busy}
                   onRefresh={() => void run(() => refreshMachine(endpointId(connectedMachine)))} />
               ) : welcome && sideBySide ? welcome : (
-                <section className="empty-state">
+                !workspaceWritable ? <section className="empty-state workspace-recovery">
+                  <h2>{hostOffline ? uiText("远程工作区已断开", "Workspace disconnected") : uiText("只读工作区", "View-only workspace")}</h2>
+                  <p>{hostOffline ? uiText("可查看上次同步的会话。重连后不会补发输入。", "Cached sessions remain available. Input is never replayed.") : uiText("从侧栏选择会话进行查看。", "Select a session in the sidebar.")}</p>
+                  <button className="compact" onClick={() => setSettingsTab("workspace")}>{uiText("工作区设置", "Workspace settings")}</button>
+                </section> : <section className="empty-state">
                   <img className="empty-logo" src="/happiest.svg" alt="" />
                   <h2>{activeSessions.length ? uiText("选择一个会话", "Select a session") : readyMachines.length ? uiText("开启第一个会话", "Start your first session") : uiText("连接机器", "Connect to a machine")}</h2>
                   {!readyMachines.length && <p>{uiText("连接机器后即可运行", "Connect to a machine to continue")} {agents.map((agent) => agentNames[agent]).join("、")}。</p>}
@@ -4219,7 +4213,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       )}
 
       {settingsTab && (
-        <SettingsDialog page={pluginsOpen ? "plugins" : settingsTab} machines={profiles} update={!!androidUpdate.update}
+        <SettingsDialog page={pluginsOpen ? "plugins" : hosted() && settingsTab === "sync" ? "workspace" : settingsTab} machines={profiles} update={!!androidUpdate.update}
           select={page => { if (page === "sessions") setError(""); setSettingsTab(page); }}
           close={() => { setSettingsTab(null); setSyncCandidate(""); setError(""); }}
           details={(machine, close, tab) => detailsContent(machine, close, undefined, undefined, tab)}>
@@ -4229,6 +4223,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
                 layout={mobileClient ? mobileLayout : undefined} setLayout={changeMobileLayout}
                 interfaceScale={hdAndroid ? hdInterfaceScale : undefined} setInterfaceScale={setHdInterfaceScale}
                 preferences={defaults} setPreferences={setDefaults} allowDockDetails={!nativeChrome && !androidClient} />
+            : settingsTab === "workspace" || (hosted() && settingsTab === "sync") ? <WorkspaceSettings />
             : settingsTab === "sessions" ? <SessionManagement spaces={displaySpaces.filter(({ id }) => id !== archiveSpace)}
                 rows={sessions.map((session) => {
                   const key = sessionKey(session);

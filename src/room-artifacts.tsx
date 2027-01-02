@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 import { Dialog } from "./dialog";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { androidClient, invoke } from "./native";
-import { loopbackLink } from "./port-links";
+import { loopbackLink, PortLinkPrompt } from "./port-links";
+import { hosted, viewOnlyWorkspace } from "./workspace-client";
 import { fileFormat, PreviewContent } from "./preview-content";
 import { useSpaceVisibility } from "./retained-space";
 import { uiText as t } from "./ui-language";
@@ -106,7 +107,8 @@ function ArtifactDialog({ entry, source, registration, close }: {
   const { path, name, kind, url } = entry;
   const { group, roomId, task } = registration;
   const { machineId, relay, anchor } = source ?? {};
-  const remoteLoopback = url && (relay || machineId !== "local") && loopbackLink(url);
+  const remoteLoopback = url && (hosted() || relay || machineId !== "local") && loopbackLink(url);
+  const forward = hosted() && !viewOnlyWorkspace() && !relay && source && remoteLoopback;
   const [error, setError] = useState("");
   const [opening, setOpening] = useState(false);
   const [operation, setOperation] = useState<"download" | "openExternal">();
@@ -141,7 +143,7 @@ function ArtifactDialog({ entry, source, registration, close }: {
     finally { setOpening(false); }
   };
   const message = kind === "invalid" ? t("地址无效，仅可查看原文。", "Invalid address. Original text only.")
-    : remoteLoopback ? t("此地址指向组所在机器的本地服务，请在该机器上打开。", "This address is local to the group’s machine. Open it there.") : undefined;
+    : remoteLoopback && !forward ? t("此地址指向组所在机器的本地服务，请在该机器上打开。", "This address is local to the group’s machine. Open it there.") : undefined;
   const address = <details open={!!message || !!error || kind === "link"}>
     <summary>{[source?.label, source?.relay && t("经 Mac", "via Mac"), task ?? t("白板", "Whiteboard"),
       t("完整地址", "Full address")].filter(Boolean).join(" · ")}</summary>
@@ -164,6 +166,8 @@ function ArtifactDialog({ entry, source, registration, close }: {
         </>}
       </FilePreviewPanel> : <>
         {address}
+        {forward && source && <PortLinkPrompt machineId={source.machineId} machineName={source.label}
+          link={forward} onBusy={setOpening} close={close} />}
         {url && !remoteLoopback && <button className="secondary-button" type="button" disabled={opening} onClick={open}>
           <ExternalLink />{t("在浏览器中打开", "Open in browser")}</button>}
         {error && <div className="room-read-error" role="alert">{error}</div>}

@@ -44,7 +44,7 @@ pub(super) async fn action(
 
 // Downloads use bounded frames instead of the 24 MiB, single-frame preview path.
 // A truncated, oversized or stalled reply must fail before atomic save commits.
-pub(super) fn received_file<S>(stream: S, size: u64) -> impl AsyncRead + Unpin
+pub(crate) fn received_file<S>(stream: S, size: u64) -> impl AsyncRead + Unpin
 where S: Stream<Item = Result<BytesMut, io::Error>> + Unpin + Send + 'static {
     let chunks = stream::unfold((stream, size), |(mut stream, remaining)| async move {
         if remaining == 0 { return None; }

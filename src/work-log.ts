@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { useEffect, useState } from "react";
 import { invoke, macTerminal } from "./native";
 import { uiText as t } from "./ui-language";
@@ -13,7 +14,7 @@ export function shelf<T extends { id: string; at: number }>(name: string, limit:
     } catch { return undefined; }
   }
   function all() {
-    return Object.keys(localStorage).filter(k => k.startsWith(prefix))
+    return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter(k => k.startsWith(prefix))
       .flatMap(k => read(k.slice(prefix.length)) ?? []).sort((a,b) => b.at - a.at);
   }
   function remove(id: string) {
@@ -90,7 +91,7 @@ export async function track<T>(key: string, text: string, source: string, run: (
   } finally { active.delete(id); }
 }
 
-type Target = { createdAt?: number | null; machineId: string; id: string; paired: boolean; idle: boolean };
+type Target = { agentSessionId?: string; createdAt?: number | null; machineId: string; id: string; paired: boolean; idle: boolean };
 export async function drain(lookup: (key: string) => Target | undefined) {
   const rows = deliveries.all();
   const waiting = rows.filter(r => r.state === "queued").reverse();
@@ -112,7 +113,7 @@ export async function drain(lookup: (key: string) => Target | undefined) {
     try {
       const args = { sessionId: target.id, text: r.text };
       const filled = target.paired ? await macTerminal<boolean>("stageRotation", args)
-        : await invoke<boolean>("terminal_auto_tied", { ...args, machineId: target.machineId });
+        : await invoke<boolean>("terminal_auto_tied", { ...args, machineId: target.machineId, createdAt: target.createdAt, agentSessionId: target.agentSessionId });
       deliveries.put({ ...claimed, state: filled ? "filled" : "queued" });
     } catch (error) { deliveries.put({ ...claimed, error: String(error).slice(0, 400) }); }
   }

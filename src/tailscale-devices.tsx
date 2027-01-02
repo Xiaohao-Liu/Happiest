@@ -1,3 +1,4 @@
+import { hosted } from "./workspace-client";
 import { Laptop, Network, RefreshCw, Server, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "./native";
@@ -46,6 +47,7 @@ export function useTailnetOffline(enabled: boolean) {
 }
 
 export function withTailscaleHint(message: string, target: Endpoint, onPhone: boolean) {
+  if (hosted() && target.tailscale) return message + " " + t("请确认主机的 Tailscale 已连接。", "Check the host's Tailscale connection.");
   return onPhone && target.tailscale ? message + " " + t("请确认手机上的 Tailscale 已连接。", "Make sure Tailscale is connected on this phone.") : message;
 }
 
@@ -130,6 +132,7 @@ export function TailscaleDevices({ profiles, choose }: { profiles: Profile[]; ch
         {!!phones.length && <details open={query ? true : undefined}><summary>{t("其他设备", "Other devices")} · {phones.length}</summary><ul>{phones.map(deviceRow)}</ul></details>}
       </div> : <p className="settings-note">{t("没有匹配的机器。", "No matching machines.")}</p>}
     </> : !status || status.state === "starting" ? <p role="status">{t("正在读取 Tailscale 状态…", "Reading Tailscale status…")}</p>
+      : hosted() ? <p>{t("请在远程主机检查 Tailscale 状态和登录。也可直接输入目标机器的地址。", "Check the Tailscale connection on the host, or enter a machine address directly.")}</p>
       : status.state === "missing" ? <p>{t("请在这台 Mac 安装 Tailscale。", "Install Tailscale on this Mac.")}
         {" "}<button type="button" className="text-button" onClick={() => void invoke("open_web_link", { url: "https://tailscale.com/download/mac" }).catch(() => {})}>
           {t("官网下载", "Official download")}</button></p>

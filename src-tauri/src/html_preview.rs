@@ -61,12 +61,20 @@ impl FilePage {
     }
 
     pub async fn download(&self, app: AppHandle) -> Result<(), SshError> {
+        let workspace = app.state::<crate::remote_workspace::Remote>();
+        if workspace.active() {
+            return workspace.html_file(&app, &self.machine_id, &self.path, false).await;
+        }
         let machine = app.state::<AppState>().machine(&self.machine_id)?;
         remote_files::download(app, &machine, &self.path, None).await?;
         Ok(())
     }
 
     pub async fn open_external(&self, app: &AppHandle) -> Result<(), SshError> {
+        let workspace = app.state::<crate::remote_workspace::Remote>();
+        if workspace.active() {
+            return workspace.html_file(&app, &self.machine_id, &self.path, true).await;
+        }
         let machine = app.state::<AppState>().machine(&self.machine_id)?;
         if machine.is_local() {
             let path = tokio::fs::canonicalize(&self.path)
@@ -87,9 +95,23 @@ impl FilePage {
     }
 }
 
+enum Source {
+    Direct(Machine),
+    Hosted(AppHandle, Uuid, String),
+}
+impl Source {
+    async fn read(&self, path: &str, directory: &str) -> Result<Vec<u8>, SshError> {
+        match self {
+            Source::Direct(machine) => remote_files::preview(machine, path, Some(directory)).await,
+            Source::Hosted(app, epoch, machine) =>
+                app.state::<crate::remote_workspace::Remote>().html(app, *epoch, machine, path, directory).await,
+        }
+    }
+}
+
 struct Preview {
     owner: String,
-    machine: Machine,
+    machine: Source,
     directory: String,
     name: String,
     initial: Mutex<Option<Vec<u8>>>,
@@ -113,13 +135,18 @@ impl Previews {
     pub async fn open(
         &self,
         state: &AppState,
+        app: Option<&AppHandle>,
         owner: &str,
         file: FilePage,
     ) -> Result<Url, SshError> {
         let (directory, name) = file.path.rsplit_once('/').ok_or("HTML 文件路径无效。")?;
         let directory = if directory.is_empty() { "/" } else { directory };
-        let machine = state.machine(&file.machine_id)?;
-        let html = remote_files::preview(&machine, &file.path, Some(directory)).await?;
+        let machine = match app {
+            Some(app) if app.state::<crate::remote_workspace::Remote>().active() =>
+                Source::Hosted(app.clone(), app.state::<crate::remote_workspace::Remote>().epoch(), file.machine_id.clone()),
+            _ => Source::Direct(state.machine(&file.machine_id)?),
+        };
+        let html = machine.read(&file.path, directory).await?;
         let token = Uuid::new_v4();
         let mut url = Url::parse(ORIGIN).expect("static preview origin");
         url.path_segments_mut()
@@ -225,7 +252,7 @@ async fn load_resource(
     let _permit = downloads.acquire().await.ok()?;
     let bytes = tokio::time::timeout(
         Duration::from_secs(12),
-        remote_files::preview(&preview.machine, &path, Some(&preview.directory)),
+        preview.machine.read(&path, &preview.directory),
     )
     .await
     .ok()?
@@ -334,6 +361,7 @@ mod tests {
         let url = previews
             .open(
                 &state,
+                None,
                 owner,
                 FilePage {
                     machine_id: crate::LOCAL_MACHINE.into(),

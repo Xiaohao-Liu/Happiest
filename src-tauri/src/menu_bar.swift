@@ -5,6 +5,11 @@ struct MenuSnapshot: Decodable {
     let waiting, running, offline: Int
     let attention, active, rooms, limits: [Row]
     let todo: Row?
+    struct Workspace: Decodable {
+        let name: String
+        let online, writable: Bool
+    }
+    let workspace: Workspace?
     struct Row: Decodable {
         let title: String
         let target: [String]?
@@ -226,18 +231,29 @@ final class HappiestMenu: NSObject, NSMenuDelegate {
             let warning = zh ? "窗口已关闭，状态可能过期" : "Window closed. Status may be out of date."
             add(.init(warning), info: .heading(warning, .systemOrange))
         }
-        add(.init(zh ? "运行中 \(model.running) · 等你处理 \(model.waiting) · 离线机器 \(model.offline)"
-                     : "Running \(model.running) · Needs you \(model.waiting) · Offline machines \(model.offline)"), info: .counts(model))
-        section(zh ? "等你处理" : "Needs you", model.attention, .systemOrange)
-        let more = model.waiting - model.attention.count
-        if more > 0 { add(.init(zh ? "还有 \(more) 项…" : "\(more) more…", ["attention"])) }
-        section(zh ? "运行中" : "Running", model.active, .systemGreen)
-        section("Rooms", model.rooms, .systemIndigo)
-        if let todo = model.todo { section("Todos", [todo], .systemBlue) }
-        section(zh ? "余量" : "Remaining", model.limits, .systemTeal)
-        menu.addItem(.separator())
+        if let host = model.workspace {
+            let label = host.online
+                ? (host.writable ? (zh ? "远程工作区" : "Remote workspace") : (zh ? "只读工作区" : "View only"))
+                : (zh ? "主机已断开" : "Host disconnected")
+            add(.init("\(label) · \(host.name.prefix(36))", ["settings", "workspace"]))
+            menu.addItem(.separator())
+        }
+        if model.workspace?.online != false {
+            add(.init(zh ? "运行中 \(model.running) · 等你处理 \(model.waiting) · 离线机器 \(model.offline)"
+                         : "Running \(model.running) · Needs you \(model.waiting) · Offline machines \(model.offline)"), info: .counts(model))
+            section(zh ? "等你处理" : "Needs you", model.attention, .systemOrange)
+            let more = model.waiting - model.attention.count
+            if more > 0 { add(.init(zh ? "还有 \(more) 项…" : "\(more) more…", ["attention"])) }
+            section(zh ? "运行中" : "Running", model.active, .systemGreen)
+            section("Rooms", model.rooms, .systemIndigo)
+            if let todo = model.todo { section("Todos", [todo], .systemBlue) }
+            section(zh ? "余量" : "Remaining", model.limits, .systemTeal)
+            menu.addItem(.separator())
+        }
         add(.init(zh ? "打开 Happiest" : "Open Happiest", ["open"]), key: "o")
-        add(.init(zh ? "新建会话…" : "New session…", ["new"]))
+        if model.workspace?.writable != false {
+            add(.init(zh ? "新建会话…" : "New session…", ["new"]))
+        }
         add(.init(zh ? "搜索…" : "Search…", ["search"]), key: "t")
         add(.init(zh ? "设置…" : "Settings…", ["settings"]))
         menu.addItem(.separator())

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./native";
 import { GitBranch, UserMinus, UserPlus } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "./agent-logo";

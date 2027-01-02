@@ -1,3 +1,4 @@
+import { workspaceStorage as localStorage } from "./workspace-storage";
 import { coordinate, coordinationPacket, coordinatorSnapshot, publishCoordinator, refreshRound, type CoordReply, type CoordinatorRuntime } from "./coordinator";
 import { meetingGrants, permittedPacket, type CouncilPacket } from "./council-meetings";
 import type { TiedInbox } from "./tied-exchange";
