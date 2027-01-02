@@ -157,6 +157,7 @@ if (query.has('room') && overviewData['tied-1']) {
     usage: {wakes: 3, openSeconds: 3600, ratio: 0.08}, warn: false,
     tasks: [task('T-1', '完成论文修订', 'in_progress', ids[2], null), task('T-2', '统一图表编号', 'in_review', ids[3], 'T-1')],
     asks: [{id: 'A-1', task: 'T-2', kind: 'choose', title: '图表编号按章节还是全局？', body: '', why: '', recommend: 1, options: ['按章节', '全局连续'],
+      ...(query.has('decisionPreview') ? {references:[{path:'/fixture/proof.pdf',label:'排版预览'}],canRequestReferences:true} : {}),
       questions: [], items: [], file: null, compare: null, then: 'wake', createdBy: ids[3], source: 'agent', gate: null, pair: null, state: 'pending',
       response: null, createdAt: now - 30, resolvedAt: null}],
     activity: [], notes: [], pairs: [], watchdog: {}, needs: [],
@@ -421,6 +422,9 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, current
       }
     }
     if (cmd === 'tied_room_claim') return true;
+    if (cmd === 'room_artifact_preview' && query.has('decisionPreview') && args.request.path === '/fixture/proof.pdf') {
+      return Uint8Array.from(atob(pdf), c => c.charCodeAt(0)).buffer;
+    }
     if (cmd === 'tied_publish_room_asks') { f.publishedAsks = args.asks; return null; }
     if (cmd === 'tied_room_wake') { (f.roomWakes ??= []).push(args); return f.roomOutcome ?? 'submitted'; }
     if (cmd === 'tied_exchange' && args.operation.startsWith('room_') && overviewData[args.group]?.room) {

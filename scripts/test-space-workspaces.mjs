@@ -212,7 +212,7 @@ try {
   if(errors.length)throw Error(errors.join('\n'));
   console.log('PASS: workbench coordinator persisted; the meeting entry opens the coordinator room with the meeting form and sends nothing.');
   // Tied Room: the Overview tab and inline decision cards, the Mac scheduler's guarded wakes and the phone feed.
-  await cdp('Page.navigate',{url:warmUrl+'&overview&room'});
+  await cdp('Page.navigate',{url:warmUrl+'&overview&room&decisionPreview'});
   await wait(()=>read("spaceFixture.calls.some(c=>c.cmd==='tied_room_claim')"));
   await read("spaceFixture.roomOutcome='busy'");
   await wait(()=>read("spaceFixture.calls.some(c=>c.args.operation==='room_wake_release'&&c.args.payload.reason==='busy')"));
@@ -224,6 +224,15 @@ try {
   await click('.pc-inbox');
   await wait(()=>read("!!document.querySelector('.ov-attention .room-card')"));
   await screenshot('room-attention');
+  await check("!spaceFixture.calls.some(c=>c.cmd==='room_artifact_preview')","no reference fetch on overview mount");
+  await click('.ov-attention .room-card .room-ref-open');
+  await wait(()=>read("document.querySelector('.room-artifact-preview .pdf-preview canvas:not([hidden])')?.width>0"));
+  await check("spaceFixture.calls.some(({cmd,args:{request:p,relay}})=>cmd==='room_artifact_preview'&&!relay&&p.group==='tied-1'&&p.roomId==='room-1'&&p.task.id==='T-2'&&p.task.ask==='A-1'&&p.anchor===spaceFixture.ids[2]&&p.machineId==='local')","Needs me previews through the Room machine, bound to the correct card");
+  await check("!document.querySelector('.room-artifact-preview button[title=\"Download\"],.room-artifact-preview button[title=\"Open externally\"]')","decision previews stay in Happiest");
+  await screenshot('room-attention-reference');
+  await click('.room-artifact-preview [data-file-preview-close]');
+  await wait(()=>read("!document.querySelector('.room-artifact-preview')"));
+  await check("!spaceFixture.calls.some(c=>c.args.operation==='room_answer')","viewing evidence never submits a decision");
   const queued = await read("spaceFixture.calls.filter(c=>c.args.operation==='room_queue').length");
   await read("spaceFixture.answeredAt=performance.now();document.querySelector('.ov-attention .room-card .room-primary').click()");
   await wait(()=>read("spaceFixture.calls.some(c=>c.args.operation==='room_answer')"));

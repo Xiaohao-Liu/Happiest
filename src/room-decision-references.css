@@ -1,0 +1,141 @@
+/* Secondary actions stay visually separate from answering the card. */
+:is(.room-panel, .ov-body .co) .room-card {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.room-card :is(.room-choice, .room-options, .room-field, .room-verdict, .room-refs, .room-ref-excerpt) {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.room-card .room-refs { display: grid; gap: 2px; }
+.room-refs-head, .room-progress {
+  display: flex; align-items: center; gap: 5px; color: var(--muted);
+  font-size: 11.5px; font-weight: 520; font-variant-numeric: tabular-nums;
+}
+.room-refs-head { margin-bottom: 2px; }
+.room-card .room-refs em.room-ref-new { flex: none; font-size: 11px; font-style: normal; font-weight: 600; color: var(--accent); }
+.room-refs-head span + span { font-size: 11px; }
+.room-card .room-choice:has(.room-refs) {
+  display: grid; border-radius: 10px; background: var(--wash);
+}
+.room-choice > .room-refs { padding: 2px 4px; }
+.room-card .room-choice:has(> .room-ref-image) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: stretch;
+}
+.room-card .room-choice button.room-ref-image {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding-inline: 9px;
+  background: var(--wash); border: 1px solid var(--edge); border-radius: 9px;
+  color: var(--muted); font-size: 11.5px; font-weight: 520; line-height: 1.4;
+}
+.room-card .room-choice button.room-ref-image svg { width: 14px; height: 14px; }
+.room-card .room-choice button.room-ref-image:hover { color: var(--accent); background: var(--surface-hover); }
+.room-card .room-choice button.room-ref-image:focus-visible { outline: 2px solid var(--accent); }
+.room-card .room-refs:not([data-item]) > :is(button.room-ref-open, .room-ref-excerpt) {
+  background: var(--wash); border-radius: var(--control-radius);
+}
+.room-card .room-refs button, .room-card :is(button.room-diff-toggle, button.room-pair-open, button.room-custom-reply, .room-progress button) {
+  display: flex; align-items: center; justify-content: flex-start; gap: 7px;
+  border: 0; border-radius: var(--control-radius); min-width: 0; min-height: 30px; padding: 6px 8px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.4;
+  text-align: start; white-space: normal; cursor: pointer;
+}
+.room-card .room-refs button { width: 100%; }
+.room-card .room-refs button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+.room-card .room-refs button strong, .room-card .room-refs button small {
+  display: block; color: inherit; font-size: 12px; font-weight: 540; line-height: 1.4;
+}
+.room-card .room-refs button small {
+  font-size: 11px; font-weight: 400; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.room-card .room-refs button :is(strong, span) { overflow-wrap: anywhere; }
+.room-card .room-refs button svg, .room-card :is(.room-diff-toggle, .room-pair-open, .room-custom-reply, .room-progress) svg {
+  width: 14px; height: 14px; flex: none;
+}
+.room-card .room-refs button svg:last-child { width: 12px; height: 12px; }
+.room-card :is(.room-progress button, button.room-ref-more, button.room-custom-reply, button.room-diff-toggle, button.room-pair-open) {
+  justify-self: start; width: fit-content; max-width: 100%; min-height: 24px; gap: 4px; padding: 2px 5px; color: var(--accent);
+}
+.room-card .room-custom-reply, .room-card .room-diff-toggle { margin-block: -3px; }
+.room-card :is(.room-refs button, .room-progress button, button.room-custom-reply, button.room-diff-toggle, button.room-pair-open):hover:not(:disabled) {
+  background: var(--surface-hover); color: var(--accent);
+}
+.room-card :is(.room-refs button, .room-progress button, button.room-custom-reply, button.room-diff-toggle, button.room-pair-open):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.room-card .room-ref-excerpt button[aria-expanded=true] svg:last-child,
+.room-card :is(button.room-diff-toggle, button.room-ref-more)[aria-expanded=true] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .room-ref-excerpt button svg:last-child, .room-diff-toggle svg, .room-ref-more svg { transition: transform 120ms ease-out; }
+}
+.room-card .room-ref-excerpt > [role=region] {
+  overflow: auto; max-height: min(225px, 30vh); padding: 2px 10px 8px; user-select: text;
+}
+.room-ref-excerpt article.preview-markdown {
+  font: inherit; font-size: 12px; line-height: 1.55; padding: 0; color: var(--fg); min-width: 0;
+}
+.room-ref-excerpt .preview-markdown table { width: 100%; font-variant-numeric: tabular-nums; text-align: start; }
+.room-ref-excerpt .preview-markdown :is(th, td) { border: 0; padding: 5px 6px; text-align: inherit; }
+.room-ref-excerpt .preview-markdown th { color: var(--muted); font-weight: 540; }
+.room-ref-excerpt .preview-markdown td { border-top: 1px solid var(--edge); }
+.room-ref-excerpt .preview-markdown :is(h1, h2, h3, h4) { font-size: 13px; }
+.room-card .room-progress { justify-content: space-between; flex-wrap: wrap; }
+.room-card .room-diff { min-width: 0; overflow-wrap: anywhere; }
+.room-card .room-field textarea:read-only { field-sizing: content; max-height: 15em; }
+.room-card .room-resolved { white-space: pre-wrap; user-select: text; }
+.room-ref-nav {
+  display: flex; align-items: center; gap: 6px; padding-block: 8px; border-bottom: 1px solid var(--edge); min-width: 0;
+}
+.room-ref-nav > div { display: grid; min-width: 0; flex: 1; gap: 1px; }
+.room-ref-nav :is(strong, span, code), .room-ref-pair figcaption > * {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted); line-height: 1.5;
+}
+.room-ref-nav strong, .room-ref-pair figcaption strong { font-size: 13px; font-weight: 580; color: var(--fg); }
+.room-ref-nav nav { flex: none; display: flex; gap: 4px; align-items: center; font-variant-numeric: tabular-nums; }
+.room-ref-nav nav button.icon-button { width: 30px; height: 30px; }
+.room-ref-nav nav button svg { width: 16px; height: 16px; }
+.dialog:has(> .room-ref-pair) { width: min(1120px, calc(100% - 24px)); }
+.room-ref-pair {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 14px;
+  max-height: calc(var(--layout-height) - 112px); overflow: auto;
+}
+.room-ref-pair figure { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; }
+.room-ref-pair figcaption { display: grid; min-width: 0; }
+.room-ref-pair img.preview-image { flex: 1; width: 100%; min-height: 0; max-height: 60vh; margin: 0; }
+.room-ref-pair button.secondary-button { align-self: start; display: inline-flex; gap: 5px; font-size: 12px; }
+.room-ref-pair button svg { width: 14px; height: 14px; }
+@media (max-width: 620px) {
+  .room-ref-pair { grid-template-columns: minmax(0, 1fr); }
+  .room-ref-pair img.preview-image { max-height: 28vh; }
+}
+@media (pointer: coarse) {
+  .room-card .room-choice button.room-ref-image { min-height: 40px; }
+  .room-ref-nav nav button.icon-button, .room-card .room-refs button, .room-ref-pair button.secondary-button,
+  .room-card :is(button.room-diff-toggle, button.room-pair-open, button.room-custom-reply, .room-progress button) { min-height: 40px; }
+  .room-ref-nav nav button.icon-button { min-width: 40px; }
+}
+
+.room-card-head > :is(button.room-request-open, .room-request-wait) {
+  display: inline-flex; align-items: center; flex: none; gap: 4px; margin-inline-start: auto;
+  padding: 3px 5px; border: none; border-radius: 6px; background: transparent;
+  color: var(--muted); font-size: 11.5px; line-height: 1.4; font-weight: 500;
+}
+.room-card-head > button:is(.room-request-open, .room-request-wait):hover { background: var(--wash); color: var(--accent); }
+.room-card-head > :is(.room-request-open, .room-request-wait) svg { width: 13px; height: 13px; }
+.room-ref-request { min-width: 0; overflow-wrap: anywhere; }
+.room-ref-request > strong { font-weight: 580; line-height: 1.45; }
+.room-ref-request > label { display: grid; gap: 6px; font-size: 12px; }
+.room-ref-request > label textarea {
+  border-radius: var(--control-radius); padding: 9px 10px; border: 1px solid var(--edge-strong);
+  font: inherit; font-size: 13px; color: var(--fg); background: var(--input); resize: vertical;
+}
+.room-ref-request > small { color: var(--muted); font-size: 12px; }
+.dialog > div.room-ref-request { display: grid; gap: 12px; padding: 16px; overflow: auto; }
+.room-ref-request > [role=note] {
+  background: var(--wash); padding: 10px; border-radius: var(--control-radius); font-size: 13px;
+  line-height: 1.5; white-space: pre-wrap; user-select: text;
+}
+.room-ref-request > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (pointer: coarse) {
+  .room-card-head > button:is(.room-request-open, .room-request-wait) { min-height: 40px; margin-block: -6px; }
+}

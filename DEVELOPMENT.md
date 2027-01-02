@@ -39,6 +39,16 @@
 - macOS 27.3.1 arm64，Rust 1.100.1，Node.js 24.21.0，tmux 3.8a。原生传输和迁移用例在独立 HOME 通过。另执行终端填入、Room 与手机操作的 7 个隔离用例及 Overleaf 测试 Agent CLI 的会话边界和撤销用例。无头工作台完成桌面双向接管、文件预览和跨设备 Space 更新。Android 15 ARM64 无窗口模拟器实测配对、冷启动、SSH、选取多个文件、路径填入、下载、断线重连、自动旁观、切回本地再进入远程。
 - [本地截图和检查记录](dist-mobile/reviews/remote-workspace-0.4.66/index.md) 只使用隔离样例。未使用个人账号或在用户桌面启动测试窗口。网络经虚拟机和模拟器回环，生产 Tailscale、真实 WSL2、实体手机摄像头及第三方在线登录仍需在部署环境验证。
 
+## Room 决策参考资料
+
+[交互、示例和限制](docs/ui-design/room-decision-references.md) 涵盖决策卡、逐项预览、请求补充与回看。Room helper 升到 8，exchange 保持 26，Room 数据格式仍为 1。已有组下次正常读取时按原机制升级。在远程工作区使用时需要同步更新 Happiest Server，在手机经 Mac 读取时需要更新配对的 Mac。
+
+2027-01-02 在 macOS 27.3.1 arm64、Python 3.9.6 上，用独立 HOME、临时组和 `pty.openpty()` 运行实际安装的 `exchange.approval.py`。Room 7 对新增引用参数返回 `usage` 和退出码 2。Room 8 使用 `ask --ref`、`--item-ref`、`--ref-text` 一次创建选择卡成功，回读链接、选项、文件和 Markdown 表格与输入一致。未发起请求时 `ask --supply` 返回 `invalid_supply`。用户请求后，唤醒包带原卡号和请求 ID，原成员追加资料成功，卡片仍待决定，用户按新版本提交后可回读所选项。相对路径返回 `invalid_reference`。未接入用户正在使用的会话。
+
+- `python3 -B scripts/test-tied-room.py` 覆盖跨轮次同号卡、摘要折叠与恢复、引用校验、幂等请求、过期和撤回、绑定文件被替换、超长差异及旧组升级。另测请求结束时恰好有正在投递的唤醒包。终端明确拒绝后，只移除已经结束的补充请求，保留同批其他事件和后来的决定。回执不确定时保留原包供核对。
+- `node scripts/test-tied-room-ui.mjs --references` 覆盖桌面、平板和两种手机宽度，检查按需读取、两图对照、嵌套返回、离线重试、答案回看和草稿。`node scripts/test-android-room-cards.mjs` 把手机和平板界面的真实调用交给隔离的 Python 助手，覆盖六种决策和协调组提议。
+- 下节的配对回环用例也验证决策文件与补充请求。构建测试主机后再运行 `node scripts/test-workspace-server.mjs <happiest-server 路径>`，验证主机读权限、资料追加和拒绝旧版决定。工作台总览打开 PDF 的流程在 `node scripts/test-space-workspaces.mjs`。
+
 ## Room 附件回归
 
 - 运行 `python3 scripts/test-tied-room.py`。在临时 HOME 下使用实际 exchange、Room 用户操作和 Agent CLI，检查同名并发、权限、路径、唤醒、重试及归档后登记。

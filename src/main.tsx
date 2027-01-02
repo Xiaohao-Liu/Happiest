@@ -80,6 +80,7 @@ import { bridgePeer, useTiedBridge } from "./tied-bridge";
 import { tiedRegistration, useTiedInboxes } from "./tied-inboxes";
 import { tiedEndpoint, useTiedRooms } from "./tied-room-host";
 import { RoomButton, RoomPanels, requestRooms, roomName, useRoomPanel } from "./tied-room-panel";
+import { roomArtifactSource } from "./room-artifacts";
 import { TiedSettings, type TiedSettingsTab } from "./tied-settings";
 import { createAgentSession, SessionRotation, type SessionTie } from "./session-rotation";
 import { SessionAgentChoices } from "./session-agent-choices";
@@ -4466,13 +4467,7 @@ function App({ initialPreview }: { initialPreview?: WebPreviewEntry }) {
       {overleaf.chooser && <OverleafChooser key={overleaf.chooser} controller={overleaf} openSettings={() => { overleaf.close(); setSettingsTab("plugins"); }} />}
       <RetainedSpaceViews space={spaces.active} spaces={spaceIds}>{overleafMode && <OverleafPdf model={overleafWorkspace} />}</RetainedSpaceViews>
       <RoomPanels groups={ties} rounds={roomPanel.rounds} active={roomTie?.id} lookup={roomLookup} inboxes={tiedInboxes} call={roomCall} current={currentSession && sessionKey(currentSession)} openRoom={(id, roomId) => showRoom(id, false, roomId)}
-        artifactSource={group => {
-          const endpoint = endpointOf(group);
-          if (!endpoint) return;
-          return { anchor: endpoint.anchor, machineId: endpoint.machine?.syncMac ? "local" : endpoint.machineId,
-            relay: endpoint.throughMac || !!endpoint.machine?.syncMac,
-            label: endpoint.machine ? machineName(endpoint.machine) : endpoint.machineId };
-        }}
+        artifactSource={group => roomArtifactSource(endpointOf(group))}
         open={openSidebarActivity} close={roomPanel.close} panelRef={roomPanel.ref} />
       {previews.docked.filter(({ dormant }) => !dormant).map((preview) => {
         const { url, key, source } = preview;

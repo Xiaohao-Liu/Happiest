@@ -78,6 +78,10 @@ await build({ bundle: true, outfile: root + '/app.js', format: 'iife', jsx: 'aut
       const ref = useRef(null);
       const call = async (group, operation, payload) => {
         window.calls.push({ group, operation, payload });
+        if (window.interceptRoom) {
+          const reply = window.interceptRoom(group, operation, payload);
+          if (reply !== undefined) return reply;
+        }
         if (operation === 'room_user' && payload.attachments) {
           if (window.refuse) throw Error('offline');
           if (payload.task) window.comment={ t:now,by:'user',kind:'comment',text:payload.text,attachments:['/room/attachments/uuid/1-Figure.png'] };
@@ -151,6 +155,11 @@ try {
   const clickText = (selector, text) => read(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.includes(${JSON.stringify(text)})).click()`);
   const shoot = async (name, width, height) => writeFile(join(artifacts, name + '.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } })).data, 'base64'));
   await cdp('Runtime.enable');
+  if (process.argv.includes('--references')) {
+    const { checkReferences } = await import('./room-reference-checks.mjs');
+    await checkReferences({ cdp, read, wait, click, clickText, root, shoot });
+    assert.deepEqual(errors, []);
+  }
   if (process.argv.includes('--attachments')) {
     for (const language of ['zh','en']) for (const theme of ['dark','light']) {
       for (const [layout,width,height] of [['desktop',1280,900],['phone',390,844]]) {
@@ -280,7 +289,7 @@ try {
     }
     console.log('PASS: long artifact path, acceptance, system message and task reply fit desktop/HD/phone/short panels in both languages and themes.');
   }
-  if (!process.argv.includes('--width-only')) {
+  if (!process.argv.includes('--width-only') && !process.argv.includes('--references')) {
   await cdp('Network.setUserAgentOverride',{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/149 Safari/537.36',platform:'MacIntel'});
   for (const [language, theme] of [['zh', 'dark'], ['en', 'light']]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });

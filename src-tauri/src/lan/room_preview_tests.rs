@@ -128,10 +128,29 @@ async fn paired_room_preview_checks_registration_and_origin() {
     let round = machine.tied_exchange(&group, "room_open", json!({"goal":"Mobile decisions","lead":lead})).await.unwrap();
     let ask = std::process::Command::new("python3").arg(folder.join("exchange.approval.py"))
         .args(["--as", &lead, "--json", "ask", "--task", "T-1", "--kind", "choose", "--title", "选哪个？",
-            "--option", "甲", "--option", "乙"]).output().unwrap();
+            "--option", "甲", "--option", "乙", "--item-ref", "1", path.to_str().unwrap(),
+            "--file", outside.to_str().unwrap()]).output().unwrap();
     let data: serde_json::Value = serde_json::from_slice(&ask.stdout).unwrap();
     assert_eq!(data["ok"], true, "{data}");
     let id = &data["result"]["id"];
+    let decision = json!({"roomId":round["room"]["id"],"task":{"id":"T-1","ask":id}});
+    assert!(open(legacy, decision.clone()).await.is_err());
+    let (mut stream, length) = open(phone, decision.clone()).await.unwrap();
+    assert_eq!(length, 4);
+    assert_eq!(&stream.next().await.unwrap().unwrap()[..], b"safe");
+    let bound = json!({"roomId":round["room"]["id"],"task":{"id":"T-1","ask":id},"path":outside});
+    let (mut stream, _) = open(phone, bound.clone()).await.unwrap();
+    assert_eq!(&stream.next().await.unwrap().unwrap()[..], b"private");
+    std::fs::write(&outside, "changed").unwrap();
+    assert!(open(phone, bound).await.is_err(), "never render different bytes for a bound approval");
+    std::fs::write(&outside, "private").unwrap();
+    for patch in [json!({"task":{"id":"T-1","ask":"A-2"}}), json!({"task":{"id":null,"ask":id}}),
+        json!({"task":{"id":"T-2","ask":id}}), json!({"anchor":peer}),
+        json!({"machineId":"remote"}), json!({"roomId":opened["room"]["id"]}), json!({"path":escape}), json!({"download":true})] {
+        let mut wrong = decision.clone();
+        wrong.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+        assert!(open(phone, wrong).await.is_err(), "{patch}");
+    }
     let operation = |token, op: &str, payload: serde_json::Value, mac: bool| {
         let cert = cert.clone();
         let mut args = json!({"group":group,"operation":op,"payload":payload});
@@ -157,14 +176,33 @@ async fn paired_room_preview_checks_registration_and_origin() {
     let patch = json!({"path":path, "roomId":round["room"]["id"], "task":"T-1"});
     let (_, length) = open(phone, patch.clone()).await.unwrap();
     assert_eq!(length, 360000);
+    assert!(open(phone, json!({"roomId":round["room"]["id"],"task":{"id":"T-1","ask":id},"path":path})).await.is_err(),
+        "a task attachment is not a decision reference");
     assert!(open(legacy, patch).await.is_err());
     let view = json!({"roomId":round["room"]["id"],"ask":id});
-    let answer = json!({"roomId":round["room"]["id"],"ask":id,"action":"answer","choice":0,"text":"","note":"采用甲"});
+    let mut answer = json!({"roomId":round["room"]["id"],"ask":id,"action":"answer","choice":0,"text":"","note":"采用甲"});
     assert!(operation(legacy,"room_answer",answer.clone(),false).await.is_err());
     let mut stale = answer.clone();
     stale["roomId"] = opened["room"]["id"].clone();
     assert!(operation(phone,"room_answer",stale,false).await.is_err());
     assert_eq!(operation(phone,"room_view",view.clone(),true).await.unwrap()["card"]["state"], "pending");
+    let message = Uuid::new_v4().to_string();
+    let request = json!({"roomId":round["room"]["id"],"ask":id,"task":"T-1","to":lead,"text":"补充数据",
+        "kind":"requestReferences","referenceVersion":0,"messageId":message});
+    assert!(operation(legacy,"room_user",request.clone(),false).await.is_err());
+    for mac in [false, true] {
+        let response = operation(phone,"room_user",request.clone(),mac).await.unwrap();
+        assert_eq!(response["messageId"], message);
+        assert_eq!(response["room"]["asks"][0]["referenceRequest"]["id"], message);
+    }
+    let supply = std::process::Command::new("python3").arg(folder.join("exchange.approval.py"))
+        .args(["--as", &lead, "--json", "ask", "--supply", id.as_str().unwrap(), &message,
+            "--ref-text", "数据", "指标 88%"]).output().unwrap();
+    assert!(supply.status.success(), "{}", String::from_utf8_lossy(&supply.stderr));
+    let updated = operation(phone,"room_view",view.clone(),false).await.unwrap();
+    assert_eq!(updated["card"]["references"][1]["text"], "指标 88%");
+    assert!(operation(phone,"room_answer",answer.clone(),false).await.is_err());
+    answer["referenceVersion"] = json!(1);
     let decided = operation(phone,"room_answer",answer.clone(),false).await.unwrap();
     assert_eq!(decided["room"]["asks"][0]["state"], "answered");
     assert_eq!(operation(phone,"room_view",view,false).await.unwrap()["card"]["response"]["choice"], 0);

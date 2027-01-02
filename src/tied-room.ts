@@ -8,12 +8,18 @@ export type RoomTask = {
   blockedBy: string[]; reviewBy: string | null; checkout: { member: string; at: number } | null; artifacts: string[]; note: string;
   gate: boolean; createdAt: number; updatedAt: number; body?: string;
 };
+export type RoomReference = { path: string; label?: string; item?: number } | { label: string; text: string };
 export type RoomCard = {
   id: string; task: string | null; kind: RoomCardKind; title: string; body: string; why: string; recommend: number | null;
   options: string[]; questions: string[]; items: string[]; file: { path: string; sha256: string } | null;
   compare: { left: string; right: string } | null; then: "wake" | "wake-on-accept" | "none"; createdBy: string;
   source: "agent" | "monitor" | "watchdog" | "room"; gate: string | null; pair: string | null; state: RoomCardState;
   response: Record<string, unknown> | null; createdAt: number; resolvedAt: number | null;
+  references?: RoomReference[];
+  canRequestReferences?: boolean;
+  referenceRequest?: { id: string; text: string };
+  referenceVersion?: number;
+  recentReferences?: number;
   /** Text was shortened to fit a large room's summary; the full card comes from room_view. */
   short?: boolean;
 };
