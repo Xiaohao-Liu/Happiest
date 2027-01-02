@@ -368,9 +368,14 @@ pub fn tied_read_bridges(state: State<'_, LanState>) -> Value {
 
 #[tauri::command]
 pub async fn lan_mac_file_preview(
-    state: State<'_, LanState>, session_id: String, path: String,
+    state: State<'_, LanState>, session_id: String, path: String, project: Option<bool>,
 ) -> Result<tauri::ipc::Response, SshError> {
-    file_bytes(&state, session_id, protocol::MacFileAction::Preview { path }).await
+    let action = if project == Some(true) {
+        protocol::MacFileAction::ProjectPreview { path }
+    } else {
+        protocol::MacFileAction::Preview { path }
+    };
+    file_bytes(&state, session_id, action).await
 }
 
 include!("room_artifact.rs");

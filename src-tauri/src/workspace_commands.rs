@@ -466,8 +466,9 @@ async fn remote_directory(
     machine_id: String,
     path: String,
     root: Option<String>,
+    cursor: Option<String>,
 ) -> Result<remote_files::Directory, SshError> {
-    remote_files::list(&state.machine(&machine_id)?, &path, root.as_deref()).await
+    remote_files::list_page(&state.machine(&machine_id)?, &path, root.as_deref(), cursor.as_deref()).await
 }
 
 #[cfg_attr(not(happiest_server), tauri::command)]

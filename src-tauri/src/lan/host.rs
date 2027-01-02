@@ -1472,6 +1472,15 @@ mod tests {
         let cwd = listing["path"].as_str().unwrap();
         assert_eq!(std::path::Path::new(cwd), project.canonicalize().unwrap());
         assert!(listing["root"].is_null());
+        let (_, scoped) = files(phone, MacFileAction::ProjectList { path: cwd.into(), cursor: None }).await.unwrap();
+        assert_eq!(scoped["root"], cwd);
+        assert!(files(legacy, MacFileAction::ProjectList { path: cwd.into(), cursor: None }).await.is_err());
+        assert!(files(phone, MacFileAction::ProjectList { path: format!("{cwd}/.."), cursor: None }).await.is_err());
+        let (_, selected) = files(phone, MacFileAction::ProjectBrowse { path: format!("{cwd}/报告.pdf") }).await.unwrap();
+        assert_eq!(selected["kind"], "file");
+        let (mut stream, size) = files(phone, MacFileAction::ProjectPreview { path: format!("{cwd}/报告.pdf") }).await.unwrap();
+        assert_eq!(size, serde_json::json!(bytes.len()));
+        assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), bytes.as_slice());
         let deleted = format!("{cwd}/deleted.md");
         let check = || MacFileAction::MissingPaths { paths: vec![format!("{cwd}/报告.pdf"), deleted.clone()] };
         assert!(files(legacy, check()).await.is_err());
@@ -1491,6 +1500,8 @@ mod tests {
         let (_, selected) = files(phone, MacFileAction::Browse { path: "../outside.txt".into(), base: String::new() }).await.unwrap();
         assert_eq!(selected["value"]["path"], outside);
         for path in [outside, format!("{cwd}/escape.txt")] {
+            assert!(files(phone, MacFileAction::ProjectBrowse { path: path.clone() }).await.is_err());
+            assert!(files(phone, MacFileAction::ProjectPreview { path: path.clone() }).await.is_err());
             let (mut stream, size) = files(phone, MacFileAction::Preview { path }).await.unwrap();
             assert_eq!(size, serde_json::json!(7));
             assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), b"outside");
