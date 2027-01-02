@@ -1,3 +1,4 @@
+import { FileDownload } from "./file-download";
 import { useSpaceVisibility } from "./retained-space";
 import { AgentQuotaSummary, AgentUsage } from "./agent-usage";
 import { uiText } from "./ui-language";
@@ -5,13 +6,14 @@ import { androidClient, invoke, macTerminal } from "./native";
 import { hosted } from "./workspace-client";
 import { isTauri } from "@tauri-apps/api/core";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Download, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, File, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { readPreviewBytes } from "./markdown-preview";
+import { formatBytes, readPreviewBytes, type PreviewProgress } from "./markdown-preview";
 import { PortForwards } from "./port-forwards";
 import type { Forward } from "./port-links";
 import { FilePreviewPanel, type RemoteEntry } from "./file-preview-panel";
 import { useDelayedFeedback } from "./async-feedback";
+import { networkPace } from "./network-pace";
 import { useAndroidBackLayer } from "./back-navigation";
 import { machineStateLabels } from "./machine-state";
 import { agentAvailable, agentNames, agents, type AgentAvailability } from "./agents";
@@ -397,6 +399,8 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
 }) {
   const [bytes, setBytes] = useState<Uint8Array<ArrayBuffer> | null>(null);
   const [error, setError] = useState("");
+  const [progress, setProgress] = useState<PreviewProgress | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const format = fileFormat(entry.name);
   const supported = format.kind !== "unsupported";
   const textPreview = ["markdown", "html", "text"].includes(format.kind);
@@ -404,40 +408,37 @@ function FilePreview({ entry, machineId, root, macSessionId, checkSize = true }:
 
   useEffect(() => {
     if (!supported || tooLarge) return;
-    let active = true;
-    void readPreviewBytes({ machineId, root, macSessionId }, entry.path)
+    const controller = new AbortController();
+    setError("");
+    setProgress(null);
+    void readPreviewBytes({ machineId, root, macSessionId }, entry.path, { signal: controller.signal, onProgress: setProgress })
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         if (textPreview && data.byteLength > 2 * 1024 ** 2) setError(uiText("文本文件超过 2 MiB，可下载查看。", "This text file is larger than 2 MiB. Download it to view it."));
         else setBytes(data);
-      }).catch((error) => { if (active) setError(message(error)); });
-    return () => { active = false; };
-  }, [machineId, root, macSessionId, entry.path, supported, tooLarge, textPreview]);
+      }).catch((error) => { if (!controller.signal.aborted) setError(message(error)); });
+    return () => controller.abort();
+  }, [machineId, root, macSessionId, entry.path, supported, tooLarge, textPreview, attempt]);
+  const slow = useDelayedFeedback(!bytes && !error && supported && !tooLarge, 3_000);
 
-  if (error) return <p className="detail-inline-error" role="alert">{error}</p>;
+  if (error) return <div className="preview-failure">
+    <p className="detail-inline-error" role="alert">{error}</p>
+    <button type="button" onClick={() => { setError(""); setAttempt((value) => value + 1); }}><RefreshCw />{uiText("重试", "Retry")}</button>
+  </div>;
   if (!supported) return <p className="detail-empty">{uiText("此格式可下载后查看。", "Download this file to view it.")}</p>;
   if (tooLarge) return <p className="detail-empty">{uiText("文本文件超过 2 MiB，可下载查看。", "This text file is larger than 2 MiB. Download it to view it.")}</p>;
-  if (!bytes) return <p className="detail-empty">{uiText("正在读取预览…", "Loading preview…")}</p>;
+  if (!bytes) return <p className="detail-empty preview-loading" role="status">
+    {uiText("正在读取预览…", "Loading preview…")}
+    {progress && progress.bytes > 0 && <span>{formatBytes(progress.bytes)}{progress.total ? " / " + formatBytes(progress.total) : ""}</span>}
+    {slow && <small>{uiText("网络较慢，仍在读取。切换文件会取消这次读取。", "The network is slow; still reading. Switching files cancels this read.")}</small>}
+  </p>;
   if (format.kind === "html") return <StaticHtmlPreview bytes={bytes} />;
   return <PreviewContent bytes={bytes} format={format} name={entry.name} path={entry.path} source={{ machineId, root, macSessionId }} />;
 }
 
-function useFileDownload(machineId: string, root: string | null) {
-  const [downloading, setDownloading] = useState(false);
+function useExternalFiles(machineId: string, root: string | null) {
   const [openingExternal, setOpeningExternal] = useState(false);
   const [notice, setNotice] = useState("");
-  async function download(file: RemoteEntry) {
-    setDownloading(true);
-    setNotice("");
-    try {
-      const saved = await invoke<boolean>("remote_download", { machineId, path: file.path, root });
-      if (saved) setNotice(uiText("已下载 ", "Downloaded ") + file.name);
-    } catch (error) {
-      setNotice(message(error));
-    } finally {
-      setDownloading(false);
-    }
-  }
   async function openExternal(file: RemoteEntry) {
     setOpeningExternal(true);
     setNotice("");
@@ -463,7 +464,7 @@ function useFileDownload(machineId: string, root: string | null) {
       setOpeningExternal(false);
     }
   }
-  return { downloading, openingExternal, notice, setNotice, download, openExternal, openDirectory };
+  return { openingExternal, notice, setNotice, openExternal, openDirectory };
 }
 
 function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss, onOpened, onOpenHtml }: {
@@ -472,14 +473,14 @@ function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss,
   const [target, setTarget] = useState<BrowsePath>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const { downloading, openingExternal, notice, download, openExternal } = useFileDownload(machineId, null);
+  const { openingExternal, notice, openExternal } = useExternalFiles(machineId, null);
   const layer = useRef<HTMLDivElement>(null);
   const opened = useRef(onOpened);
   const openHtml = useRef(onOpenHtml);
   opened.current = onOpened;
   openHtml.current = onOpenHtml;
   useAndroidBackLayer(layer, () => {
-    if (!downloading && !openingExternal) onDismiss();
+    if (!openingExternal) onDismiss();
     return true;
   });
   useEffect(() => {
@@ -511,9 +512,9 @@ function LinkedFilePreview({ machineId, path, readOnly, macSessionId, onDismiss,
           linkedDirectory={target.value} onOpened={onOpened} onOpenHtml={onOpenHtml} />
       </>
     ) : entry ? (
-      <FilePreviewPanel entry={entry} downloading={downloading} openingExternal={openingExternal} onDismiss={onDismiss}
+      <FilePreviewPanel entry={entry} downloading={false} openingExternal={openingExternal} onDismiss={onDismiss}
         editTarget={!readOnly && !macSessionId ? { machineId, root: null } : undefined}
-        openExternal={macSessionId ? undefined : () => void openExternal(entry)} download={readOnly ? undefined : () => void download(entry)}>
+        openExternal={macSessionId ? undefined : () => void openExternal(entry)} actions={<FileDownload preview machineId={machineId} macSessionId={macSessionId} path={entry.path} />}>
         {(refresh) => <>
           <p className="file-origin"><code>{path}</code></p>
           {notice && <p className="file-origin" role="status">{notice}</p>}
@@ -542,7 +543,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
   const list = useRef<HTMLDivElement>(null);
   const restoredScroll = useRef(false);
   const [error, setError] = useState("");
-  const { downloading, openingExternal, notice, setNotice, download, openExternal, openDirectory } = useFileDownload(machineId, root);
+  const { openingExternal, notice, setNotice, openExternal, openDirectory } = useExternalFiles(machineId, root);
   const finderAvailable = !hosted() && machineId === "local" && isTauri() && navigator.platform.startsWith("Mac");
   const [changing, setChanging] = useState(false);
   const [editor, setEditor] = useState<NameEditor | null>(null);
@@ -554,6 +555,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
   const [pathInput, setPathInput] = useState(path || sessionDirectory || "~");
   const [jumping, setJumping] = useState(false);
   const slowListing = useDelayedFeedback(loading);
+  const verySlowListing = useDelayedFeedback(loading, 3_000);
   const slowChange = useDelayedFeedback(changing);
   const [jumpError, setJumpError] = useState("");
   const jumpDirectory = useRef<Directory | null>(linkedDirectory ?? null);
@@ -587,6 +589,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
     let active = true;
     setLoading(true);
     setError("");
+    const done = networkPace.begin();
     const request = macSessionId
       ? pairedFiles<Directory>(macSessionId, { kind: "list", path })
       : invoke<Directory>("remote_directory", { machineId, path: path || sessionDirectory });
@@ -599,8 +602,8 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
       }
     })
       .catch((error) => { if (active) setError(message(error)); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+      .finally(() => { done(); if (active) setLoading(false); });
+    return () => { active = false; done(); };
   }, [machineId, sessionDirectory, macSessionId, path, revision]);
 
   function enter(next: string, loaded?: Directory) {
@@ -647,7 +650,7 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
   }
 
   useAndroidBackLayer(explorer, () => {
-    if (changeInProgress.current || jumping || downloading || openingExternal) return true;
+    if (changeInProgress.current || jumping || openingExternal) return true;
     if (editor) {
       setEditor(null);
       setChangeError("");
@@ -784,7 +787,8 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
       )}
       {changeError && <p className="detail-inline-error" role="alert">{changeError}</p>}
       {(slowChange || changeStatus) && <p className="file-origin" role="status">{slowChange ? uiText("正在处理文件操作…", "Working on the file operation…") : changeStatus}</p>}
-      {error && <p className="detail-inline-error" role="alert">{error}</p>}
+      {error && <div className="preview-failure"><p className="detail-inline-error" role="alert">{error}</p>
+        <button type="button" disabled={loading} onClick={() => setRevision((value) => value + 1)}><RefreshCw />{uiText("重试", "Retry")}</button></div>}
       {jumpError && <p className="detail-inline-error" role="alert">{jumpError}</p>}
       {!entry && notice && <p className="file-origin" role="status">{notice}</p>}
       {directory?.partial && <p className="file-origin">{uiText("仅显示部分结果，可从「文件」进入具体目录查看。", "Showing partial results. Open Files to browse a specific directory.")}</p>}
@@ -792,7 +796,8 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
         <div ref={list} className="file-entries" onScroll={(event) => {
           if (browsing && restoredScroll.current && event.currentTarget.clientHeight) browsing.scrollTop = event.currentTarget.scrollTop;
         }}>
-          {slowListing && <p className="detail-empty" role="status">{uiText("正在读取目录…", "Loading directory…")}</p>}
+          {slowListing && <p className="detail-empty preview-loading" role="status">{uiText("正在读取目录…", "Loading directory…")}
+            {verySlowListing && <small>{uiText("网络较慢，仍在读取。", "The network is slow; still reading.")}</small>}</p>}
           {!loading && directory?.entries.length === 0 && <p className="detail-empty">{uiText("此目录为空。", "This directory is empty.")}</p>}
           {!loading && directory?.entries.map((item) => (
             <div className="file-entry-line" key={item.path}>
@@ -811,9 +816,9 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
                 </span>
                 {item.kind === "directory" ? <ChevronRight aria-hidden="true" /> : item.size !== null && <small>{formatSize(item.size)}</small>}
               </button>
-              {((finderAvailable && item.kind === "directory") || (!readOnly && item.kind !== "other") ||
-                (onReferenceFile && !choosing && item.kind === "file")) && (
+              {(item.kind === "file" || (finderAvailable && item.kind === "directory") || (!readOnly && item.kind !== "other")) && (
                 <div className="file-actions">
+                  {item.kind === "file" && <FileDownload machineId={machineId} macSessionId={macSessionId} path={item.path} root={root} disabled={changing || jumping || !!editor} />}
                   {onReferenceFile && !choosing && item.kind === "file" && <button type="button" className="icon-button"
                     disabled={changing || jumping} aria-label={uiText("添加到会话 ", "Add to session ") + item.name}
                     title={uiText("添加到会话", "Add to session")} onClick={() => addReference(item)}><FilePlus /></button>}
@@ -833,10 +838,10 @@ function FileExplorer({ machineId, session, macSessionId, readOnly, browsing, ch
           ))}
         </div>
         {entry && (
-          <FilePreviewPanel key={entry.path} entry={entry} downloading={downloading} openingExternal={openingExternal} onDismiss={dismissPreview}
+          <FilePreviewPanel key={entry.path} entry={entry} downloading={false} openingExternal={openingExternal} onDismiss={dismissPreview}
             editTarget={!readOnly && !macSessionId ? { machineId, root } : undefined}
             onReference={onReferenceFile && entry.kind === "file" ? () => addReference(entry) : undefined}
-            openExternal={macSessionId ? undefined : () => void openExternal(entry)} download={readOnly ? undefined : () => void download(entry)}>
+            openExternal={macSessionId ? undefined : () => void openExternal(entry)} actions={<FileDownload preview machineId={machineId} macSessionId={macSessionId} path={entry.path} />}>
             {(refresh) => <>
               {notice && <p className="file-origin" role="status">{notice}</p>}
               <FilePreview key={entry.path + ":" + revision + ":" + refresh} entry={entry} machineId={machineId} root={root} macSessionId={macSessionId} checkSize={refresh === 0} />

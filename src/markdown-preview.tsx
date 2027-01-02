@@ -4,7 +4,10 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
+import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "./native";
+import { networkPace } from "./network-pace";
+import { hosted } from "./workspace-client";
 import { uiText } from "./ui-language";
 
 export type PreviewSource = { machineId: string; root: string | null; macSessionId?: string; project?: boolean };
@@ -22,11 +25,32 @@ export function imageMime(name: string) {
   return Object.hasOwn(imageTypes, extension) ? imageTypes[extension] : undefined;
 }
 
-export async function readPreviewBytes({ machineId, root, macSessionId, project }: PreviewSource, path: string) {
-  const data = macSessionId
-    ? await invoke<ArrayBuffer | number[]>("lan_mac_file_preview", { sessionId: macSessionId, path, project })
-    : await invoke<ArrayBuffer | number[]>("remote_preview", { machineId, path, root });
-  return Array.isArray(data) ? Uint8Array.from(data) : new Uint8Array(data);
+export type PreviewProgress = { bytes: number; total: number | null };
+
+/** Reads a preview. It reports progress, is cancelled with its signal (switching files or closing the preview drops
+ * the old read on the Mac or SSH machine), and background polls step aside while it runs (T-10). */
+export async function readPreviewBytes({ machineId, root, macSessionId, project }: PreviewSource, path: string,
+  options: { signal?: AbortSignal; onProgress?: (progress: PreviewProgress) => void } = {}) {
+  const id = crypto.randomUUID();
+  const progress = new Channel<PreviewProgress>();
+  progress.onmessage = (value) => { if (!options.signal?.aborted) options.onProgress?.(value); };
+  const cancel = () => { void invoke("cancel_preview", { id }).catch(() => {}); };
+  options.signal?.addEventListener("abort", cancel, { once: true });
+  const done = networkPace.begin();
+  try {
+    const data = macSessionId
+      ? await invoke<ArrayBuffer | number[]>("lan_mac_file_preview", { sessionId: macSessionId, path, project, id, progress })
+      // A hosted workspace reads on the server, which sends the file whole and has no per-preview cancel.
+      : await invoke<ArrayBuffer | number[]>("remote_preview", hosted() ? { machineId, path, root } : { machineId, path, root, id, progress });
+    return Array.isArray(data) ? Uint8Array.from(data) : new Uint8Array(data);
+  } finally {
+    done();
+    options.signal?.removeEventListener("abort", cancel);
+  }
+}
+
+export function formatBytes(bytes: number) {
+  return bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + " KB" : (bytes / 1024 / 1024).toFixed(1) + " MB";
 }
 
 export function ImagePreview({ bytes, mime, name, title, onError }: {
@@ -81,11 +105,11 @@ function MarkdownImage({ src, alt, title, documentPath, source }: {
   const { machineId, root, macSessionId } = source;
   useEffect(() => {
     if (!path) return;
-    let active = true;
-    void readPreviewBytes({ machineId, root, macSessionId }, path)
-      .then((value) => { if (active) setBytes(value); })
-      .catch(() => { if (active) setFailed(true); });
-    return () => { active = false; };
+    const controller = new AbortController();
+    void readPreviewBytes({ machineId, root, macSessionId }, path, { signal: controller.signal })
+      .then((value) => { if (!controller.signal.aborted) setBytes(value); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
   }, [machineId, root, macSessionId, path]);
   if (failed || !location) return <span className="markdown-image-placeholder" title={uiText("无法加载图片", "Could not load image")}>{alt || uiText("无法加载图片", "Could not load image")}</span>;
   if (location.url) return <img src={location.url} alt={alt} title={title} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;

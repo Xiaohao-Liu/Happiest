@@ -149,7 +149,8 @@ export function buildGraph(p: Project, source: ProjectSource) {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const seen = new Set<string>();
   const timeline = events.sort((a, b) => b.at - a.at).filter(e => {
-    const key = JSON.stringify([e.id, e.at, e.text]);
+    // The title is part of the identity: a retry that fills the CLI in the same second as an unclear receipt is its own event.
+    const key = JSON.stringify([e.id, e.at, e.title, e.text]);
     if (seen.has(key)) return false;
     seen.add(key); return true;
   });

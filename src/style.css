@@ -933,6 +933,13 @@ button.session-more { width: 28px; min-height: 28px; }
 .detail-section-heading svg { width: 15px; height: 15px; }
 .detail-empty { padding: 12px 4px; font-size: 12px; color: var(--muted); }
 .detail-inline-error { margin: 8px 0; padding: 8px; border-radius: var(--control-radius); color: var(--danger); background: var(--danger-bg); overflow-wrap: anywhere; }
+.preview-failure { display: grid; justify-items: start; gap: 2px; margin: 8px 0; }
+.preview-failure .detail-inline-error { justify-self: stretch; margin: 0; }
+.preview-failure button { display: inline-flex; align-items: center; gap: 6px; }
+.preview-failure button svg { width: 14px; height: 14px; }
+.preview-loading { display: grid; justify-items: center; gap: 4px; }
+.preview-loading span { font-variant-numeric: tabular-nums; color: var(--fg); }
+.preview-loading small { max-width: 32ch; color: var(--muted); text-align: center; }
 .details-disconnected { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .machine-metrics {
   display: flex;

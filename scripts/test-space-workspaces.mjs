@@ -110,6 +110,9 @@ try {
   } else if (process.argv.includes('--phone-settings')) {
     const {phoneSettings}=await import('./test-phone-settings.mjs');
     await phoneSettings({cdp,read,wait,check,warmUrl,screenshot});
+  } else if (process.argv.includes('--downloads')) {
+    const {downloads}=await import('./test-file-download.mjs');
+    await downloads({cdp,read,wait,click,warmUrl,screenshot});
     if(errors.length)throw Error(errors.join());
   } else if (process.argv.includes('--menu-bar')) {
     const {menuBar}=await import('./test-menu-bar.mjs');
@@ -130,6 +133,10 @@ try {
   } else if (process.argv.includes('--tied-density')) {
     const {tiedDensity}=await import('./test-tied-density.mjs');
     await tiedDensity({cdp,read,wait,click,warmUrl,screenshot,artifacts});
+    if(errors.length)throw Error(errors.join());
+  } else if (process.argv.includes('--weak-preview')) {
+    const {weakPreview}=await import('./test-weak-preview.mjs');
+    await weakPreview({cdp,read,wait,click,warmUrl,screenshot});
     if(errors.length)throw Error(errors.join());
   } else if (process.argv.includes('--project-canvas')) {
     const {projectCanvas}=await import('./test-project-canvas.mjs');

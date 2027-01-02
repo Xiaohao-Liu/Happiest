@@ -1,5 +1,34 @@
 # Releases
 
+## 0.4.68 — 2027-01-02
+
+本版把两次只在本地构建过的版本（本地 0.4.66 文件下载、本地 0.4.67 弱网修复）移植到 origin/main `4675016`（含远端 0.4.66 远程工作区与 Happiest Server、项目画布、Room 决策引用和手机设置），两边功能都保留。移植清单和冲突处理见 [合并记录](dist-mobile/reviews/merge-0.4.68/index.md)。
+
+- 文件下载（曾为本地 0.4.66，T-8）：
+  - 目录和会话产出可直接下载，显示进度，支持并行、取消和失败重试，Mac 保存后可在 Finder 中显示；
+  - 配对手机和 HD 经 Mac 分块下载，保存到系统文档选择器指定的位置；
+  - 托管工作区下由服务器中转，不显示进度。
+- 弱网预览（曾为本地 0.4.67，T-10）：
+  - SSH 预览按链路调整 SFTP 并发，分块读取并显示进度，切换文件即取消；
+  - 中断后间隔 1 秒、3 秒各重试一次，从断点续读；
+  - 手机 / HD 经 Mac 读取时分帧传输（含配对 Mac 的项目预览），放弃的请求释放 Mac 读文件名额；
+  - 弱网时轮询放慢到三倍，用户等待时让路。
+  - 300 ms + 2% 丢包 + 1 Mbps 下，预览成功率 SSH 从 50% 升到 100%、中继从 75% 升到 100%。详见 [T-10 记录](dist-mobile/reviews/weak-network-t10/index.md)。
+- 修复项目画布时间线：重试在「回执不明」的同一秒内填入成功时，「已填入 CLI」记录不再被当作重复丢弃。修复前远端 `--project-canvas` 测试间歇失败（8 次中 3 次）。
+- 检查通过：
+  - 规则检查、TypeScript（工作台与服务器）、Node 单测 197 项、`cargo test --lib`（163 通过，41 默认跳过）、服务器引擎 `cargo check`（0 警告）、前端构建；
+  - 界面测试：弱网预览、下载、项目画布（修复后连续 10 次通过）、手机设置、托管工作区、完整工作台回归 24 段；
+  - 布局巡检：快速 114 次、HD 58 次，0 问题。
+- 打包验证：
+  - Mac 临时签名、ZIP 解压副本和个人签名副本都已校验；
+  - Android：包名 `dev.happiest.prototype`，versionCode 4068，arm64-v8a，沿用原证书（SHA-256 `4954f0d0…474b`）的 v2 签名；
+  - 构建前后源码摘要一致。
+- Artifacts（在 0.4.68 独立 worktree 中）：
+  - `src-tauri/target/debug/bundle/macos/Happiest.app`、`dist-mobile/Happiest-Android-arm64.apk`；
+  - 归档 `dist-mobile/releases/0.4.68/`：`Happiest-macOS.zip`（SHA-256 `fcd4fced…23ab`）、`Happiest-Android-arm64.apk`（SHA-256 `8497e090…403f`）；
+  - 个人签名版：`~/Library/Application Support/Happiest Local Builds/0.4.68/Happiest.app`。
+  - 本版未重新制作 Happiest Server Linux 包；服务器引擎的版本已同步为 0.4.68，并通过编译检查。
+
 ## 0.4.66 — 2026-12-30
 
 - 增加 [Happiest Server 和远程工作区](docs/remote-workspace.md)。Linux 或 WSL2 主机管理登录、SSH / Very Happy、tmux、文件、转发及后台调度。Mac 和 Android 在「设置 → 工作区」配对，沿用现有工作台。终端明确区分输入和旁观，接管后跟随控制端尺寸，断线不重放按键。Tied、设计批注和手动投递核对会话与回执。

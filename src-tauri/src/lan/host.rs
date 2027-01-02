@@ -885,6 +885,9 @@ pub(crate) type HostStream = tokio_util::codec::Framed<
 #[cfg(test)]
 #[path = "room_preview_tests.rs"]
 mod room_preview_tests;
+#[cfg(test)]
+#[path = "weak_network_relay_bench.rs"]
+mod weak_network_relay_bench;
 
 #[cfg(test)]
 mod tests {
@@ -1478,7 +1481,7 @@ mod tests {
         assert!(files(phone, MacFileAction::ProjectList { path: format!("{cwd}/.."), cursor: None }).await.is_err());
         let (_, selected) = files(phone, MacFileAction::ProjectBrowse { path: format!("{cwd}/报告.pdf") }).await.unwrap();
         assert_eq!(selected["kind"], "file");
-        let (mut stream, size) = files(phone, MacFileAction::ProjectPreview { path: format!("{cwd}/报告.pdf") }).await.unwrap();
+        let (mut stream, size) = files(phone, MacFileAction::ProjectPreview { path: format!("{cwd}/报告.pdf"), chunked: false }).await.unwrap();
         assert_eq!(size, serde_json::json!(bytes.len()));
         assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), bytes.as_slice());
         let deleted = format!("{cwd}/deleted.md");
@@ -1491,7 +1494,11 @@ mod tests {
         assert_eq!(recent["entries"].as_array().unwrap().len(), 1);
         let (_, selected) = files(phone, MacFileAction::Browse { path: "报告.pdf".into(), base: String::new() }).await.unwrap();
         let path = selected["value"]["path"].as_str().unwrap().to_owned();
-        let (mut stream, size) = files(phone, MacFileAction::Preview { path }).await.unwrap();
+        let (download, size) = files(phone, MacFileAction::Download { path:path.clone() }).await.unwrap();
+        let mut saved = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut crate::lan::room_files::received_file(download, size.as_u64().unwrap()), &mut saved).await.unwrap();
+        assert_eq!(saved, bytes);
+        let (mut stream, size) = files(phone, MacFileAction::Preview { path, chunked: false }).await.unwrap();
         assert_eq!(size, serde_json::json!(bytes.len()));
         assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), bytes.as_slice());
         let (_, parent) = files(phone, MacFileAction::List { path: format!("{cwd}/..") }).await.unwrap();
@@ -1501,8 +1508,8 @@ mod tests {
         assert_eq!(selected["value"]["path"], outside);
         for path in [outside, format!("{cwd}/escape.txt")] {
             assert!(files(phone, MacFileAction::ProjectBrowse { path: path.clone() }).await.is_err());
-            assert!(files(phone, MacFileAction::ProjectPreview { path: path.clone() }).await.is_err());
-            let (mut stream, size) = files(phone, MacFileAction::Preview { path }).await.unwrap();
+            assert!(files(phone, MacFileAction::ProjectPreview { path: path.clone(), chunked: false }).await.is_err());
+            let (mut stream, size) = files(phone, MacFileAction::Preview { path, chunked: false }).await.unwrap();
             assert_eq!(size, serde_json::json!(7));
             assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), b"outside");
         }

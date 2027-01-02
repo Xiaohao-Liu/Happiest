@@ -1415,3 +1415,17 @@ exec dd bs=1 count=1 of="$HOME/input" 2>/dev/null
     assert!(std::fs::read(home.join("input")).unwrap().is_empty());
     machine.end_session(&id).await.unwrap();
 }
+
+#[test]
+fn sftp_keeps_few_reads_in_flight_beyond_a_lan() {
+    // T-10: sixteen 256 KiB reads with ten seconds per reply timed out on links under about 3 Mbit/s.
+    let lan = sftp_config(true, Duration::from_millis(5));
+    assert_eq!((lan.max_concurrent_reads, lan.max_packet_len), (16, 262144));
+    let preview = sftp_config(true, Duration::from_millis(300));
+    assert_eq!(preview.max_concurrent_reads as u64 * (preview.max_packet_len as u64 - 13), 384 * 1024);
+    let download = sftp_config(false, Duration::from_millis(300));
+    assert_eq!(download.max_concurrent_reads, 8);
+    for config in [lan, preview, download] {
+        assert_eq!(config.request_timeout_secs, 120);
+    }
+}

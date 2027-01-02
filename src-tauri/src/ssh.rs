@@ -136,6 +136,8 @@ struct RemoteMachine {
     gateway: Option<Box<Machine>>,
     group_member: Arc<AtomicBool>,
     connection: Arc<tokio::sync::Mutex<Option<Arc<ConnectionHandle>>>>,
+    /// The SFTP session listings and previews share while `connection` lives (T-10).
+    files: Arc<tokio::sync::Mutex<Option<(Arc<ConnectionHandle>, Arc<russh_sftp::client::SftpSession>)>>>,
     provisioning: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -145,6 +147,21 @@ enum Execution {
 }
 
 pub(crate) type ConnectionHandle = client::Handle<HostVerifier>;
+
+/// How many SFTP reads stay in flight (T-10). russh-sftp's default, sixteen 256 KiB reads with ten seconds per
+/// reply, times out on links under about 3 Mbit/s and parks megabytes of file data in front of terminal echo on
+/// the same connection. Beyond a LAN (40 ms or more to open a channel) reads are 128 KiB: three in flight for
+/// listings and previews (about 1.3 MB/s at 300 ms), eight for downloads. Every reply may take two minutes.
+pub(crate) fn sftp_config(interactive: bool, round_trip: Duration) -> russh_sftp::client::Config {
+    let defaults = russh_sftp::client::Config::default();
+    let lan = round_trip < Duration::from_millis(40);
+    russh_sftp::client::Config {
+        max_packet_len: if lan { defaults.max_packet_len } else { 128 * 1024 + 13 },
+        max_concurrent_reads: match (lan, interactive) { (true, _) => defaults.max_concurrent_reads, (false, true) => 3, (false, false) => 8 },
+        request_timeout_secs: 120,
+        ..defaults
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -607,6 +624,7 @@ impl Machine {
             gateway: None,
             group_member: Default::default(),
             connection: Default::default(),
+            files: Default::default(),
             provisioning: Default::default(),
         })))
     }
@@ -1886,7 +1904,37 @@ impl Machine {
         Ok((root, since.parse().map_err(|_| "无法读取会话开始时间。")?))
     }
 
+    /// A new SFTP session for transfers the user started (downloads, uploads, saves).
     pub async fn sftp(&self) -> Result<FileConnection, SshError> {
+        self.sftp_session(false).await
+    }
+
+    /// The SFTP session listings and previews share (T-10). It lives as long as its SSH connection, so a request
+    /// skips the three round trips of a new channel, and it keeps few reads in flight on a slow link.
+    pub async fn files(&self) -> Result<FileConnection, SshError> {
+        let Some(remote) = self.0.as_ref().filter(|remote| remote.daemon.is_none()) else {
+            return self.sftp_session(true).await;
+        };
+        let mut cached = remote.files.lock().await;
+        if let Some((handle, sftp)) = cached.as_ref() {
+            let current = remote.connection.lock().await.clone();
+            if current.is_some_and(|current| Arc::ptr_eq(&current, handle) && !current.is_closed()) {
+                return Ok(FileConnection { _connection: Some(handle.clone()), _process: None, sftp: sftp.clone() });
+            }
+        }
+        let connection = self.sftp_session(true).await?;
+        *cached = connection._connection.clone().map(|handle| (handle, connection.sftp.clone()));
+        Ok(connection)
+    }
+
+    /// Drops the shared session after the link failed, so the next request opens a new channel.
+    pub async fn forget_files(&self) {
+        if let Some(remote) = self.0.as_ref() {
+            *remote.files.lock().await = None;
+        }
+    }
+
+    async fn sftp_session(&self, interactive: bool) -> Result<FileConnection, SshError> {
         self.require_agent_machine()?;
         if self.0.is_none() {
             return local::sftp().await;
@@ -1896,16 +1944,18 @@ impl Machine {
         }
         let handle = self.open().await?;
         let sftp = timeout(SSH_TIMEOUT, async {
+            let started = std::time::Instant::now();
             let mut channel = handle
                 .channel_open_session()
                 .await
                 .map_err(|error| format!("无法打开 SFTP 通道：{error}"))?;
+            let round_trip = started.elapsed();
             channel
                 .request_subsystem(true, "sftp")
                 .await
                 .map_err(|error| format!("无法请求 SFTP：{error}"))?;
             wait_for_request_reply(&mut channel, "启动 SFTP").await?;
-            russh_sftp::client::SftpSession::new(channel.into_stream())
+            russh_sftp::client::SftpSession::new_with_config(channel.into_stream(), sftp_config(interactive, round_trip))
                 .await
                 .map_err(|error| SshError::from(format!("无法初始化 SFTP：{error}")))
         })
@@ -2305,3 +2355,5 @@ fi
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod weak_network_bench;

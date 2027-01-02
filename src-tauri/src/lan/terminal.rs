@@ -18,6 +18,8 @@ use super::{
 use crate::{ssh::Terminal, AppState, SshError, TerminalEvent, TerminalSession};
 
 pub(crate) type ClientStream = Framed<PhoneStream, LengthDelimitedCodec>;
+/// Frame size for chunked previews: about two seconds at 1 Mbit/s, so progress moves and a stall is noticed.
+const PREVIEW_FRAME: usize = 256 * 1024;
 const TIED_ACK_PREFIX: &[u8] = b"\x00happiest-tied-ack:";
 const TIED_WAIT_PREFIX: &[u8] = b"\x00happiest-tied-wait:";
 fn tied_ack(id: uuid::Uuid, staged: bool) -> bytes::Bytes {
@@ -287,14 +289,19 @@ pub async fn serve_files(
     use crate::{remote_files, ssh::Machine};
 
     static FILE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    let Ok(_permit) = FILE_SLOTS.try_acquire() else {
+    // A cancelled preview frees its slot once its connection closes; wait a moment for one instead of refusing.
+    let Ok(Ok(_permit)) = timeout(Duration::from_secs(8), FILE_SLOTS.acquire()).await else {
         return protocol::send(stream, &Reply::Err("Mac 正在读取其他文件，请稍后重试。".into())).await;
     };
+    let chunked = matches!(action, MacFileAction::Preview { chunked: true, .. } | MacFileAction::ProjectPreview { chunked: true, .. });
     if let protocol::MacFileAction::RoomDownload { request } = &action {
         let Some(machine) = room_machine else {
             return protocol::send(stream, &Reply::Err("未找到交付物所在的机器。".into())).await;
         };
-        return super::room_files::serve_download(stream, &machine, request).await;
+        return super::room_files::serve_download(stream, &machine, &request.path, Some(request), session_id).await;
+    }
+    if let MacFileAction::Download { path } = &action {
+        return super::room_files::serve_download(stream, &Machine::local(), path, None, session_id).await;
     }
     let read = async {
         // A closed Room is readable even after its terminal has exited.
@@ -306,7 +313,7 @@ pub async fn serve_files(
             (machine, cwd, since)
         };
         let result = match action {
-            MacFileAction::RoomDownload { .. } => return Err("无效的文件传输。".into()),
+            MacFileAction::Download { .. } | MacFileAction::RoomDownload { .. } => return Err("无效的文件传输。".into()),
             MacFileAction::RoomPreview { request } => {
                 let bytes = request.read(&machine).await?;
                 return Ok((serde_json::json!(bytes.len()), Some(bytes)));
@@ -317,7 +324,7 @@ pub async fn serve_files(
             MacFileAction::ProjectBrowse { path } => serde_json::to_value(remote_files::browse_path(
                 &machine, &path, &cwd, Some(&cwd),
             ).await?),
-            MacFileAction::ProjectPreview { path } => {
+            MacFileAction::ProjectPreview { path, .. } => {
                 let bytes = remote_files::preview(&machine, &path, Some(&cwd)).await?;
                 return Ok((serde_json::json!(bytes.len()), Some(bytes)));
             }
@@ -329,7 +336,7 @@ pub async fn serve_files(
             MacFileAction::Browse { path, base } => serde_json::to_value(remote_files::browse_path(
                 &machine, &path, if base.is_empty() { &cwd } else { &base }, None,
             ).await?),
-            MacFileAction::Preview { path } => {
+            MacFileAction::Preview { path, .. } => {
                 let bytes = remote_files::preview(&machine, &path, None).await?;
                 return Ok::<_, SshError>((serde_json::json!(bytes.len()), Some(bytes)));
             }
@@ -337,11 +344,28 @@ pub async fn serve_files(
         let result = result.map_err(|_| "无法编码 Mac 文件列表。")?;
         Ok((result, None))
     };
-    match timeout(Duration::from_secs(25), read).await {
+    // The phone sends nothing after its request; its connection closing means it gave up, so the Mac stops reading.
+    let read = async {
+        tokio::select! {
+            result = timeout(Duration::from_secs(120), read) => Some(result),
+            _ = stream.next() => None,
+        }
+    };
+    let Some(result) = read.await else { return Ok(()) };
+    match result {
         Ok(Ok((metadata, bytes))) => {
             protocol::send(stream, &Reply::Ok(metadata)).await?;
             if let Some(bytes) = bytes {
-                timeout(Duration::from_secs(30), stream.send(bytes::Bytes::from(bytes))).await??;
+                let bytes = bytes::Bytes::from(bytes);
+                if chunked {
+                    // Each frame has its own 30 seconds, so a slow link finishes and a dead one stops.
+                    for offset in (0..bytes.len()).step_by(PREVIEW_FRAME) {
+                        let end = (offset + PREVIEW_FRAME).min(bytes.len());
+                        timeout(Duration::from_secs(30), stream.send(bytes.slice(offset..end))).await??;
+                    }
+                } else {
+                    timeout(Duration::from_secs(120), stream.send(bytes)).await??;
+                }
             }
             Ok(())
         }

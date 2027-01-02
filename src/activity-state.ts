@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useSyncExternalStore } from "react";
+import { maxDeferral, networkPace } from "./network-pace";
 
 type Activity = "foreground" | "background" | "hidden";
 let nativeFocus: boolean | undefined;
@@ -52,13 +53,14 @@ if (isTauri() && navigator.platform.startsWith("Mac") && navigator.maxTouchPoint
 }
 
 /** All UI polling shares one timer. Hidden windows have no scheduled polls. */
-type Poll = { refresh: () => void; period: number; due: number };
+type Poll = { refresh: () => void; period: number; due: number; deferred?: number };
 const polls = new Set<Poll>();
 const backgroundMultiplier = 6;
 let timer: number | undefined;
 
+/** Background windows poll six times less often; a slow or failing network stretches every poll by its factor. */
 function delay(poll: Poll) {
-  return poll.period * (activity === "background" ? backgroundMultiplier : 1);
+  return poll.period * (activity === "background" ? backgroundMultiplier : 1) * networkPace.state().factor;
 }
 
 function schedule() {
@@ -71,11 +73,17 @@ function schedule() {
 
 function tick() {
   const now = performance.now();
+  const waiting = networkPace.state().waiting > 0;
   for (const poll of polls) {
-    if (poll.due <= now) {
-      poll.due = now + delay(poll);
-      poll.refresh();
+    if (poll.due > now) continue;
+    // A listing or preview the user is waiting for goes first: due polls wait, for ten seconds at most.
+    if (waiting && now - (poll.deferred ??= now) < maxDeferral) {
+      poll.due = now + 1_000;
+      continue;
     }
+    poll.deferred = undefined;
+    poll.due = now + delay(poll);
+    poll.refresh();
   }
   schedule();
 }

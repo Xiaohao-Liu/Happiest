@@ -1,3 +1,4 @@
+import { FileDownload } from "./file-download";
 import { File, FileArchive, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder, Globe, Music2, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { pollWhileVisible } from "./activity-state";
@@ -96,6 +97,7 @@ export function SessionOutputsPanel({ context, machineId, macSessionId, connecte
             <span><strong>{title}</strong><small>{subtitle}</small></span>
             {groupView && <small title={context.members?.get(output.session)}>{context.members?.get(output.session)}</small>}
           </button>
+          {output.kind === "file" && <FileDownload machineId={machineId} macSessionId={macSessionId} path={output.target} disabled={!connected} />}
           <button type="button" className="icon-button" aria-label={remove + " · " + title} title={remove}
             onClick={() => removeSessionOutput(output)}><X aria-hidden="true" /></button>
         </div>;
